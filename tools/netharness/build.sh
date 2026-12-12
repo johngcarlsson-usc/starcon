@@ -23,6 +23,11 @@ TARGET_DIR="${CARGO_TARGET_DIR:-target}"
 mkdir -p "$TARGET_DIR" "$DIST"
 (
   flock 9
+  # Several worktrees share one target dir and the same output file name,
+  # so cargo's mtime freshness check can wrongly reuse another worktree's
+  # build. Touching our crate root inside the lock forces a rebuild of
+  # *this* worktree's code (incremental, so cheap).
+  touch src/main.rs
   cargo build "${CARGO_FLAGS[@]}" --bin starcon --target wasm32-unknown-unknown
   wasm-bindgen --no-typescript --target web --out-dir "$DIST" --out-name starcon \
     "$TARGET_DIR/wasm32-unknown-unknown/$PROFILE_DIR/starcon.wasm"
