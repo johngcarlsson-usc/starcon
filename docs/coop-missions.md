@@ -36,6 +36,18 @@ Players pick **any** ships. No mission prescribes a roster. Working out which sh
 3. **Alarm.** Being spotted raises the alert level: reinforcements launch and lockdowns close shortcuts. Defenders investigate the last known position.
 4. **Getaway.** Reach the jump point. Downed ships can be towed or revived.
 
+## Obstacle: tripwire tunnels
+
+Inspired by the NES Teenage Mutant Ninja Turtles dam level: timed bomb defusal through electrified seaweed that hurts on touch.
+- Narrow tunnels inside a station or asteroid. **Touching a wall trips the alarm**: hatches open and defenders pour out. It may also cost hull.
+- This suits starcon especially well, because inertial Star Control steering makes threading a corridor a real skill.
+- It also feeds the free-choice principle:
+  - nimble or inertialess ships (Arilou, Nissk) are good tunnel runners;
+  - teleporters can skip a segment;
+  - tough ships can shrug off the alarm and fight.
+- Co-op angle: one player runs the tunnel while another waits outside to deal with what comes out, or holds a relay that turns a section's tripwires off for a few seconds.
+- Optional pressure: a countdown, like the dam's bomb timer.
+
 ## First prototype: "Starbase Vault, Data Cores 3/3"
 
 - Three sectors, each with a relay and a core. The station's defenses target whoever is most threatening (an aggro rule).
