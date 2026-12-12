@@ -482,8 +482,17 @@ fn detect_winner(
 /// check sees it.
 fn keep_invuln_topped_up(
     config: Res<crate::ship::MatchConfig>,
+    launch: Option<Res<crate::netplay::NetLaunchParams>>,
     mut q: Query<(&mut crate::ship::Crew, &mut crate::ship::Battery), With<crate::ship::Ship>>,
 ) {
+    // Net-harness soak tests (`god=1` launch param): crew only, so ships
+    // stay alive but weapons still drain/recharge normally.
+    if launch.is_some_and(|l| l.god) {
+        for (mut crew, _) in &mut q {
+            crew.current = crew.max;
+        }
+        return;
+    }
     if !(config.invuln && config.boss) {
         return;
     }

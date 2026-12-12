@@ -123,6 +123,69 @@ pub struct IceOverride {
     pub stun_url: Option<String>,
 }
 
+/// Launch parameters read from the page URL (WASM) or env vars (native):
+///
+/// - `?room=CODE`  — private room. Peers that use the same code (and the
+///   same humans/AI mix) are matched together; nobody else is. Without
+///   it you get the old public bucket keyed only by humans/AI counts.
+/// - `?join=1`     — skip the menus and join straight into the online
+///   lobby with "Find Match" already pressed. Together with `room` this
+///   is an invite link: send a friend `…/?room=ABCD&join=1`.
+/// - `?humans=N&ai=M` — lobby picker values for an auto-join.
+/// - `?melee=1`    — auto-join as a fleet melee (team select first).
+/// - `?netsim=LAT,JIT,LOSS` — debug network simulator: delay every
+///   outgoing packet by LAT±JIT ms and drop LOSS percent of them. Lets
+///   you feel (and test) 100–200 ms play on a LAN or a single machine.
+#[derive(Resource, Default, Debug, Clone)]
+pub struct NetLaunchParams {
+    pub room: Option<String>,
+    pub join: bool,
+    pub humans: Option<usize>,
+    pub ai: Option<usize>,
+    pub melee: bool,
+    pub netsim: crate::netcode::NetSimConfig,
+    /// Test-harness only (`god=1`): crew can't drop below 1, so soak
+    /// tests aren't cut short by a match ending.
+    pub god: bool,
+}
+
+impl NetLaunchParams {
+    /// Apply one `key=value` pair (already URL-decoded).
+    fn apply(&mut self, key: &str, val: &str) {
+        match key {
+            "room" => {
+                // Room codes go into the signaling room name: keep them
+                // to a safe, case-insensitive alphabet.
+                let code: String = val
+                    .chars()
+                    .filter(|c| c.is_ascii_alphanumeric())
+                    .take(16)
+                    .collect::<String>()
+                    .to_ascii_uppercase();
+                if !code.is_empty() {
+                    self.room = Some(code);
+                }
+            }
+            "join" => self.join = matches!(val, "1" | "true" | "yes"),
+            "humans" => self.humans = val.parse().ok().map(|n: usize| n.clamp(1, MAX_PLAYERS)),
+            "ai" => self.ai = val.parse().ok().map(|n: usize| n.min(MAX_PLAYERS - 1)),
+            "melee" => self.melee = matches!(val, "1" | "true" | "yes"),
+            "netsim" => self.netsim = crate::netcode::NetSimConfig::parse(val),
+            "god" => self.god = val == "1",
+            _ => {}
+        }
+    }
+}
+
+/// Signaling room path for a lobby. Private rooms are namespaced by
+/// their code; the public bucket is keyed by the humans/AI mix only.
+pub fn room_path(room: Option<&str>, humans: usize, ai: usize) -> String {
+    match room {
+        Some(code) => format!("starcon-r{code}-h{humans}-a{ai}"),
+        None => format!("starcon-h{humans}-a{ai}"),
+    }
+}
+
 /// metered.ca TCP relay host — same for every free account; only the
 /// per-account username/credential differ.
 const TURN_HOST: &str = "turn:global.relay.metered.ca:80?transport=tcp";
@@ -185,6 +248,12 @@ fn build_ice_config(over: &IceOverride) -> RtcIceServerConfig {
         Some("none") | Some("") | None => {}
         Some(s) => urls.push(s.to_string()),
     }
+    if over.turn_url.as_deref() == Some("none") {
+        // Relay disabled (LAN / single-machine testing): host candidates
+        // only, plus any explicit STUN above. Our vendored matchbox sends
+        // an empty ICE-server list when `urls` is empty.
+        return RtcIceServerConfig { urls, username: None, credential: None };
+    }
     if let Some(turn) = &over.turn_url {
         urls.push(turn.clone());
         RtcIceServerConfig {
@@ -230,6 +299,7 @@ fn pick_signaling_url(over: &SignalingOverride) -> String {
 fn capture_signal_override(
     mut over: ResMut<SignalingOverride>,
     mut ice: ResMut<IceOverride>,
+    mut launch: ResMut<NetLaunchParams>,
 ) {
     let Some(window) = web_sys::window() else { return };
     let Ok(location) = window.location().search() else { return };
@@ -256,7 +326,18 @@ fn capture_signal_override(
             let decoded = decode(rest);
             info!("netplay: STUN override from URL: {}", decoded);
             ice.stun_url = Some(decoded);
+        } else if let Some((k, v)) = pair.split_once('=') {
+            launch.apply(k, &decode(v));
         }
+    }
+    if launch.room.is_some() || launch.join || launch.netsim.enabled() {
+        info!("netplay: launch params from URL: {:?}", *launch);
+    }
+    // `?turn=none` → no relay at all (LAN / same-machine testing, where
+    // host candidates connect directly and an unreachable relay would
+    // only stall matchbox's non-trickle ICE gathering).
+    if ice.turn_url.as_deref() == Some("none") {
+        return;
     }
     // No explicit `?turn=` in the URL → rotate through the baked-in
     // metered.ca accounts (advances a saved index each launch) so the
@@ -271,10 +352,34 @@ fn capture_signal_override(
     }
 }
 
+/// Native: the same knobs as env vars (`STARCON_SIGNAL`, `STARCON_TURN`
+/// = url or `none`, `STARCON_ROOM`, `STARCON_JOIN`, `STARCON_HUMANS`,
+/// `STARCON_AI`, `STARCON_MELEE`, `STARCON_NETSIM`).
 #[cfg(not(target_arch = "wasm32"))]
-fn capture_signal_override(_over: ResMut<SignalingOverride>, _ice: ResMut<IceOverride>) {
-    // On native, the override can be set via env or CLI later;
-    // for now no-op so the defaults are used.
+fn capture_signal_override(
+    mut over: ResMut<SignalingOverride>,
+    mut ice: ResMut<IceOverride>,
+    mut launch: ResMut<NetLaunchParams>,
+) {
+    let env = |k: &str| std::env::var(k).ok().filter(|v| !v.is_empty());
+    if let Some(s) = env("STARCON_SIGNAL") {
+        over.0 = Some(s);
+    }
+    if let Some(t) = env("STARCON_TURN") {
+        ice.turn_url = Some(t);
+    }
+    for (var, key) in [
+        ("STARCON_ROOM", "room"),
+        ("STARCON_JOIN", "join"),
+        ("STARCON_HUMANS", "humans"),
+        ("STARCON_AI", "ai"),
+        ("STARCON_MELEE", "melee"),
+        ("STARCON_NETSIM", "netsim"),
+    ] {
+        if let Some(v) = env(var) {
+            launch.apply(key, &v);
+        }
+    }
 }
 
 /// Live lobby state. Owns the matchbox socket while we're in
@@ -389,8 +494,16 @@ impl Plugin for NetplayPlugin {
             .init_resource::<LobbyState>()
             .init_resource::<SignalingOverride>()
             .init_resource::<IceOverride>()
+            .init_resource::<NetLaunchParams>()
             .add_systems(Startup, capture_signal_override)
-            .add_systems(OnEnter(AppState::LobbyOnline), (reset_lobby, spawn_lobby_ui))
+            .add_systems(
+                Update,
+                auto_join_from_menu.run_if(in_state(AppState::MainMenu)),
+            )
+            .add_systems(
+                OnEnter(AppState::LobbyOnline),
+                (reset_lobby, spawn_lobby_ui, auto_find_match).chain(),
+            )
             .add_systems(OnExit(AppState::LobbyOnline), despawn_lobby_ui)
             // The matchbox socket has to outlive `LobbyOnline` —
             // `take_channel(0)` hands us a `WebRtcChannel` whose
@@ -618,6 +731,7 @@ fn handle_setup_buttons(
     mut state: ResMut<LobbyState>,
     signal_override: Res<SignalingOverride>,
     ice_override: Res<IceOverride>,
+    launch: Res<NetLaunchParams>,
     interactions: Query<(&Interaction, &SetupAction), Changed<Interaction>>,
 ) {
     for (interaction, action) in &interactions {
@@ -648,47 +762,89 @@ fn handle_setup_buttons(
                 }
             }
             SetupAction::FindMatch => {
-                // Room URL encodes BOTH human + AI counts so
-                // peers who picked the same combination land in
-                // the same matchbox bucket. `?next=N` is the
-                // human count — matchbox waits for N peers in
-                // the room before connecting them. The base URL
-                // comes from the runtime `SignalingOverride`
-                // (populated from the browser URL's `?signal=`
-                // query param on WASM) or falls back to the
-                // compiled-in `SIGNALING_URL`.
-                let base = pick_signaling_url(&signal_override);
-                let url = format!(
-                    "{}/starcon-h{}-a{}?next={}",
-                    base, state.target_humans, state.target_ai, state.target_humans
-                );
-                info!("netplay: opening matchbox socket → {}", url);
-                let ice = build_ice_config(&ice_override);
-                info!("netplay: ICE servers: {:?}", ice.urls);
-                // Two channels:
-                //   0: unreliable — GGRS rollback inputs (current
-                //      path) + the future authoritative-host
-                //      snapshot stream. High volume, latency
-                //      sensitive, drop-tolerant.
-                //   1: reliable, ordered — lobby votes,
-                //      ship-select state changes, anything that
-                //      "must arrive exactly once." Low volume.
-                // The host/guest split (see NETCODE_REFACTOR.md)
-                // moves snapshot + input traffic to channel 0
-                // while leaving channel 1 for lobby state, so the
-                // two protocols don't head-of-line each other.
-                let socket = MatchboxSocket::from(
-                    WebRtcSocketBuilder::new(url)
-                        .ice_server(ice)
-                        .add_channel(ChannelConfig::unreliable())
-                        .add_channel(ChannelConfig::reliable()),
-                );
-                commands.insert_resource(socket);
-                state.status = LobbyStatus::Connecting;
-                state.connected = 0;
+                open_socket(&mut commands, &mut state, &signal_override, &ice_override, &launch);
             }
         }
     }
+}
+
+/// Open the matchbox socket for the lobby's current humans/AI picks.
+///
+/// The room path encodes the room code (if any) plus BOTH human and AI
+/// counts, so only peers who picked the same combination meet. `?next=N`
+/// is the human count — matchbox waits for N peers in the room before
+/// connecting them. The base URL comes from `SignalingOverride` (the
+/// browser's `?signal=`) or the compiled-in `SIGNALING_URL`.
+///
+/// Two channels: 0 unreliable (inputs + snapshots: high volume, latency
+/// sensitive, drop tolerant), 1 reliable+ordered (lobby/session events
+/// that must arrive exactly once).
+fn open_socket(
+    commands: &mut Commands,
+    state: &mut LobbyState,
+    signal_override: &SignalingOverride,
+    ice_override: &IceOverride,
+    launch: &NetLaunchParams,
+) {
+    let base = pick_signaling_url(signal_override);
+    let url = format!(
+        "{}/{}?next={}",
+        base,
+        room_path(launch.room.as_deref(), state.target_humans, state.target_ai),
+        state.target_humans
+    );
+    info!("netplay: opening matchbox socket → {}", url);
+    let ice = build_ice_config(ice_override);
+    info!("netplay: ICE servers: {:?}", ice.urls);
+    let socket = MatchboxSocket::from(
+        WebRtcSocketBuilder::new(url)
+            .ice_server(ice)
+            .add_channel(ChannelConfig::unreliable())
+            .add_channel(ChannelConfig::reliable()),
+    );
+    commands.insert_resource(socket);
+    state.status = LobbyStatus::Connecting;
+    state.connected = 0;
+}
+
+/// `?join=1`: once the game reaches the main menu, jump straight into the
+/// online lobby (once per page load).
+fn auto_join_from_menu(
+    launch: Res<NetLaunchParams>,
+    mut req: ResMut<LobbyRequest>,
+    mut next: ResMut<NextState<AppState>>,
+) {
+    // `launch.join` stays set until `auto_find_match` consumes it on
+    // entering the lobby, so this fires once per page load.
+    if !launch.join {
+        return;
+    }
+    req.requested = true;
+    req.melee = launch.melee;
+    next.set(AppState::LobbyOnline);
+}
+
+/// `?join=1`: on entering the lobby, apply the URL's humans/AI picks and
+/// press "Find Match" automatically. Consumes the flag so backing out to
+/// the lobby later doesn't re-trigger it.
+fn auto_find_match(
+    mut commands: Commands,
+    mut state: ResMut<LobbyState>,
+    mut launch: ResMut<NetLaunchParams>,
+    signal_override: Res<SignalingOverride>,
+    ice_override: Res<IceOverride>,
+) {
+    if !launch.join {
+        return;
+    }
+    launch.join = false;
+    if let Some(h) = launch.humans {
+        state.target_humans = h;
+    }
+    if let Some(a) = launch.ai {
+        state.target_ai = a.min(MAX_PLAYERS.saturating_sub(state.target_humans));
+    }
+    open_socket(&mut commands, &mut state, &signal_override, &ice_override, &launch);
 }
 
 /// Show / hide the setup picker panel based on lobby status.
@@ -753,6 +909,7 @@ fn update_lobby(
     mut seed: ResMut<crate::rng::MatchSeed>,
     mut next: ResMut<NextState<AppState>>,
     lobby_req: Res<LobbyRequest>,
+    launch: Res<NetLaunchParams>,
     mut team_builder: ResMut<crate::melee::TeamBuilder>,
 ) {
     if matches!(state.status, LobbyStatus::Setup) {
@@ -847,15 +1004,15 @@ fn update_lobby(
             return;
         }
     };
-    commands.insert_resource(crate::netcode::NetSocket {
-        channel: Some(net_channel),
-        heartbeat_s: 0.0,
-        peers: remote_peers,
-        slot_to_peer: peer_ids.clone(),
-        latest_melee: Default::default(),
-        latest_ship_pose: [None; 4],
-        received_rosters: [None, None, None, None],
-    });
+    if launch.netsim.enabled() {
+        info!("netplay: network simulator ON: {:?}", launch.netsim);
+    }
+    commands.insert_resource(crate::netcode::NetSocket::new(
+        net_channel,
+        remote_peers,
+        peer_ids.clone(),
+        launch.netsim,
+    ));
     // Channel 1 (the reliable one) stays in the socket for now. The
     // lobby-vote re-routing in step 5 of NETCODE_REFACTOR.md will
     // take it via `socket.take_channel(1)` when it's wired up.
@@ -999,3 +1156,4 @@ fn lobby_back_to_menu(
 // `net_inputs_bridge` removed with the GGRS pipeline. Guest input
 // arrives via `netcode::drain_messages` and gets written into
 // `NetInputs.current[guest_slot]` from there.
+

@@ -93,3 +93,11 @@ opt-level = 3
 [profile.release]
 lto = "thin"
 codegen-units = 1
+
+# Vendored matchbox_socket 0.14.0 with a bounded ICE-gathering wait plus
+# late-candidate trickle (upstream blocks the handshake until gathering
+# completes, which stalls ~40 s per side when any ICE server is slow or
+# unreachable). See vendor/matchbox_socket/src/webrtc_socket/wasm.rs,
+# search "starcon patch".
+[patch.crates-io]
+matchbox_socket = { path = "vendor/matchbox_socket" }

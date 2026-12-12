@@ -81,7 +81,7 @@ fn main() {
                     // chatter (wgpu / bevy_render / matchbox / naga) at
                     // WARN so the console stays readable.
                     level: bevy::log::Level::WARN,
-                    filter: "warn,starcon=info".into(),
+                    filter: "warn,starcon=info,matchbox_socket=info".into(),
                     ..default()
                 }),
         )

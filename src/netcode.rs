@@ -687,6 +687,119 @@ pub struct NetSocket {
     /// (`ALL_CLASSES` indices per slot). Consumed by
     /// `melee::online_roster_exchange`.
     pub received_rosters: [Option<Vec<u8>>; 4],
+    /// Debug network simulator settings (`?netsim=`). Disabled = every
+    /// send goes straight to the channel.
+    pub sim: NetSimConfig,
+    /// Packets held back by the simulator: (release time, peer, bytes).
+    pub sim_queue: Vec<(f64, PeerId, Box<[u8]>)>,
+    /// Real-time clock (seconds) as of this frame's `netsim_pump`. The
+    /// simulator stamps release times against it.
+    pub now: f64,
+}
+
+impl NetSocket {
+    /// Build the socket resource around a freshly taken channel.
+    pub fn new(
+        channel: WebRtcChannel,
+        peers: Vec<PeerId>,
+        slot_to_peer: Vec<PeerId>,
+        sim: NetSimConfig,
+    ) -> Self {
+        Self {
+            channel: Some(channel),
+            heartbeat_s: 0.0,
+            peers,
+            slot_to_peer,
+            latest_melee: Default::default(),
+            latest_ship_pose: [None; 4],
+            received_rosters: [None, None, None, None],
+            sim,
+            sim_queue: Vec::new(),
+            now: 0.0,
+        }
+    }
+
+    /// Send `bytes` to one peer — the single outbound path for all game
+    /// traffic, so the network simulator sees every packet. Never panics
+    /// (a closed channel just logs), matching the old `try_send` sites.
+    pub fn send_to(&mut self, peer: PeerId, bytes: &[u8]) {
+        if self.sim.enabled() {
+            if self.sim.loss > 0.0 && fastrand::f32() * 100.0 < self.sim.loss {
+                return; // simulated packet loss
+            }
+            let jitter = (fastrand::f32() * 2.0 - 1.0) * self.sim.jitter_ms;
+            let delay_s = ((self.sim.latency_ms + jitter).max(0.0) / 1000.0) as f64;
+            self.sim_queue.push((self.now + delay_s, peer, bytes.into()));
+            return;
+        }
+        self.send_now(peer, bytes.into());
+    }
+
+    /// Send `bytes` to every remote peer.
+    pub fn send_all(&mut self, bytes: &[u8]) {
+        for peer in self.peers.clone() {
+            self.send_to(peer, bytes);
+        }
+    }
+
+    fn send_now(&mut self, peer: PeerId, packet: Box<[u8]>) {
+        let Some(channel) = self.channel.as_mut() else {
+            return;
+        };
+        if let Err(e) = channel.try_send(packet, peer) {
+            warn!("netcode: send to {peer:?} failed: {e:?}");
+        }
+    }
+
+    /// Release every simulator-held packet whose time has come.
+    fn flush_sim(&mut self) {
+        if self.sim_queue.is_empty() {
+            return;
+        }
+        let now = self.now;
+        let mut i = 0;
+        while i < self.sim_queue.len() {
+            if self.sim_queue[i].0 <= now {
+                let (_, peer, bytes) = self.sim_queue.swap_remove(i);
+                self.send_now(peer, bytes);
+            } else {
+                i += 1;
+            }
+        }
+    }
+}
+
+/// Debug network conditions, from `?netsim=LATENCY_MS,JITTER_MS,LOSS_PCT`
+/// (e.g. `netsim=80,15,2`). Applied to this peer's OUTGOING packets, so
+/// set it on both peers for a symmetric round trip of 2×latency.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct NetSimConfig {
+    pub latency_ms: f32,
+    pub jitter_ms: f32,
+    /// Percent of packets dropped (0–100).
+    pub loss: f32,
+}
+
+impl NetSimConfig {
+    pub fn parse(s: &str) -> Self {
+        let mut it = s.split(',').map(|p| p.trim().parse::<f32>().unwrap_or(0.0).max(0.0));
+        Self {
+            latency_ms: it.next().unwrap_or(0.0),
+            jitter_ms: it.next().unwrap_or(0.0),
+            loss: it.next().unwrap_or(0.0).min(100.0),
+        }
+    }
+
+    pub fn enabled(&self) -> bool {
+        self.latency_ms > 0.0 || self.jitter_ms > 0.0 || self.loss > 0.0
+    }
+}
+
+/// First thing each frame: advance the socket clock and release any
+/// simulator-held packets that are due.
+fn netsim_pump(time: Res<Time<Real>>, mut sock: ResMut<NetSocket>) {
+    sock.now = time.elapsed_secs_f64();
+    sock.flush_sim();
 }
 
 /// A slot's ship class + pose as last seen in a guest snapshot.
@@ -747,6 +860,7 @@ impl Plugin for NetcodePlugin {
             .add_systems(
                 Update,
                 (
+                    netsim_pump,
                     send_heartbeat,
                     // Sample the live cinematic visuals before
                     // `send_ship_snapshot` drains the buffer, so a
@@ -904,20 +1018,11 @@ fn push_local_input_to_netinputs(
     let Ok(bytes) = bincode::serde::encode_to_vec(&msg, bincode::config::standard()) else {
         return;
     };
-    let peers = sock.peers.clone();
-    let Some(channel) = sock.channel.as_mut() else {
-        return;
-    };
-    for peer in peers {
-        if let Err(e) = channel.try_send(bytes.clone().into(), peer) {
-            warn!("netcode: input send to {peer:?} failed: {e:?}");
-        }
-    }
+    sock.send_all(&bytes);
 }
 
 fn send_heartbeat(
     time: Res<Time<Real>>,
-    role: Res<NetRole>,
     mut sock: ResMut<NetSocket>,
     mut heartbeat_s: Local<f32>,
 ) {
@@ -959,22 +1064,7 @@ fn send_heartbeat(
     let Ok(bytes) = bincode::serde::encode_to_vec(&msg, bincode::config::standard()) else {
         return;
     };
-    let peers = sock.peers.clone();
-    let Some(channel) = sock.channel.as_mut() else {
-        return;
-    };
-    for peer in peers {
-        // try_send instead of send: `WebRtcChannel::send` panics if
-        // the channel's outbound queue is closed (which happens when
-        // the WebRTC data channel hasn't fully come up yet, or when
-        // the peer drops). A disconnect mid-match is a real
-        // network-layer event we want to surface as a log, not a
-        // crash that kills the whole window.
-        if let Err(e) = channel.try_send(bytes.clone().into(), peer) {
-            warn!("netcode: heartbeat send to {peer:?} failed: {e:?}");
-        }
-    }
-    let _ = role; // role isn't acted on yet; the dispatcher uses it next session
+    sock.send_all(&bytes);
 }
 
 /// Host-only: every `SNAPSHOT_INTERVAL_S`, gather the state of every
@@ -1340,15 +1430,7 @@ fn send_ship_snapshot(
             bytes.len()
         );
     }
-    let peers = sock.peers.clone();
-    let Some(channel) = sock.channel.as_mut() else {
-        return;
-    };
-    for peer in peers {
-        if let Err(e) = channel.try_send(bytes.clone().into(), peer) {
-            warn!("netcode: snapshot send to {peer:?} failed: {e:?}");
-        }
-    }
+    sock.send_all(&bytes);
 }
 
 /// Host-only: every Update tick, sample the pose + sprite descriptor
@@ -1522,13 +1604,62 @@ struct DrainState {
     /// stale snapshot from the host's previous match phase listed fewer
     /// ships.
     last_seen_ship_slots: Vec<u8>,
+    /// Netplay feel metrics (guest only), logged every couple of seconds
+    /// as one `netstat:` line the harness parses: how far each snapshot
+    /// moved the local ship ("correction") and remote ships ("pop").
+    stats: NetFeelStats,
+}
+
+#[derive(Default)]
+struct NetFeelStats {
+    since_log_s: f32,
+    frames: u32,
+    snapshots: u32,
+    local_n: u32,
+    local_sum: f32,
+    local_max: f32,
+    remote_n: u32,
+    remote_sum: f32,
+    remote_max: f32,
+}
+
+impl NetFeelStats {
+    fn local(&mut self, d: f32) {
+        self.local_n += 1;
+        self.local_sum += d;
+        self.local_max = self.local_max.max(d);
+    }
+    fn remote(&mut self, d: f32) {
+        self.remote_n += 1;
+        self.remote_sum += d;
+        self.remote_max = self.remote_max.max(d);
+    }
+    fn maybe_log(&mut self, dt: f32) {
+        self.since_log_s += dt;
+        self.frames += 1;
+        if self.since_log_s < 2.0 {
+            return;
+        }
+        let avg = |s: f32, n: u32| if n > 0 { s / n as f32 } else { 0.0 };
+        info!(
+            "netstat: fps={:.0} snaps={} local_avg={:.1} local_max={:.1} remote_avg={:.1} remote_max={:.1}",
+            self.frames as f32 / self.since_log_s,
+            self.snapshots,
+            avg(self.local_sum, self.local_n),
+            self.local_max,
+            avg(self.remote_sum, self.remote_n),
+            self.remote_max
+        );
+        *self = Self::default();
+    }
 }
 
 fn drain_messages(
     mut commands: Commands,
     assets: Res<AssetServer>,
     mut sock: ResMut<NetSocket>,
-    role: Res<NetRole>,
+    // Bundled: the system is at Bevy's 16-parameter cap.
+    (role, local, real_time): (Res<NetRole>, Res<LocalHandle>, Res<Time<Real>>),
     mut net_inputs: ResMut<crate::input::NetInputs>,
     mut ships: Query<
         (
@@ -1674,6 +1805,9 @@ fn drain_messages(
     let mut newest_melee: Option<MeleeNet> = None;
     let mut newest_ship_pose: [Option<GuestShipPose>; 4] = [None; 4];
     let mut got_rosters: [Option<Vec<u8>>; 4] = [None, None, None, None];
+    // Lifted out of the `Local` because the snapshot loop below shadows
+    // `state`; put back after the receive loop.
+    let mut stats = std::mem::take(&mut state.stats);
     let Some(channel) = sock.channel.as_mut() else {
         return;
     };
@@ -1751,6 +1885,9 @@ fn drain_messages(
                 let has_ships = entities
                     .iter()
                     .any(|e| matches!(e.kind, EntityKind::Ship { .. }));
+                if has_ships {
+                    stats.snapshots += 1;
+                }
 
                 let mut seen_asteroids: Vec<NetId> = Vec::with_capacity(entities.len());
                 // Stash this snapshot's melee projection for the guest.
@@ -1784,6 +1921,17 @@ fn drain_messages(
                             {
                                 if ship.player_slot as u8 != slot {
                                     continue;
+                                }
+                                if is_guest {
+                                    let jump = crate::physics::min_image(
+                                        Vec2::new(state.pos_x, state.pos_y) - pos.0,
+                                    )
+                                    .length();
+                                    if ship.player_slot == local.0 {
+                                        stats.local(jump);
+                                    } else {
+                                        stats.remote(jump);
+                                    }
                                 }
                                 pos.0.x = state.pos_x;
                                 pos.0.y = state.pos_y;
@@ -2440,6 +2588,8 @@ fn drain_messages(
             sock.received_rosters[slot] = got_rosters[slot].take();
         }
     }
+    stats.maybe_log(real_time.delta_secs());
+    state.stats = stats;
 }
 
 /// Spawn a guest-side `CinematicVisualMirror` for a freshly-seen

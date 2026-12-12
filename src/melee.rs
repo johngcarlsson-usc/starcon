@@ -519,12 +519,7 @@ fn online_roster_exchange(
         classes,
     };
     if let Ok(bytes) = bincode::serde::encode_to_vec(&msg, bincode::config::standard()) {
-        let peers = sock.peers.clone();
-        if let Some(channel) = sock.channel.as_mut() {
-            for peer in peers {
-                let _ = channel.try_send(bytes.clone().into(), peer);
-            }
-        }
+        sock.send_all(&bytes);
     }
 
     // Ready when every *remote* slot has sent a roster.
