@@ -46,6 +46,8 @@ pub struct DetCheck {
     /// a passive slot-1 target at close range and runs a fixed weapon
     /// script; `shiptest:` lines report crew/battery/shot counts.
     pub shiptest: bool,
+    /// Per-ship scenario tweaks for the ship test (`stopt=` param).
+    pub st: ShipTestOpts,
     started: bool,
     done: bool,
     tick_start: Option<Instant>,
@@ -80,6 +82,7 @@ impl DetCheck {
                     self.ships = Some((a, b));
                 }
             }
+            "stopt" => self.st = ShipTestOpts::parse(val),
             "shiptest" => {
                 let mut it = val.split(',').filter_map(class_from_code);
                 if let Some(a) = it.next() {
@@ -92,6 +95,72 @@ impl DetCheck {
             }
             _ => {}
         }
+    }
+}
+
+/// Ship-test scenario options, from `stopt=k=v,k,...`:
+///   d=N        target distance (default 320)
+///   ang=DEG    attacker heading offset, counter-clockwise (180 = tail on)
+///   tang=DEG   target heading offset from facing the attacker
+///   thrust=P   hold thrust in phases P (`fire+special+both`, or `all`)
+///   turn=P     hold turn-left in phases P
+///   ast=N      park N field asteroids between the two ships
+///   refill     top the battery up at the start of each phase
+///   pulse      pulse fire (10 ticks on / 10 off) instead of holding it
+#[derive(Debug, Clone, Default)]
+pub struct ShipTestOpts {
+    pub dist: Option<f32>,
+    pub ang: f32,
+    pub tang: f32,
+    pub thrust: u8,
+    pub turn: u8,
+    pub ast: u8,
+    pub refill: bool,
+    pub pulse: bool,
+}
+
+const PH_FIRE: u8 = 1;
+const PH_SPECIAL: u8 = 2;
+const PH_BOTH: u8 = 4;
+
+impl ShipTestOpts {
+    fn parse(val: &str) -> Self {
+        let mask = |v: &str| {
+            v.split('+').fold(0u8, |m, p| {
+                m | match p {
+                    "fire" => PH_FIRE,
+                    "special" => PH_SPECIAL,
+                    "both" => PH_BOTH,
+                    "all" => PH_FIRE | PH_SPECIAL | PH_BOTH,
+                    _ => 0,
+                }
+            })
+        };
+        let mut o = Self::default();
+        for kv in val.split(',').filter(|x| !x.is_empty()) {
+            let (k, v) = kv.split_once('=').unwrap_or((kv, ""));
+            match k {
+                "d" => o.dist = v.parse().ok(),
+                "ang" => o.ang = v.parse().unwrap_or(0.0),
+                "tang" => o.tang = v.parse().unwrap_or(0.0),
+                "thrust" => o.thrust = mask(v),
+                "turn" => o.turn = mask(v),
+                "ast" => o.ast = v.parse().unwrap_or(0),
+                "refill" => o.refill = true,
+                "pulse" => o.pulse = true,
+                _ => {}
+            }
+        }
+        o
+    }
+}
+
+fn phase_bit(name: &str) -> u8 {
+    match name {
+        "fire" => PH_FIRE,
+        "special" => PH_SPECIAL,
+        "both" => PH_BOTH,
+        _ => 0,
     }
 }
 
@@ -235,39 +304,91 @@ fn shiptest_phase(t: u64) -> &'static str {
     SHIPTEST_PHASES.iter().rev().find(|(start, _)| t >= *start).map_or("idle", |p| p.1)
 }
 
-fn shiptest_script(t: u64, slot: usize) -> PlayerInput {
+fn shiptest_script(o: &ShipTestOpts, t: u64, slot: usize) -> PlayerInput {
     let mut buttons = 0u8;
     if slot == 0 {
-        match shiptest_phase(t) {
-            "fire" => buttons |= INPUT_FIRE,
+        let phase = shiptest_phase(t);
+        let fire_on = !o.pulse || (t / 10) % 2 == 0;
+        match phase {
+            "fire" if fire_on => buttons |= INPUT_FIRE,
             "special" if (t / 20) % 2 == 0 => buttons |= INPUT_SPECIAL,
-            "both" => buttons |= INPUT_FIRE | INPUT_SPECIAL,
+            "both" => {
+                buttons |= INPUT_SPECIAL;
+                if fire_on {
+                    buttons |= INPUT_FIRE;
+                }
+            }
             _ => {}
+        }
+        let bit = phase_bit(phase);
+        if o.thrust & bit != 0 {
+            buttons |= INPUT_THRUST;
+        }
+        if o.turn & bit != 0 {
+            buttons |= INPUT_LEFT;
         }
     }
     PlayerInput { buttons, ..default() }
 }
 
-/// Ship test: on the first tick, put slot 0 at the origin facing +Y and
-/// the target 320 units ahead facing it, both at rest.
+/// Ship test: on the first ticks, put slot 0 at the origin facing +Y and
+/// the target `d` (default 320) units ahead facing it, both at rest, and
+/// park any requested asteroids between them. With `refill`, top the
+/// attacker's battery up as each phase starts.
+#[allow(clippy::type_complexity)]
 fn shiptest_place(
     det: Res<DetCheck>,
     tick: Res<SimTick>,
-    mut ships: Query<(&Ship, &mut avian2d::prelude::Position, &mut Rotation, &mut LinearVelocity, &mut AngularVelocity, &mut Crew)>,
+    mut ships: Query<(&Ship, &mut avian2d::prelude::Position, &mut Rotation, &mut LinearVelocity, &mut AngularVelocity, &mut Crew, &mut Battery)>,
+    mut rocks: Query<(&crate::ship::Asteroid, &mut avian2d::prelude::Position, &mut LinearVelocity), Without<Ship>>,
 ) {
-    if !det.shiptest || tick.0 > 2 {
+    if !det.shiptest {
         return;
     }
-    for (s, mut p, mut r, mut v, mut w, mut crew) in &mut ships {
+    let o = &det.st;
+    let t = tick.0.saturating_sub(1);
+    if o.refill && SHIPTEST_PHASES.iter().any(|(start, n)| *start == t && phase_bit(n) != 0) {
+        for (s, .., mut batt) in &mut ships {
+            if s.player_slot == 0 {
+                batt.current = batt.max;
+            }
+        }
+    }
+    if tick.0 > 2 {
+        return;
+    }
+    let d = o.dist.unwrap_or(320.0);
+    for (s, mut p, mut r, mut v, mut w, mut crew, _) in &mut ships {
         if s.player_slot == 1 {
             crew.max = 999;
             crew.current = 999;
         }
-        let (pos, ang) = if s.player_slot == 0 { (Vec2::ZERO, 0.0) } else { (Vec2::new(0.0, 320.0), std::f32::consts::PI) };
+        let (pos, ang) = if s.player_slot == 0 {
+            (Vec2::ZERO, o.ang.to_radians())
+        } else {
+            (Vec2::new(0.0, d), std::f32::consts::PI + o.tang.to_radians())
+        };
         p.0 = pos;
         *r = Rotation::radians(ang);
         v.0 = Vec2::ZERO;
         w.0 = 0.0;
+    }
+    if o.ast > 0 {
+        // Field asteroids in a stable order (by radius, frame, then
+        // spawn position, never Entity) so every peer parks the same
+        // rocks. They sit in a row across the gap, a little off-axis.
+        let mut list: Vec<_> = rocks.iter_mut().collect();
+        list.sort_by(|a, b| {
+            (a.0.radius, a.0.frame_idx, a.1.0.x, a.1.0.y)
+                .partial_cmp(&(b.0.radius, b.0.frame_idx, b.1.0.x, b.1.0.y))
+                .unwrap_or(std::cmp::Ordering::Equal)
+        });
+        let n = o.ast as usize;
+        for (i, (_, mut p, mut v)) in list.into_iter().take(n).enumerate() {
+            let x = (i as f32 - (n as f32 - 1.0) / 2.0) * 90.0 + 40.0;
+            p.0 = Vec2::new(x, d * 0.5);
+            v.0 = Vec2::ZERO;
+        }
     }
 }
 
@@ -304,10 +425,11 @@ fn scripted_inputs(det: Res<DetCheck>, tick: Res<SimTick>, mut inputs: ResMut<Sl
     }
     // Inputs are indexed from 0 for the first tick of the match.
     let t = tick.0.saturating_sub(1);
-    let script = if det.shiptest { shiptest_script } else { script };
+    let st = &det.st;
+    let run = |t: u64, slot: usize| if det.shiptest { shiptest_script(st, t, slot) } else { script(t, slot) };
     for slot in 0..2 {
-        let prev = script(t.wrapping_sub(1), slot);
-        let cur = script(t, slot);
+        let prev = run(t.wrapping_sub(1), slot);
+        let cur = run(t, slot);
         inputs.held[slot] = cur;
         inputs.just_pressed[slot] = PlayerInput { buttons: cur.buttons & !prev.buttons, ..default() };
         inputs.just_released[slot] = PlayerInput { buttons: !cur.buttons & prev.buttons, ..default() };

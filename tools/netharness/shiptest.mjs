@@ -5,7 +5,14 @@
 // live shot count, distance moved. Screenshots at each phase midpoint.
 //
 //   node tools/netharness/shiptest.mjs --ships=dooco,lk_sa [--target=earcr]
-//        [--par=3] [--rollback=8] [--dist=DIR] [--out=DIR]
+//        [--par=3] [--rollback=8] [--dist=DIR] [--out=DIR] [--noscen]
+//
+// Per-ship setups and expectations live in scenarios.mjs (closer range,
+// thrusting, asteroids, battery refills, a bigger target...). Every run
+// is checked against its expectations and printed as PASS or FAIL; ships
+// without a scenario get the default check (fire does something, and
+// some phase damages the target). --noscen runs the plain default setup
+// with no checks.
 //
 // --rollback=K also runs SyncTest (rollback K ticks every tick) and
 // reports mismatches. Exit 0 = all ran; 1 = a panic / mismatch; 2 = a
@@ -14,6 +21,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import http from 'node:http';
 import { createRequire } from 'node:module';
+
+import { SCENARIOS, DEFAULT_EXPECT } from './scenarios.mjs';
 
 const require = createRequire(import.meta.url);
 const { chromium } = require('playwright');
@@ -57,7 +66,8 @@ const browser = await chromium.launch({
   args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist', '--autoplay-policy=no-user-gesture-required'],
 });
 
-async function runShip(code) {
+async function runShip(job) {
+  const { code, label, opt, target } = job;
   const ctx = await browser.newContext({ viewport: { width: 900, height: 600 } });
   const page = await ctx.newPage();
   const rows = [];
@@ -66,7 +76,7 @@ async function runShip(code) {
   let done = false;
   const shotAt = new Map(PHASES.map(([n, a, b]) => [n, Math.floor((a + b) / 2)]));
   const pending = [];
-  const log = fs.createWriteStream(path.join(OUT, `${code}.log`));
+  const log = fs.createWriteStream(path.join(OUT, `${label}.log`));
   page.on('console', (m) => {
     const t = m.text();
     log.write(t + '\n');
@@ -80,12 +90,13 @@ async function runShip(code) {
       for (const [name, at] of shotAt) {
         if (row.tick >= at) {
           shotAt.delete(name);
-          pending.push(page.screenshot({ path: path.join(OUT, `${code}-${name}.png`) }).catch(() => {}));
+          pending.push(page.screenshot({ path: path.join(OUT, `${label}-${name}.png`) }).catch(() => {}));
         }
       }
     }
   });
-  const q = new URLSearchParams({ shiptest: `${code},${TARGET}`, detcheck: '1000', seed: '7' });
+  const q = new URLSearchParams({ shiptest: `${code},${target}`, detcheck: '1000', seed: '7' });
+  if (opt) q.set('stopt', opt);
   if (ROLLBACK) q.set('detrollback', String(ROLLBACK));
   await page.goto(`http://127.0.0.1:${HTTP_PORT}/?${q}`);
   const deadline = Date.now() + TIMEOUT_S * 1000;
@@ -112,26 +123,71 @@ async function runShip(code) {
     };
   }
   const mism = synctest.filter((l) => /MISMATCH/.test(l)).length + synctest.reduce((n, l) => n + Number((l.match(/mismatches=(\d+)/) ?? [0, 0])[1]), 0);
-  return { code, done, panics, phases, synctestMismatches: ROLLBACK ? mism : null, last: rows[rows.length - 1] ?? null };
+  return { ...job, done, panics, phases, synctestMismatches: ROLLBACK ? mism : null, last: rows[rows.length - 1] ?? null };
+}
+
+const CHECKS = {
+  dmg: (p) => p.dmgToTarget > 0,
+  batt: (p) => p.battSpent > 0,
+  shots: (p) => p.maxShots > 0,
+  moved: (p) => p.moved > 40,
+  tmoved: (p) => p.targetMoved > 40,
+  'crew-': (p) => p.ownCrew < 0,
+  'crew+': (p) => p.ownCrew > 0,
+  active: (p) => p.battSpent > 0 || p.maxShots > 0 || p.dmgToTarget > 0,
+};
+
+// Failed expectations as strings like `fire:dmg`; [] = pass.
+function verdict(r) {
+  if (!r.expect) return [];
+  const fails = [];
+  for (const [phase, checks] of Object.entries(r.expect)) {
+    for (const c of checks) {
+      const pool = phase === 'any' ? Object.values(r.phases) : [r.phases[phase]].filter(Boolean);
+      if (!pool.some((p) => CHECKS[c](p))) fails.push(`${phase}:${c}`);
+    }
+  }
+  return fails;
+}
+
+function jobsFor(code) {
+  if (args.noscen) return [{ code, label: code, opt: '', target: TARGET, expect: null }];
+  const s = SCENARIOS[code];
+  const list = s ? (Array.isArray(s) ? s : [s]) : [{ expect: DEFAULT_EXPECT }];
+  return list.map((x, i) => ({
+    code,
+    label: list.length > 1 ? `${code}#${i}` : code,
+    opt: x.opt ?? '',
+    target: x.target ?? TARGET,
+    expect: x.expect ?? DEFAULT_EXPECT,
+    note: x.note,
+  }));
 }
 
 const results = [];
-const queue = [...SHIPS];
+const queue = SHIPS.flatMap(jobsFor);
+const ORDER = queue.map((j) => j.label);
 await Promise.all(
   Array.from({ length: Math.min(PAR, queue.length) }, async () => {
     while (queue.length) {
-      const code = queue.shift();
-      const r = await runShip(code);
+      const r = await runShip(queue.shift());
+      r.fails = verdict(r);
       results.push(r);
       const p = (n) => r.phases[n] ? `${n}: batt-${r.phases[n].battSpent} dmg ${r.phases[n].dmgToTarget} crew${r.phases[n].ownCrew >= 0 ? '+' : ''}${r.phases[n].ownCrew} shots ${r.phases[n].maxShots} moved ${r.phases[n].moved}/${r.phases[n].targetMoved}` : `${n}: -`;
-      console.log(`${code.padEnd(6)} ${r.done ? 'ok  ' : 'FAIL'} ${r.panics.length ? 'PANIC ' : ''}${ROLLBACK ? `sync=${r.synctestMismatches} ` : ''}| ${p('fire')} | ${p('special')} | ${p('both')}`);
+      const v = r.expect ? (r.fails.length ? `FAIL(${r.fails.join(' ')})` : 'PASS') : '';
+      console.log(`${r.label.padEnd(8)} ${r.done ? 'ok  ' : 'DNF '} ${r.panics.length ? 'PANIC ' : ''}${ROLLBACK ? `sync=${r.synctestMismatches} ` : ''}${v} | ${p('fire')} | ${p('special')} | ${p('both')}${r.opt ? `  [${r.opt}${r.target !== 'earcr' ? ` vs ${r.target}` : ''}]` : r.target !== 'earcr' ? `  [vs ${r.target}]` : ''}`);
       for (const pn of r.panics) console.log('   ', pn.slice(0, 300));
     }
   }),
 );
 await browser.close();
 server.close();
-results.sort((a, b) => SHIPS.indexOf(a.code) - SHIPS.indexOf(b.code));
+results.sort((a, b) => ORDER.indexOf(a.label) - ORDER.indexOf(b.label));
 fs.writeFileSync(path.join(OUT, 'summary.json'), JSON.stringify(results, null, 2));
-const bad = results.some((r) => r.panics.length || (ROLLBACK && r.synctestMismatches));
+const failed = results.filter((r) => r.fails.length);
+if (results.some((r) => r.expect)) {
+  console.log(`\n${results.length - failed.length}/${results.length} runs passed their checks.`);
+  for (const r of failed) console.log(`  FAIL ${r.label}: ${r.fails.join(', ')}${r.note ? `  (${r.note})` : ''}`);
+}
+const bad = results.some((r) => r.panics.length || r.fails.length || (ROLLBACK && r.synctestMismatches));
 process.exit(results.some((r) => !r.done) ? 2 : bad ? 1 : 0);
