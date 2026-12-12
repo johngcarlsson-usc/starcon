@@ -38,6 +38,10 @@ use bevy::ecs::entity_disabling::Disabled;
 use bevy::ecs::query::Allow;
 use bevy::prelude::*;
 
+/// Simulation tick length: Bevy's default fixed timestep (1/64 s). Online
+/// and offline must agree on it.
+pub const SIM_DT: std::time::Duration = std::time::Duration::from_micros(15_625);
+
 /// Marks an entity as part of the simulation (rolled back).
 #[derive(Component, Clone, Copy, Default)]
 pub struct SimEntity;
@@ -176,6 +180,7 @@ pub fn load_snapshot(world: &mut World, snap: &Snapshot) {
             }
         }
     }
+    world.flush();
     // 2. Revive entities killed after the snapshot.
     for &e in &snap.alive {
         if let Ok(mut em) = world.get_entity_mut(e) {
@@ -184,12 +189,23 @@ pub fn load_snapshot(world: &mut World, snap: &Snapshot) {
             }
         }
     }
-    // 3. Restore every registered component + resource.
-    world.resource_scope(|world, reg: Mut<RollbackRegistry>| {
-        for ((_, t), d) in reg.types.iter().zip(snap.data.iter()) {
-            t.load(world, d.as_ref());
-        }
-    });
+    // Engine observers react to the despawns / re-enables above by
+    // QUEUEING commands (e.g. Avian resets a revived body's island link).
+    // Apply them now so they can't land on top of the restored state.
+    world.flush();
+    // 3. Restore every registered component + resource. Twice: inserting
+    //    or removing components in the first pass can fire hooks and
+    //    observers that mutate other state (Avian's island bookkeeping);
+    //    flush those, then the second pass — which no longer changes any
+    //    component set, so fires nothing — makes the snapshot win.
+    for _ in 0..2 {
+        world.resource_scope(|world, reg: Mut<RollbackRegistry>| {
+            for ((_, t), d) in reg.types.iter().zip(snap.data.iter()) {
+                t.load(world, d.as_ref());
+            }
+        });
+        world.flush();
+    }
 }
 
 /// Despawn sim entities whose death tick is at or before `tick` — they
@@ -206,8 +222,11 @@ pub fn finalize_dead(world: &mut World, tick: u64) {
 
 /// Advance `Time<Fixed>` one timestep and run one simulation tick.
 pub fn run_sim_tick(world: &mut World) {
-    let step = world.resource::<Time<Fixed>>().timestep();
-    world.resource_mut::<Time<Fixed>>().advance_by(step);
+    // Constant step (not `timestep()`): online, Bevy's own fixed loop is
+    // parked with a huge timestep while the session driver runs ticks.
+    world
+        .resource_mut::<Time<Fixed>>()
+        .advance_by(SIM_DT);
     let generic = world.resource::<Time<Fixed>>().as_generic();
     *world.resource_mut::<Time>() = generic;
     world.run_schedule(bevy::app::FixedMain);
@@ -271,6 +290,9 @@ impl SnapshotRing {
         while self.snaps.len() > self.cap.max(1) {
             self.snaps.pop_front();
         }
+    }
+    pub fn oldest_tick(&self) -> Option<u64> {
+        self.snaps.front().map(|s| s.tick)
     }
     /// Remove and return the snapshot for `tick`.
     pub fn take(&mut self, tick: u64) -> Option<Snapshot> {

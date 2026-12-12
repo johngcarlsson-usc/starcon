@@ -37,6 +37,10 @@ bevy = { version = "0.18", default-features = false, features = [
 # the feature on costs nothing and keeps the door open if we ever
 # want to re-add rollback alongside the host/guest model.
 bevy_matchbox = { version = "0.14", features = ["ggrs"] }
+# Rollback netcode session (input exchange, prediction, rollback
+# requests). Same version matchbox's `ggrs` feature implements its
+# socket trait for. State save/restore is ours (src/rollback.rs).
+ggrs = { version = "0.11", default-features = false }
 # bincode 2 with serde feature: encodes `netcode::NetMessage` for
 # the host/guest wire format.
 bincode = { version = "2", features = ["serde"] }
@@ -83,6 +87,7 @@ web-sys = { version = "0.3", features = [
 ] }
 js-sys = "0.3"
 wasm-bindgen = "0.2"
+ggrs = { version = "0.11", default-features = false, features = ["wasm-bindgen"] }
 
 [profile.dev]
 opt-level = 1

@@ -533,9 +533,17 @@ pub fn gather_slot_inputs(
     session: Option<Res<crate::netcode::NetSocket>>,
     config: Res<crate::ship::MatchConfig>,
     mut slot_inputs: ResMut<SlotInputs>,
+    (rb_inputs, rb_active): (
+        Option<Res<crate::rollnet::RollbackInputs>>,
+        Option<Res<crate::rollback::RollbackActive>>,
+    ),
 ) {
     let online = session.is_some();
     let local_handle = local_players.as_ref().map(|lh| lh.0);
+    // Rollback netplay: the session driver supplies every slot's input
+    // for this exact tick (confirmed or predicted), with the previous
+    // tick's for edge detection. Rolled back with the simulation.
+    let rollback_inputs = rb_inputs.filter(|_| rb_active.is_some());
 
     let n = config.slot_count().min(4);
     for slot in 0..n {
@@ -543,7 +551,23 @@ pub fn gather_slot_inputs(
         // overwrite it — used to find the rising edge of the
         // ultimate chord below.
         let prev_held = slot_inputs.held[slot];
-        let (mut held, mut pressed_edge, released_edge) = if online {
+        let (mut held, mut pressed_edge, released_edge) = if let Some(rb) = rollback_inputs.as_ref() {
+            let cur = rb.cur[slot];
+            let prev = rb.prev[slot];
+            (
+                cur,
+                PlayerInput {
+                    buttons: cur.buttons & !prev.buttons,
+                    flags: cur.flags & !prev.flags,
+                    ..default()
+                },
+                PlayerInput {
+                    buttons: !cur.buttons & prev.buttons,
+                    flags: !cur.flags & prev.flags,
+                    ..default()
+                },
+            )
+        } else if online {
             // Online: EVERY slot — including the local handle — reads
             // from `NetInputs`, which `net_inputs_bridge` populates
             // from `PlayerInputs<Config>`. That's the canonical

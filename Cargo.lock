@@ -6106,6 +6106,7 @@ dependencies = [
  "bincode 2.0.1",
  "bytemuck",
  "fastrand",
+ "ggrs",
  "image",
  "js-sys",
  "rust-ini",

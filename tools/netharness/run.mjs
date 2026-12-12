@@ -93,7 +93,7 @@ async function openPeer(name) {
   const ctx = await browser.newContext({ viewport: { width: VW, height: VH } });
   const page = await ctx.newPage();
   const lines = [];
-  const stats = { name, sessionUpAt: null, role: null, errors: 0, warns: 0, panics: 0, snapshotBytes: [], netstat: [], failedUrls: [] };
+  const stats = { name, sessionUpAt: null, role: null, errors: 0, warns: 0, panics: 0, snapshotBytes: [], netstat: [], failedUrls: [], rollstat: [], desyncs: 0, mode: null };
   const out = fs.createWriteStream(path.join(OUT, `${name}.log`));
   page.on('console', (msg) => {
     const t = msg.text();
@@ -112,6 +112,14 @@ async function openPeer(name) {
       const [fps, snaps, la, lm, ra, rm] = ns.slice(1).map(Number);
       stats.netstat.push({ t: (Date.now() - T0) / 1000, fps, snaps, la, lm, ra, rm });
     }
+    const rs = t.match(/rollstat: fps=(\d+) ticks=(\d+) rollbacks=(\d+) resim_ticks=(\d+) max_rollback=(\d+) stalls=(\d+) rollback_ms=([\d.]+) ping=(\d+) frames_ahead=(-?\d+)/);
+    if (rs) {
+      const [fps, ticks, rollbacks, resim, maxrb, stalls, rbms, ping, ahead] = rs.slice(1).map(Number);
+      stats.rollstat.push({ fps, ticks, rollbacks, resim, maxrb, stalls, rbms, ping, ahead });
+    }
+    if (/DESYNC/.test(t)) stats.desyncs++;
+    const mode = t.match(/mode = (\w+)/);
+    if (mode) stats.mode = mode[1];
   });
   page.on('response', (r) => {
     if (r.status() >= 400) { stats.failedUrls.push(`${r.status()} ${r.url()}`); out.write(`HTTP ${r.status()} ${r.url()}\n`); }
@@ -186,16 +194,23 @@ function feel(ns) {
   const max = (k) => Math.max(...ns.map((x) => x[k]));
   return { windows: ns.length, fps: mean('fps'), snapsPer2s: mean('snaps'), localAvg: mean('la'), localMax: max('lm'), remoteAvg: mean('ra'), remoteMax: max('rm') };
 }
+function rollFeel(rs) {
+  if (!rs.length) return null;
+  const sum = (k) => rs.reduce((a, x) => a + x[k], 0);
+  const max = (k) => Math.max(...rs.map((x) => x[k]));
+  return { windows: rs.length, fps: +(sum('fps') / rs.length).toFixed(1), ticks: sum('ticks'), rollbacks: sum('rollbacks'), resimTicks: sum('resim'), maxRollback: max('maxrb'), stalls: sum('stalls'), rollbackMsPer2s: +(sum('rbms') / rs.length).toFixed(1), pingAvg: Math.round(sum('ping') / rs.length), maxAhead: max('ahead') };
+}
 for (const p of peers) {
   const b = p.stats.snapshotBytes;
   summary.peers.push({
     ...p.stats,
     snapshotBytes: b.length ? { n: b.length, min: Math.min(...b), max: Math.max(...b), avg: Math.round(b.reduce((a, c) => a + c, 0) / b.length) } : null,
     feel: feel(p.stats.netstat),
+    roll: rollFeel(p.stats.rollstat),
   });
 }
 fs.writeFileSync(path.join(OUT, 'summary.json'), JSON.stringify(summary, null, 2));
-log('summary', JSON.stringify(summary.peers.map((p) => ({ name: p.name, role: p.role, up: p.sessionUpAt, errors: p.errors, panics: p.panics, failedUrls: p.failedUrls.length, snap: p.snapshotBytes, feel: p.feel }))));
+log('summary', JSON.stringify(summary.peers.map((p) => ({ name: p.name, role: p.role, up: p.sessionUpAt, errors: p.errors, panics: p.panics, mode: p.mode, desyncs: p.desyncs, failedUrls: p.failedUrls.length, snap: p.snapshotBytes, feel: p.feel, roll: p.roll }))));
 
 await browser.close();
 signal.kill();

@@ -1337,7 +1337,7 @@ fn hyper_trigger(
     mut color_mats: ResMut<Assets<SoftBladeMaterial>>,
     assets: Res<AssetServer>,
     mut virt: ResMut<Time<Virtual>>,
-    session: Option<Res<crate::netcode::NetSocket>>,
+    session: Option<Res<crate::rollnet::OnlineMatch>>,
 ) {
     // Ultimates are disabled in netplay: the cinematic phase machine
     // (`tick_ultimate_phases`) runs in `Update` and drives state

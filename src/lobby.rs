@@ -36,11 +36,13 @@ impl Plugin for LobbyPlugin {
                 (
                     tick_local_class_cycle,
                     tick_local_ready_toggle,
-                    detect_all_ready,
+                    // Rollback netplay decides the rematch on confirmed
+                    // inputs instead (`rollnet::check_rematch`).
+                    detect_all_ready.run_if(resource_exists::<crate::netcode::NetSocket>),
                 )
                     .chain()
                     .run_if(in_state(AppState::InMatch))
-                    .run_if(resource_exists::<crate::netcode::NetSocket>),
+                    .run_if(resource_exists::<crate::rollnet::OnlineMatch>),
             );
         // `project_local_vote_into_inputs` is gone. `push_local_input_to_netinputs`
         // (netcode plugin, FixedUpdate) packs MatchConfig.class + the

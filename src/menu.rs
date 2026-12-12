@@ -249,6 +249,7 @@ fn handle_menu_buttons(
             commands.insert_resource(crate::netcode::NetRole::Solo);
             commands.insert_resource(crate::netcode::LocalHandle(0));
             commands.remove_resource::<crate::netcode::NetSocket>();
+            commands.remove_resource::<crate::rollnet::OnlineMatch>();
         }
         match action {
             MenuAction::LocalTwo => {

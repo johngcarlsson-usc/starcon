@@ -312,6 +312,11 @@ fn state_hash(world: &mut World, dump: bool) -> StateHash {
     }
 }
 
+/// Cheap checksum of the observable simulation state (desync detection).
+pub fn sim_checksum(world: &mut World) -> u64 {
+    state_hash(world, false).all
+}
+
 fn tick_end(world: &mut World) {
     let tick = world.resource::<SimTick>().0;
     let (active, ticks, every, dump_from, rb, resim) = {
@@ -440,7 +445,8 @@ fn synctest_rollback(world: &mut World) {
     *world.resource_mut::<Time<Fixed>>() = saved_fixed;
     rollback::restore_virtual_time(world);
     // Deaths at or before the oldest tick we can still roll back to are final.
-    rollback::finalize_dead(world, target);
+    let oldest = world.resource::<SnapshotRing>().oldest_tick().unwrap_or(0);
+    rollback::finalize_dead(world, target.min(oldest).saturating_sub(2));
     let ms = t0.elapsed().as_secs_f64() * 1000.0;
     let mut det = world.resource_mut::<DetCheck>();
     det.last_rolled = now;

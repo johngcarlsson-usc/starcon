@@ -77,7 +77,7 @@ impl Plugin for SplitScreenPlugin {
 pub fn split_active(
     split: Res<SplitScreen>,
     config: Res<MatchConfig>,
-    session: Option<Res<crate::netcode::NetSocket>>,
+    session: Option<Res<crate::rollnet::OnlineMatch>>,
 ) -> bool {
     split.enabled && session.is_none() && hotseat_human_slots(&config) >= 2
 }
@@ -147,7 +147,7 @@ fn manage_split_cameras(
     mut commands: Commands,
     split: Res<SplitScreen>,
     config: Res<MatchConfig>,
-    session: Option<Res<crate::netcode::NetSocket>>,
+    session: Option<Res<crate::rollnet::OnlineMatch>>,
     windows: Query<&Window>,
     mut primary: Query<&mut Camera, (With<PrimaryCamera>, Without<PaneCamera>)>,
     panes: Query<(Entity, &PaneCamera)>,

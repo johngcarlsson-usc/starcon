@@ -3512,7 +3512,7 @@ fn class_picker_input(
     mut config: ResMut<MatchConfig>,
     mut next_state: ResMut<NextState<crate::AppState>>,
     current_state: Res<State<crate::AppState>>,
-    session: Option<Res<crate::netcode::NetSocket>>,
+    session: Option<Res<crate::rollnet::OnlineMatch>>,
 ) {
     // Online: classes are negotiated in the lobby, not via hotkeys.
     // Bail before reading any keys so a stray Tab can't damage the
@@ -5936,7 +5936,7 @@ pub(crate) fn apply_player_input(
 fn cycle_angular_override(
     keys: Res<ButtonInput<KeyCode>>,
     mut override_mode: ResMut<AngularControlOverride>,
-    session: Option<Res<crate::netcode::NetSocket>>,
+    session: Option<Res<crate::rollnet::OnlineMatch>>,
 ) {
     // Bail in netplay: local KeyM mutates `AngularControlOverride`,
     // which `apply_player_input` (GgrsSchedule) reads. Without a
@@ -13850,7 +13850,6 @@ mod split_conflict_tests {
 pub(crate) fn register_rollback(app: &mut App) {
     use crate::rollback::RollbackAppExt;
     app
-        .rollback_resource::<MatchConfig>()
         .rollback_component::<Ship>()
         .rollback_component::<ShipClass>()
         .rollback_component::<Crew>()

@@ -144,6 +144,10 @@ pub struct NetLaunchParams {
     pub ai: Option<usize>,
     pub melee: bool,
     pub netsim: crate::netcode::NetSimConfig,
+    /// Netcode mode: rollback (default) or the older host-authoritative
+    /// snapshot path (`net=host`). Online fleet melee always uses host
+    /// mode for now (its roster exchange runs on the host path).
+    pub host_mode: bool,
     /// Test-harness only (`god=1`): crew can't drop below 1, so soak
     /// tests aren't cut short by a match ending.
     pub god: bool,
@@ -172,6 +176,7 @@ impl NetLaunchParams {
             "melee" => self.melee = matches!(val, "1" | "true" | "yes"),
             "netsim" => self.netsim = crate::netcode::NetSimConfig::parse(val),
             "god" => self.god = val == "1",
+            "net" => self.host_mode = val.eq_ignore_ascii_case("host"),
             _ => {}
         }
     }
@@ -375,6 +380,7 @@ fn capture_signal_override(
         ("STARCON_AI", "ai"),
         ("STARCON_MELEE", "melee"),
         ("STARCON_NETSIM", "netsim"),
+        ("STARCON_NET", "net"),
     ] {
         if let Some(v) = env(var) {
             launch.apply(key, &v);
@@ -1007,12 +1013,27 @@ fn update_lobby(
     if launch.netsim.enabled() {
         info!("netplay: network simulator ON: {:?}", launch.netsim);
     }
-    commands.insert_resource(crate::netcode::NetSocket::new(
-        net_channel,
-        remote_peers,
-        peer_ids.clone(),
-        launch.netsim,
-    ));
+    let rollback_mode = !launch.host_mode && !lobby_req.melee;
+    commands.insert_resource(crate::rollnet::OnlineMatch);
+    if rollback_mode {
+        // Rollback: every peer simulates everything (role Solo); only
+        // inputs cross the wire, via a GGRS session per match.
+        commands.insert_resource(crate::rollnet::RollChannel {
+            channel: std::sync::Arc::new(std::sync::Mutex::new(net_channel)),
+            peers: peer_ids[..humans].to_vec(),
+            local_handle,
+            netsim: launch.netsim,
+        });
+        commands.insert_resource(crate::netcode::NetRole::Solo);
+        let _ = remote_peers;
+    } else {
+        commands.insert_resource(crate::netcode::NetSocket::new(
+            net_channel,
+            remote_peers,
+            peer_ids.clone(),
+            launch.netsim,
+        ));
+    }
     // Channel 1 (the reliable one) stays in the socket for now. The
     // lobby-vote re-routing in step 5 of NETCODE_REFACTOR.md will
     // take it via `socket.take_channel(1)` when it's wired up.
@@ -1065,8 +1086,13 @@ fn update_lobby(
     }
 
     info!(
-        "netplay: session up — role = {:?}, {} humans + {} AI, local handle = {}, seed = {:#x}",
-        role, humans, ai_count, local_handle, seed.0
+        "netplay: session up — role = {:?}, {} humans + {} AI, local handle = {}, seed = {:#x}, mode = {}",
+        role,
+        humans,
+        ai_count,
+        local_handle,
+        seed.0,
+        if rollback_mode { "rollback" } else { "host" }
     );
     // Online melee: build the local fleet first, then exchange rosters
     // (online_roster_exchange) before entering the match. Plain online

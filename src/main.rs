@@ -4,6 +4,7 @@ mod audio;
 mod collider;
 mod detcheck;
 mod rollback;
+mod rollnet;
 mod hud;
 mod lobby;
 mod netcode;
@@ -130,6 +131,7 @@ fn main() {
             netcode::NetcodePlugin,
             detcheck::DetCheckPlugin,
             rollback::RollbackPlugin,
+            rollnet::RollnetPlugin,
             splitscreen::SplitScreenPlugin,
         ))
         .init_resource::<ship::PreloadedAssets>()
