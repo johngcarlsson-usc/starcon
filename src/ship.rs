@@ -387,6 +387,95 @@ const SHIP_INIS: &[(&str, &str, &str)] = &[
     ("harra", include_str!("../assets/ships/harra.ini"), include_str!("../assets/ships/harra.txt")),
     ("lk_sa", include_str!("../assets/ships/lk_sa.ini"), include_str!("../assets/ships/lk_sa.txt")),
     ("owavo", include_str!("../assets/ships/owavo.ini"), include_str!("../assets/ships/owavo.txt")),
+    ("aktgu", include_str!("../assets/ships/aktgu.ini"), include_str!("../assets/ships/aktgu.txt")),
+    ("alckr", include_str!("../assets/ships/alckr.ini"), include_str!("../assets/ships/alckr.txt")),
+    ("aritr", include_str!("../assets/ships/aritr.ini"), include_str!("../assets/ships/aritr.txt")),
+    ("artem", include_str!("../assets/ships/artem.ini"), include_str!("../assets/ships/artem.txt")),
+    ("ayrbs", include_str!("../assets/ships/ayrbs.ini"), include_str!("../assets/ships/ayrbs.txt")),
+    ("bahbu", include_str!("../assets/ships/bahbu.ini"), include_str!("../assets/ships/bahbu.txt")),
+    ("batde", include_str!("../assets/ships/batde.ini"), include_str!("../assets/ships/batde.txt")),
+    ("bipka", include_str!("../assets/ships/bipka.ini"), include_str!("../assets/ships/bipka.txt")),
+    ("bogce", include_str!("../assets/ships/bogce.ini"), include_str!("../assets/ships/bogce.txt")),
+    ("bubex", include_str!("../assets/ships/bubex.ini"), include_str!("../assets/ships/bubex.txt")),
+    ("chmba", include_str!("../assets/ships/chmba.ini"), include_str!("../assets/ships/chmba.txt")),
+    ("choex", include_str!("../assets/ships/choex.ini"), include_str!("../assets/ships/choex.txt")),
+    ("clofl", include_str!("../assets/ships/clofl.ini"), include_str!("../assets/ships/clofl.txt")),
+    ("conca", include_str!("../assets/ships/conca.ini"), include_str!("../assets/ships/conca.txt")),
+    ("conho", include_str!("../assets/ships/conho.ini"), include_str!("../assets/ships/conho.txt")),
+    ("crapl", include_str!("../assets/ships/crapl.ini"), include_str!("../assets/ships/crapl.txt")),
+    ("crore", include_str!("../assets/ships/crore.ini"), include_str!("../assets/ships/crore.txt")),
+    ("deees", include_str!("../assets/ships/deees.ini"), include_str!("../assets/ships/deees.txt")),
+    ("djila", include_str!("../assets/ships/djila.ini"), include_str!("../assets/ships/djila.txt")),
+    ("dragr", include_str!("../assets/ships/dragr.ini"), include_str!("../assets/ships/dragr.txt")),
+    ("ducla", include_str!("../assets/ships/ducla.ini"), include_str!("../assets/ships/ducla.txt")),
+    ("earc2", include_str!("../assets/ships/earc2.ini"), include_str!("../assets/ships/earc2.txt")),
+    ("earc3", include_str!("../assets/ships/earc3.ini"), include_str!("../assets/ships/earc3.txt")),
+    ("estgu", include_str!("../assets/ships/estgu.ini"), include_str!("../assets/ships/estgu.txt")),
+    ("fiear", include_str!("../assets/ships/fiear.ini"), include_str!("../assets/ships/fiear.txt")),
+    ("fopsl", include_str!("../assets/ships/fopsl.ini"), include_str!("../assets/ships/fopsl.txt")),
+    ("forsh", include_str!("../assets/ships/forsh.ini"), include_str!("../assets/ships/forsh.txt")),
+    ("fweav", include_str!("../assets/ships/fweav.ini"), include_str!("../assets/ships/fweav.txt")),
+    ("garty", include_str!("../assets/ships/garty.ini"), include_str!("../assets/ships/garty.txt")),
+    ("gerhe", include_str!("../assets/ships/gerhe.ini"), include_str!("../assets/ships/gerhe.txt")),
+    ("geror", include_str!("../assets/ships/geror.ini"), include_str!("../assets/ships/geror.txt")),
+    ("glads", include_str!("../assets/ships/glads.ini"), include_str!("../assets/ships/glads.txt")),
+    ("gluse", include_str!("../assets/ships/gluse.ini"), include_str!("../assets/ships/gluse.txt")),
+    ("herex", include_str!("../assets/ships/herex.ini"), include_str!("../assets/ships/herex.txt")),
+    ("ilwsp", include_str!("../assets/ships/ilwsp.ini"), include_str!("../assets/ships/ilwsp.txt")),
+    ("impka", include_str!("../assets/ships/impka.ini"), include_str!("../assets/ships/impka.txt")),
+    ("jnkla", include_str!("../assets/ships/jnkla.ini"), include_str!("../assets/ships/jnkla.txt")),
+    ("jurcu", include_str!("../assets/ships/jurcu.ini"), include_str!("../assets/ships/jurcu.txt")),
+    ("jygst", include_str!("../assets/ships/jygst.ini"), include_str!("../assets/ships/jygst.txt")),
+    ("kahbo", include_str!("../assets/ships/kahbo.ini"), include_str!("../assets/ships/kahbo.txt")),
+    ("klidr", include_str!("../assets/ships/klidr.ini"), include_str!("../assets/ships/klidr.txt")),
+    ("koaja", include_str!("../assets/ships/koaja.ini"), include_str!("../assets/ships/koaja.txt")),
+    ("korsn", include_str!("../assets/ships/korsn.ini"), include_str!("../assets/ships/korsn.txt")),
+    ("ktesa", include_str!("../assets/ships/ktesa.ini"), include_str!("../assets/ships/ktesa.txt")),
+    ("mekpi", include_str!("../assets/ships/mekpi.ini"), include_str!("../assets/ships/mekpi.txt")),
+    ("moisp", include_str!("../assets/ships/moisp.ini"), include_str!("../assets/ships/moisp.txt")),
+    ("narlu", include_str!("../assets/ships/narlu.ini"), include_str!("../assets/ships/narlu.txt")),
+    ("nisha", include_str!("../assets/ships/nisha.ini"), include_str!("../assets/ships/nisha.txt")),
+    ("oliha", include_str!("../assets/ships/oliha.ini"), include_str!("../assets/ships/oliha.txt")),
+    ("ostdi", include_str!("../assets/ships/ostdi.ini"), include_str!("../assets/ships/ostdi.txt")),
+    ("ostor", include_str!("../assets/ships/ostor.ini"), include_str!("../assets/ships/ostor.txt")),
+    ("panav", include_str!("../assets/ships/panav.ini"), include_str!("../assets/ships/panav.txt")),
+    ("phepa", include_str!("../assets/ships/phepa.ini"), include_str!("../assets/ships/phepa.txt")),
+    ("plala", include_str!("../assets/ships/plala.ini"), include_str!("../assets/ships/plala.txt")),
+    ("qlore", include_str!("../assets/ships/qlore.ini"), include_str!("../assets/ships/qlore.txt")),
+    ("quasi", include_str!("../assets/ships/quasi.ini"), include_str!("../assets/ships/quasi.txt")),
+    ("quawr", include_str!("../assets/ships/quawr.ini"), include_str!("../assets/ships/quawr.txt")),
+    ("raame", include_str!("../assets/ships/raame.ini"), include_str!("../assets/ships/raame.txt")),
+    ("radfi", include_str!("../assets/ships/radfi.ini"), include_str!("../assets/ships/radfi.txt")),
+    ("rekas", include_str!("../assets/ships/rekas.ini"), include_str!("../assets/ships/rekas.txt")),
+    ("samat", include_str!("../assets/ships/samat.ini"), include_str!("../assets/ships/samat.txt")),
+    ("sefn2", include_str!("../assets/ships/sefn2.ini"), include_str!("../assets/ships/sefn2.txt")),
+    ("sefna", include_str!("../assets/ships/sefna.ini"), include_str!("../assets/ships/sefna.txt")),
+    ("staba", include_str!("../assets/ships/staba.ini"), include_str!("../assets/ships/staba.txt")),
+    ("strsc", include_str!("../assets/ships/strsc.ini"), include_str!("../assets/ships/strsc.txt")),
+    ("taubo", include_str!("../assets/ships/taubo.ini"), include_str!("../assets/ships/taubo.txt")),
+    ("tauda", include_str!("../assets/ships/tauda.ini"), include_str!("../assets/ships/tauda.txt")),
+    ("taufi", include_str!("../assets/ships/taufi.ini"), include_str!("../assets/ships/taufi.txt")),
+    ("tauhu", include_str!("../assets/ships/tauhu.ini"), include_str!("../assets/ships/tauhu.txt")),
+    ("taume", include_str!("../assets/ships/taume.ini"), include_str!("../assets/ships/taume.txt")),
+    ("tausl", include_str!("../assets/ships/tausl.ini"), include_str!("../assets/ships/tausl.txt")),
+    ("tauto", include_str!("../assets/ships/tauto.ini"), include_str!("../assets/ships/tauto.txt")),
+    ("tautu", include_str!("../assets/ships/tautu.ini"), include_str!("../assets/ships/tautu.txt")),
+    ("telno", include_str!("../assets/ships/telno.ini"), include_str!("../assets/ships/telno.txt")),
+    ("tougr", include_str!("../assets/ships/tougr.ini"), include_str!("../assets/ships/tougr.txt")),
+    ("trige", include_str!("../assets/ships/trige.ini"), include_str!("../assets/ships/trige.txt")),
+    ("tulra", include_str!("../assets/ships/tulra.ini"), include_str!("../assets/ships/tulra.txt")),
+    ("uosli", include_str!("../assets/ships/uosli.ini"), include_str!("../assets/ships/uosli.txt")),
+    ("utwde", include_str!("../assets/ships/utwde.ini"), include_str!("../assets/ships/utwde.txt")),
+    ("velcr", include_str!("../assets/ships/velcr.ini"), include_str!("../assets/ships/velcr.txt")),
+    ("venke", include_str!("../assets/ships/venke.ini"), include_str!("../assets/ships/venke.txt")),
+    ("virli", include_str!("../assets/ships/virli.ini"), include_str!("../assets/ships/virli.txt")),
+    ("vuvji", include_str!("../assets/ships/vuvji.ini"), include_str!("../assets/ships/vuvji.txt")),
+    ("xilcr", include_str!("../assets/ships/xilcr.ini"), include_str!("../assets/ships/xilcr.txt")),
+    ("xxxas", include_str!("../assets/ships/xxxas.ini"), include_str!("../assets/ships/xxxas.txt")),
+    ("xxxma", include_str!("../assets/ships/xxxma.ini"), include_str!("../assets/ships/xxxma.txt")),
+    ("yevme", include_str!("../assets/ships/yevme.ini"), include_str!("../assets/ships/yevme.txt")),
+    ("yusra", include_str!("../assets/ships/yusra.ini"), include_str!("../assets/ships/yusra.txt")),
+    ("zeksh", include_str!("../assets/ships/zeksh.ini"), include_str!("../assets/ships/zeksh.txt")),
 ];
 
 #[derive(Resource, Debug, Default, Clone)]
@@ -549,7 +638,7 @@ impl Default for MatchConfig {
 /// Stable order — picker keys (Digit1..0 for P1, F1..F10 for P2) map to
 /// `ALL_CLASSES[i]` by index. Don't reorder existing entries without
 /// updating the README key table.
-pub const ALL_CLASSES: [ShipClass; 64] = [
+pub const ALL_CLASSES: [ShipClass; 153] = [
     // bank 1 (unmodified picker keys)
     ShipClass::Earcr,
     ShipClass::Spael,
@@ -617,6 +706,95 @@ pub const ALL_CLASSES: [ShipClass; 64] = [
     ShipClass::Harra,
     ShipClass::LkSa,
     ShipClass::Owavo,
+    ShipClass::Aktgu,
+    ShipClass::Alckr,
+    ShipClass::Aritr,
+    ShipClass::Artem,
+    ShipClass::Ayrbs,
+    ShipClass::Bahbu,
+    ShipClass::Batde,
+    ShipClass::Bipka,
+    ShipClass::Bogce,
+    ShipClass::Bubex,
+    ShipClass::Chmba,
+    ShipClass::Choex,
+    ShipClass::Clofl,
+    ShipClass::Conca,
+    ShipClass::Conho,
+    ShipClass::Crapl,
+    ShipClass::Crore,
+    ShipClass::Deees,
+    ShipClass::Djila,
+    ShipClass::Dragr,
+    ShipClass::Ducla,
+    ShipClass::Earc2,
+    ShipClass::Earc3,
+    ShipClass::Estgu,
+    ShipClass::Fiear,
+    ShipClass::Fopsl,
+    ShipClass::Forsh,
+    ShipClass::Fweav,
+    ShipClass::Garty,
+    ShipClass::Gerhe,
+    ShipClass::Geror,
+    ShipClass::Glads,
+    ShipClass::Gluse,
+    ShipClass::Herex,
+    ShipClass::Ilwsp,
+    ShipClass::Impka,
+    ShipClass::Jnkla,
+    ShipClass::Jurcu,
+    ShipClass::Jygst,
+    ShipClass::Kahbo,
+    ShipClass::Klidr,
+    ShipClass::Koaja,
+    ShipClass::Korsn,
+    ShipClass::Ktesa,
+    ShipClass::Mekpi,
+    ShipClass::Moisp,
+    ShipClass::Narlu,
+    ShipClass::Nisha,
+    ShipClass::Oliha,
+    ShipClass::Ostdi,
+    ShipClass::Ostor,
+    ShipClass::Panav,
+    ShipClass::Phepa,
+    ShipClass::Plala,
+    ShipClass::Qlore,
+    ShipClass::Quasi,
+    ShipClass::Quawr,
+    ShipClass::Raame,
+    ShipClass::Radfi,
+    ShipClass::Rekas,
+    ShipClass::Samat,
+    ShipClass::Sefn2,
+    ShipClass::Sefna,
+    ShipClass::Staba,
+    ShipClass::Strsc,
+    ShipClass::Taubo,
+    ShipClass::Tauda,
+    ShipClass::Taufi,
+    ShipClass::Tauhu,
+    ShipClass::Taume,
+    ShipClass::Tausl,
+    ShipClass::Tauto,
+    ShipClass::Tautu,
+    ShipClass::Telno,
+    ShipClass::Tougr,
+    ShipClass::Trige,
+    ShipClass::Tulra,
+    ShipClass::Uosli,
+    ShipClass::Utwde,
+    ShipClass::Velcr,
+    ShipClass::Venke,
+    ShipClass::Virli,
+    ShipClass::Vuvji,
+    ShipClass::Xilcr,
+    ShipClass::Xxxas,
+    ShipClass::Xxxma,
+    ShipClass::Yevme,
+    ShipClass::Yusra,
+    ShipClass::Zeksh,
 ];
 
 /// How rotation responds to forces.
@@ -859,6 +1037,184 @@ pub enum ShipClass {
     LkSa,
     /// Owa Voyager (SC3). Primary: homing missile bursting into homing shrapnel. Special: helm-locking dart.
     Owavo,
+    /// TW-Light port (`crate::twl`).
+    Aktgu,
+    /// TW-Light port (`crate::twl`).
+    Alckr,
+    /// TW-Light port (`crate::twl`).
+    Aritr,
+    /// TW-Light port (`crate::twl`).
+    Artem,
+    /// TW-Light port (`crate::twl`).
+    Ayrbs,
+    /// TW-Light port (`crate::twl`).
+    Bahbu,
+    /// TW-Light port (`crate::twl`).
+    Batde,
+    /// TW-Light port (`crate::twl`).
+    Bipka,
+    /// TW-Light port (`crate::twl`).
+    Bogce,
+    /// TW-Light port (`crate::twl`).
+    Bubex,
+    /// TW-Light port (`crate::twl`).
+    Chmba,
+    /// TW-Light port (`crate::twl`).
+    Choex,
+    /// TW-Light port (`crate::twl`).
+    Clofl,
+    /// TW-Light port (`crate::twl`).
+    Conca,
+    /// TW-Light port (`crate::twl`).
+    Conho,
+    /// TW-Light port (`crate::twl`).
+    Crapl,
+    /// TW-Light port (`crate::twl`).
+    Crore,
+    /// TW-Light port (`crate::twl`).
+    Deees,
+    /// TW-Light port (`crate::twl`).
+    Djila,
+    /// TW-Light port (`crate::twl`).
+    Dragr,
+    /// TW-Light port (`crate::twl`).
+    Ducla,
+    /// TW-Light port (`crate::twl`).
+    Earc2,
+    /// TW-Light port (`crate::twl`).
+    Earc3,
+    /// TW-Light port (`crate::twl`).
+    Estgu,
+    /// TW-Light port (`crate::twl`).
+    Fiear,
+    /// TW-Light port (`crate::twl`).
+    Fopsl,
+    /// TW-Light port (`crate::twl`).
+    Forsh,
+    /// TW-Light port (`crate::twl`).
+    Fweav,
+    /// TW-Light port (`crate::twl`).
+    Garty,
+    /// TW-Light port (`crate::twl`).
+    Gerhe,
+    /// TW-Light port (`crate::twl`).
+    Geror,
+    /// TW-Light port (`crate::twl`).
+    Glads,
+    /// TW-Light port (`crate::twl`).
+    Gluse,
+    /// TW-Light port (`crate::twl`).
+    Herex,
+    /// TW-Light port (`crate::twl`).
+    Ilwsp,
+    /// TW-Light port (`crate::twl`).
+    Impka,
+    /// TW-Light port (`crate::twl`).
+    Jnkla,
+    /// TW-Light port (`crate::twl`).
+    Jurcu,
+    /// TW-Light port (`crate::twl`).
+    Jygst,
+    /// TW-Light port (`crate::twl`).
+    Kahbo,
+    /// TW-Light port (`crate::twl`).
+    Klidr,
+    /// TW-Light port (`crate::twl`).
+    Koaja,
+    /// TW-Light port (`crate::twl`).
+    Korsn,
+    /// TW-Light port (`crate::twl`).
+    Ktesa,
+    /// TW-Light port (`crate::twl`).
+    Mekpi,
+    /// TW-Light port (`crate::twl`).
+    Moisp,
+    /// TW-Light port (`crate::twl`).
+    Narlu,
+    /// TW-Light port (`crate::twl`).
+    Nisha,
+    /// TW-Light port (`crate::twl`).
+    Oliha,
+    /// TW-Light port (`crate::twl`).
+    Ostdi,
+    /// TW-Light port (`crate::twl`).
+    Ostor,
+    /// TW-Light port (`crate::twl`).
+    Panav,
+    /// TW-Light port (`crate::twl`).
+    Phepa,
+    /// TW-Light port (`crate::twl`).
+    Plala,
+    /// TW-Light port (`crate::twl`).
+    Qlore,
+    /// TW-Light port (`crate::twl`).
+    Quasi,
+    /// TW-Light port (`crate::twl`).
+    Quawr,
+    /// TW-Light port (`crate::twl`).
+    Raame,
+    /// TW-Light port (`crate::twl`).
+    Radfi,
+    /// TW-Light port (`crate::twl`).
+    Rekas,
+    /// TW-Light port (`crate::twl`).
+    Samat,
+    /// TW-Light port (`crate::twl`).
+    Sefn2,
+    /// TW-Light port (`crate::twl`).
+    Sefna,
+    /// TW-Light port (`crate::twl`).
+    Staba,
+    /// TW-Light port (`crate::twl`).
+    Strsc,
+    /// TW-Light port (`crate::twl`).
+    Taubo,
+    /// TW-Light port (`crate::twl`).
+    Tauda,
+    /// TW-Light port (`crate::twl`).
+    Taufi,
+    /// TW-Light port (`crate::twl`).
+    Tauhu,
+    /// TW-Light port (`crate::twl`).
+    Taume,
+    /// TW-Light port (`crate::twl`).
+    Tausl,
+    /// TW-Light port (`crate::twl`).
+    Tauto,
+    /// TW-Light port (`crate::twl`).
+    Tautu,
+    /// TW-Light port (`crate::twl`).
+    Telno,
+    /// TW-Light port (`crate::twl`).
+    Tougr,
+    /// TW-Light port (`crate::twl`).
+    Trige,
+    /// TW-Light port (`crate::twl`).
+    Tulra,
+    /// TW-Light port (`crate::twl`).
+    Uosli,
+    /// TW-Light port (`crate::twl`).
+    Utwde,
+    /// TW-Light port (`crate::twl`).
+    Velcr,
+    /// TW-Light port (`crate::twl`).
+    Venke,
+    /// TW-Light port (`crate::twl`).
+    Virli,
+    /// TW-Light port (`crate::twl`).
+    Vuvji,
+    /// TW-Light port (`crate::twl`).
+    Xilcr,
+    /// TW-Light port (`crate::twl`).
+    Xxxas,
+    /// TW-Light port (`crate::twl`).
+    Xxxma,
+    /// TW-Light port (`crate::twl`).
+    Yevme,
+    /// TW-Light port (`crate::twl`).
+    Yusra,
+    /// TW-Light port (`crate::twl`).
+    Zeksh,
 }
 
 impl ShipClass {
@@ -929,6 +1285,95 @@ impl ShipClass {
             ShipClass::Harra => "harra",
             ShipClass::LkSa => "lk_sa",
             ShipClass::Owavo => "owavo",
+            ShipClass::Aktgu => "aktgu",
+            ShipClass::Alckr => "alckr",
+            ShipClass::Aritr => "aritr",
+            ShipClass::Artem => "artem",
+            ShipClass::Ayrbs => "ayrbs",
+            ShipClass::Bahbu => "bahbu",
+            ShipClass::Batde => "batde",
+            ShipClass::Bipka => "bipka",
+            ShipClass::Bogce => "bogce",
+            ShipClass::Bubex => "bubex",
+            ShipClass::Chmba => "chmba",
+            ShipClass::Choex => "choex",
+            ShipClass::Clofl => "clofl",
+            ShipClass::Conca => "conca",
+            ShipClass::Conho => "conho",
+            ShipClass::Crapl => "crapl",
+            ShipClass::Crore => "crore",
+            ShipClass::Deees => "deees",
+            ShipClass::Djila => "djila",
+            ShipClass::Dragr => "dragr",
+            ShipClass::Ducla => "ducla",
+            ShipClass::Earc2 => "earc2",
+            ShipClass::Earc3 => "earc3",
+            ShipClass::Estgu => "estgu",
+            ShipClass::Fiear => "fiear",
+            ShipClass::Fopsl => "fopsl",
+            ShipClass::Forsh => "forsh",
+            ShipClass::Fweav => "fweav",
+            ShipClass::Garty => "garty",
+            ShipClass::Gerhe => "gerhe",
+            ShipClass::Geror => "geror",
+            ShipClass::Glads => "glads",
+            ShipClass::Gluse => "gluse",
+            ShipClass::Herex => "herex",
+            ShipClass::Ilwsp => "ilwsp",
+            ShipClass::Impka => "impka",
+            ShipClass::Jnkla => "jnkla",
+            ShipClass::Jurcu => "jurcu",
+            ShipClass::Jygst => "jygst",
+            ShipClass::Kahbo => "kahbo",
+            ShipClass::Klidr => "klidr",
+            ShipClass::Koaja => "koaja",
+            ShipClass::Korsn => "korsn",
+            ShipClass::Ktesa => "ktesa",
+            ShipClass::Mekpi => "mekpi",
+            ShipClass::Moisp => "moisp",
+            ShipClass::Narlu => "narlu",
+            ShipClass::Nisha => "nisha",
+            ShipClass::Oliha => "oliha",
+            ShipClass::Ostdi => "ostdi",
+            ShipClass::Ostor => "ostor",
+            ShipClass::Panav => "panav",
+            ShipClass::Phepa => "phepa",
+            ShipClass::Plala => "plala",
+            ShipClass::Qlore => "qlore",
+            ShipClass::Quasi => "quasi",
+            ShipClass::Quawr => "quawr",
+            ShipClass::Raame => "raame",
+            ShipClass::Radfi => "radfi",
+            ShipClass::Rekas => "rekas",
+            ShipClass::Samat => "samat",
+            ShipClass::Sefn2 => "sefn2",
+            ShipClass::Sefna => "sefna",
+            ShipClass::Staba => "staba",
+            ShipClass::Strsc => "strsc",
+            ShipClass::Taubo => "taubo",
+            ShipClass::Tauda => "tauda",
+            ShipClass::Taufi => "taufi",
+            ShipClass::Tauhu => "tauhu",
+            ShipClass::Taume => "taume",
+            ShipClass::Tausl => "tausl",
+            ShipClass::Tauto => "tauto",
+            ShipClass::Tautu => "tautu",
+            ShipClass::Telno => "telno",
+            ShipClass::Tougr => "tougr",
+            ShipClass::Trige => "trige",
+            ShipClass::Tulra => "tulra",
+            ShipClass::Uosli => "uosli",
+            ShipClass::Utwde => "utwde",
+            ShipClass::Velcr => "velcr",
+            ShipClass::Venke => "venke",
+            ShipClass::Virli => "virli",
+            ShipClass::Vuvji => "vuvji",
+            ShipClass::Xilcr => "xilcr",
+            ShipClass::Xxxas => "xxxas",
+            ShipClass::Xxxma => "xxxma",
+            ShipClass::Yevme => "yevme",
+            ShipClass::Yusra => "yusra",
+            ShipClass::Zeksh => "zeksh",
         }
     }
 }
@@ -4038,6 +4483,7 @@ fn spawn_ship(
         entity.insert(KolflState::default());
     }
     crate::sc3::insert_ship_components(&mut entity, class, assets);
+    crate::twl::insert_ship_components(&mut entity, class, assets);
     if matches!(class, ShipClass::Chmav) {
         // Spawned ship needs its three orbiting satellites. We
         // can't spawn them here (commands hasn't flushed the ship
@@ -5516,6 +5962,8 @@ fn abilities_for(class: ShipClass) -> Option<crate::ability::ShipAbilities> {
             primary: AbilitySpec { kind: AbilityKind::ManagedExternally { ident: "sc3-primary" }, cooldown_s: 0.0 },
             special: AbilitySpec { kind: AbilityKind::ManagedExternally { ident: "sc3-special" }, cooldown_s: 0.0 },
         }),
+        // TW-Light ports: each batch module decides (`crate::twl`).
+        ShipClass::Aktgu | ShipClass::Alckr | ShipClass::Aritr | ShipClass::Artem | ShipClass::Ayrbs | ShipClass::Bahbu | ShipClass::Batde | ShipClass::Bipka | ShipClass::Bogce | ShipClass::Bubex | ShipClass::Chmba | ShipClass::Choex | ShipClass::Clofl | ShipClass::Conca | ShipClass::Conho | ShipClass::Crapl | ShipClass::Crore | ShipClass::Deees | ShipClass::Djila | ShipClass::Dragr | ShipClass::Ducla | ShipClass::Earc2 | ShipClass::Earc3 | ShipClass::Estgu | ShipClass::Fiear | ShipClass::Fopsl | ShipClass::Forsh | ShipClass::Fweav | ShipClass::Garty | ShipClass::Gerhe | ShipClass::Geror | ShipClass::Glads | ShipClass::Gluse | ShipClass::Herex | ShipClass::Ilwsp | ShipClass::Impka | ShipClass::Jnkla | ShipClass::Jurcu | ShipClass::Jygst | ShipClass::Kahbo | ShipClass::Klidr | ShipClass::Koaja | ShipClass::Korsn | ShipClass::Ktesa | ShipClass::Mekpi | ShipClass::Moisp | ShipClass::Narlu | ShipClass::Nisha | ShipClass::Oliha | ShipClass::Ostdi | ShipClass::Ostor | ShipClass::Panav | ShipClass::Phepa | ShipClass::Plala | ShipClass::Qlore | ShipClass::Quasi | ShipClass::Quawr | ShipClass::Raame | ShipClass::Radfi | ShipClass::Rekas | ShipClass::Samat | ShipClass::Sefn2 | ShipClass::Sefna | ShipClass::Staba | ShipClass::Strsc | ShipClass::Taubo | ShipClass::Tauda | ShipClass::Taufi | ShipClass::Tauhu | ShipClass::Taume | ShipClass::Tausl | ShipClass::Tauto | ShipClass::Tautu | ShipClass::Telno | ShipClass::Tougr | ShipClass::Trige | ShipClass::Tulra | ShipClass::Uosli | ShipClass::Utwde | ShipClass::Velcr | ShipClass::Venke | ShipClass::Virli | ShipClass::Vuvji | ShipClass::Xilcr | ShipClass::Xxxas | ShipClass::Xxxma | ShipClass::Yevme | ShipClass::Yusra | ShipClass::Zeksh => crate::twl::abilities_for(class),
     }
 }
 
@@ -5528,6 +5976,9 @@ fn abilities_for(class: ShipClass) -> Option<crate::ability::ShipAbilities> {
 /// live; both `load_rotation_frames` (game render) and the collider
 /// polygon loader read through here.
 pub fn rotation_frame_filename(class: ShipClass, frame: usize) -> String {
+    if let Some(name) = crate::twl::rotation_frame_filename(class, frame) {
+        return name;
+    }
     match class {
         // chebr & orzne: 0-indexed `ship_s_NN_tga.png`. Frame 0 is north.
         ShipClass::Chebr | ShipClass::Orzne => format!("ship_s_{:02}_tga.png", frame),
@@ -6280,6 +6731,7 @@ pub(crate) fn physics_spec(class: ShipClass) -> PhysicsSpec {
         ShipClass::Kzedr => 34.0,
         // Alary is the biggest, heaviest hull in the roster.
         ShipClass::Alabc => 40.0,
+        c if crate::twl::owns(c) => crate::twl::collider_radius(c),
         c => crate::sc3::collider_radius(c),
     };
     PhysicsSpec {

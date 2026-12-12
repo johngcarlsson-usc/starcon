@@ -337,6 +337,7 @@ impl Plugin for RollbackPlugin {
         register_engine_state(app);
         crate::ship::register_rollback(app);
         crate::sc3::register_rollback(app);
+        crate::twl::register_rollback(app);
         crate::ultimate::register_rollback(app);
         crate::ability::register_rollback(app);
         crate::ai::register_rollback(app);

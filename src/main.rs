@@ -21,6 +21,7 @@ mod rng;
 mod settings_menu;
 mod setting_help;
 mod sc3;
+mod twl;
 mod ship;
 mod splitscreen;
 mod mobile_controls;
@@ -113,6 +114,7 @@ fn main() {
             bevy::ecs::error::warn,
         ))
         .add_plugins(sc3::Sc3Plugin)
+        .add_plugins(twl::TwlPlugin)
         .add_plugins((
             ship::ShipPlugin,
             ability::AbilityPlugin,

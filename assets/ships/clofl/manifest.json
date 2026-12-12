@@ -1,18 +1,13 @@
 {
   "sounds": [
-    "c:\\soundfiles\\photon_torp",
+    "wave_a01",
     "wave_b01"
   ],
   "sprites": {
-    "c:\\rob\\prog\\graphics\\shpclofl\\shppanel": {
-      "file": "c:\\rob\\prog\\graphics\\shpclofl\\shppanel.png",
+    "ship_p00": {
+      "file": "ship_p00.png",
       "h": 100,
       "w": 64
-    },
-    "c:\\rob\\prog\\graphics\\shpiceco\\shpiceco03": {
-      "file": "c:\\rob\\prog\\graphics\\shpiceco\\shpiceco03.png",
-      "h": 16,
-      "w": 16
     },
     "ship_p01": {
       "file": "ship_p01.png",
@@ -43,6 +38,21 @@
       "file": "ship_p06.png",
       "h": 30,
       "w": 55
+    },
+    "ship_s01": {
+      "file": "ship_s01.png",
+      "h": 96,
+      "w": 96
+    },
+    "shot_a01": {
+      "file": "shot_a01.png",
+      "h": 8,
+      "w": 8
+    },
+    "shot_d01": {
+      "file": "shot_d01.png",
+      "h": 16,
+      "w": 16
     }
   }
 }

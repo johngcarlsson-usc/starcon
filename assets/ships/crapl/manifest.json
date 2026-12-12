@@ -1,33 +1,58 @@
 {
   "sounds": [
-    "c:\\djgpp\\saber\\colt1",
-    "c:\\djgpp\\saber\\silence"
+    "wave_a01",
+    "wave_b01"
   ],
   "sprites": {
-    "c:\\djgpp\\title\\killoff": {
-      "file": "c:\\djgpp\\title\\killoff.png",
+    "ship_p00": {
+      "file": "ship_p00.png",
+      "h": 100,
+      "w": 64
+    },
+    "ship_p01": {
+      "file": "ship_p01.png",
       "h": 30,
       "w": 55
     },
-    "c:\\program files\\moray for windows\\povscn\\kterbi": {
-      "file": "c:\\program files\\moray for windows\\povscn\\kterbi.png",
+    "ship_p02": {
+      "file": "ship_p02.png",
       "h": 30,
       "w": 55
     },
-    "c:\\rob\\prog\\graphics\\shpcrapl\\ship": {
-      "file": "c:\\rob\\prog\\graphics\\shpcrapl\\ship.png",
+    "ship_p03": {
+      "file": "ship_p03.png",
+      "h": 30,
+      "w": 55
+    },
+    "ship_p04": {
+      "file": "ship_p04.png",
+      "h": 30,
+      "w": 55
+    },
+    "ship_p05": {
+      "file": "ship_p05.png",
+      "h": 30,
+      "w": 55
+    },
+    "ship_p06": {
+      "file": "ship_p06.png",
+      "h": 30,
+      "w": 55
+    },
+    "ship_p07": {
+      "file": "ship_p07.png",
+      "h": 30,
+      "w": 55
+    },
+    "ship_s01": {
+      "file": "ship_s01.png",
       "h": 65,
       "w": 65
     },
-    "c:\\rob\\prog\\graphics\\shpcrapl\\shot": {
-      "file": "c:\\rob\\prog\\graphics\\shpcrapl\\shot.png",
+    "shot_a01": {
+      "file": "shot_a01.png",
       "h": 10,
       "w": 10
-    },
-    "c:\\rob\\prog\\graphics\\shpcrapl\\shppanel": {
-      "file": "c:\\rob\\prog\\graphics\\shpcrapl\\shppanel.png",
-      "h": 100,
-      "w": 64
     }
   }
 }
