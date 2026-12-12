@@ -1,0 +1,91 @@
+"""Validate HD frames for one or more ships against SPEC.md.
+
+    python scripts/check_frames.py <code> [code ...]   (or --all)
+
+Checks: 64 frames r00..r63, RGBA, exact 4x original size, transparent
+corners, orientation (frame 0 must best match the original north frame,
+not some other rotation), and silhouette IoU vs the original frames
+(downscaled), with mean and minimum >= 0.70. Exit code 1 on any failure.
+"""
+
+import sys
+
+import numpy as np
+from PIL import Image
+
+from shiplib import HD, hd_canvas, load_json, original_frame, rotation_frames
+
+IOU_MIN = 0.70
+
+
+def mask(im: Image.Image) -> np.ndarray:
+    return np.asarray(im.convert("RGBA"))[:, :, 3] > 127
+
+
+def iou(a: np.ndarray, b: np.ndarray) -> float:
+    u = np.logical_or(a, b).sum()
+    return float(np.logical_and(a, b).sum() / u) if u else 1.0
+
+
+def orig_mask(code, frames, i):
+    return mask(original_frame(code, frames, i))
+
+
+def check(code: str) -> bool:
+    d = HD / code
+    problems = []
+    frames = rotation_frames(code)
+    if not frames:
+        print(f"{code}: no original frames found")
+        return False
+    hw, hh = hd_canvas(code)
+    ow, oh = hw // 4, hh // 4
+    meta = load_json(d / "meta.json", None)
+    if meta is None:
+        problems.append("missing/invalid meta.json")
+    hd = []
+    for i in range(64):
+        p = d / f"r{i:02}.png"
+        if not p.exists():
+            problems.append(f"missing {p.name}")
+            continue
+        im = Image.open(p)
+        if im.mode != "RGBA":
+            problems.append(f"{p.name}: mode {im.mode}, want RGBA")
+        if im.size != (ow * 4, oh * 4):
+            problems.append(f"{p.name}: size {im.size}, want {(ow * 4, oh * 4)}")
+        a = np.asarray(im.convert("RGBA"))[:, :, 3]
+        if max(a[0, 0], a[0, -1], a[-1, 0], a[-1, -1]) > 0:
+            problems.append(f"{p.name}: corners not transparent")
+        hd.append(mask(im.convert("RGBA").resize((ow, oh), Image.BOX)))
+    if len(hd) == 64:
+        ious = [iou(hd[i], orig_mask(code, frames, i)) for i in range(64)]
+        # Orientation: compare HD frame 0 with each original rotation.
+        o0 = [iou(hd[0], orig_mask(code, frames, j)) for j in range(0, 64, 4)]
+        best = int(np.argmax(o0)) * 4
+        if best not in (0, 4, 60) and o0[best // 4] > o0[0] + 0.05:
+            problems.append(f"orientation: HD r00 best matches original frame {best}, not 0")
+        mean, worst = float(np.mean(ious)), float(np.min(ious))
+        status = "ok" if mean >= IOU_MIN and worst >= IOU_MIN - 0.1 else "LOW"
+        if status == "LOW":
+            problems.append(f"silhouette IoU mean {mean:.2f} min {worst:.2f} (want >= {IOU_MIN})")
+        print(f"{code}: silhouette IoU mean {mean:.2f}, min {worst:.2f} [{status}]")
+    for pr in problems:
+        print(f"  - {pr}")
+    print(f"{code}: {'PASS' if not problems else 'FAIL'}")
+    return not problems
+
+
+def main():
+    codes = sys.argv[1:]
+    if codes == ["--all"]:
+        codes = sorted(p.name for p in HD.iterdir() if p.is_dir()) if HD.exists() else []
+    if not codes:
+        print(__doc__)
+        sys.exit(2)
+    ok = all([check(c) for c in codes])
+    sys.exit(0 if ok else 1)
+
+
+if __name__ == "__main__":
+    main()

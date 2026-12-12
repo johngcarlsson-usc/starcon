@@ -1,0 +1,156 @@
+"""Shared helpers: locate the repo, list ships, read their info, and find each
+ship's original rotation frames (mirrors `rotation_frame_filename` in
+src/ship.rs, with a pattern-based fallback for ships whose naming the
+table doesn't cover)."""
+
+from __future__ import annotations
+
+import configparser
+import json
+import re
+from pathlib import Path
+
+ARTGEN = Path(__file__).resolve().parent.parent
+REPO = ARTGEN.parent
+SHIPS = REPO / "assets" / "ships"
+HD = REPO / "assets" / "ships_hd"
+WORK = ARTGEN / "work"
+
+# Ships that carry one hull image the game rotates at runtime.
+SINGLE_SPRITE = {
+    "neodr", "iceco", "leimu", "uxjba", "vioge", "hubde", "neccr", "yurpa",
+    "glacr", "lyrwa", "vezba", "koapa", "sclfr", "ulzin", "alhdr", "gahmo",
+    "rogsq", "arkpi", "kolfl",
+}
+# TW-Light ships with a single hull image (see `twl::single_sprite_file`).
+SINGLE_SPRITE_FILE = {
+    **{c: "ship_s01.png" for c in (
+        "aktgu artem ayrbs batde clofl crapl djila fopsl fweav garty gerhe klidr korsn mekpi "
+        "moisp panav phepa quawr samat sefna staba telno tougr uosli venke xilcr yevme zeksh "
+        "nisha deees ducla koaja oliha quasi radfi xxxas xxxma").split()},
+    "qlore": "ship_x00_bmp.png", "rekas": "ship_x00_bmp.png", "geror": "ship_s0_00_bmp.png",
+    "ostor": "ship_s0_00_bmp.png", "plala": "ship_s00_bmp.png",
+}
+
+
+def _table_name(code: str, i: int) -> str | None:
+    if code in ("chebr", "orzne"):
+        return f"ship_s_{i:02}_tga.png"
+    if code == "alabc":
+        return f"ship_s_{i:03}_tga.png"
+    if code == "druma":
+        return "ship_s00.png" if i == 0 else f"ship_s{i:02}_bmp.png"
+    if code == "vuxin":
+        return f"ship_s{i:02}.png" if i <= 1 else f"ship_x{i:02}_bmp.png"
+    if code == "tauar":
+        return f"ship_s0_{i:02}.png"
+    if code == "tauem":
+        return f"ship_s00_{i:02}.png"
+    if code in ("taule", "hydcr"):
+        return f"ship_s_{i:04}.png"
+    if code == "taumc":
+        return f"ship_s{i:02}.png"
+    if code == "taust":
+        return f"ship_s_{i:02}.png"
+    if code == "dajem":
+        return f"ship_s5_{i:04}.png"
+    return None
+
+
+def ship_codes() -> list[str]:
+    return sorted(
+        p.name for p in SHIPS.iterdir()
+        if p.is_dir() and (p / "sprites").is_dir() and (SHIPS / f"{p.name}.ini").exists()
+    )
+
+
+def ship_info(code: str) -> dict:
+    cp = configparser.ConfigParser(inline_comment_prefixes=(";",), strict=False)
+    cp.optionxform = str
+    try:
+        cp.read(SHIPS / f"{code}.ini", encoding="latin-1")
+    except configparser.Error:
+        pass
+    info = cp["Info"] if cp.has_section("Info") else {}
+    ship = cp["Ship"] if cp.has_section("Ship") else {}
+    name = info.get("Name") or " ".join(
+        x for x in (info.get("Name1"), info.get("Name2")) if x
+    ) or code
+    desc_path = SHIPS / f"{code}.txt"
+    desc = desc_path.read_text(encoding="utf-8", errors="replace").strip() if desc_path.exists() else ""
+
+    def num(k):
+        try:
+            return float(str(ship.get(k, "")).split()[0])
+        except (ValueError, IndexError):
+            return None
+
+    return {
+        "code": code,
+        "name": name,
+        "origin": info.get("Origin", ""),
+        "description": desc,
+        "crew": num("CrewMax"),
+        "battery": num("BattMax"),
+        "mass": num("Mass"),
+        "speed": num("SpeedMax"),
+    }
+
+
+def rotation_frames(code: str) -> list[Path]:
+    """Original frames, index 0 = north, counter-clockwise. A single-sprite
+    ship returns one frame."""
+    sprites = SHIPS / code / "sprites"
+    if code in SINGLE_SPRITE:
+        return [sprites / "ship_base.png"]
+    if code in SINGLE_SPRITE_FILE:
+        return [sprites / SINGLE_SPRITE_FILE[code]]
+    names = [_table_name(code, i) for i in range(64)]
+    if names[0] is None:
+        names = [f"ship_s{i + 1:02}.png" for i in range(64)]
+    paths = [sprites / n for n in names]
+    if all(p.exists() for p in paths):
+        return paths
+    # Fallback: the largest family of `ship_*` files sharing one name
+    # pattern apart from the final number, sorted by that number.
+    groups: dict[str, list[tuple[int, Path]]] = {}
+    for p in sprites.glob("ship_*.png"):
+        m = re.match(r"^(.*?)(\d+)([^\d]*)$", p.stem)
+        if not m:
+            continue
+        key = m.group(1) + "#" + m.group(3)
+        groups.setdefault(key, []).append((int(m.group(2)), p))
+    if not groups:
+        return []
+    best = max(groups.values(), key=lambda g: (len(g) == 64, len(g)))
+    best.sort()
+    return [p for _, p in best]
+
+
+def load_json(path: Path, default):
+    try:
+        return json.loads(path.read_text())
+    except (OSError, ValueError):
+        return default
+
+
+def hd_canvas(code: str) -> tuple[int, int]:
+    """(hd_w, hd_h) for a ship, from work/inputs/<code>/info.json."""
+    info = load_json(WORK / "inputs" / code / "info.json", None)
+    if info is None:
+        raise SystemExit(f"run `python scripts/export_inputs.py {code}` first")
+    return info["hd_w"], info["hd_h"]
+
+
+def original_frame(code: str, frames, i: int):
+    """Original frame i as an RGBA image on the HD canvas size / 4, pivot
+    centred. Single-sprite ships are rotated (counter-clockwise)."""
+    from PIL import Image
+    w, h = hd_canvas(code)
+    w, h = w // 4, h // 4
+    src = Image.open(frames[0] if len(frames) == 1 else frames[i]).convert("RGBA")
+    canvas = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    canvas.alpha_composite(src, ((w - src.width) // 2, (h - src.height) // 2))
+    if len(frames) == 1:
+        canvas = canvas.rotate(i * 360 / 64, resample=Image.BICUBIC)
+    return canvas

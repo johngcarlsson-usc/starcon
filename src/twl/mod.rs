@@ -88,6 +88,24 @@ pub fn managed() -> ShipAbilities {
     }
 }
 
+/// TW-Light ships that carry ONE hull image which the original engine
+/// rotates at runtime (no 64 pre-rendered frames), with that image's file
+/// name. `ship::single_sprite_ship` and `rotation_frame_filename` consult
+/// this, so the game rotates the sprite like the GeomanNL single-sprite
+/// ships. (Ships listed here with a few extra `ship_sNN` images use them
+/// as alternate looks/animation, handled by their batch module.)
+pub fn single_sprite_file(class: ShipClass) -> Option<&'static str> {
+    match class {
+        ShipClass::Aktgu | ShipClass::Artem | ShipClass::Ayrbs | ShipClass::Batde | ShipClass::Clofl | ShipClass::Crapl | ShipClass::Djila | ShipClass::Fopsl | ShipClass::Fweav | ShipClass::Garty | ShipClass::Gerhe | ShipClass::Klidr | ShipClass::Korsn | ShipClass::Mekpi | ShipClass::Moisp | ShipClass::Panav | ShipClass::Phepa | ShipClass::Quawr | ShipClass::Samat | ShipClass::Sefna | ShipClass::Staba | ShipClass::Telno | ShipClass::Tougr | ShipClass::Uosli | ShipClass::Venke | ShipClass::Xilcr | ShipClass::Yevme | ShipClass::Zeksh | ShipClass::Nisha | ShipClass::Deees | ShipClass::Ducla | ShipClass::Koaja | ShipClass::Oliha | ShipClass::Quasi | ShipClass::Radfi | ShipClass::Xxxas | ShipClass::Xxxma => Some("ship_s01.png"),
+        ShipClass::Qlore => Some("ship_x00_bmp.png"),
+        ShipClass::Rekas => Some("ship_x00_bmp.png"),
+        ShipClass::Geror => Some("ship_s0_00_bmp.png"),
+        ShipClass::Ostor => Some("ship_s0_00_bmp.png"),
+        ShipClass::Plala => Some("ship_s00_bmp.png"),
+        _ => None,
+    }
+}
+
 /// Rotation sprite filename override for ships whose extracted frames
 /// don't follow the default naming.
 pub fn rotation_frame_filename(class: ShipClass, frame: usize) -> Option<String> {
@@ -115,7 +133,7 @@ pub fn rotation_frame_filename(class: ShipClass, frame: usize) -> Option<String>
     if let Some(v) = b8::rotation_frame_filename(class, frame) {
         return Some(v);
     }
-    None
+    single_sprite_file(class).map(str::to_string)
 }
 
 pub fn insert_ship_components(ec: &mut EntityCommands, class: ShipClass, assets: &AssetServer) {

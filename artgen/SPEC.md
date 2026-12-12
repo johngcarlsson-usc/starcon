@@ -1,0 +1,53 @@
+# HD ship art: output format (the contract with the game)
+
+For each ship `<code>` (for example `earcr`, `aktgu`; the folder names under
+`assets/ships/`):
+
+```
+assets/ships_hd/<code>/
+  r00.png … r63.png   64 rotation frames
+  meta.json
+assets/ships_hd/index.json   list of codes that have HD art (build_index.py)
+```
+
+## Frames
+
+- **64 frames.** `r00` has the nose pointing straight up (north). Each next
+  frame is rotated 5.625° **counter-clockwise**, as seen on screen, so `r16`
+  points west (left), `r32` south, `r48` east.
+- **Size: exactly `hd_w`×`hd_h` from `work/inputs/<code>/info.json`.**
+  - For ships with 64 original frames, that is 4× the original canvas
+    (W×H becomes 4W×4H).
+  - For single-sprite ships (the game used to rotate one image), it is a
+    square canvas big enough for the hull at any angle.
+
+  The pivot is always the canvas centre. The game draws HD frames at 0.25
+  scale, so 1 HD pixel = 1/4 original pixel and the ship keeps its in-game
+  size and collision shape.
+- RGBA PNG with a transparent background, straight (non-premultiplied)
+  alpha, no drop shadow outside the hull. Engine glow is fine, but keep it
+  dim: the game composites its own effects.
+- The **silhouette** (alpha > 0.5), downscaled to the original size, should
+  overlap the original frame's silhouette with IoU ≥ 0.70, measured by
+  `check_frames.py`. Small details can change; the overall shape and size
+  must not.
+- Lighting: a fixed light direction on screen for all frames and all ships
+  (light from the upper left by default). The ship rotates; the light does
+  not.
+
+## meta.json
+
+```json
+{
+  "code": "aktgu",
+  "frames": 64,
+  "scale": 4,
+  "orig_w": 64, "orig_h": 100,
+  "hd_w": 352, "hd_h": 352,
+  "source": "concept: SDXL+ControlNet lineart; mesh: Hunyuan3D-2mini; render: Blender EEVEE",
+  "model": "artgen/models/aktgu.glb",
+  "notes": "free text"
+}
+```
+
+`model` is optional (omit it if no GLB was produced).

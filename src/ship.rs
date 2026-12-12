@@ -6084,7 +6084,8 @@ fn load_rotation_frames(
 /// TW fan ships that ship a single hull sprite (rotated at runtime) rather
 /// than 64 pre-baked rotation frames.
 pub fn single_sprite_ship(class: ShipClass) -> bool {
-    matches!(
+    crate::twl::single_sprite_file(class).is_some()
+        || matches!(
         class,
         ShipClass::Neodr
             | ShipClass::Iceco
