@@ -14,6 +14,22 @@ Full-size sheets: `artgen/work/sheets/<code>.png` (gitignored). Each sheet
 shows the original (rows 1 and 3) above the HD render (rows 2 and 4), every
 4th frame.
 
+Review videos (overhead → camera tilts to 30° → one full clockwise turn →
+back overhead, 9.5 s, same lights as the frames): `artgen/videos/<code>.mp4`,
+made by `scripts/orbit_video.sh <code>` (about 1.7 min per ship).
+
+What the videos show about the 3D:
+
+- **earcr**: convincing. The nacelles are cylinders, the head is domed
+  and the spine is round.
+- **venke**: a flat delta dart with a spherical tail pod and engine pods
+  underneath. Plausible for a Mode B design.
+- **kahbo**: the "half-sphere" side pods come out as flattened lenses, not
+  domes. Their near-vertical sides show grey streaks because the texture is
+  projected from above only. This is invisible in the game's top-down
+  frames, but it shows when the model banks. Possible fixes: a 3/4-view
+  concept as Hunyuan input, or a Hunyuan paint pass for the sides.
+
 Things for the owner to decide:
 
 1. **Rotation direction.** `SPEC.md` said the frames go counter-clockwise
