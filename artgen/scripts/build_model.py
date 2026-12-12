@@ -126,6 +126,27 @@ def apply_tweaks(mesh, tweaks):
             normal = [-1, 0, 0] if left else [1, 0, 0]
             half = sph.slice_plane([cx, cy, zmid], normal, cap=True)
             extra.append(half)
+        elif t["op"] == "arms":
+            # Tilt strut-and-ball arms out of the plane: each ball moves by
+            # dz (fraction of width), its strut shears linearly from the hub (stays straight).
+            # Each vertex outside the hub goes to the arm nearest in angle.
+            X, Y = u * wx, vv * wy
+            hx, hy, rh = t["hub"][0] * wx, t["hub"][1] * wy, t["hub_r"] * wx
+            dh = np.hypot(X - hx, Y - hy)
+            ang = np.arctan2(Y - hy, X - hx)
+            arms = t["arms"]
+            aang = np.array([np.arctan2(m["v"] * wy - hy, m["u"] * wx - hx) for m in arms])
+            diff = np.abs((ang[:, None] - aang[None, :] + np.pi) % (2 * np.pi) - np.pi)
+            near = diff.argmin(1)
+            for k, m in enumerate(arms):
+                bx, by, rb = m["u"] * wx, m["v"] * wy, m["r"] * wx
+                L = np.hypot(bx - hx, by - hy)
+                sel = (near == k) & (dh > rh)
+                along = ((X - hx) * (bx - hx) + (Y - hy) * (by - hy)) / L
+                w = np.clip((along - rh) / max(1e-6, L - rb - rh), 0, 1)  # linear: straight struts
+                inball = np.hypot(X - bx, Y - by) < rb
+                w = np.where(inball, 1.0, w)
+                v[sel, 2] += m["dz"] * wx * w[sel]
     out = trimesh.Trimesh(v, faces, process=False)
     out.remove_unreferenced_vertices()
     if extra:

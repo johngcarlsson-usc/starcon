@@ -11,6 +11,7 @@ The texture comes later (build_model.py projects rgba.png from above).
 """
 
 import argparse
+import json
 import os
 import sys
 import time
@@ -22,6 +23,7 @@ from PIL import Image
 ARTGEN = Path(__file__).resolve().parent.parent
 WORK = ARTGEN / "work"
 HY = WORK / "tools" / "Hunyuan3D-2.1"
+BUILD = ARTGEN / "ship_build.json"  # per-ship build options, e.g. {"radfi": {"clamp": 10}}
 
 
 def matte(img: Image.Image, tol: int = 18) -> Image.Image:
@@ -63,6 +65,18 @@ def main():
     cdir = WORK / "concepts" / a.code
     pick = a.concept or (cdir / "pick.txt").read_text().strip()
     rgba = matte(Image.open(cdir / f"{pick}.png"))
+    build = json.loads(BUILD.read_text()).get(a.code, {}) if BUILD.exists() else {}
+    if build.get("clamp"):
+        # Trim the concept to the original silhouette (dilated by clamp px at
+        # 1024): removes hull the model invented in holes and gaps.
+        import cv2
+        pm = (np.asarray(matte(Image.open(cdir / "prep.png")))[:, :, 3] > 127).astype(np.uint8)
+        k = int(build["clamp"]) * 2 + 1
+        pm = cv2.dilate(pm, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k, k)))
+        arr = np.asarray(rgba).copy()
+        arr[:, :, 3] = (arr[:, :, 3] * cv2.GaussianBlur(pm.astype(np.float32), (3, 3), 0)).astype(np.uint8)
+        rgba = Image.fromarray(arr, "RGBA")
+        print(f"{a.code}: concept clamped to the original silhouette (+{build['clamp']} px)")
     rgba.save(cdir / "rgba.png")
     (cdir / "pick.txt").write_text(pick + "\n")
 

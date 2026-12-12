@@ -51,10 +51,12 @@ PROMPT_B = ("Turn this crude placeholder spaceship sprite into a properly design
             "colour scheme, and keep every feature where it is (wings, engines, weapons, "
             "pods, struts, antennae, tail modules); every coloured shape in the sprite must "
             "still be visible as a part of the ship, in its own colour. Interpret flat colour areas as real armour plates, hull sections, "
-            "cockpits, engines and weapon mounts. The ship is the '{name}'{desc}.")
+            "cockpits, engines and weapon mounts. The sprite is pixelated: every edge, "
+            "including the borders between colour areas, must be smooth and clean with no "
+            "pixel stair-steps. The ship is the '{name}'{desc}.")
 
 
-def prep(code: str, smooth: bool = True) -> Image.Image:
+def prep(code: str, smooth: bool = True, median: bool = False) -> Image.Image:
     """The north sprite on a white square, SIZE px. With smooth (default) the
     pixel staircase is removed before the model sees it: colours are upscaled
     smoothly (after filling transparent pixels with the nearest hull colour,
@@ -85,6 +87,11 @@ def prep(code: str, smooth: bool = True) -> Image.Image:
     rgb = arr[:, :, :3][ys[near], xs[near]].reshape(side, side, 3)
     rgb[fg] = arr[:, :, :3][fg]
     rgb_big = cv2.resize(rgb, (SIZE, SIZE), interpolation=cv2.INTER_CUBIC)
+    if median:
+        # round the staircases between colour areas too (placeholder art only:
+        # it would eat fine detail on good Mode A sprites)
+        kk = int(1.6 * SIZE / side) | 1
+        rgb_big = cv2.medianBlur(cv2.medianBlur(rgb_big, min(kk, 255)), min(kk, 255))
     a = cv2.resize(fg.astype(np.float32), (SIZE, SIZE), interpolation=cv2.INTER_LINEAR)
     k = SIZE / side
     a = cv2.GaussianBlur(a, (0, 0), sigmaX=0.9 * k)
@@ -149,7 +156,7 @@ def main():
         prompt += " " + extra
     out = WORK / "concepts" / a.code
     out.mkdir(parents=True, exist_ok=True)
-    p = prep(a.code)
+    p = prep(a.code, median=(mode == "B"))
     p.save(out / "prep.png")
     name = f"artgen_{a.code}.png"
     p.save(COMFY / "input" / name)
