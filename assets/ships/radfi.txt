@@ -1,0 +1,11 @@
+Radean Firestorm (TW-Light)
+
+fire = in attack mode only: launch a heavy missile from the nose
+(4 damage, range 1600). A spark at the nose grows as the battery
+charges.
+
+special = toggle defense mode. In defense mode the guns are off, the
+hull changes shape, and every crew point lost adds 4 to the battery.
+
+The Firestorm starts with only 4 of 36 battery and recharges very
+slowly on its own, so it has to soak damage in defense mode to fight.
