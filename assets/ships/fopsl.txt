@@ -1,12 +1,8 @@
+FopVob Sling (TW-Light)
 
-Fop-Vop Sling.
+fire = queue up an orbiting stone (up to 15). Each new stone joins
+the ring swinging back and forth through the ship.
 
-
-Main weapon:
-
-ballistic thingy, which does 1 damage.
-
-
-Special:
-
-creates a field, in which the weapons are trapped and oscillate. When special is released, or energy runs out, the trapped weapons are released at once. A maximum of 8 shots can be trapped/ released this way.
+special = hold to keep the stones swinging; release and every stone
+on its outward swing is flung forward at its current speed plus the
+ship's, slinging a volley of rocks at the enemy.
