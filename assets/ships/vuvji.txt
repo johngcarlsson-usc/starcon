@@ -1,0 +1,8 @@
+Vuv Jinx (TW-Light)
+
+fire = a shotgun blast of eight short line shots fanned out astern
+(1 damage each, range only 120), so point your tail at the enemy.
+
+special = hold for reverse thrust in place of the engine (free). As in
+the original it pushes 180 radians round from the nose, so you slide
+backwards and off to one side.

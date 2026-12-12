@@ -1,0 +1,11 @@
+Space Monster Mangler (TW-Light)
+
+fire = lunge: a burst up to speed 624 that opens a 2-second tentacle
+window (hold to keep lunging). Touch an enemy ship during the window
+and the Mangler latches on, riding it with its helm and battery
+recharge locked, and grinds 4 damage out over the rest of the window.
+Every ram also spits the enemy away hard along the Mangler's nose.
+
+special = five spider mines fanned out 210 degrees astern. They drift,
+slow and whirl for 8 seconds; any enemy ship or shot that touches one is
+stopped dead, and a ship loses thrust and turning for 0.75 seconds.
