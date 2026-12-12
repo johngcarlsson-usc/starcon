@@ -187,8 +187,22 @@ impl ShipStats {
             .collect::<Vec<_>>()
             .join(" ");
 
+        // TW .ini values often carry trailing `; comments` (`SpeedMax = 25
+        // ;30`), and a few integer fields hold fractions (`WeaponRate =
+        // 1.5`). Strip the comment, then parse; if an integer field won't
+        // parse, fall back to the number truncated (Allegro `atoi`-like),
+        // instead of silently reading 0.
         fn g<T: std::str::FromStr + Default>(sec: &ini::Properties, k: &str) -> T {
-            sec.get(k).unwrap_or("").trim().parse().unwrap_or_default()
+            let raw = sec.get(k).unwrap_or("");
+            let v = raw.split(';').next().unwrap_or("").trim();
+            v.parse()
+                .ok()
+                .or_else(|| {
+                    let tok = v.split_whitespace().next()?;
+                    let f: f64 = tok.parse().ok()?;
+                    format!("{}", f.trunc() as i64).parse().ok().or_else(|| tok.parse().ok())
+                })
+                .unwrap_or_default()
         }
 
         Ok(Self {
