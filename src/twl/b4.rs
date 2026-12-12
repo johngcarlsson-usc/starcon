@@ -2260,7 +2260,7 @@ impl Plugin for BatchPlugin {
     fn build(&self, app: &mut App) {
         app.add_systems(
             FixedUpdate,
-            (
+            ((
                 (
                     tick_herex,
                     tick_ilwsp,
@@ -2293,7 +2293,7 @@ impl Plugin for BatchPlugin {
                     tick_kt_ions,
                 ),
             )
-                .run_if(crate::netcode::role_is_authoritative),
+                .run_if(crate::netcode::role_is_authoritative)).in_set(super::TwlSimSet)
         )
         .add_systems(
             Update,

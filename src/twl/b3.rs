@@ -2547,7 +2547,7 @@ impl Plugin for BatchPlugin {
     fn build(&self, app: &mut App) {
         app.add_systems(
             FixedUpdate,
-            (
+            ((
                 (
                     tick_earc3,
                     tick_estgu,
@@ -2577,7 +2577,7 @@ impl Plugin for BatchPlugin {
                     tick_fx,
                 ),
             )
-                .run_if(crate::netcode::role_is_authoritative),
+                .run_if(crate::netcode::role_is_authoritative)).in_set(super::TwlSimSet)
         )
         .add_systems(
             Update,

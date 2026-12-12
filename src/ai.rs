@@ -141,6 +141,7 @@ impl Plugin for AiPlugin {
                 tick_ai_pilots
                     .after(crate::input::SlotInputProducerSet)
                     .before(crate::ship::apply_player_input)
+                    .before(crate::twl::TwlSimSet)
                     .run_if(in_state(crate::AppState::InMatch))
                     // AI only drives ships on the authoritative peer;
                     // the guest receives AI-controlled ships as snapshot

@@ -2816,7 +2816,7 @@ impl Plugin for BatchPlugin {
     fn build(&self, app: &mut App) {
         app.add_systems(
             FixedUpdate,
-            (
+            ((
                 (
                     tick_quasi,
                     tick_quasi_objects.after(tick_quasi),
@@ -2845,11 +2845,11 @@ impl Plugin for BatchPlugin {
                 ),
             )
                 .after(crate::ship::apply_player_input)
-                .run_if(crate::netcode::role_is_authoritative),
+                .run_if(crate::netcode::role_is_authoritative)).in_set(super::TwlSimSet)
         )
         .add_systems(
             FixedUpdate,
-            strsc_collisions.before(crate::ship::handle_projectile_hits).run_if(crate::netcode::role_is_authoritative),
+            (strsc_collisions.before(crate::ship::handle_projectile_hits).run_if(crate::netcode::role_is_authoritative)).in_set(super::TwlSimSet)
         )
         .add_systems(Update, (draw_b6, animate_b6_sprites, pose_b6_parts.after(crate::ship::swap_rotation_frame)))
         .add_systems(PostUpdate, apply_b6_look);

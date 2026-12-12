@@ -2828,7 +2828,7 @@ impl Plugin for BatchPlugin {
     fn build(&self, app: &mut App) {
         app.add_systems(
             FixedUpdate,
-            (
+            ((
                 b1_collisions.before(crate::ship::handle_projectile_hits),
                 tick_aktgu,
                 tick_objects,
@@ -2845,11 +2845,11 @@ impl Plugin for BatchPlugin {
                 batde_field,
                 tick_decoys,
             )
-                .run_if(crate::netcode::role_is_authoritative),
+                .run_if(crate::netcode::role_is_authoritative)).in_set(super::TwlSimSet)
         )
         .add_systems(
             FixedUpdate,
-            (
+            ((
                 tick_bipka,
                 tick_bogce,
                 tick_bogg_missiles,
@@ -2863,7 +2863,7 @@ impl Plugin for BatchPlugin {
                 bahbu_move.after(crate::ship::apply_player_input),
                 bipka_move.after(crate::ship::apply_player_input).after(tick_bipka),
             )
-                .run_if(crate::netcode::role_is_authoritative),
+                .run_if(crate::netcode::role_is_authoritative)).in_set(super::TwlSimSet)
         )
         .add_systems(
             Update,

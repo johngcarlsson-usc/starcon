@@ -2816,7 +2816,7 @@ impl Plugin for BatchPlugin {
     fn build(&self, app: &mut App) {
         app.add_systems(
             FixedUpdate,
-            (
+            ((
                 (
                     tick_uosli,
                     tick_utwde,
@@ -2843,11 +2843,11 @@ impl Plugin for BatchPlugin {
                 ),
                 tick_b8_upkeep,
             )
-                .run_if(crate::netcode::role_is_authoritative),
+                .run_if(crate::netcode::role_is_authoritative)).in_set(super::TwlSimSet)
         )
         .add_systems(
             FixedUpdate,
-            (
+            ((
                 uosli_move.after(crate::ship::apply_player_input),
                 velcr_move.after(crate::ship::apply_player_input),
                 venke_move.after(crate::ship::apply_player_input),
@@ -2855,7 +2855,7 @@ impl Plugin for BatchPlugin {
                 yevme_move.after(crate::ship::apply_player_input),
                 yusra_move.after(crate::ship::apply_player_input),
             )
-                .run_if(crate::netcode::role_is_authoritative),
+                .run_if(crate::netcode::role_is_authoritative)).in_set(super::TwlSimSet)
         )
         .add_systems(Update, (animate_b8, pose_b8_hulls.after(crate::ship::swap_rotation_frame), draw_b8));
     }

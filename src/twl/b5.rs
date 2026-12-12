@@ -2304,7 +2304,7 @@ impl Plugin for BatchPlugin {
     fn build(&self, app: &mut App) {
         app.add_systems(
             FixedUpdate,
-            (
+            ((
                 (
                     tick_mekpi,
                     tick_mek_saws.after(tick_mekpi),
@@ -2334,11 +2334,11 @@ impl Plugin for BatchPlugin {
                 ),
                 tick_b5_upkeep,
             )
-                .run_if(crate::netcode::role_is_authoritative),
+                .run_if(crate::netcode::role_is_authoritative)).in_set(super::TwlSimSet)
         )
         .add_systems(
             FixedUpdate,
-            nisha_drive.after(crate::ship::apply_player_input).after(tick_nisha).run_if(crate::netcode::role_is_authoritative),
+            (nisha_drive.after(crate::ship::apply_player_input).after(tick_nisha).run_if(crate::netcode::role_is_authoritative)).in_set(super::TwlSimSet)
         )
         .add_systems(Update, (animate_b5, pose_b5_hulls.after(crate::ship::swap_rotation_frame), draw_b5));
     }

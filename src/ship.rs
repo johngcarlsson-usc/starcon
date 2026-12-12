@@ -3576,6 +3576,7 @@ impl Plugin for ShipPlugin {
                 (apply_control_jams, apply_control_scrambles)
                     .after(input::gather_slot_inputs)
                     .before(apply_player_input)
+                    .before(crate::twl::TwlSimSet)
                     .run_if(crate::netcode::role_is_authoritative),
             );
         // Bevy 0.18's `add_systems` macro caps a single tuple at 20

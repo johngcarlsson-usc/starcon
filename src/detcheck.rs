@@ -114,6 +114,7 @@ impl Plugin for DetCheckPlugin {
                 FixedUpdate,
                 scripted_inputs
                     .after(crate::input::SlotInputProducerSet)
+                    .before(crate::twl::TwlSimSet)
                     .run_if(in_state(AppState::InMatch)),
             )
             .add_systems(FixedLast, tick_end.run_if(in_state(AppState::InMatch)))

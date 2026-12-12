@@ -147,10 +147,18 @@ pub fn insert_ship_components(ec: &mut EntityCommands, class: ShipClass, assets:
     b8::insert_ship_components(ec, class, assets);
 }
 
+/// Every TW-Light batch's simulation systems live in this set, which runs
+/// after the tick's `SlotInputs` are final (gathered, scripted, jammed).
+/// Without it, Bevy may order a batch system before the input producer,
+/// so it reads stale or empty input (seen as "never fires" in shiptest).
+#[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct TwlSimSet;
+
 pub struct TwlPlugin;
 
 impl Plugin for TwlPlugin {
     fn build(&self, app: &mut App) {
+        app.configure_sets(FixedUpdate, TwlSimSet.after(crate::input::SlotInputProducerSet));
         app.add_plugins(b1::BatchPlugin);
         app.add_plugins(b2::BatchPlugin);
         app.add_plugins(b3::BatchPlugin);

@@ -2735,7 +2735,7 @@ impl Plugin for BatchPlugin {
     fn build(&self, app: &mut App) {
         app.add_systems(
             FixedUpdate,
-            (
+            ((
                 (
                     tick_choex,
                     tick_clofl,
@@ -2762,9 +2762,9 @@ impl Plugin for BatchPlugin {
                     tick_b2_upkeep,
                 ),
             )
-                .run_if(crate::netcode::role_is_authoritative),
+                .run_if(crate::netcode::role_is_authoritative)).in_set(super::TwlSimSet)
         )
-        .add_systems(FixedUpdate, crapl_turn_right.after(crate::ship::apply_player_input))
+        .add_systems(FixedUpdate, (crapl_turn_right.after(crate::ship::apply_player_input)).in_set(super::TwlSimSet))
         .add_systems(
             Update,
             (draw_b2, animate_deees.after(crate::ship::swap_rotation_frame), pose_ducla_parts, animate_b2_sprites),
