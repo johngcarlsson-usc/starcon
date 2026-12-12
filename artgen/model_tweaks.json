@@ -1,0 +1,11 @@
+{
+ "_doc": "Per-ship 3D shape tweaks applied by build_model.py after orientation, before decimation. Coordinates are normalised to the hull's top-down bbox: u = 0 left .. 1 right, v = 0 nose .. 1 tail (same as the concept image). Lengths (r, dz) are fractions of the bbox width. Only Z changes, so the top-down silhouette and the hitbox are unaffected.",
+ "earcr": [
+  {"op": "drop", "comment": "side pods hang below the spine like landing legs; struts slope down to them",
+   "t0": 0.22, "t1": 0.62, "v0": 0.33, "v1": 0.42, "dz": 0.55}
+ ],
+ "kahbo": [
+  {"op": "dome", "comment": "left half-disc pod -> half-dome", "u": 0.30, "v": 0.689, "r": 0.295, "side": "left", "top": 0.85, "bottom": 0.25},
+  {"op": "dome", "comment": "right half-disc pod -> half-dome", "u": 0.70, "v": 0.689, "r": 0.295, "side": "right", "top": 0.85, "bottom": 0.25}
+ ]
+}

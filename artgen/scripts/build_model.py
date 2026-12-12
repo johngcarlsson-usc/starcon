@@ -15,6 +15,7 @@
 
 import argparse
 import itertools
+import json
 from pathlib import Path
 
 import cv2
@@ -81,6 +82,57 @@ def fill_background(rgba):
     return rgb
 
 
+TWEAKS = ARTGEN / "model_tweaks.json"
+
+
+def smoothstep(e0, e1, x):
+    t = np.clip((x - e0) / (e1 - e0), 0, 1)
+    return t * t * (3 - 2 * t)
+
+
+def apply_tweaks(mesh, tweaks):
+    """Shape edits from model_tweaks.json, Z only in effect (the top-down
+    silhouette is preserved). mesh: +Y nose, +Z top. Returns a new mesh."""
+    v = mesh.vertices.copy()
+    lo, hi = v.min(0), v.max(0)
+    wx, wy = hi[0] - lo[0], hi[1] - lo[1]
+    u = (v[:, 0] - lo[0]) / wx            # 0 left .. 1 right
+    vv = (hi[1] - v[:, 1]) / wy           # 0 nose .. 1 tail
+    extra = []
+    faces = mesh.faces
+    for t in tweaks:
+        if t["op"] == "drop":
+            # lower everything away from the centre line (|u-0.5|/0.5 from t0 to t1),
+            # behind v0..v1, by dz * width
+            side = np.abs(u - 0.5) / 0.5
+            w = smoothstep(t["t0"], t["t1"], side) * smoothstep(t["v0"], t["v1"], vv)
+            v[:, 2] -= t["dz"] * wx * w
+        elif t["op"] == "dome":
+            # replace a half-disc pod (flat edge at u, centre v, radius r) with a
+            # closed half-dome: top cap height top*r, underside bottom*r
+            cx, cy, r = lo[0] + t["u"] * wx, hi[1] - t["v"] * wy, t["r"] * wx
+            d = np.hypot(v[:, 0] - cx, v[:, 1] - cy)
+            left = t["side"] == "left"
+            outward = (v[:, 0] <= cx) if left else (v[:, 0] >= cx)
+            sel = outward & (d < r * 1.03)
+            if not sel.any():
+                continue
+            zmid = float(np.median(v[sel, 2]))
+            faces = faces[~sel[faces].all(axis=1)]
+            sph = trimesh.creation.uv_sphere(radius=1.0, count=[48, 96])
+            sv = sph.vertices.copy()
+            sv[:, 2] = np.where(sv[:, 2] > 0, sv[:, 2] * t["top"], sv[:, 2] * t["bottom"])
+            sph = trimesh.Trimesh(sv * [r, r, r] + [cx, cy, zmid], sph.faces)
+            normal = [-1, 0, 0] if left else [1, 0, 0]
+            half = sph.slice_plane([cx, cy, zmid], normal, cap=True)
+            extra.append(half)
+    out = trimesh.Trimesh(v, faces, process=False)
+    out.remove_unreferenced_vertices()
+    if extra:
+        out = trimesh.util.concatenate([out] + extra)
+    return out
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("code")
@@ -115,14 +167,62 @@ def main():
     # Hunyuan models in most detail; keep +Z, but flip if the mesh is mirrored
     # relative to the concept (checked by IoU above). Recompute mesh.
     mesh = trimesh.Trimesh(v0 @ m.T, raw.faces, process=True)
+    tweaks = json.loads(TWEAKS.read_text()).get(a.code, []) if TWEAKS.exists() else []
+    base_bounds = mesh.bounds.copy()  # texture registration uses the untweaked bbox
+    if tweaks:
+        mesh = apply_tweaks(mesh, tweaks)
+        print(f"{a.code}: applied {len(tweaks)} shape tweak(s): {', '.join(t['op'] for t in tweaks)}")
     if len(mesh.faces) > a.faces:
         mesh = mesh.simplify_quadric_decimation(face_count=a.faces)
 
     # Planar UVs from above: map mesh XY bbox onto the concept hull bbox.
-    lo, hi = mesh.bounds
+    lo, hi = base_bounds
     H, W = rgba.shape[:2]
     u = (bx0 + (mesh.vertices[:, 0] - lo[0]) / (hi[0] - lo[0]) * (bx1 - bx0)) / W
     py = by0 + (hi[1] - mesh.vertices[:, 1]) / (hi[1] - lo[1]) * (by1 - by0)
+    # Steep faces (walls, dome rims) would sample the concept's outline and
+    # highlight pixels and smear them down the wall. Pull their texture
+    # lookup inward (along the gradient of the inside-distance field) by up to
+    # PULL px, scaled by steepness, never past the local hull centre.
+    inside = (rgba[:, :, 3] > 127).astype(np.uint8)
+    # signed distance (positive inside): its gradient points into the hull from
+    # both sides of the outline, so wall vertices sitting in a gap still move in
+    dt = cv2.GaussianBlur(cv2.distanceTransform(inside, cv2.DIST_L2, 5)
+                          - cv2.distanceTransform(1 - inside, cv2.DIST_L2, 5), (0, 0), 2)
+    gy, gx = np.gradient(dt)
+    PULL = 0.02 * max(H, W)
+    nz = np.abs(mesh.vertex_normals[:, 2])
+    px = np.clip(u * W, 0, W - 1)
+    pyc = np.clip(py, 0, H - 1)
+    ix, iy = px.astype(int), pyc.astype(int)
+    g = np.c_[gx[iy, ix], gy[iy, ix]]
+    gn = np.linalg.norm(g, axis=1, keepdims=True)
+    step = (PULL * (1 - nz) ** 2)[:, None] * g / np.maximum(gn, 1e-6)
+    step = np.where(gn > 1e-3, step, 0)
+    # never step further than the distance to the medial axis (keeps thin parts' colour)
+    cand = np.c_[px, pyc] + step
+    cx2 = np.clip(cand[:, 0], 0, W - 1).astype(int)
+    cy2 = np.clip(cand[:, 1], 0, H - 1).astype(int)
+    ok = dt[cy2, cx2] >= dt[iy, ix]
+    px = np.where(ok, cand[:, 0], px)
+    py = np.where(ok, cand[:, 1], py)
+    # Dome walls (flat inner faces made by the "dome" tweak): every vertex sits
+    # on one column of the concept, so sample the dome body instead.
+    vx = mesh.vertices
+    for t in tweaks:
+        if t["op"] != "dome":
+            continue
+        cxm = lo[0] + t["u"] * (hi[0] - lo[0])
+        rm = t["r"] * (hi[0] - lo[0])
+        cym = hi[1] - t["v"] * (hi[1] - lo[1])
+        wall = (np.abs(vx[:, 0] - cxm) < 0.02 * rm) & (np.abs(vx[:, 1] - cym) < 1.02 * rm)
+        sgn = -1 if t["side"] == "left" else 1
+        # one plain spot on the dome (rear-outer quadrant), so the wall is flat colour
+        spot_x = bx0 + (cxm + sgn * 0.5 * rm - lo[0]) / (hi[0] - lo[0]) * (bx1 - bx0)
+        spot_y = by0 + (hi[1] - (cym - 0.5 * rm)) / (hi[1] - lo[1]) * (by1 - by0)
+        px = np.where(wall, spot_x, px)
+        py = np.where(wall, spot_y, py)
+    u = px / W
     v = 1.0 - py / H
     tex = Image.fromarray(fill_background(rgba.copy())).resize((a.tex, a.tex), Image.LANCZOS)
     mat = trimesh.visual.material.PBRMaterial(baseColorTexture=tex, metallicFactor=0.35,

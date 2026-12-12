@@ -146,6 +146,55 @@ scripts/orbit_video.sh <code>            # review video -> artgen/videos/<code>.
 6. `optimize_frames.py` zeroes the RGB of alpha-0 pixels and re-saves with
    `optimize=True`. Lossless, about 40% smaller.
 
+## 3D shape tweaks (`artgen/model_tweaks.json`)
+
+Owner feedback on the pilot videos: earcr's side pods should read as landing
+legs below a suspended spine, and kahbo's half-discs should be domes. Fixed in
+the 3D model, not the concept. `build_model.py` applies per-ship ops after
+orientation and before decimation:
+
+- **`drop`**: lowers everything away from the centre line (smoothstep from
+  `t0` to `t1` of the half-width, behind `v0`..`v1`) by `dz` × width. It only
+  changes Z, so the top-down silhouette is untouched. For earcr the struts
+  now slope down to the pods.
+- **`dome`**: removes the pod's mesh and inserts a closed half-dome. It is a
+  UV sphere with radius `r` × width, the upper half scaled to `top`, the
+  lower half to `bottom`, sliced at the flat edge and capped. The cap would
+  otherwise sample one column of the concept and streak, so its texture is
+  taken from one plain spot on the dome.
+- Texture registration uses the **untweaked** bounds. Keep `r` within the
+  pod's real extent: at 0.31 the kahbo domes stuck out 2% and shifted the
+  texture.
+
+General texture fix made along the way: steep faces sample the concept
+**inward** along the signed-distance gradient, by up to 2% of the image,
+scaled by (1 − |n_z|)². Walls and dome rims now take hull colour instead of
+smearing the outline and highlight pixels down the side. This applies to
+every ship.
+
+Both pilots still pass after the tweaks: earcr IoU 0.90, kahbo 0.84.
+
+## Picking concept seeds (roster run)
+
+- **Feature hints** for every Mode B ship are in `artgen/ship_prompts.json`
+  (`{code: text}`). `concept.py` appends them automatically; `--extra`
+  overrides. Each hint is written from the sprite: name every coloured part
+  and where it sits, and say "empty space" for holes and gaps (rings,
+  arches, forks), or the model fills them in.
+- `scripts/review_concepts.py <codes>` shows the prep and every seed,
+  labelled with the **concept silhouette IoU** against the prep. It
+  predicts the final check:
+  - earcr: concept 0.91 → frames 0.90
+  - kahbo: 0.99 → 0.85
+  - venke: 0.92 → 0.79
+
+  Thin parts lose the most in the mesh stage. Rule of thumb: pick seeds
+  with concept IoU **≥ 0.85** (Mode B) or **≥ 0.9** (Mode A), then pick
+  on looks.
+- The first Mode B prompt let the model redesign outlines: choex seeds 1–3
+  grew a pointed nose (IoU 0.33–0.37). `PROMPT_B` now demands the exact
+  outline, with every notch, gap and hole, and nothing added or left out.
+
 ## Environment
 
 - `artgen/.venv` is a **conda prefix env**, not a stdlib venv: Python 3.12

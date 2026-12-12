@@ -4,6 +4,9 @@ top-down render with Qwen-Image-Edit (Rapid AIO) through a running ComfyUI.
     python scripts/concept.py <code> [--mode A|B] [--seeds 4] [--seed 1]
                              [--extra "prompt text"] [--ckpt ...]
 
+Ship-specific feature hints live in artgen/ship_prompts.json ({code: text});
+--extra overrides them.
+
 Writes work/concepts/<code>/s<seed>.png (square, 1024 px, plain background)
 plus prep.png (the sprite as fed to the model) and prompt.txt.
 Mode defaults to the one in work/triage.json.
@@ -41,7 +44,10 @@ PROMPT_A = ("Redraw this low-resolution pixel-art spaceship sprite as a {style}.
             "The ship is the '{name}'.")
 
 PROMPT_B = ("Turn this crude placeholder spaceship sprite into a properly designed "
-            "spaceship: a {style}. Keep the same overall outline and size, the same "
+            "spaceship: a {style}. The outline must match the sprite exactly: the same "
+            "width, height and contour, including every notch, gap and hole; add nothing "
+            "outside the sprite's outline (no extra nose, wings or fins) and leave nothing "
+            "out. Keep the same "
             "colour scheme, and keep every feature where it is (wings, engines, weapons, "
             "pods, struts, antennae, tail modules); every coloured shape in the sprite must "
             "still be visible as a part of the ship, in its own colour. Interpret flat colour areas as real armour plates, hull sections, "
@@ -137,8 +143,10 @@ def main():
     desc = " ".join(info.get("description", "").split())[:300]
     tmpl = PROMPT_A if mode == "A" else PROMPT_B
     prompt = tmpl.format(style=STYLE, name=info["name"], desc=f" ({desc})" if desc else "")
-    if a.extra:
-        prompt += " " + a.extra
+    hints = json.loads((ARTGEN / "ship_prompts.json").read_text()) if (ARTGEN / "ship_prompts.json").exists() else {}
+    extra = a.extra or hints.get(a.code, "")
+    if extra:
+        prompt += " " + extra
     out = WORK / "concepts" / a.code
     out.mkdir(parents=True, exist_ok=True)
     p = prep(a.code)
