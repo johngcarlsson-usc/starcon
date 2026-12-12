@@ -1,0 +1,9 @@
+Tau Mercury (TW-Light)
+
+fire = a spray of fast shells (2 damage each) with random spread and
+range.
+
+special = hold to come off the rails. The Mercury steers by banking and
+normally runs on rails: sideways drift is braked away and its velocity
+follows the nose. While special is held the drift is free and both
+nacelles shed damaging sparks.
