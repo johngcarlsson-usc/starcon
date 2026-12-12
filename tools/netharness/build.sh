@@ -16,11 +16,17 @@ if [[ "${1:-}" == "--release" ]]; then
   CARGO_FLAGS+=(--release)
 fi
 DIST="${DIST:-target/netharness-dist}"
-
-cargo build "${CARGO_FLAGS[@]}" --bin starcon --target wasm32-unknown-unknown
-mkdir -p "$DIST"
-wasm-bindgen --no-typescript --target web --out-dir "$DIST" --out-name starcon \
-  "target/wasm32-unknown-unknown/$PROFILE_DIR/starcon.wasm"
+# Honour a shared CARGO_TARGET_DIR (several worktrees building at once):
+# hold a lock from cargo build through wasm-bindgen so another worktree's
+# build can't overwrite starcon.wasm before we've bundled it.
+TARGET_DIR="${CARGO_TARGET_DIR:-target}"
+mkdir -p "$TARGET_DIR" "$DIST"
+(
+  flock 9
+  cargo build "${CARGO_FLAGS[@]}" --bin starcon --target wasm32-unknown-unknown
+  wasm-bindgen --no-typescript --target web --out-dir "$DIST" --out-name starcon \
+    "$TARGET_DIR/wasm32-unknown-unknown/$PROFILE_DIR/starcon.wasm"
+) 9>"$TARGET_DIR/.wasm-build.lock"
 SHA=$(git rev-parse --short HEAD 2>/dev/null || echo local)
 sed "s|__BUILD_SHA__|${SHA}|g" web/index.html > "$DIST/index.html"
 sed "s|__BUILD_SHA__|${SHA}|g" web/manifest.json > "$DIST/manifest.json"
