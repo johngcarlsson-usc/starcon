@@ -252,12 +252,16 @@ fn shiptest_script(t: u64, slot: usize) -> PlayerInput {
 fn shiptest_place(
     det: Res<DetCheck>,
     tick: Res<SimTick>,
-    mut ships: Query<(&Ship, &mut avian2d::prelude::Position, &mut Rotation, &mut LinearVelocity, &mut AngularVelocity)>,
+    mut ships: Query<(&Ship, &mut avian2d::prelude::Position, &mut Rotation, &mut LinearVelocity, &mut AngularVelocity, &mut Crew)>,
 ) {
     if !det.shiptest || tick.0 > 2 {
         return;
     }
-    for (s, mut p, mut r, mut v, mut w) in &mut ships {
+    for (s, mut p, mut r, mut v, mut w, mut crew) in &mut ships {
+        if s.player_slot == 1 {
+            crew.max = 999;
+            crew.current = 999;
+        }
         let (pos, ang) = if s.player_slot == 0 { (Vec2::ZERO, 0.0) } else { (Vec2::new(0.0, 320.0), std::f32::consts::PI) };
         p.0 = pos;
         *r = Rotation::radians(ang);
