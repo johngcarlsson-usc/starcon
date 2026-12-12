@@ -24,6 +24,9 @@ mod splitscreen;
 mod mobile_controls;
 mod starfield;
 mod timeflow;
+mod ui_theme;
+mod splash;
+mod ship_select;
 mod ultimate;
 
 use bevy::prelude::*;
@@ -40,6 +43,10 @@ pub enum AppState {
     /// the match. Local melee builds all teams in sequence; online
     /// melee builds the local team and exchanges rosters.
     TeamSelect,
+    /// Pre-match ship selector for local matches (`ship_select`): each
+    /// local player picks a ship from the card grid, then the match
+    /// starts with those ships.
+    ShipSelect,
     /// Online lobby: connect to the matchbox signaling server,
     /// wait for peers, and transition to InMatch once the GGRS
     /// session is ready.
@@ -133,6 +140,9 @@ fn main() {
             rollback::RollbackPlugin,
             rollnet::RollnetPlugin,
             splitscreen::SplitScreenPlugin,
+            ui_theme::UiThemePlugin,
+            splash::SplashPlugin,
+            ship_select::ShipSelectPlugin,
         ))
         .init_resource::<ship::PreloadedAssets>()
         .add_systems(Startup, (setup_camera, ship::preload_all_assets))
@@ -161,9 +171,10 @@ fn setup_camera(mut commands: Commands) {
 /// either `InMatch` for local play or `LobbyOnline` for online).
 fn advance_loading_to_menu(
     catalog: Option<Res<ship::ShipCatalog>>,
+    splash: Option<Res<splash::SplashDone>>,
     mut next: ResMut<NextState<AppState>>,
 ) {
-    if catalog.is_some() {
+    if catalog.is_some() && splash.is_some() {
         next.set(AppState::MainMenu);
     }
 }

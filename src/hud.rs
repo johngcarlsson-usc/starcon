@@ -117,8 +117,8 @@ impl Plugin for HudPlugin {
     }
 }
 
-const BAR_HEIGHT_PX: f32 = 12.0;
-const PANEL_BG: Color = Color::srgba(0.08, 0.10, 0.16, 0.85);
+const BAR_HEIGHT_PX: f32 = 8.0;
+const PANEL_BG: Color = Color::srgba(0.035, 0.060, 0.120, 0.80);
 /// HUD column width: full when playing with keyboard, compact when the
 /// on-screen touch controls are showing (so it doesn't crowd a phone).
 const HUD_WIDTH_FULL: f32 = 220.0;
@@ -169,7 +169,7 @@ fn compact_hud_for_touch(
     }
 }
 
-fn setup_hud(mut commands: Commands, config: Res<crate::ship::MatchConfig>) {
+fn setup_hud(mut commands: Commands, config: Res<crate::ship::MatchConfig>, fonts: Res<crate::ui_theme::UiFonts>) {
     // Right-edge column with one panel per active slot stacked
     // vertically. Slot count comes from `MatchConfig` — the
     // current match's player count.
@@ -193,7 +193,7 @@ fn setup_hud(mut commands: Commands, config: Res<crate::ship::MatchConfig>) {
         ))
         .with_children(|column| {
             for slot in 0..n {
-                spawn_player_panel(column, slot);
+                spawn_player_panel(column, slot, &fonts);
             }
         });
 
@@ -215,8 +215,10 @@ fn setup_hud(mut commands: Commands, config: Res<crate::ship::MatchConfig>) {
         .with_children(|root| {
             root.spawn((
                 Text::new(""),
-                TextFont::from_font_size(40.0),
-                TextColor(Color::srgb(1.0, 1.0, 1.0)),
+                fonts.display(36.0),
+                TextColor(crate::ui_theme::TEXT),
+                TextShadow { offset: Vec2::new(0.0, 3.0), color: Color::srgba(0.0, 0.3, 0.55, 0.85) },
+                TextLayout::new_with_justify(Justify::Center),
                 StatusBanner,
             ));
         });
@@ -230,13 +232,8 @@ fn despawn_hud(mut commands: Commands, q: Query<Entity, With<HudNode>>) {
     }
 }
 
-fn spawn_player_panel(parent: &mut ChildSpawnerCommands, slot: usize) {
-    let player_label = match slot {
-        0 => Color::srgb(0.6, 0.9, 1.0), // cyan
-        1 => Color::srgb(1.0, 0.7, 0.6), // orange
-        2 => Color::srgb(0.6, 1.0, 0.7), // green
-        _ => Color::srgb(1.0, 0.6, 1.0), // magenta
-    };
+fn spawn_player_panel(parent: &mut ChildSpawnerCommands, slot: usize, fonts: &crate::ui_theme::UiFonts) {
+    let player_label = crate::ui_theme::player_color(slot);
 
     parent
         .spawn((
@@ -246,15 +243,18 @@ fn spawn_player_panel(parent: &mut ChildSpawnerCommands, slot: usize) {
                 flex_direction: FlexDirection::Column,
                 padding: UiRect::all(Val::Px(10.0)),
                 row_gap: Val::Px(6.0),
+                border: UiRect::left(Val::Px(3.0)),
+                border_radius: BorderRadius::all(Val::Px(7.0)),
                 ..default()
             },
             BackgroundColor(PANEL_BG),
+            BorderColor::all(player_label),
         ))
         .with_children(|panel| {
             // Heading: e.g. "P1  Earthling Cruiser"
             panel.spawn((
                 Text::new(format!("P{} -", slot + 1)),
-                TextFont::from_font_size(16.0),
+                fonts.bold(17.0),
                 TextColor(player_label),
                 StatLabel {
                     slot,
@@ -267,7 +267,7 @@ fn spawn_player_panel(parent: &mut ChildSpawnerCommands, slot: usize) {
                 panel,
                 slot,
                 StatKind::Crew,
-                "Crew",
+                "CREW",
                 CREW_COLOR,
                 |bar| CrewBarFill { slot }.insert_marker(bar),
             );
@@ -277,7 +277,7 @@ fn spawn_player_panel(parent: &mut ChildSpawnerCommands, slot: usize) {
                 panel,
                 slot,
                 StatKind::Battery,
-                "Batt",
+                "BATTERY",
                 BATT_COLOR,
                 |bar| BatteryBarFill { slot }.insert_marker(bar),
             );
@@ -310,7 +310,7 @@ fn spawn_stat_row<F>(
             .with_children(|line| {
                 line.spawn((
                     Text::new(label_text),
-                    TextFont::from_font_size(13.0),
+                    TextFont::from_font_size(12.0),
                     TextColor(Color::srgb(0.75, 0.82, 0.92)),
                 ));
                 line.spawn((
@@ -328,6 +328,7 @@ fn spawn_stat_row<F>(
                     // instead of a fixed pixel width.
                     width: Val::Percent(100.0),
                     height: Val::Px(BAR_HEIGHT_PX),
+                    border_radius: BorderRadius::all(Val::Px(BAR_HEIGHT_PX / 2.0)),
                     ..default()
                 },
                 BackgroundColor(BAR_BG),
@@ -337,6 +338,7 @@ fn spawn_stat_row<F>(
                     Node {
                         width: Val::Percent(100.0),
                         height: Val::Percent(100.0),
+                        border_radius: BorderRadius::all(Val::Px(BAR_HEIGHT_PX / 2.0)),
                         ..default()
                     },
                     BackgroundColor(fill_color),

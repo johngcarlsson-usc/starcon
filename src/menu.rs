@@ -14,7 +14,9 @@ use crate::ai::AiDifficulty;
 use crate::ship::{
     AngularControl, AngularControlOverride, MatchConfig, ShipClass, SlotConfig,
 };
+use crate::ui_theme::{self, GlowButton, UiFonts};
 use crate::AppState;
+use bevy::ui::{BoxShadow, ColorStop, Gradient, RadialGradient, RadialGradientShape, ShadowStyle, UiPosition};
 
 pub struct MenuPlugin;
 
@@ -71,12 +73,13 @@ enum MenuAction {
 #[derive(Component, Clone, Copy)]
 struct SettingButtonLabel(MenuAction);
 
-fn spawn_menu(mut commands: Commands, windows: Query<&Window>) {
-    // Scale every dimension by the window height so the column fits in
-    // short landscape viewports (see the earlier landscape-fit fix).
-    let win_h = windows.single().map(|w| w.height()).unwrap_or(720.0);
-    let s = (win_h / 640.0).clamp(0.5, 1.0);
-
+fn spawn_menu(mut commands: Commands, windows: Query<&Window>, fonts: Res<UiFonts>) {
+    let portrait = ui_theme::is_portrait(&windows);
+    let s = if portrait {
+        windows.single().map(|w| (w.width() / 400.0).min(w.height() / 760.0)).unwrap_or(1.0).clamp(0.68, 1.0)
+    } else {
+        ui_theme::ui_scale(&windows).min(1.0)
+    };
     commands
         .spawn((
             MenuRoot,
@@ -87,46 +90,85 @@ fn spawn_menu(mut commands: Commands, windows: Query<&Window>) {
                 width: Val::Percent(100.0),
                 height: Val::Percent(100.0),
                 flex_direction: FlexDirection::Column,
-                justify_content: JustifyContent::Center,
+                // Start-aligned + auto margins on the content below: centred
+                // when it fits, scrollable from the top when it doesn't.
+                justify_content: JustifyContent::FlexStart,
                 align_items: AlignItems::Center,
-                row_gap: Val::Px(14.0 * s),
+                padding: UiRect::all(Val::Px(12.0 * s)),
+                overflow: Overflow::scroll_y(),
                 ..default()
             },
-            BackgroundColor(Color::srgba(0.02, 0.02, 0.06, 0.94)),
+            crate::ship_select::ScrollGrid,
+            ScrollPosition::default(),
+            BackgroundGradient(vec![Gradient::Radial(RadialGradient::new(
+                UiPosition::TOP,
+                RadialGradientShape::FarthestCorner,
+                vec![
+                    ColorStop::new(Color::srgba(0.06, 0.18, 0.34, 0.60), Val::Percent(0.0)),
+                    ColorStop::new(Color::srgba(0.01, 0.02, 0.06, 0.88), Val::Percent(55.0)),
+                    ColorStop::new(Color::srgba(0.0, 0.0, 0.02, 0.95), Val::Percent(100.0)),
+                ],
+            ))]),
         ))
-        .with_children(|root| {
+        .with_children(|outer| {
+            outer.spawn(Node {
+                margin: UiRect::vertical(Val::Auto),
+                flex_direction: FlexDirection::Column,
+                align_items: AlignItems::Center,
+                row_gap: Val::Px(10.0 * s),
+                max_width: Val::Percent(100.0),
+                ..default()
+            })
+            .with_children(|root| {
             root.spawn((
                 Text::new("STARCON"),
-                TextFont::from_font_size(64.0 * s),
-                TextColor(Color::srgb(0.85, 0.95, 1.0)),
+                fonts.display(if portrait { 48.0 } else { 68.0 } * s),
+                TextColor(ui_theme::TEXT),
+                TextShadow { offset: Vec2::new(0.0, 3.0 * s), color: Color::srgba(0.0, 0.35, 0.6, 0.8) },
             ));
             root.spawn((
-                Text::new("Modern Star Control: TimeWarp"),
-                TextFont::from_font_size(18.0 * s),
-                TextColor(Color::srgba(0.65, 0.75, 0.90, 0.85)),
-                Node {
-                    margin: UiRect::bottom(Val::Px(18.0 * s)),
-                    ..default()
-                },
+                Text::new("M O D E R N   S T A R   C O N T R O L   ·   T I M E W A R P"),
+                fonts.display_light(12.0 * s),
+                TextColor(ui_theme::TEXT_DIM),
+                Node { margin: UiRect::bottom(Val::Px(16.0 * s)), ..default() },
             ));
 
-            spawn_button(root, MenuAction::LocalTwo, "Local 2-Player", s);
-            spawn_button(root, MenuAction::LocalThree, "Local 3-Player (hotseat)", s);
-            spawn_button(root, MenuAction::LocalFour, "Local 4-Player (hotseat)", s);
-            spawn_button(root, MenuAction::MeleeLocal, "Melee 2P (build fleets)", s);
-            spawn_button(root, MenuAction::BossLocal, "Boss Co-op (local)", s);
-            spawn_button(root, MenuAction::BossTest, "Boss Test (invincible Chmmr)", s);
-            spawn_button(root, MenuAction::SoloVsOneAi, "Solo vs 1 AI", s);
-            spawn_button(root, MenuAction::SoloVsThreeAi, "Solo vs 3 AI", s);
-            spawn_button(root, MenuAction::Online, "Online (2-4 players)", s);
-            spawn_button(root, MenuAction::MeleeOnline, "Online Melee (build fleets)", s);
+            // Three mode cards.
+            root.spawn(Node {
+                flex_direction: FlexDirection::Row,
+                flex_wrap: FlexWrap::Wrap,
+                justify_content: JustifyContent::Center,
+                align_items: AlignItems::FlexStart,
+                column_gap: Val::Px(16.0 * s),
+                row_gap: Val::Px(16.0 * s),
+                max_width: Val::Percent(100.0),
+                ..default()
+            })
+            .with_children(|cards| {
+                let c = !portrait;
+                mode_card(cards, &fonts, "LOCAL", ui_theme::ACCENT, s, c, &[
+                    (MenuAction::LocalTwo, "Versus", "Two players, one keyboard"),
+                    (MenuAction::LocalThree, "Hotseat  3P", "Three-way free-for-all"),
+                    (MenuAction::LocalFour, "Hotseat  4P", "Four-way free-for-all"),
+                    (MenuAction::MeleeLocal, "Fleet Melee", "Build fleets, fight ship by ship"),
+                    (MenuAction::BossLocal, "Boss Co-op", "Team up against the capital ship"),
+                ]);
+                mode_card(cards, &fonts, "VERSUS AI", ui_theme::AMBER, s, c, &[
+                    (MenuAction::SoloVsOneAi, "Duel", "You against one AI captain"),
+                    (MenuAction::SoloVsThreeAi, "Free-for-all", "You against three AI captains"),
+                    (MenuAction::BossTest, "Boss Test", "Invincible Chmmr vs the boss"),
+                ]);
+                mode_card(cards, &fonts, "ONLINE", ui_theme::player_color(2), s, c, &[
+                    (MenuAction::Online, "Quick Match", "2-4 players, rollback netcode"),
+                    (MenuAction::MeleeOnline, "Fleet Melee", "Build your fleet, fight online"),
+                ]);
+            });
 
-            // Compact controls row — cycle the most-changed prefs from
-            // here so the player can set them without entering the match.
+            // Settings chips.
             root.spawn(Node {
                 margin: UiRect::top(Val::Px(14.0 * s)),
-                column_gap: Val::Px(10.0 * s),
-                row_gap: Val::Px(10.0 * s),
+                column_gap: Val::Px(8.0 * s),
+                row_gap: Val::Px(8.0 * s),
                 flex_direction: FlexDirection::Row,
                 flex_wrap: FlexWrap::Wrap,
                 justify_content: JustifyContent::Center,
@@ -134,77 +176,114 @@ fn spawn_menu(mut commands: Commands, windows: Query<&Window>) {
                 ..default()
             })
             .with_children(|row| {
-                spawn_setting_button(row, MenuAction::CycleSteering, s);
-                spawn_setting_button(row, MenuAction::CycleDifficulty, s);
-                spawn_setting_button(row, MenuAction::ToggleControls, s);
-                spawn_setting_button(row, MenuAction::OpenKeys, s);
+                spawn_setting_button(row, &fonts, MenuAction::CycleSteering, s);
+                spawn_setting_button(row, &fonts, MenuAction::CycleDifficulty, s);
+                spawn_setting_button(row, &fonts, MenuAction::ToggleControls, s);
+                spawn_setting_button(row, &fonts, MenuAction::OpenKeys, s);
             });
-
-            root.spawn((
-                Text::new("[1..0] cycle P1 class    [F1..F10] cycle P2"),
-                TextFont::from_font_size(13.0 * s),
-                TextColor(Color::srgba(0.55, 0.62, 0.75, 0.75)),
-                Node {
-                    margin: UiRect::top(Val::Px(14.0 * s)),
-                    ..default()
-                },
-            ));
+            });
         });
 }
 
-fn spawn_button(parent: &mut ChildSpawnerCommands, action: MenuAction, label: &str, s: f32) {
+/// A titled card holding a column of mode buttons.
+fn mode_card(
+    parent: &mut ChildSpawnerCommands,
+    fonts: &UiFonts,
+    title: &str,
+    accent: Color,
+    s: f32,
+    captions: bool,
+    items: &[(MenuAction, &str, &str)],
+) {
     parent
         .spawn((
-            Button,
-            action,
             Node {
-                width: Val::Px(320.0 * s),
-                height: Val::Px(50.0 * s),
-                justify_content: JustifyContent::Center,
-                align_items: AlignItems::Center,
-                border: UiRect::all(Val::Px(2.0)),
+                width: if captions { Val::Px(290.0 * s) } else { Val::Px(300.0 * s) },
+                flex_direction: FlexDirection::Column,
+                row_gap: Val::Px(8.0 * s),
+                padding: UiRect::all(Val::Px(14.0 * s)),
+                border: UiRect::top(Val::Px(3.0)),
                 border_radius: BorderRadius::all(Val::Px(10.0 * s)),
                 ..default()
             },
-            BackgroundColor(Color::srgba(0.15, 0.25, 0.45, 0.85)),
-            BorderColor::all(Color::srgba(0.55, 0.75, 1.0, 0.80)),
+            BackgroundColor(ui_theme::PANEL),
+            BorderColor::all(accent),
+            BoxShadow(vec![ShadowStyle {
+                color: Color::srgba(0.0, 0.0, 0.0, 0.5),
+                x_offset: Val::Px(0.0),
+                y_offset: Val::Px(6.0),
+                spread_radius: Val::Px(0.0),
+                blur_radius: Val::Px(18.0),
+            }]),
         ))
-        .with_children(|btn| {
-            btn.spawn((
-                Text::new(label.to_string()),
-                TextFont::from_font_size(22.0 * s),
-                TextColor(Color::srgba(1.0, 1.0, 1.0, 0.95)),
+        .with_children(|card| {
+            card.spawn((
+                Text::new(title.to_string()),
+                fonts.display_light(13.0 * s),
+                TextColor(accent),
+                Node { margin: UiRect::bottom(Val::Px(4.0 * s)), ..default() },
             ));
+            for (action, label, caption) in items {
+                spawn_button(card, fonts, *action, label, if captions { caption } else { "" }, accent, s);
+            }
         });
 }
 
-/// Compact cycle-button for a setting (Steering / Difficulty). Half
-/// the width of a normal button so two fit in a row, with a label that
-/// auto-updates from `update_menu_setting_labels`.
-fn spawn_setting_button(parent: &mut ChildSpawnerCommands, action: MenuAction, s: f32) {
+fn spawn_button(
+    parent: &mut ChildSpawnerCommands,
+    fonts: &UiFonts,
+    action: MenuAction,
+    label: &str,
+    caption: &str,
+    accent: Color,
+    s: f32,
+) {
     parent
         .spawn((
-            Button,
+            ui_theme::glow_button_bundle(
+                GlowButton::new(accent),
+                Node {
+                    width: Val::Percent(100.0),
+                    min_height: Val::Px(if caption.is_empty() { 42.0 } else { 50.0 } * s),
+                    flex_direction: FlexDirection::Column,
+                    justify_content: JustifyContent::Center,
+                    padding: UiRect::axes(Val::Px(12.0 * s), Val::Px(5.0 * s)),
+                    border: UiRect::all(Val::Px(1.5)),
+                    border_radius: BorderRadius::all(Val::Px(7.0 * s)),
+                    ..default()
+                },
+            ),
             action,
-            Node {
-                width: Val::Px(155.0 * s),
-                height: Val::Px(40.0 * s),
-                justify_content: JustifyContent::Center,
-                align_items: AlignItems::Center,
-                border: UiRect::all(Val::Px(2.0)),
-                border_radius: BorderRadius::all(Val::Px(8.0 * s)),
-                ..default()
-            },
-            BackgroundColor(Color::srgba(0.12, 0.18, 0.32, 0.85)),
-            BorderColor::all(Color::srgba(0.55, 0.75, 1.0, 0.70)),
         ))
         .with_children(|btn| {
-            btn.spawn((
-                Text::new(""),
-                SettingButtonLabel(action),
-                TextFont::from_font_size(16.0 * s),
-                TextColor(Color::srgba(1.0, 1.0, 1.0, 0.95)),
-            ));
+            btn.spawn((Text::new(label.to_string()), fonts.bold(20.0 * s), TextColor(ui_theme::TEXT)));
+            if !caption.is_empty() {
+                btn.spawn((Text::new(caption.to_string()), fonts.body(13.0 * s), TextColor(ui_theme::TEXT_DIM)));
+            }
+        });
+}
+
+/// Compact cycle-chip for a setting, with a label that auto-updates from
+/// `update_menu_setting_labels`.
+fn spawn_setting_button(parent: &mut ChildSpawnerCommands, fonts: &UiFonts, action: MenuAction, s: f32) {
+    parent
+        .spawn((
+            ui_theme::glow_button_bundle(
+                GlowButton::new(ui_theme::TEXT_DIM),
+                Node {
+                    height: Val::Px(36.0 * s),
+                    padding: UiRect::horizontal(Val::Px(16.0 * s)),
+                    justify_content: JustifyContent::Center,
+                    align_items: AlignItems::Center,
+                    border: UiRect::all(Val::Px(1.5)),
+                    border_radius: BorderRadius::all(Val::Px(18.0 * s)),
+                    ..default()
+                },
+            ),
+            action,
+        ))
+        .with_children(|btn| {
+            btn.spawn((Text::new(""), SettingButtonLabel(action), fonts.bold(15.0 * s), TextColor(ui_theme::TEXT)));
         });
 }
 
@@ -254,7 +333,7 @@ fn handle_menu_buttons(
         match action {
             MenuAction::LocalTwo => {
                 *config = MatchConfig::local_two(ShipClass::Earcr, ShipClass::Spael);
-                next.set(AppState::InMatch);
+                next.set(AppState::ShipSelect);
             }
             MenuAction::LocalThree => {
                 config.slots = vec![
@@ -264,7 +343,7 @@ fn handle_menu_buttons(
                 ];
                 config.melee = false;
                 config.boss = false;
-                next.set(AppState::InMatch);
+                next.set(AppState::ShipSelect);
             }
             MenuAction::LocalFour => {
                 config.slots = vec![
@@ -275,7 +354,7 @@ fn handle_menu_buttons(
                 ];
                 config.melee = false;
                 config.boss = false;
-                next.set(AppState::InMatch);
+                next.set(AppState::ShipSelect);
             }
             MenuAction::MeleeLocal => {
                 // Build two local fleets, then play them as a melee.
@@ -293,7 +372,7 @@ fn handle_menu_buttons(
                 config.melee = false;
                 config.boss = true;
                 config.invuln = false;
-                next.set(AppState::InMatch);
+                next.set(AppState::ShipSelect);
             }
             MenuAction::BossTest => {
                 // Solo INVINCIBLE Chmmr vs the capital ship — for verifying
@@ -316,7 +395,7 @@ fn handle_menu_buttons(
                 ];
                 config.melee = false;
                 config.boss = false;
-                next.set(AppState::InMatch);
+                next.set(AppState::ShipSelect);
             }
             MenuAction::SoloVsThreeAi => {
                 config.slots = vec![
@@ -327,7 +406,7 @@ fn handle_menu_buttons(
                 ];
                 config.melee = false;
                 config.boss = false;
-                next.set(AppState::InMatch);
+                next.set(AppState::ShipSelect);
             }
             MenuAction::Online => {
                 lobby_req.requested = true;
@@ -380,7 +459,7 @@ fn update_menu_setting_labels(
                     Some(AngularControl::Classic) => "Classic",
                     Some(AngularControl::Inertial) => "Inertial",
                 };
-                format!("Angular: {v}")
+                format!("Steering: {v}")
             }
             MenuAction::CycleDifficulty => {
                 let v = match *difficulty {
@@ -391,11 +470,13 @@ fn update_menu_setting_labels(
                 format!("AI: {v}")
             }
             MenuAction::ToggleControls => {
-                format!("Controls: {}", if touch_visible.0 { "On" } else { "Off" })
+                format!("Touch controls: {}", if touch_visible.0 { "On" } else { "Off" })
             }
-            MenuAction::OpenKeys => "Keys".to_string(),
+            MenuAction::OpenKeys => "Key bindings".to_string(),
             _ => continue,
         };
-        *text = Text::new(s);
+        if text.0 != s {
+            *text = Text::new(s);
+        }
     }
 }

@@ -242,7 +242,7 @@ pub const BINDABLE_ACTIONS: [(u8, &str); 5] = [
 /// Factory-default keymap per slot. Six entries: the five bindable
 /// actions plus the inert `BACKWARD` key (used only for the ultimate
 /// chord, not remappable). `KeyBindings`/`LIVE_KEYMAP` start from this.
-const DEFAULT_KEYMAP: [[(KeyCode, u8); 6]; 4] = [
+pub(crate) const DEFAULT_KEYMAP: [[(KeyCode, u8); 6]; 4] = [
     // P1: right-of-keyboard — arrows + `/`(fire) `.`(special).
     [
         (KeyCode::ArrowLeft, INPUT_LEFT),

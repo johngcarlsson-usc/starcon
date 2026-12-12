@@ -192,14 +192,20 @@ enum TbAction {
     Clear,
 }
 
-const PANEL_BG: Color = Color::srgba(0.02, 0.03, 0.07, 0.97);
-const TILE_BG: Color = Color::srgba(0.12, 0.18, 0.32, 0.9);
-const TILE_HL: Color = Color::srgba(0.85, 0.55, 0.15, 0.95);
-const BORDER: Color = Color::srgba(0.55, 0.75, 1.0, 0.7);
+/// Fleet strip under the detail panel (rebuilt when the fleet changes).
+#[derive(Component, Clone)]
+struct TbFleetStrip;
 
-fn spawn_team_builder_ui(mut commands: Commands, catalog: Res<ShipCatalog>, windows: Query<&Window>) {
-    let win_h = windows.single().map(|w| w.height()).unwrap_or(720.0);
-    let s = (win_h / 720.0).clamp(0.55, 1.0);
+fn spawn_team_builder_ui(
+    mut commands: Commands,
+    catalog: Res<ShipCatalog>,
+    windows: Query<&Window>,
+    fonts: Res<crate::ui_theme::UiFonts>,
+    assets: Res<AssetServer>,
+) {
+    use crate::ui_theme as th;
+    let s = th::ui_scale(&windows).min(1.0);
+    let portrait = windows.single().map(|w| w.width() < w.height()).unwrap_or(false);
 
     commands
         .spawn((
@@ -211,145 +217,118 @@ fn spawn_team_builder_ui(mut commands: Commands, catalog: Res<ShipCatalog>, wind
                 width: Val::Percent(100.0),
                 height: Val::Percent(100.0),
                 flex_direction: FlexDirection::Column,
-                align_items: AlignItems::Center,
-                justify_content: JustifyContent::FlexStart,
-                row_gap: Val::Px(8.0 * s),
-                padding: UiRect::all(Val::Px(16.0 * s)),
+                row_gap: Val::Px(12.0 * s),
+                padding: UiRect::all(Val::Px(18.0 * s)),
                 ..default()
             },
-            BackgroundColor(PANEL_BG),
+            BackgroundColor(th::SCREEN_BG),
         ))
         .with_children(|root| {
-            root.spawn((
-                Text::new("Build your fleet"),
-                TbTitle,
-                TextFont::from_font_size(30.0 * s),
-                TextColor(Color::srgb(0.85, 0.95, 1.0)),
-            ));
-            root.spawn((
-                Text::new(""),
-                TbStatus,
-                TextFont::from_font_size(18.0 * s),
-                TextColor(Color::srgb(1.0, 0.9, 0.5)),
-            ));
-            root.spawn((
-                Text::new(""),
-                TbFleetList,
-                TextFont::from_font_size(15.0 * s),
-                TextColor(Color::srgba(0.8, 0.9, 1.0, 0.9)),
-                Node {
-                    max_width: Val::Percent(92.0),
-                    ..default()
-                },
-            ));
+            // Header: title + live ship count / points.
+            root.spawn(Node {
+                margin: UiRect::left(Val::Px(46.0 * s)),
+                justify_content: JustifyContent::SpaceBetween,
+                align_items: AlignItems::FlexEnd,
+                flex_wrap: FlexWrap::Wrap,
+                ..default()
+            })
+            .with_children(|h| {
+                h.spawn(Node { flex_direction: FlexDirection::Column, ..default() }).with_children(|t| {
+                    t.spawn((Text::new("BUILD YOUR FLEET"), TbTitle, fonts.display(28.0 * s), TextColor(th::TEXT)));
+                    t.spawn((Text::new("FLEET MELEE"), fonts.display_light(12.0 * s), TextColor(th::ACCENT)));
+                });
+                h.spawn((Text::new(""), TbStatus, fonts.bold(20.0 * s), TextColor(th::AMBER)));
+            });
 
-            // Ship roster grid.
+            // Fleet strip: the ships added so far.
             root.spawn((
                 Node {
-                    margin: UiRect::top(Val::Px(8.0 * s)),
-                    width: Val::Percent(96.0),
-                    flex_direction: FlexDirection::Row,
-                    flex_wrap: FlexWrap::Wrap,
-                    justify_content: JustifyContent::Center,
-                    column_gap: Val::Px(5.0 * s),
-                    row_gap: Val::Px(5.0 * s),
+                    align_items: AlignItems::Center,
+                    column_gap: Val::Px(10.0 * s),
+                    min_height: Val::Px(52.0 * s),
+                    padding: UiRect::axes(Val::Px(12.0 * s), Val::Px(4.0 * s)),
+                    border: UiRect::left(Val::Px(3.0)),
+                    border_radius: BorderRadius::all(Val::Px(8.0 * s)),
                     ..default()
                 },
+                BackgroundColor(th::PANEL),
+                BorderColor::all(th::ACCENT),
             ))
-            .with_children(|grid| {
-                for &class in ALL_CLASSES.iter() {
-                    spawn_ship_tile(grid, class, &catalog, s);
-                }
+            .with_children(|f| {
+                f.spawn((Text::new("YOUR FLEET"), fonts.display_light(11.0 * s), TextColor(th::ACCENT)));
+                f.spawn((
+                    TbFleetStrip,
+                    Node {
+                        flex_wrap: FlexWrap::Wrap,
+                        column_gap: Val::Px(4.0 * s),
+                        row_gap: Val::Px(4.0 * s),
+                        ..default()
+                    },
+                ));
+                f.spawn((Text::new(""), TbFleetList, fonts.body(14.0 * s), TextColor(th::TEXT_DIM)));
+            });
+
+            root.spawn(Node {
+                flex_grow: 1.0,
+                min_height: Val::Px(0.0),
+                column_gap: Val::Px(16.0 * s),
+                row_gap: Val::Px(12.0 * s),
+                flex_direction: if portrait { FlexDirection::Column } else { FlexDirection::Row },
+                ..default()
+            })
+            .with_children(|body| {
+                body.spawn((
+                    crate::ship_select::ScrollGrid,
+                    Node {
+                        flex_grow: 1.0,
+                        min_height: Val::Px(0.0),
+                        flex_wrap: FlexWrap::Wrap,
+                        align_content: AlignContent::FlexStart,
+                        justify_content: JustifyContent::Center,
+                        column_gap: Val::Px(6.0 * s),
+                        row_gap: Val::Px(6.0 * s),
+                        overflow: Overflow::scroll_y(),
+                        ..default()
+                    },
+                    ScrollPosition::default(),
+                ))
+                .with_children(|grid| {
+                    for &class in ALL_CLASSES.iter() {
+                        crate::ship_select::spawn_ship_card(grid, &fonts, &assets, &catalog, class, s, PickShip(class));
+                    }
+                });
+                body.spawn(Node {
+                    flex_direction: FlexDirection::Column,
+                    row_gap: Val::Px(10.0 * s),
+                    width: if portrait { Val::Percent(100.0) } else { Val::Px(360.0 * s) },
+                    flex_shrink: 0.0,
+                    min_height: Val::Px(0.0),
+                    ..default()
+                })
+                .with_children(|side| {
+                    crate::ship_select::spawn_detail_panel(side, &fonts, &catalog, s, Val::Percent(100.0));
+                });
             });
 
             // Footer.
             root.spawn(Node {
-                margin: UiRect::top(Val::Px(12.0 * s)),
-                column_gap: Val::Px(12.0 * s),
+                justify_content: JustifyContent::SpaceBetween,
+                align_items: AlignItems::Center,
+                flex_wrap: FlexWrap::Wrap,
+                row_gap: Val::Px(8.0 * s),
                 ..default()
             })
-            .with_children(|row| {
-                spawn_footer_button(row, TbAction::Clear, "Clear", s);
-                spawn_footer_button(row, TbAction::Done, "Done", s);
+            .with_children(|f| {
+                f.spawn((
+                    Text::new("Tap a ship, tap again to add    Arrows + Space: add    Backspace: remove last    Enter: done"),
+                    fonts.body(13.0 * s),
+                    TextColor(th::TEXT_FAINT),
+                ));
+                f.spawn(Node { column_gap: Val::Px(10.0 * s), ..default() }).with_children(|row| {
+                    th::spawn_text_button(row, &fonts, TbAction::Clear, "CLEAR", th::TEXT_DIM, Val::Auto, 40.0 * s, 16.0 * s);
+                    th::spawn_text_button(row, &fonts, TbAction::Done, "DONE", th::AMBER, Val::Px(140.0 * s), 40.0 * s, 18.0 * s);
+                });
             });
-
-            root.spawn((
-                Text::new(
-                    "Tap a ship to add it  ·  arrows + Space to add, Backspace to remove, Enter = Done",
-                ),
-                TextFont::from_font_size(13.0 * s),
-                TextColor(Color::srgba(0.55, 0.62, 0.75, 0.8)),
-                Node {
-                    margin: UiRect::top(Val::Px(8.0 * s)),
-                    ..default()
-                },
-            ));
-        });
-}
-
-fn spawn_ship_tile(
-    parent: &mut ChildSpawnerCommands,
-    class: ShipClass,
-    catalog: &ShipCatalog,
-    s: f32,
-) {
-    let cost = catalog.cost_of(class);
-    let name = catalog.name_of(class);
-    parent
-        .spawn((
-            Button,
-            PickShip(class),
-            Node {
-                width: Val::Px(108.0 * s),
-                height: Val::Px(46.0 * s),
-                flex_direction: FlexDirection::Column,
-                justify_content: JustifyContent::Center,
-                align_items: AlignItems::Center,
-                border: UiRect::all(Val::Px(1.5)),
-                border_radius: BorderRadius::all(Val::Px(6.0 * s)),
-                padding: UiRect::horizontal(Val::Px(4.0)),
-                ..default()
-            },
-            BackgroundColor(TILE_BG),
-            BorderColor::all(BORDER),
-        ))
-        .with_children(|t| {
-            t.spawn((
-                Text::new(name),
-                TextFont::from_font_size(12.0 * s),
-                TextColor(Color::srgba(1.0, 1.0, 1.0, 0.95)),
-            ));
-            t.spawn((
-                Text::new(format!("{cost} pts")),
-                TextFont::from_font_size(11.0 * s),
-                TextColor(Color::srgb(1.0, 0.85, 0.45)),
-            ));
-        });
-}
-
-fn spawn_footer_button(parent: &mut ChildSpawnerCommands, action: TbAction, label: &str, s: f32) {
-    parent
-        .spawn((
-            Button,
-            action,
-            Node {
-                width: Val::Px(130.0 * s),
-                height: Val::Px(40.0 * s),
-                justify_content: JustifyContent::Center,
-                align_items: AlignItems::Center,
-                border: UiRect::all(Val::Px(2.0)),
-                border_radius: BorderRadius::all(Val::Px(8.0 * s)),
-                ..default()
-            },
-            BackgroundColor(TILE_BG),
-            BorderColor::all(BORDER),
-        ))
-        .with_children(|b| {
-            b.spawn((
-                Text::new(label.to_string()),
-                TextFont::from_font_size(18.0 * s),
-                TextColor(Color::srgba(1.0, 1.0, 1.0, 0.95)),
-            ));
         });
 }
 
@@ -371,9 +350,17 @@ fn tb_handle_buttons(
     mut config: ResMut<MatchConfig>,
     mut next: ResMut<NextState<AppState>>,
 ) {
+    // First tap highlights a ship (and shows its details); tapping the
+    // highlighted ship again adds it. A scroll drag that starts on a
+    // card therefore can't add ships by accident.
     for (interaction, pick) in &picks {
         if matches!(interaction, Interaction::Pressed) {
-            add_ship(&mut tb, pick.0);
+            let idx = ALL_CLASSES.iter().position(|c| *c == pick.0).unwrap_or(0);
+            if tb.cursor == idx {
+                add_ship(&mut tb, pick.0);
+            } else {
+                tb.cursor = idx;
+            }
         }
     }
     for (interaction, action) in &actions {
@@ -658,43 +645,105 @@ fn roster_linger(
     }
 }
 
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
 fn tb_update_ui(
     tb: Res<TeamBuilder>,
     catalog: Res<ShipCatalog>,
+    assets: Res<AssetServer>,
+    fonts: Res<crate::ui_theme::UiFonts>,
+    windows: Query<&Window>,
+    mut commands: Commands,
     mut titles: Query<&mut Text, (With<TbTitle>, Without<TbStatus>, Without<TbFleetList>)>,
     mut status: Query<&mut Text, (With<TbStatus>, Without<TbTitle>, Without<TbFleetList>)>,
     mut fleet_list: Query<&mut Text, (With<TbFleetList>, Without<TbTitle>, Without<TbStatus>)>,
-    mut tiles: Query<(&PickShip, &mut BackgroundColor)>,
+    mut tiles: Query<(&PickShip, &mut crate::ui_theme::GlowButton, &Interaction)>,
+    strip: Query<Entity, With<TbFleetStrip>>,
+    mut target: ResMut<crate::ship_select::ShipDetailTarget>,
+    mut shown_fleet: Local<Option<(usize, Vec<ShipClass>)>>,
 ) {
+    use crate::ui_theme as th;
     let fleet = tb.fleets.get(tb.current);
     let count = fleet.map(|f| f.len()).unwrap_or(0);
     let points: i32 = fleet
         .map(|f| f.iter().map(|c| catalog.cost_of(*c)).sum())
         .unwrap_or(0);
+    let color = th::player_color(if tb.online { tb.local_slot } else { tb.current });
 
+    let title = format!("PLAYER {}  -  BUILD YOUR FLEET", (if tb.online { tb.local_slot } else { tb.current }) + 1);
     if let Ok(mut t) = titles.single_mut() {
-        *t = Text::new(format!("Player {} — build your fleet", tb.current + 1));
+        if t.0 != title {
+            t.0 = title;
+        }
     }
+    let st = if tb.online && tb.submitted {
+        "Waiting for the other captains...".to_string()
+    } else {
+        format!("{count} ships    {points} pts")
+    };
     if let Ok(mut t) = status.single_mut() {
-        *t = Text::new(if tb.online && tb.submitted {
-            "Waiting for opponent...".to_string()
-        } else {
-            format!("Ships: {count}    Points: {points}")
-        });
+        if t.0 != st {
+            t.0 = st;
+        }
     }
+    let hint = if count == 0 { "Empty - add at least one ship" } else { "" };
     if let Ok(mut t) = fleet_list.single_mut() {
-        let names: Vec<String> = fleet
-            .map(|f| f.iter().map(|c| catalog.name_of(*c)).collect())
-            .unwrap_or_default();
-        *t = Text::new(if names.is_empty() {
-            "(empty — add at least one ship)".to_string()
-        } else {
-            format!("Fleet: {}", names.join(", "))
-        });
+        if t.0 != hint {
+            t.0 = hint.to_string();
+        }
     }
+
+    // Cursor highlight + hover preview.
     let highlit = ALL_CLASSES.get(tb.cursor).copied();
-    for (pick, mut bg) in &mut tiles {
-        bg.0 = if Some(pick.0) == highlit { TILE_HL } else { TILE_BG };
+    let mut hovered = None;
+    for (pick, mut b, interaction) in &mut tiles {
+        let sel = Some(pick.0) == highlit;
+        if b.selected != sel || b.accent != color {
+            b.selected = sel;
+            b.accent = color;
+        }
+        if *interaction != Interaction::None {
+            hovered = Some(pick.0);
+        }
+    }
+    let want = crate::ship_select::ShipDetailTarget { class: hovered.or(highlit), slot: tb.current };
+    if *target != want {
+        *target = want;
+    }
+
+    // Fleet strip: small art chips for the ships added so far.
+    let key = (tb.current, fleet.cloned().unwrap_or_default());
+    if shown_fleet.as_ref() != Some(&key) {
+        let s = th::ui_scale(&windows).min(1.0);
+        if let Ok(strip) = strip.single() {
+            commands.entity(strip).despawn_children();
+            commands.entity(strip).with_children(|row| {
+                for class in &key.1 {
+                    row.spawn((
+                        Node {
+                            width: Val::Px(44.0 * s),
+                            height: Val::Px(44.0 * s),
+                            justify_content: JustifyContent::Center,
+                            align_items: AlignItems::Center,
+                            border: UiRect::all(Val::Px(1.0)),
+                            border_radius: BorderRadius::all(Val::Px(6.0 * s)),
+                            ..default()
+                        },
+                        BackgroundColor(th::PANEL_HI),
+                        BorderColor::all(color.with_alpha(0.6)),
+                    ))
+                    .with_children(|c| {
+                        c.spawn((
+                            ImageNode::new(assets.load(crate::ship_select::ship_art_path(*class))),
+                            Node { height: Val::Px(34.0 * s), max_width: Val::Px(40.0 * s), ..default() },
+                        ));
+                    });
+                }
+                if key.1.is_empty() {
+                    row.spawn((Text::new(""), fonts.body(12.0 * s)));
+                }
+            });
+        }
+        *shown_fleet = Some(key);
     }
 }
 
@@ -1018,6 +1067,8 @@ fn melee_picker_ui(
     mut commands: Commands,
     fleet: Res<FleetMatch>,
     catalog: Res<ShipCatalog>,
+    fonts: Res<crate::ui_theme::UiFonts>,
+    assets: Res<AssetServer>,
     existing: Query<Entity, With<MeleePickerRoot>>,
     mut last: Local<Option<(usize, usize, usize)>>,
 ) {
@@ -1054,82 +1105,93 @@ fn melee_picker_ui(
         }
     }
 
+    use crate::ui_theme as th;
+    let color = th::player_color(slot);
     commands
         .spawn((
             MeleePickerRoot,
             GlobalZIndex(200),
             Node {
                 position_type: PositionType::Absolute,
-                bottom: Val::Px(40.0),
-                left: Val::Percent(50.0),
-                margin: UiRect {
-                    left: Val::Px(-300.0),
-                    ..default()
-                },
-                width: Val::Px(600.0),
-                flex_direction: FlexDirection::Column,
-                align_items: AlignItems::Center,
-                row_gap: Val::Px(8.0),
-                padding: UiRect::all(Val::Px(12.0)),
-                border: UiRect::all(Val::Px(2.0)),
-                border_radius: BorderRadius::all(Val::Px(10.0)),
+                bottom: Val::Px(36.0),
+                width: Val::Percent(100.0),
+                justify_content: JustifyContent::Center,
                 ..default()
             },
-            BackgroundColor(PANEL_BG),
-            BorderColor::all(BORDER),
         ))
-        .with_children(|root| {
-            root.spawn((
-                Text::new(format!("Player {} — choose your next ship", slot + 1)),
-                TextFont::from_font_size(20.0),
-                TextColor(Color::srgb(0.85, 0.95, 1.0)),
-            ));
-            root.spawn((
-                Node {
-                    flex_direction: FlexDirection::Row,
-                    flex_wrap: FlexWrap::Wrap,
-                    justify_content: JustifyContent::Center,
-                    column_gap: Val::Px(6.0),
-                    row_gap: Val::Px(6.0),
-                    max_width: Val::Percent(100.0),
-                    ..default()
-                },
-            ))
-            .with_children(|row| {
-                for (i, &class) in pool.iter().enumerate() {
-                    let hl = i == cursor;
-                    row.spawn((
-                        Node {
-                            padding: UiRect::axes(Val::Px(8.0), Val::Px(5.0)),
-                            border: UiRect::all(Val::Px(1.5)),
-                            border_radius: BorderRadius::all(Val::Px(6.0)),
-                            ..default()
-                        },
-                        BackgroundColor(if hl { TILE_HL } else { TILE_BG }),
-                        BorderColor::all(BORDER),
-                    ))
-                    .with_children(|tile| {
-                        tile.spawn((
-                            Text::new(format!(
-                                "{} ({})",
-                                catalog.name_of(class),
-                                catalog.cost_of(class)
-                            )),
-                            TextFont::from_font_size(14.0),
-                            TextColor(if hl {
-                                Color::BLACK
-                            } else {
-                                Color::srgba(1.0, 1.0, 1.0, 0.95)
-                            }),
-                        ));
+        .with_children(|outer| {
+            outer
+                .spawn((
+                    Node {
+                        max_width: Val::Px(680.0),
+                        flex_direction: FlexDirection::Column,
+                        align_items: AlignItems::Center,
+                        row_gap: Val::Px(10.0),
+                        padding: UiRect::all(Val::Px(14.0)),
+                        border: UiRect::top(Val::Px(3.0)),
+                        border_radius: BorderRadius::all(Val::Px(10.0)),
+                        ..default()
+                    },
+                    BackgroundColor(th::PANEL),
+                    BorderColor::all(color),
+                    th::glow(color, 16.0),
+                ))
+                .with_children(|root| {
+                    root.spawn((
+                        Text::new(format!("PLAYER {}  -  CHOOSE YOUR NEXT SHIP", slot + 1)),
+                        fonts.display_light(15.0),
+                        TextColor(color),
+                    ));
+                    root.spawn(Node {
+                        flex_wrap: FlexWrap::Wrap,
+                        justify_content: JustifyContent::Center,
+                        column_gap: Val::Px(8.0),
+                        row_gap: Val::Px(8.0),
+                        ..default()
+                    })
+                    .with_children(|row| {
+                        for (i, &class) in pool.iter().enumerate() {
+                            let hl = i == cursor;
+                            row.spawn((
+                                Node {
+                                    width: Val::Px(92.0),
+                                    flex_direction: FlexDirection::Column,
+                                    align_items: AlignItems::Center,
+                                    row_gap: Val::Px(2.0),
+                                    padding: UiRect::all(Val::Px(6.0)),
+                                    border: UiRect::all(Val::Px(1.5)),
+                                    border_radius: BorderRadius::all(Val::Px(7.0)),
+                                    ..default()
+                                },
+                                BackgroundColor(if hl { th::PANEL_HI } else { th::PANEL }),
+                                BorderColor::all(if hl { color } else { th::LINE }),
+                                if hl { th::glow(color, 12.0) } else { th::no_glow() },
+                            ))
+                            .with_children(|tile| {
+                                tile.spawn((
+                                    ImageNode::new(assets.load(crate::ship_select::ship_art_path(class))),
+                                    Node { height: Val::Px(48.0), max_width: Val::Px(76.0), ..default() },
+                                ));
+                                tile.spawn((
+                                    Text::new(catalog.name_of(class)),
+                                    fonts.body(13.0),
+                                    TextColor(th::TEXT),
+                                    TextLayout::new_with_justify(Justify::Center),
+                                ));
+                                tile.spawn((
+                                    Text::new(format!("{} pts", catalog.cost_of(class))),
+                                    fonts.bold(12.0),
+                                    TextColor(th::AMBER),
+                                ));
+                            });
+                        }
                     });
-                }
-            });
-            root.spawn((
-                Text::new("turn keys: select   ·   fire: deploy"),
-                TextFont::from_font_size(13.0),
-                TextColor(Color::srgba(0.6, 0.7, 0.85, 0.85)),
-            ));
+                    root.spawn((
+                        Text::new("Turn keys: select    Fire: deploy"),
+                        fonts.body(13.0),
+                        TextColor(th::TEXT_FAINT),
+                    ));
+                });
         });
 }
 

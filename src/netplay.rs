@@ -552,7 +552,8 @@ fn reset_lobby(mut state: ResMut<LobbyState>) {
     state.connected = 0;
 }
 
-fn spawn_lobby_ui(mut commands: Commands, state: Res<LobbyState>) {
+fn spawn_lobby_ui(mut commands: Commands, state: Res<LobbyState>, fonts: Res<crate::ui_theme::UiFonts>, lobby_req: Res<LobbyRequest>) {
+    use crate::ui_theme as th;
     commands
         .spawn((
             LobbyUi,
@@ -568,13 +569,19 @@ fn spawn_lobby_ui(mut commands: Commands, state: Res<LobbyState>) {
                 row_gap: Val::Px(16.0),
                 ..default()
             },
-            BackgroundColor(Color::srgba(0.02, 0.02, 0.06, 0.94)),
+            BackgroundColor(th::SCREEN_BG),
         ))
         .with_children(|root| {
             root.spawn((
-                Text::new("ONLINE LOBBY"),
-                TextFont::from_font_size(40.0),
-                TextColor(Color::srgb(0.85, 0.95, 1.0)),
+                Text::new("ONLINE"),
+                fonts.display(44.0),
+                TextColor(th::TEXT),
+                TextShadow { offset: Vec2::new(0.0, 3.0), color: Color::srgba(0.0, 0.35, 0.6, 0.8) },
+            ));
+            root.spawn((
+                Text::new(if lobby_req.melee { "FLEET MELEE" } else { "QUICK MATCH  -  ROLLBACK NETCODE" }),
+                fonts.display_light(12.0),
+                TextColor(th::player_color(2)),
             ));
 
             // --- Setup panel (visible while in Setup status) ---
@@ -583,10 +590,15 @@ fn spawn_lobby_ui(mut commands: Commands, state: Res<LobbyState>) {
                 Node {
                     flex_direction: FlexDirection::Column,
                     align_items: AlignItems::Center,
-                    row_gap: Val::Px(12.0),
+                    row_gap: Val::Px(14.0),
                     margin: UiRect::vertical(Val::Px(12.0)),
+                    padding: UiRect::all(Val::Px(22.0)),
+                    border: UiRect::top(Val::Px(3.0)),
+                    border_radius: BorderRadius::all(Val::Px(10.0)),
                     ..default()
                 },
+                BackgroundColor(th::PANEL),
+                BorderColor::all(th::player_color(2)),
             ))
             .with_children(|panel| {
                 spawn_picker_row(
@@ -612,8 +624,8 @@ fn spawn_lobby_ui(mut commands: Commands, state: Res<LobbyState>) {
                          same signaling server (default: ws://localhost:3536).\n\
                          Override via ?signal=ws://your.server in the URL.",
                     ),
-                    TextFont::from_font_size(13.0),
-                    TextColor(Color::srgba(0.55, 0.62, 0.75, 0.85)),
+                    fonts.body(13.0),
+                    TextColor(th::TEXT_FAINT),
                     Node {
                         margin: UiRect::top(Val::Px(8.0)),
                         ..default()
@@ -625,8 +637,9 @@ fn spawn_lobby_ui(mut commands: Commands, state: Res<LobbyState>) {
             root.spawn((
                 LobbyStatusText,
                 Text::new(""),
-                TextFont::from_font_size(20.0),
-                TextColor(Color::srgba(0.80, 0.85, 0.95, 0.95)),
+                fonts.bold(22.0),
+                TextColor(th::TEXT),
+                th::Pulse { speed: 2.5, min: 0.55 },
             ));
 
             root.spawn((
@@ -700,20 +713,24 @@ fn spawn_picker_row(
 fn spawn_setup_button(parent: &mut ChildSpawnerCommands, action: SetupAction, label: &str) {
     parent
         .spawn((
-            Button,
+            crate::ui_theme::glow_button_bundle(
+                crate::ui_theme::GlowButton::new(if matches!(action, SetupAction::FindMatch) {
+                    crate::ui_theme::AMBER
+                } else {
+                    crate::ui_theme::ACCENT
+                }),
+                Node {
+                    min_width: Val::Px(if matches!(action, SetupAction::FindMatch) { 200.0 } else { 44.0 }),
+                    height: Val::Px(40.0),
+                    padding: UiRect::horizontal(Val::Px(12.0)),
+                    justify_content: JustifyContent::Center,
+                    align_items: AlignItems::Center,
+                    border: UiRect::all(Val::Px(1.5)),
+                    border_radius: BorderRadius::all(Val::Px(6.0)),
+                    ..default()
+                },
+            ),
             action,
-            Node {
-                min_width: Val::Px(48.0),
-                height: Val::Px(40.0),
-                padding: UiRect::horizontal(Val::Px(12.0)),
-                justify_content: JustifyContent::Center,
-                align_items: AlignItems::Center,
-                border: UiRect::all(Val::Px(2.0)),
-                border_radius: BorderRadius::all(Val::Px(8.0)),
-                ..default()
-            },
-            BackgroundColor(Color::srgba(0.15, 0.25, 0.45, 0.85)),
-            BorderColor::all(Color::srgba(0.55, 0.75, 1.0, 0.80)),
         ))
         .with_children(|btn| {
             btn.spawn((
