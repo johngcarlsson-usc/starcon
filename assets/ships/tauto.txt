@@ -1,1 +1,11 @@
-Tau-faction ship (author: Tau).
+Tau Torrent (TW-Light)
+
+fire = in cruise mode, a slow-firing, very long-range twister (6
+damage) that cannot be shot down. In torrent mode, rapid twin plasma
+bolts (2 damage, 1 battery each).
+
+special = switch between cruise and torrent mode. Changing to torrent
+takes 1.4 seconds and costs 6 battery. In torrent mode the Torrent gets
+six times the thrust and 1.5 times the top speed, but the battery no
+longer recharges and the engine burns 1 battery per second. An empty
+battery drops it back to cruise.
