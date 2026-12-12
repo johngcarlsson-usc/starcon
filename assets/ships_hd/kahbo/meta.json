@@ -1,12 +1,13 @@
 {
   "code": "kahbo",
   "frames": 64,
-  "scale": 4,
+  "scale": 2,
   "orig_w": 95,
   "orig_h": 95,
-  "hd_w": 380,
-  "hd_h": 380,
+  "hd_w": 190,
+  "hd_h": 190,
   "source": "concept: Qwen-Image-Edit Rapid AIO v23 (s33); mesh: Hunyuan3D-2.1 shape; texture: top-down projection of the concept; render: Blender 4.5 EEVEE",
   "model": "artgen/models/kahbo.glb",
-  "notes": "Mode A (faithful reconstruction of the original art)"
+  "notes": "Mode A (faithful reconstruction of the original art)",
+  "palette": 96
 }

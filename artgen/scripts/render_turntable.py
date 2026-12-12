@@ -13,7 +13,7 @@ hull bounding box.
 
 1 Blender unit = 1 output pixel. Unless --no-fit is given, the model is
 scaled and placed so its top-down bounding box matches the original north
-frame's hull bounding box (x4), keeping the original pivot (the canvas
+frame's hull bounding box (x info.json "scale"), keeping the original pivot (the canvas
 centre). An orthographic camera looks straight down. The lights are fixed
 in the scene while the ship turns, so the lighting is consistent across
 frames and ships.
@@ -170,15 +170,16 @@ def main():
     if not a.no_fit:
         lo, hi = world_bbox(meshes)
         x0, y0, x1, y1 = info["orig_bbox"]  # pixels, image coords (y down), 1x
-        tw, th = (x1 - x0) * 4, (y1 - y0) * 4
+        k = info["scale"]
+        tw, th = (x1 - x0) * k, (y1 - y0) * k
         mw, mh = hi.x - lo.x, hi.y - lo.y
         s = ((tw / mw) + (th / mh)) / 2 if mw > 0 and mh > 0 else 1.0
         root.scale = (s, s, s)
         bpy.context.view_layer.update()
         lo, hi = world_bbox(meshes)
         # Target hull centre relative to the canvas centre (image y is down).
-        cx = ((x0 + x1) / 2 - info["orig_w"] / 2) * 4
-        cy = -((y0 + y1) / 2 - info["orig_h"] / 2) * 4
+        cx = ((x0 + x1) / 2 - info["orig_w"] / 2) * k
+        cy = -((y0 + y1) / 2 - info["orig_h"] / 2) * k
         mc = (lo + hi) / 2
         root.location = (cx - mc.x, cy - mc.y, -hi.z)  # top of hull at z=0
 
@@ -204,7 +205,7 @@ def main():
     meta = {
         "code": a.code,
         "frames": 64,
-        "scale": 4,
+        "scale": info["scale"],
         "orig_w": info["orig_w"],
         "orig_h": info["orig_h"],
         "hd_w": W,

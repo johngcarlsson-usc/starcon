@@ -2,7 +2,7 @@
 
     python scripts/check_frames.py <code> [code ...]   (or --all)
 
-Checks: 64 frames r00..r63, RGBA, exact 4x original size, transparent
+Checks: 64 frames r00..r63, RGBA, exact SCALE x original size, transparent
 corners, orientation (frame 0 must best match the original north frame,
 not some other rotation), and silhouette IoU vs the original frames
 (downscaled), with mean and minimum >= 0.70. Exit code 1 on any failure.
@@ -13,7 +13,7 @@ import sys
 import numpy as np
 from PIL import Image
 
-from shiplib import HD, hd_canvas, load_json, original_frame, rotation_frames
+from shiplib import HD, SCALE, hd_canvas, load_json, original_frame, rotation_frames
 
 IOU_MIN = 0.70
 
@@ -39,7 +39,7 @@ def check(code: str) -> bool:
         print(f"{code}: no original frames found")
         return False
     hw, hh = hd_canvas(code)
-    ow, oh = hw // 4, hh // 4
+    ow, oh = hw // SCALE, hh // SCALE
     meta = load_json(d / "meta.json", None)
     if meta is None:
         problems.append("missing/invalid meta.json")
@@ -50,10 +50,12 @@ def check(code: str) -> bool:
             problems.append(f"missing {p.name}")
             continue
         im = Image.open(p)
-        if im.mode != "RGBA":
-            problems.append(f"{p.name}: mode {im.mode}, want RGBA")
-        if im.size != (ow * 4, oh * 4):
-            problems.append(f"{p.name}: size {im.size}, want {(ow * 4, oh * 4)}")
+        # RGBA, or a palette PNG with transparency (pngquant output): both
+        # decode to straight-alpha RGBA in the game and in browsers.
+        if im.mode != "RGBA" and not (im.mode == "P" and "transparency" in im.info):
+            problems.append(f"{p.name}: mode {im.mode}, want RGBA or palette+alpha")
+        if im.size != (ow * SCALE, oh * SCALE):
+            problems.append(f"{p.name}: size {im.size}, want {(ow * SCALE, oh * SCALE)}")
         a = np.asarray(im.convert("RGBA"))[:, :, 3]
         if max(a[0, 0], a[0, -1], a[-1, 0], a[-1, -1]) > 0:
             problems.append(f"{p.name}: corners not transparent")

@@ -1,6 +1,50 @@
 # artgen notes: what worked
 
-## Pilot status (2026-12-12): waiting for style approval
+## Status
+
+- 2026-12-12: pilot style **approved** by the owner (lighting rig and look
+  frozen for the roster). Output scale changed to **2×** and frames are
+  palette-quantized. Roster run in progress, worst-rated first.
+
+## Output scale and file size
+
+- `SCALE = 2` in `scripts/shiplib.py` is the one setting for the scale.
+  `export_inputs.py` writes it into `info.json` (`scale`, `hd_w`, `hd_h`).
+  `render_turntable.py` reads it from there (and writes `meta.json`
+  `"scale"`). `check_frames.py` and `contact_sheet.py` use it via shiplib.
+  `hd_canvas()` refuses a stale `info.json` made at another scale. The
+  `*_x4.png` reference images stay at 4×: they are concept inputs, not
+  output.
+- **Quantisation** (`scripts/optimize_frames.py`, pngquant 3.0.3 from
+  conda-forge in `.venv/bin`):
+  - First zero the RGB of alpha-0 pixels.
+  - Then run pngquant with Floyd–Steinberg dither, `--speed 1 --strip`.
+  - For each ship, keep the **largest palette from 256 / 192 / 128 / 96
+    colours whose 64 frames total ≤ 0.5 MB**. The floor is 96 colours: at
+    64 the dither grain becomes visible on hull gradients (kahbo blades,
+    venke green plates).
+  - The chosen palette is written to `meta.json` `"palette"`.
+- pngquant's `--quality 80-95` was tried first and dropped. Its max only
+  caps the palette, which is always 256 here, so the size didn't change.
+  Its min *rejects* frames it can't reach (41 of venke's frames stayed
+  lossless). Palette size is the lever that works.
+- Results at 2×:
+
+  | Ship | Lossless | Quantised | Palette |
+  |---|---|---|---|
+  | earcr | 1.53 MB | 0.35 MB | 256 |
+  | venke | 3.25 MB | 0.45 MB | 128 |
+  | kahbo | 2.98 MB | 0.52 MB | 96 (the floor; slightly over budget) |
+
+- Before/after sheet: `artgen/sheets/quant_compare_kahbo.png` (kahbo is the
+  worst case at 96 colours). It shows no visible banding on the domes.
+  PSNR is about 27–30 dB against lossless, which is dither noise, not
+  banding.
+- `check_frames.py` accepts palette PNGs with a tRNS chunk as well as
+  RGBA: both decode to straight-alpha RGBA (the `image` crate and browsers
+  expand palettes).
+
+## Pilot (approved)
 
 Three pilot ships, all passing `check_frames.py`:
 
@@ -40,10 +84,7 @@ Things for the owner to decide:
    `shiplib.py` (single-sprite reference rotation). Before this fix every
    64-frame ship failed the IoU check (0.17), because the check compares
    against the originals.
-2. **Size.** After lossless optimisation, 64 RGBA frames at 4× cost
-   3–7 MB a ship, so about 800 MB for the whole roster. 256-colour
-   quantisation (pngquant-style) would cut this by about 3×, but it is
-   lossy. I haven't done it yet.
+2. **Size.** Resolved: 2× plus quantisation (see above).
 3. **Style.** Lighting is the stock rig in `render_turntable.py`: key
    light from the upper left, cool fill and rim, EEVEE, material metallic
    0.35 and roughness 0.55. I haven't changed it, so it stays the same
@@ -54,7 +95,9 @@ Things for the owner to decide:
 ```
 scripts/concept.py <code> --seeds 4      # Qwen-Image-Edit via ComfyUI -> work/concepts/<code>/sN.png
   (look at the seeds, pick one)
-scripts/make_ship.sh <code> <pick>       # mesh -> GLB -> 64 frames -> optimise -> check -> sheet -> index
+scripts/make_ship.sh <code> <pick>       # mesh -> GLB -> render_ship.sh
+scripts/render_ship.sh <code>            # 64 frames -> meta -> quantise -> sheet -> index -> check
+scripts/orbit_video.sh <code>            # review video -> artgen/videos/<code>.mp4
 ```
 
 1. **Concept** (`concept.py`). Qwen-Image-Edit-Rapid-AIO **v23** checkpoint
