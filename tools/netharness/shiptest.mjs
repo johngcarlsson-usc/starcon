@@ -48,6 +48,9 @@ const PHASES = [
   ['special', 380, 700],
   ['both', 740, 1000],
 ];
+// Whole scripted run, including the rests between phases (a bomb that
+// goes off after fire is released lands there). Used by `all:` checks.
+const ALL_PHASE = ['all', 40, 1000];
 fs.mkdirSync(OUT, { recursive: true });
 
 const MIME = { '.html': 'text/html', '.js': 'text/javascript', '.wasm': 'application/wasm', '.png': 'image/png', '.ttf': 'font/ttf', '.ogg': 'audio/ogg', '.wav': 'audio/wav' };
@@ -105,7 +108,7 @@ async function runShip(job) {
   await ctx.close();
 
   const phases = {};
-  for (const [name, a, b] of PHASES) {
+  for (const [name, a, b] of [...PHASES, ALL_PHASE]) {
     const win = rows.filter((x) => x.tick >= a && x.tick <= b);
     if (!win.length) continue;
     const first = rows.filter((x) => x.tick <= a).pop() ?? win[0];
@@ -120,6 +123,7 @@ async function runShip(job) {
       maxShots: Math.max(...win.map((x) => x.shots)),
       moved: Math.round(Math.hypot(last.ax - first.ax, last.ay - first.ay)),
       targetMoved: Math.round(Math.hypot(last.bx - first.bx, last.by - first.by)),
+      spawned: Math.max(...win.map((x) => x.sim)) - first.sim,
     };
   }
   const mism = synctest.filter((l) => /MISMATCH/.test(l)).length + synctest.reduce((n, l) => n + Number((l.match(/mismatches=(\d+)/) ?? [0, 0])[1]), 0);
@@ -135,6 +139,7 @@ const CHECKS = {
   'crew-': (p) => p.ownCrew < 0,
   'crew+': (p) => p.ownCrew > 0,
   active: (p) => p.battSpent > 0 || p.maxShots > 0 || p.dmgToTarget > 0,
+  spawn: (p) => p.spawned > 0,
 };
 
 // Failed expectations as strings like `fire:dmg`; [] = pass.
@@ -143,7 +148,7 @@ function verdict(r) {
   const fails = [];
   for (const [phase, checks] of Object.entries(r.expect)) {
     for (const c of checks) {
-      const pool = phase === 'any' ? Object.values(r.phases) : [r.phases[phase]].filter(Boolean);
+      const pool = phase === 'any' ? PHASES.map(([n]) => r.phases[n]).filter(Boolean) : [r.phases[phase]].filter(Boolean);
       if (!pool.some((p) => CHECKS[c](p))) fails.push(`${phase}:${c}`);
     }
   }

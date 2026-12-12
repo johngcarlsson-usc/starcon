@@ -104,6 +104,10 @@ impl DetCheck {
 ///   tang=DEG   target heading offset from facing the attacker
 ///   thrust=P   hold thrust in phases P (`fire+special+both`, or `all`)
 ///   turn=P     hold turn-left in phases P
+///   turnr=P    hold turn-right in phases P
+///   skip=P     never press fire in phases P (keeps e.g. asteroids
+///              intact for a special that needs them)
+///   dx=N       shift the target sideways by N (for off-axis weapons)
 ///   ast=N      park N field asteroids between the two ships
 ///   refill     top the battery up at the start of each phase
 ///   pulse      pulse fire (10 ticks on / 10 off) instead of holding it
@@ -114,6 +118,9 @@ pub struct ShipTestOpts {
     pub tang: f32,
     pub thrust: u8,
     pub turn: u8,
+    pub turnr: u8,
+    pub skip: u8,
+    pub dx: f32,
     pub ast: u8,
     pub refill: bool,
     pub pulse: bool,
@@ -145,6 +152,9 @@ impl ShipTestOpts {
                 "tang" => o.tang = v.parse().unwrap_or(0.0),
                 "thrust" => o.thrust = mask(v),
                 "turn" => o.turn = mask(v),
+                "turnr" => o.turnr = mask(v),
+                "skip" => o.skip = mask(v),
+                "dx" => o.dx = v.parse().unwrap_or(0.0),
                 "ast" => o.ast = v.parse().unwrap_or(0),
                 "refill" => o.refill = true,
                 "pulse" => o.pulse = true,
@@ -314,7 +324,7 @@ fn shiptest_script(o: &ShipTestOpts, t: u64, slot: usize) -> PlayerInput {
     let mut buttons = 0u8;
     if slot == 0 {
         let phase = shiptest_phase(t);
-        let fire_on = !o.pulse || (t / 10) % 2 == 0;
+        let fire_on = (!o.pulse || (t / 10) % 2 == 0) && o.skip & phase_bit(phase) == 0;
         match phase {
             "fire" if fire_on => buttons |= INPUT_FIRE,
             "special" if (t / 20) % 2 == 0 => buttons |= INPUT_SPECIAL,
@@ -332,6 +342,9 @@ fn shiptest_script(o: &ShipTestOpts, t: u64, slot: usize) -> PlayerInput {
         }
         if o.turn & bit != 0 {
             buttons |= INPUT_LEFT;
+        }
+        if o.turnr & bit != 0 {
+            buttons |= INPUT_RIGHT;
         }
     }
     PlayerInput { buttons, ..default() }
@@ -372,7 +385,7 @@ fn shiptest_place(
         let (pos, ang) = if s.player_slot == 0 {
             (Vec2::ZERO, o.ang.to_radians())
         } else {
-            (Vec2::new(0.0, d), std::f32::consts::PI + o.tang.to_radians())
+            (Vec2::new(o.dx, d), std::f32::consts::PI + o.tang.to_radians())
         };
         p.0 = pos;
         *r = Rotation::radians(ang);

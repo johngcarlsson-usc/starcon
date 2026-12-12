@@ -53,6 +53,14 @@ impl Plugin for PhysicsPlugin {
     fn build(&self, app: &mut App) {
         app.add_plugins(PhysicsPlugins::new(FixedPreUpdate))
             .insert_resource(Gravity(Vec2::ZERO))
+            // Never put bodies to sleep. Avian's sleeping is island-based
+            // solver state that rollback can't snapshot, so a body at rest
+            // could be asleep in the original run and awake in the resim
+            // (a restored Position wakes it), and its integration diverges.
+            // Found by the ship test: a parked asteroid's spin went out of
+            // sync when the Planetoid grabbed it. Bodies here are almost
+            // always moving, so sleeping saves next to nothing.
+            .insert_resource(TimeToSleep(f32::INFINITY))
             // Avian's default `transform_to_position: true` reads
             // `Transform` back into `Position+Rotation` each step. We
             // explicitly set `transform.rotation = Quat::IDENTITY` in

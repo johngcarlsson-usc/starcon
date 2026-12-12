@@ -10,14 +10,17 @@
 //
 // Entry: { opt, target, expect, note }  or an array of them (run each;
 // the label is `code#i`).
-//   opt     stopt string: d=N, ang=DEG, tang=DEG, thrust=P, turn=P, ast=N,
-//           refill, pulse   (P = fire+special+both | all)
+//   opt     stopt string: d=N, dx=N, ang=DEG, tang=DEG, thrust=P, turn=P,
+//           turnr=P, skip=P, ast=N, refill, pulse   (P = fire+special+both | all)
 //   target  target ship code (default earcr; kzedr is big and wide)
-//   expect  { fire|special|both|any: [check, ...] }, checks:
+//   expect  { fire|special|both|any|all: [check, ...] }  (any = some phase
+//           passes; all = measured over the whole run, rests included),
+//           checks:
 //           dmg     target lost crew          batt   battery was spent
 //           shots   projectiles in flight     moved  ship moved > 40
 //           tmoved  target moved > 40         crew-  own crew went down
 //           crew+   own crew went up          active batt || shots || dmg
+//           spawn   new sim entities appeared (mines, decoys, illusions)
 //
 // Ships without an entry use DEFAULT_EXPECT.
 
@@ -27,7 +30,7 @@ export const SCENARIOS = {
   // ---- needs asteroids ----
   crapl: [
     { opt: 'ast=3,d=320,refill', expect: { fire: ['batt', 'dmg'] }, note: 'fire shatters a nearby rock into fragments' },
-    { opt: 'ast=2,d=200,refill', expect: { special: ['batt'] }, note: 'special grabs a rock within 120 and steers it' },
+    { opt: 'ast=2,d=200,refill,skip=fire+both', expect: { special: ['batt'], all: ['dmg'] }, note: 'special grabs a rock within 120 and steers it into the target' },
   ],
   // ---- needs to thrust / close in ----
   jurcu: { opt: 'thrust=all,d=500', expect: { fire: ['batt'], any: ['dmg'] }, note: 'battery only charges while thrusting' },
@@ -38,7 +41,7 @@ export const SCENARIOS = {
   bahbu: { opt: 'd=80', expect: { fire: ['dmg'] }, note: 'free saw-blade spin, 80 range' },
   qlore: { opt: 'd=150', expect: { fire: ['batt', 'dmg'], special: ['batt'] }, note: 'point lasers 200 range' },
   conca: { opt: 'd=90', expect: { fire: ['dmg'] } },
-  dragr: { opt: 'd=150', expect: { fire: ['dmg'] } },
+  dragr: { opt: 'd=150,dx=30', expect: { fire: ['dmg'] }, note: 'wing missiles 30 off the centreline' },
   ducla: { opt: 'd=70', expect: { fire: ['batt'], any: ['dmg'] } },
   ilwsp: { opt: 'd=120', expect: { fire: ['dmg'] } },
   moisp: { opt: 'd=200', expect: { fire: ['dmg'], special: ['batt'] } },
@@ -47,21 +50,21 @@ export const SCENARIOS = {
   yevme: { opt: 'd=70,pulse', expect: { fire: ['batt'], any: ['dmg'] }, note: 'first press draws the saber, then slashes' },
   sefna: { opt: 'd=70', expect: { fire: ['dmg'] } },
   sefn2: { opt: 'd=60', expect: { any: ['dmg'] } },
-  taubo: { opt: 'd=150,pulse', expect: { fire: ['batt'], any: ['dmg'] }, note: 'bomb arms on release, needs a target within 200' },
+  taubo: { opt: 'd=150,pulse', expect: { fire: ['batt'], all: ['dmg'] }, note: 'bomb arms on release and blasts as fire ends (the blast also hurts the Bomber, as in TW)' },
   tauda: { opt: 'd=150', expect: { fire: ['dmg'] }, note: 'beam is 180 long' },
   // ---- aim off the nose ----
   vuvji: { opt: 'ang=180,d=100', expect: { fire: ['dmg'] }, note: 'shotgun fires astern' },
-  oliha: { opt: 'ang=180,d=300', expect: { fire: ['dmg'] }, note: 'at rest the arms shoot astern' },
+  oliha: { opt: 'ang=180,d=300,dx=21', expect: { fire: ['dmg'] }, note: 'at rest the arms shoot astern, 21 off the centreline' },
   xilcr: { opt: 'ang=90,d=250', expect: { fire: ['dmg'] }, note: 'broadside missiles' },
-  trige: { opt: 'turn=special+both', target: 'kzedr', expect: { any: ['dmg'] }, note: 'turret off the port side; swing it with special + turn' },
+  trige: { opt: 'dx=-45,turnr=both', target: 'kzedr', expect: { fire: ['dmg'] }, note: 'missiles leave the turret 45 to port; special + turn swings the turret (sweeps to 135° fast, see the -both screenshot)' },
   // ---- wide / offset weapons: big target ----
-  ayrbs: { target: 'kzedr', expect: { fire: ['dmg'] } },
+  ayrbs: { opt: 'dx=73', target: 'kzedr', expect: { fire: ['dmg'] }, note: 'twin wing lasers 73 off the centreline' },
   ktesa: { target: 'kzedr', expect: { fire: ['dmg'] } },
   staba: { target: 'kzedr', expect: { fire: ['dmg'] } },
   zeksh: { opt: 'refill', target: 'kzedr', expect: { fire: ['dmg'], special: ['batt', 'dmg'] }, note: 'special needs all 24 battery' },
   // ---- needs a charge / full battery ----
   telno: { opt: 'refill', expect: { special: ['batt'], both: ['dmg'] }, note: 'fire spends a shield level built by special' },
-  quawr: { opt: 'refill', expect: { fire: ['dmg'], special: ['batt'] }, note: 'special needs a full battery' },
+  quawr: { opt: 'refill', expect: { fire: ['dmg'], special: ['spawn'] }, note: 'free illusion, only while cloaked (full battery)' },
   // ---- utility ships whose job isn't damage ----
   choex: { opt: 'd=200', expect: { fire: ['batt', 'tmoved'] }, note: 'tractor drill reels the target in' },
 };
