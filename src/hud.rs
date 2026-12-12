@@ -92,7 +92,13 @@ impl Plugin for HudPlugin {
             // also break the post-match Ready toggle).
             .add_systems(
                 FixedUpdate,
-                (keep_invuln_topped_up, destroy_zero_crew_ships, detect_winner, detect_boss_outcome)
+                (
+                    keep_invuln_topped_up,
+                    kill_on_cue,
+                    destroy_zero_crew_ships,
+                    detect_winner,
+                    detect_boss_outcome,
+                )
                     .chain()
                     .run_if(in_state(crate::AppState::InMatch)),
             )
@@ -480,6 +486,26 @@ fn detect_winner(
 /// "invincible Chmmr" test option). Runs BEFORE `destroy_zero_crew_ships`
 /// in the chain, so a would-be-lethal hit is undone before the death
 /// check sees it.
+fn kill_on_cue(
+    launch: Option<Res<crate::netplay::NetLaunchParams>>,
+    tick: Res<crate::rollback::SimTick>,
+    config: Res<crate::ship::MatchConfig>,
+    mut q: Query<(&crate::ship::Ship, &mut crate::ship::Crew)>,
+) {
+    let Some(at) = launch.and_then(|l| l.kill_at) else {
+        return;
+    };
+    if tick.0 != at {
+        return;
+    }
+    let last = config.slot_count().saturating_sub(1);
+    for (ship, mut crew) in &mut q {
+        if ship.player_slot == last {
+            crew.current = 0;
+        }
+    }
+}
+
 fn keep_invuln_topped_up(
     config: Res<crate::ship::MatchConfig>,
     launch: Option<Res<crate::netplay::NetLaunchParams>>,

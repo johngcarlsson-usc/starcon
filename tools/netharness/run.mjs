@@ -3,6 +3,18 @@
 //
 //   node tools/netharness/run.mjs [--netsim=80,15,2] [--seconds=20]
 //                                 [--out=DIR] [--dist=DIR] [--humans=2]
+//                                 [--killat=TICK] [--rematch=1]
+//                                 [--leaveAt=SECONDS] [--leaveHow=close|escape]
+//
+// Scenarios:
+//   --killat=N     every match ends at sim tick N (last slot destroyed)
+//   --rematch=1    after each match end, every peer votes Ready (R);
+//                  peer1 also cycles its ship (Tab) first, so the class
+//                  vote path is exercised. Checks both peers spawn the
+//                  same ships each match.
+//   --leaveAt=S    peer1 leaves S seconds into play, by closing its tab
+//                  or pressing Escape; peer0 must show "opponent left"
+//                  and return to the menu without panicking.
 //
 // Each peer joins the same private room via the game's own URL params
 // (`?room=…&join=1`), so this exercises exactly the path a real invite
@@ -39,6 +51,10 @@ const ROOM = args.room ?? `H${Date.now().toString(36).toUpperCase()}`;
 const SCRIPT = args.script ?? 'duel';
 // god=1 keeps crew topped up so soak runs aren't cut short (default on).
 const GOD = args.god ?? '1';
+const KILLAT = args.killat ?? '';
+const REMATCH = args.rematch === '1';
+const LEAVE_AT = args.leaveAt ? Number(args.leaveAt) : null;
+const LEAVE_HOW = args.leaveHow ?? 'close';
 // Small default viewport: SwiftShader (CPU) rendering dominates frame time.
 const [VW, VH] = (args.viewport ?? '640x400').split('x').map(Number);
 
@@ -93,7 +109,7 @@ async function openPeer(name) {
   const ctx = await browser.newContext({ viewport: { width: VW, height: VH } });
   const page = await ctx.newPage();
   const lines = [];
-  const stats = { name, sessionUpAt: null, role: null, errors: 0, warns: 0, panics: 0, snapshotBytes: [], netstat: [], failedUrls: [], rollstat: [], desyncs: 0, mode: null };
+  const stats = { name, sessionUpAt: null, role: null, errors: 0, warns: 0, panics: 0, snapshotBytes: [], netstat: [], failedUrls: [], rollstat: [], desyncs: 0, mode: null, matchEnds: 0, sessions: 0, rematches: 0, spawns: [], oppLeft: null, left: false, menuAfterLeave: false, peerDisconnected: 0 };
   const out = fs.createWriteStream(path.join(OUT, `${name}.log`));
   page.on('console', (msg) => {
     const t = msg.text();
@@ -118,6 +134,16 @@ async function openPeer(name) {
       stats.rollstat.push({ fps, ticks, rollbacks, resim, maxrb, stalls, rbms, ping, ahead });
     }
     if (/DESYNC/.test(t)) stats.desyncs++;
+    // A rollback can re-run the winning tick and log it again: count
+    // one end per session.
+    if (/WINNER: Player|DRAW \(scores/.test(t) && stats.endedSession !== stats.sessions) { stats.endedSession = stats.sessions; stats.matchEnds++; }
+    if (/rollnet: session started/.test(t)) stats.sessions++;
+    if (/rollnet: all players ready \(confirmed/.test(t)) stats.rematches++;
+    const sp = t.match(/spawned (P\d) as ([A-Za-z' -]+?)\s*(?:color:|$)/);
+    if (sp) stats.spawns.push({ match: stats.sessions + 1, slot: sp[1], ship: sp[2].trim() });
+    if (/rollnet: peer .* disconnected/.test(t)) stats.peerDisconnected++;
+    if (/all opponents left/.test(t) && !stats.oppLeft) stats.oppLeft = (Date.now() - T0) / 1000;
+    if (stats.oppLeft && /rollnet: session ended/.test(t)) stats.menuAfterLeave = true;
     const mode = t.match(/mode = (\w+)/);
     if (mode) stats.mode = mode[1];
   });
@@ -134,6 +160,7 @@ async function openPeer(name) {
   });
   if (NETSIM) q.set('netsim', NETSIM);
   if (GOD === '1') q.set('god', '1');
+  if (KILLAT) q.set('killat', KILLAT);
   await page.goto(`http://127.0.0.1:${HTTP_PORT}/?${q}`);
   return { name, page, stats, lines };
 }
@@ -161,7 +188,7 @@ async function drive(p, seed) {
   await page.mouse.click(VW / 2, VH / 2); // focus the canvas
   const end = Date.now() + SECONDS * 1000;
   let i = seed;
-  while (Date.now() < end) {
+  while (Date.now() < end && !p.stats.left) {
     i++;
     const turn = i % 3 === 0 ? 'ArrowLeft' : 'ArrowRight';
     await page.keyboard.down('ArrowUp');
@@ -175,14 +202,44 @@ const shots = (async () => {
   for (let s = 0; s < SECONDS; s += 5) {
     await new Promise((r) => setTimeout(r, 5000));
     for (const p of peers) {
-      await p.page.screenshot({ path: path.join(OUT, `${p.name}-t${String(s + 5).padStart(3, '0')}.png`) }).catch(() => {});
+      if (!p.page.isClosed()) await p.page.screenshot({ path: path.join(OUT, `${p.name}-t${String(s + 5).padStart(3, '0')}.png`) }).catch(() => {});
     }
   }
 })();
+// Rematch voter: after each match end, wait a little (different per
+// peer, so votes arrive at different times), peer1 cycles its ship,
+// then press R.
+async function rematcher(p, k) {
+  const end = Date.now() + SECONDS * 1000;
+  let handled = 0;
+  while (Date.now() < end && !p.stats.left) {
+    await new Promise((r) => setTimeout(r, 200));
+    if (p.stats.matchEnds <= handled) continue;
+    handled = p.stats.matchEnds;
+    await new Promise((r) => setTimeout(r, 600 + k * 1100 + Math.random() * 800));
+    if (k === 1) await hold(p.page, 'Tab', 60);
+    await hold(p.page, 'KeyR', 80);
+  }
+}
+async function leaver(p) {
+  await new Promise((r) => setTimeout(r, LEAVE_AT * 1000));
+  log(p.name, 'leaving via', LEAVE_HOW);
+  if (LEAVE_HOW === 'escape') {
+    await hold(p.page, 'Escape', 80);
+    p.stats.left = true;
+  } else {
+    p.stats.left = true;
+    await p.page.close();
+  }
+}
+const safe = (f) => f().catch((e) => log('driver stopped:', e.message.split('\n')[0]));
 if (peers.every((p) => p.stats.sessionUpAt)) {
   // Give the match a moment to spawn before driving.
   await new Promise((r) => setTimeout(r, 2500));
-  await Promise.all([...peers.map((p, k) => drive(p, k * 7)), shots]);
+  const tasks = [...peers.map((p, k) => safe(() => drive(p, k * 7))), shots];
+  if (REMATCH) tasks.push(...peers.map((p, k) => safe(() => rematcher(p, k))));
+  if (LEAVE_AT != null && peers[1]) tasks.push(safe(() => leaver(peers[1])));
+  await Promise.all(tasks);
 } else {
   for (const p of peers) await p.page.screenshot({ path: path.join(OUT, `${p.name}-stuck.png`) }).catch(() => {});
 }
@@ -211,6 +268,29 @@ for (const p of peers) {
 }
 fs.writeFileSync(path.join(OUT, 'summary.json'), JSON.stringify(summary, null, 2));
 log('summary', JSON.stringify(summary.peers.map((p) => ({ name: p.name, role: p.role, up: p.sessionUpAt, errors: p.errors, panics: p.panics, mode: p.mode, desyncs: p.desyncs, failedUrls: p.failedUrls.length, snap: p.snapshotBytes, feel: p.feel, roll: p.roll }))));
+// Scenario verdicts.
+const verdict = {};
+if (REMATCH || KILLAT) {
+  const ships = (p) => {
+    const by = {};
+    for (const s of p.stats.spawns) (by[s.match] ??= []).push(`${s.slot}=${s.ship}`);
+    return Object.fromEntries(Object.entries(by).map(([m, v]) => [m, v.sort().join(',')]));
+  };
+  const a = ships(peers[0]), b = ships(peers[1]);
+  const matches = Object.keys(a).filter((m) => m in b);
+  verdict.rematch = {
+    perPeer: peers.map((p) => ({ name: p.name, matchEnds: p.stats.matchEnds, rematches: p.stats.rematches, sessions: p.stats.sessions })),
+    shipsAgree: matches.every((m) => a[m] === b[m]),
+    ships: matches.map((m) => `${m}: ${a[m]}${a[m] === b[m] ? '' : ' VS ' + b[m]}`),
+  };
+}
+if (LEAVE_AT != null) {
+  const p0 = peers[0].stats;
+  verdict.leave = { how: LEAVE_HOW, at: LEAVE_AT, sawDisconnect: p0.peerDisconnected > 0, opponentLeftAt: p0.oppLeft, backToMenu: p0.menuAfterLeave, panics: p0.panics };
+}
+summary.verdict = verdict;
+fs.writeFileSync(path.join(OUT, 'summary.json'), JSON.stringify(summary, null, 2));
+log('verdict', JSON.stringify(verdict));
 
 await browser.close();
 signal.kill();

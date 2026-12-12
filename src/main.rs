@@ -185,7 +185,7 @@ fn request_rematch(
     slot_inputs: Res<input::SlotInputs>,
     virt: Res<input::VirtualInput>,
     phase: Res<hud::MatchPhase>,
-    session: Option<Res<netcode::NetSocket>>,
+    session: Option<Res<crate::rollnet::OnlineMatch>>,
     mut next: ResMut<NextState<AppState>>,
 ) {
     // Solo / local-hotseat instant rematch on the FLAG_REMATCH vote.

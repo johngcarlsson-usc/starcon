@@ -430,7 +430,20 @@ fn end_tick(mut scope: ResMut<SimSpawnScope>) {
     scope.0 = false;
 }
 
+/// Leaving a match: every simulation entity goes, alive or dead — not
+/// just the kinds `teardown_match` lists — so nothing the sim spawned
+/// can leak into the next match (a leftover would differ between
+/// peers that left the match at different ticks).
 fn purge_dead(world: &mut World) {
-    finalize_dead(world, u64::MAX);
+    let all: Vec<Entity> = world
+        .query_filtered::<Entity, (With<SimEntity>, Allow<Disabled>)>()
+        .iter(world)
+        .collect();
+    for e in all {
+        if let Ok(em) = world.get_entity_mut(e) {
+            em.despawn();
+        }
+    }
+    world.flush();
     world.resource_mut::<SnapshotRing>().snaps.clear();
 }

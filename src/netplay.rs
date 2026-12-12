@@ -151,6 +151,10 @@ pub struct NetLaunchParams {
     /// Test-harness only (`god=1`): crew can't drop below 1, so soak
     /// tests aren't cut short by a match ending.
     pub god: bool,
+    /// Test-harness only (`killat=TICK`): at that tick of every match the
+    /// last slot's ship is destroyed, so matches end on cue (rematch
+    /// tests). Same param on every peer, so it stays deterministic.
+    pub kill_at: Option<u64>,
 }
 
 impl NetLaunchParams {
@@ -176,6 +180,7 @@ impl NetLaunchParams {
             "melee" => self.melee = matches!(val, "1" | "true" | "yes"),
             "netsim" => self.netsim = crate::netcode::NetSimConfig::parse(val),
             "god" => self.god = val == "1",
+            "killat" => self.kill_at = val.parse().ok(),
             "net" => self.host_mode = val.eq_ignore_ascii_case("host"),
             _ => {}
         }
@@ -1019,10 +1024,11 @@ fn update_lobby(
         // Rollback: every peer simulates everything (role Solo); only
         // inputs cross the wire, via a GGRS session per match.
         commands.insert_resource(crate::rollnet::RollChannel {
-            channel: std::sync::Arc::new(std::sync::Mutex::new(net_channel)),
+            channel: std::sync::Arc::new(std::sync::Mutex::new(crate::rollnet::Mux::new(net_channel))),
             peers: peer_ids[..humans].to_vec(),
             local_handle,
             netsim: launch.netsim,
+            epoch: 0,
         });
         commands.insert_resource(crate::netcode::NetRole::Solo);
         let _ = remote_peers;

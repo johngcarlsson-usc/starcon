@@ -20,6 +20,15 @@
 //! - Rematch: decided on CONFIRMED inputs only (all humans holding
 //!   `FLAG_READY`), so no peer ever transitions on a mispredicted vote.
 //!   The session ends with the match; the next match starts a new one.
+//!   The rematch tick is decided inside the sim ([`RematchTick`]); once
+//!   confirmed, each peer restores its snapshot of that tick before
+//!   resetting, so leftovers carried into the next match are identical.
+//!   The old session lingers a few seconds ([`Lingering`]) so a peer
+//!   that moved on first still delivers its last inputs. Packets carry a
+//!   match tag and are sorted per match ([`Mux`]).
+//! - Disconnects: GGRS declares a silent peer gone after 5 s. When every
+//!   opponent is gone the match freezes, shows "Opponent left", and
+//!   returns to the menu. Escape leaves an online match.
 
 use std::sync::{Arc, Mutex};
 
@@ -53,6 +62,14 @@ pub struct RollbackInputs {
     pub prev: [PlayerInput; 4],
 }
 
+/// The sim tick at which every human was holding Ready in PostMatch.
+/// Decided INSIDE the simulation (so it rolls back with it); once that
+/// tick is confirmed, every peer restores its snapshot of that tick and
+/// starts the rematch from it — so all peers carry over exactly the
+/// same state, however far each one had predicted past it.
+#[derive(Resource, Default, Clone)]
+pub struct RematchTick(pub Option<u64>);
+
 /// Set while re-simulating ticks after a rollback: one-shot side effects
 /// (sound) are skipped because they already played the first time.
 #[derive(Resource, Default)]
@@ -71,35 +88,85 @@ impl ggrs::Config for GgrsCfg {
 /// so each match can open a new GGRS session on the same channel.
 #[derive(Resource)]
 pub struct RollChannel {
-    pub channel: Arc<Mutex<WebRtcChannel>>,
+    pub channel: Arc<Mutex<Mux>>,
     /// All humans' peer ids, sorted; index = player handle = match slot.
     pub peers: Vec<PeerId>,
     pub local_handle: usize,
     pub netsim: NetSimConfig,
+    /// Match counter. Every GGRS message is tagged with it, so a peer
+    /// that has already started the next match's session can't sync
+    /// against (or be fed inputs by) the previous match's session on
+    /// the other end. Advances identically on every peer, because
+    /// rematches are decided on confirmed inputs.
+    pub epoch: u32,
+}
+
+/// The WebRTC channel, shared by the current match's GGRS session and the
+/// previous one while it lingers (see [`Lingering`]). Incoming packets
+/// are sorted by their match tag so each session gets only its own —
+/// including packets for a match this peer hasn't started yet.
+pub struct Mux {
+    channel: WebRtcChannel,
+    pending: std::collections::HashMap<u32, std::collections::VecDeque<(PeerId, Box<[u8]>)>>,
+}
+
+/// Packets kept per not-yet-collected match (bounded: a peer far ahead
+/// only needs its latest sync/input traffic, which GGRS resends anyway).
+const MUX_BACKLOG: usize = 256;
+
+impl Mux {
+    pub fn new(channel: WebRtcChannel) -> Self {
+        Self { channel, pending: Default::default() }
+    }
+
+    fn take(&mut self, epoch: u32) -> std::collections::VecDeque<(PeerId, Box<[u8]>)> {
+        for (peer, data) in self.channel.receive() {
+            let Some(tag) = data.get(..4).and_then(|t| <[u8; 4]>::try_from(t).ok()) else {
+                continue;
+            };
+            let q = self.pending.entry(u32::from_le_bytes(tag)).or_default();
+            if q.len() >= MUX_BACKLOG {
+                q.pop_front();
+            }
+            q.push_back((peer, data));
+        }
+        // Older matches than the one before ours are finished for good.
+        self.pending.retain(|e, _| e.wrapping_add(1) >= epoch);
+        self.pending.remove(&epoch).unwrap_or_default()
+    }
 }
 
 /// GGRS socket over the matchbox channel, with an optional outgoing
 /// latency / jitter / loss simulator (`?netsim=`) for testing.
 struct SimSocket {
-    channel: Arc<Mutex<WebRtcChannel>>,
+    channel: Arc<Mutex<Mux>>,
     sim: NetSimConfig,
     queue: Vec<(f64, PeerId, Box<[u8]>)>,
-    epoch: Instant,
+    started: Instant,
+    /// See [`RollChannel::epoch`]; sent as a 4-byte prefix.
+    epoch: u32,
 }
 
 impl SimSocket {
     fn now_ms(&self) -> f64 {
-        self.epoch.elapsed().as_secs_f64() * 1000.0
+        self.started.elapsed().as_secs_f64() * 1000.0
+    }
+
+    /// Send, ignoring a closed channel: a peer that left shows up as a
+    /// GGRS disconnect, it must not panic the survivor.
+    fn raw_send(&self, data: Box<[u8]>, peer: PeerId) {
+        let _ = self.channel.lock().unwrap().channel.try_send(data, peer);
     }
 }
 
 impl NonBlockingSocket<PeerId> for SimSocket {
     fn send_to(&mut self, msg: &Message, addr: &PeerId) {
-        let Ok(bytes) = bincode::serde::encode_to_vec(msg, bincode::config::standard()) else {
+        let mut bytes = self.epoch.to_le_bytes().to_vec();
+        if bincode::serde::encode_into_std_write(msg, &mut bytes, bincode::config::standard()).is_err() {
             return;
-        };
+        }
         if !self.sim.enabled() {
-            self.channel.lock().unwrap().send(bytes.into_boxed_slice(), *addr);
+            self.raw_send(bytes.into_boxed_slice(), *addr);
             return;
         }
         if self.sim.loss > 0.0 && fastrand::f32() * 100.0 < self.sim.loss {
@@ -121,23 +188,34 @@ impl NonBlockingSocket<PeerId> for SimSocket {
             while i < self.queue.len() {
                 if self.queue[i].0 <= now {
                     let (_, peer, data) = self.queue.swap_remove(i);
-                    self.channel.lock().unwrap().send(data, peer);
+                    self.raw_send(data, peer);
                 } else {
                     i += 1;
                 }
             }
         }
-        let received = self.channel.lock().unwrap().receive();
+        let received = self.channel.lock().unwrap().take(self.epoch);
         received
             .into_iter()
             .filter_map(|(peer, data)| {
-                bincode::serde::decode_from_slice::<Message, _>(&data, bincode::config::standard())
+                bincode::serde::decode_from_slice::<Message, _>(&data[4..], bincode::config::standard())
                     .ok()
                     .map(|(m, _)| (peer, m))
             })
             .collect()
     }
 }
+
+/// The previous match's session, kept polling for a few seconds after a
+/// rematch starts. The peer that confirms the rematch first must keep
+/// (re)sending its last inputs and acks until the others have them too;
+/// otherwise a lost packet leaves them unable to confirm the rematch,
+/// and they'd eventually see us as disconnected.
+#[derive(Default)]
+struct Lingering(Vec<(P2PSession<GgrsCfg>, f64)>);
+
+/// How long a finished match's session keeps answering.
+const LINGER_S: f64 = 4.0;
 
 /// The live GGRS session for the current match.
 pub struct RollSession {
@@ -146,11 +224,16 @@ pub struct RollSession {
     humans: usize,
     acc: f64,
     skip: u32,
-    /// Latest inputs GGRS reported as confirmed for every human.
-    confirmed: [PlayerInput; 4],
+    /// Snapshot taken right after the tick that set [`RematchTick`].
+    rematch_snap: Option<rollback::Snapshot>,
     rematch_sent: bool,
     stats: RollStats,
-    pub disconnected: bool,
+    /// Remote players GGRS has declared disconnected.
+    gone: Vec<PeerId>,
+    /// Remote players whose traffic has stopped (may come back).
+    interrupted: Vec<PeerId>,
+    /// Every remote left: the match is over, leaving at this time.
+    leave_at: Option<f64>,
 }
 
 #[derive(Default)]
@@ -171,6 +254,29 @@ struct RollStats {
 const INPUT_DELAY: usize = 2;
 /// How far ahead of the last confirmed remote input we may predict.
 const MAX_PREDICTION: usize = 12;
+/// How long the "opponent left" notice shows before returning to menu.
+const LEAVE_DELAY_S: f64 = 3.0;
+
+/// A short on-screen network notice (opponent left, connection
+/// interrupted). Shown until `until` (real seconds); survives the
+/// trip back to the main menu so the player sees why the match ended.
+#[derive(Resource, Clone)]
+pub struct NetNotice {
+    pub text: String,
+    pub until: f64,
+}
+
+impl NetNotice {
+    fn new(text: &str, until: f64) -> Self {
+        Self { text: text.to_string(), until }
+    }
+}
+
+#[derive(Component)]
+struct NetNoticeText;
+
+#[derive(Component)]
+struct NetNoticeBox;
 
 pub struct RollnetPlugin;
 
@@ -180,11 +286,22 @@ impl Plugin for RollnetPlugin {
         app.init_resource::<RollbackInputs>()
             .init_resource::<Resimulating>()
             .rollback_resource::<RollbackInputs>()
+            .init_resource::<RematchTick>()
+            .rollback_resource::<RematchTick>()
+            .add_systems(
+                FixedUpdate,
+                rematch_vote
+                    .run_if(resource_exists::<rollback::RollbackActive>)
+                    .run_if(resource_exists::<RollChannel>)
+                    .run_if(in_state(AppState::InMatch)),
+            )
             .add_systems(
                 OnEnter(AppState::InMatch),
                 start_session.after(crate::ship::spawn_match),
             )
             .add_observer(mute_resimulated_audio)
+            .add_systems(Startup, spawn_notice)
+            .add_systems(Update, (show_notice, escape_leaves_online_match, poll_lingering))
             .add_systems(OnExit(AppState::InMatch), end_session)
             .add_systems(OnEnter(AppState::MainMenu), leave_online)
             .add_systems(
@@ -204,17 +321,87 @@ fn mute_resimulated_audio(add: On<Add, AudioPlayer>, resim: Res<Resimulating>, m
     }
 }
 
+fn spawn_notice(mut commands: Commands) {
+    commands
+        .spawn((
+            Node {
+                position_type: PositionType::Absolute,
+                bottom: Val::Percent(6.0),
+                width: Val::Percent(100.0),
+                justify_content: JustifyContent::Center,
+                ..default()
+            },
+            GlobalZIndex(50),
+        ))
+        .with_children(|root| {
+            root.spawn((
+                Node { padding: UiRect::axes(Val::Px(14.0), Val::Px(6.0)), ..default() },
+                BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.75)),
+                Visibility::Hidden,
+                NetNoticeBox,
+            ))
+            .with_children(|b| {
+            b.spawn((
+                Text::new(""),
+                TextFont::from_font_size(20.0),
+                TextColor(Color::srgb(1.0, 0.85, 0.3)),
+                TextLayout::new_with_justify(Justify::Center),
+                NetNoticeText,
+            ));
+            });
+        });
+}
+
+fn show_notice(
+    notice: Option<Res<NetNotice>>,
+    time: Res<Time<Real>>,
+    mut text: Query<&mut Text, With<NetNoticeText>>,
+    mut boxes: Query<&mut Visibility, With<NetNoticeBox>>,
+) {
+    let now = time.elapsed_secs_f64();
+    let want = notice.filter(|n| now < n.until).map(|n| n.text.clone()).unwrap_or_default();
+    let vis = if want.is_empty() { Visibility::Hidden } else { Visibility::Inherited };
+    for mut v in &mut boxes {
+        if *v != vis {
+            *v = vis;
+        }
+    }
+    for mut t in &mut text {
+        if t.0 != want {
+            t.0 = want.clone();
+        }
+    }
+}
+
+/// Escape during an online match leaves it (the other side sees us
+/// disconnect). There's no other way out of an online match besides
+/// closing the tab.
+fn escape_leaves_online_match(
+    keys: Res<ButtonInput<KeyCode>>,
+    state: Res<State<AppState>>,
+    online: Option<Res<OnlineMatch>>,
+    mut next: ResMut<NextState<AppState>>,
+) {
+    if online.is_some() && *state.get() == AppState::InMatch && keys.just_pressed(KeyCode::Escape) {
+        info!("rollnet: leaving online match (Escape)");
+        next.set(AppState::MainMenu);
+    }
+}
+
 fn start_session(world: &mut World) {
-    let Some(chan) = world.get_resource::<RollChannel>() else {
+    let Some(mut chan) = world.get_resource_mut::<RollChannel>() else {
         return;
     };
+    chan.epoch = chan.epoch.wrapping_add(1);
+    let epoch = chan.epoch;
     let humans = chan.peers.len();
     let local_handle = chan.local_handle;
     let socket = SimSocket {
         channel: chan.channel.clone(),
         sim: chan.netsim,
         queue: Vec::new(),
-        epoch: Instant::now(),
+        started: Instant::now(),
+        epoch,
     };
     let mut builder = SessionBuilder::<GgrsCfg>::new()
         .with_num_players(humans)
@@ -251,20 +438,23 @@ fn start_session(world: &mut World) {
             return;
         }
     };
-    info!("rollnet: session started — {humans} humans, local handle {local_handle}");
+    info!("rollnet: session started — {humans} humans, local handle {local_handle}, match {epoch}");
     world.insert_non_send_resource(RollSession {
         sess,
         local_handle,
         humans,
         acc: 0.0,
         skip: 0,
-        confirmed: [PlayerInput::default(); 4],
+        rematch_snap: None,
         rematch_sent: false,
         stats: RollStats::default(),
-        disconnected: false,
+        gone: Vec::new(),
+        interrupted: Vec::new(),
+        leave_at: None,
     });
     world.insert_resource(rollback::RollbackActive);
     world.insert_resource(RollbackInputs::default());
+    world.insert_resource(RematchTick::default());
     world.resource_mut::<SnapshotRing>().snaps.clear();
     world.resource_mut::<SnapshotRing>().cap = MAX_PREDICTION + 3;
     // Park Bevy's own fixed-step loop: the session drives ticks.
@@ -274,8 +464,15 @@ fn start_session(world: &mut World) {
 }
 
 fn end_session(world: &mut World) {
-    if world.remove_non_send_resource::<RollSession>().is_some() {
+    if let Some(rs) = world.remove_non_send_resource::<RollSession>() {
         info!("rollnet: session ended");
+        if rs.rematch_sent {
+            let until = world.resource::<Time<Real>>().elapsed_secs_f64() + LINGER_S;
+            if world.get_non_send_resource::<Lingering>().is_none() {
+                world.insert_non_send_resource(Lingering::default());
+            }
+            world.non_send_resource_mut::<Lingering>().0.push((rs.sess, until));
+        }
     }
     world.remove_resource::<rollback::RollbackActive>();
     world
@@ -283,7 +480,20 @@ fn end_session(world: &mut World) {
         .set_timestep(rollback::SIM_DT);
 }
 
+fn poll_lingering(world: &mut World) {
+    let now = world.resource::<Time<Real>>().elapsed_secs_f64();
+    let Some(mut l) = world.get_non_send_resource_mut::<Lingering>() else {
+        return;
+    };
+    l.0.retain_mut(|(sess, until)| {
+        sess.poll_remote_clients();
+        let _ = sess.events().count();
+        now < *until
+    });
+}
+
 fn leave_online(world: &mut World) {
+    world.remove_non_send_resource::<Lingering>();
     world.remove_resource::<RollChannel>();
     world.remove_resource::<OnlineMatch>();
 }
@@ -321,12 +531,21 @@ fn drive_session(world: &mut World) {
             GgrsEvent::Synchronized { addr } => info!("rollnet: synchronized with {addr:?}"),
             GgrsEvent::Disconnected { addr } => {
                 warn!("rollnet: peer {addr:?} disconnected");
-                rs.disconnected = true;
+                rs.interrupted.retain(|p| *p != addr);
+                if !rs.gone.contains(&addr) {
+                    rs.gone.push(addr);
+                }
             }
             GgrsEvent::NetworkInterrupted { addr, disconnect_timeout } => {
-                warn!("rollnet: network interrupted with {addr:?} (timeout {disconnect_timeout} ms)")
+                warn!("rollnet: network interrupted with {addr:?} (timeout {disconnect_timeout} ms)");
+                if !rs.interrupted.contains(&addr) {
+                    rs.interrupted.push(addr);
+                }
             }
-            GgrsEvent::NetworkResumed { addr } => info!("rollnet: network resumed with {addr:?}"),
+            GgrsEvent::NetworkResumed { addr } => {
+                info!("rollnet: network resumed with {addr:?}");
+                rs.interrupted.retain(|p| *p != addr);
+            }
             GgrsEvent::WaitRecommendation { skip_frames } => {
                 rs.skip = rs.skip.saturating_add(skip_frames);
             }
@@ -336,6 +555,29 @@ fn drive_session(world: &mut World) {
                 );
             }
         }
+    }
+
+    let now = world.resource::<Time<Real>>().elapsed_secs_f64();
+    let remotes = rs.humans.saturating_sub(1);
+    if remotes > 0 && rs.gone.len() >= remotes {
+        // Everyone else left: nothing to play for. Freeze, tell the
+        // player, and go back to the menu shortly.
+        let leave_at = *rs.leave_at.get_or_insert_with(|| {
+            info!("rollnet: all opponents left — returning to menu");
+            now + LEAVE_DELAY_S
+        });
+        let text = if remotes == 1 { "Opponent left the match" } else { "All opponents left the match" };
+        world.insert_resource(NetNotice::new(text, now + LEAVE_DELAY_S + 4.0));
+        if now >= leave_at {
+            world.resource_mut::<NextState<AppState>>().set(AppState::MainMenu);
+        }
+        world.insert_non_send_resource(rs);
+        return;
+    }
+    if !rs.interrupted.is_empty() {
+        world.insert_resource(NetNotice::new("Connection interrupted - waiting for opponent...", now + 0.5));
+    } else if !rs.gone.is_empty() {
+        world.insert_resource(NetNotice::new("A player left - their ship drifts", now + 0.5));
     }
 
     let step = rollback::SIM_DT.as_secs_f64();
@@ -380,7 +622,10 @@ fn drive_session(world: &mut World) {
     // confirmed frame are never loaded again.
     let confirmed = rs.sess.confirmed_frame().max(0) as u64;
     let oldest = world.resource::<SnapshotRing>().oldest_tick().unwrap_or(0);
-    let safe = confirmed.min(oldest).saturating_sub(2);
+    let mut safe = confirmed.min(oldest).saturating_sub(2);
+    if let Some(snap) = &rs.rematch_snap {
+        safe = safe.min(snap.tick.saturating_sub(2));
+    }
     if safe > 0 {
         rollback::finalize_dead(world, safe);
     }
@@ -435,14 +680,13 @@ fn handle_requests(world: &mut World, rs: &mut RollSession, requests: Vec<GgrsRe
                         };
                     }
                 }
-                if inputs.iter().all(|(_, s)| *s == InputStatus::Confirmed) {
-                    for (i, (inp, _)) in inputs.iter().enumerate().take(4) {
-                        rs.confirmed[i] = *inp;
-                    }
-                }
                 world.resource_mut::<Resimulating>().0 = resim;
                 rollback::run_sim_tick(world);
                 world.resource_mut::<Resimulating>().0 = false;
+                let tick = world.resource::<rollback::SimTick>().0;
+                if world.resource::<RematchTick>().0 == Some(tick) {
+                    rs.rematch_snap = Some(rollback::save_snapshot(world));
+                }
                 if resim {
                     rs.stats.resim_ticks += 1;
                 } else {
@@ -456,24 +700,53 @@ fn handle_requests(world: &mut World, rs: &mut RollSession, requests: Vec<GgrsRe
     }
 }
 
-/// Rematch once every human's CONFIRMED input holds `FLAG_READY`, with
-/// each human's confirmed class vote. Confirmed inputs are identical on
-/// all peers, so everyone makes the same decision.
+/// Sim system: the first PostMatch tick on which every human's input
+/// for that tick holds `FLAG_READY` becomes the rematch tick.
+fn rematch_vote(
+    phase: Res<crate::hud::MatchPhase>,
+    inputs: Res<RollbackInputs>,
+    chan: Res<RollChannel>,
+    tick: Res<rollback::SimTick>,
+    mut rematch: ResMut<RematchTick>,
+) {
+    if rematch.0.is_some() || *phase != crate::hud::MatchPhase::PostMatch {
+        return;
+    }
+    let humans = chan.peers.len().min(4);
+    if humans > 0 && (0..humans).all(|i| inputs.cur[i].flags & crate::input::FLAG_READY != 0) {
+        rematch.0 = Some(tick.0);
+    }
+}
+
+/// Once the rematch tick is confirmed (no rollback can undo it), restore
+/// the snapshot taken at it and start the rematch with the class votes
+/// from that tick's inputs. Every peer does this from the same state.
 fn check_rematch(world: &mut World, rs: &mut RollSession) {
-    if rs.rematch_sent || *world.resource::<crate::hud::MatchPhase>() != crate::hud::MatchPhase::PostMatch {
+    if rs.rematch_sent {
         return;
     }
-    let humans = rs.humans.min(4);
-    if humans == 0 || !(0..humans).all(|i| rs.confirmed[i].flags & crate::input::FLAG_READY != 0) {
+    let Some(at) = world.resource::<RematchTick>().0 else {
+        return;
+    };
+    if (rs.sess.confirmed_frame().max(0) as u64) < at {
         return;
     }
+    let Some(snap) = rs.rematch_snap.take().filter(|s| s.tick == at) else {
+        error!("rollnet: rematch at tick {at} but no snapshot of it");
+        return;
+    };
+    rollback::load_snapshot(world, &snap);
     rs.rematch_sent = true;
-    let votes: Vec<u8> = (0..humans).map(|i| rs.confirmed[i].class).collect();
+    let humans = rs.humans.min(4);
+    let votes: Vec<u8> = {
+        let ri = world.resource::<RollbackInputs>();
+        (0..humans).map(|i| ri.cur[i].class).collect()
+    };
     let mut config = world.resource_mut::<crate::ship::MatchConfig>();
     for (i, vote) in votes.into_iter().enumerate() {
         config.set_single(i, crate::ship::class_from_index(vote));
     }
-    info!("rollnet: all players ready (confirmed) — rematch");
+    info!("rollnet: all players ready (confirmed at tick {at}) — rematch");
     world.resource_mut::<NextState<AppState>>().set(AppState::Resetting);
 }
 
