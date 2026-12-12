@@ -1,0 +1,6 @@
+Doog Constructor (Star Control 3)
+
+fire = missile (1 damage), aimed with lead at the target's predicted
+position.
+
+special = build one crew (only below maximum crew).

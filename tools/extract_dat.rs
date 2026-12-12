@@ -4,8 +4,10 @@
 //!
 //! Run with:
 //! ```sh
-//! cargo run --bin extract_dat --features tools
+//! cargo run --bin extract_dat --features tools                 # every assets/legacy-dat/*.dat
+//! cargo run --bin extract_dat --features tools -- a.dat b.dat  # just these
 //! ```
+//! A leading `shp` on the file name is dropped (`shpdakvi.dat` → `dakvi`).
 //!
 //! Pipeline:
 //! 1. Shell out to the Allegro `dat` CLI (`apt install liballegro4-dev`)
@@ -32,12 +34,17 @@ fn main() {
     let legacy_dir = Path::new("assets/legacy-dat");
     let out_root = Path::new("assets/ships");
 
-    let dats: Vec<PathBuf> = fs::read_dir(legacy_dir)
-        .expect("read assets/legacy-dat")
-        .flatten()
-        .map(|e| e.path())
-        .filter(|p| p.extension() == Some(OsStr::new("dat")))
-        .collect();
+    let args: Vec<PathBuf> = std::env::args().skip(1).map(PathBuf::from).collect();
+    let dats: Vec<PathBuf> = if !args.is_empty() {
+        args
+    } else {
+        fs::read_dir(legacy_dir)
+            .expect("read assets/legacy-dat")
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| p.extension() == Some(OsStr::new("dat")))
+            .collect()
+    };
 
     if dats.is_empty() {
         eprintln!("no .dat files in {legacy_dir:?}");
@@ -45,10 +52,11 @@ fn main() {
     }
 
     for dat in &dats {
-        let code = dat
+        let stem = dat
             .file_stem()
             .and_then(|s| s.to_str())
             .expect("dat stem");
+        let code = stem.strip_prefix("shp").unwrap_or(stem);
         match extract_ship(dat, &out_root.join(code)) {
             Ok(stats) => println!(
                 "{code}: {} sprites, {} sounds",

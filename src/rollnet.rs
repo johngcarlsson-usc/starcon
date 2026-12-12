@@ -784,6 +784,18 @@ fn check_rematch(world: &mut World, rs: &mut RollSession) {
             config.set_single(i, crate::ship::class_from_index(vote));
         }
     }
+    let sweep = world.get_resource::<crate::netplay::NetLaunchParams>().map(|p| p.ships.clone()).unwrap_or_default();
+    let mut config = world.resource_mut::<crate::ship::MatchConfig>();
+    if !sweep.is_empty() && !config.melee {
+        // Test sweep: everyone moves on to the next ships in the list.
+        let n = sweep.len();
+        let slots = config.slot_count();
+        let base = config.first(0).and_then(|c| sweep.iter().position(|k| *k == c)).unwrap_or(0) + slots;
+        for i in 0..slots {
+            config.set_single(i, sweep[(base + i) % n]);
+        }
+        info!("rollnet: sweep ships {:?}", (0..slots).map(|i| sweep[(base + i) % n]).collect::<Vec<_>>());
+    }
     info!("rollnet: all players ready (confirmed at tick {at}) — rematch");
     world.resource_mut::<NextState<AppState>>().set(AppState::Resetting);
 }

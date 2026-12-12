@@ -154,6 +154,11 @@ pub struct NetLaunchParams {
     /// last slot's ship is destroyed, so matches end on cue (rematch
     /// tests). Same param on every peer, so it stays deterministic.
     pub kill_at: Option<u64>,
+    /// Test-harness only (`ships=code,code,...`): online quick matches
+    /// skip choosing — slot i starts as entry i — and every rematch
+    /// moves all slots on along the list, so one session can sweep
+    /// the whole roster (`ships=all`).
+    pub ships: Vec<crate::ship::ShipClass>,
 }
 
 impl NetLaunchParams {
@@ -180,6 +185,15 @@ impl NetLaunchParams {
             "netsim" => self.netsim = crate::netcode::NetSimConfig::parse(val),
             "god" => self.god = val == "1",
             "killat" => self.kill_at = val.parse().ok(),
+            "ships" => {
+                self.ships = if val.eq_ignore_ascii_case("all") {
+                    crate::ship::ALL_CLASSES.to_vec()
+                } else {
+                    val.split(',')
+                        .filter_map(|c| crate::ship::ALL_CLASSES.iter().copied().find(|k| k.code().eq_ignore_ascii_case(c.trim())))
+                        .collect()
+                };
+            }
             "net" => self.host_mode = val.eq_ignore_ascii_case("host"),
             _ => {}
         }

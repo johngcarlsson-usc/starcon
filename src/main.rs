@@ -19,6 +19,7 @@ mod powerhud;
 mod physics;
 mod rng;
 mod settings_menu;
+mod sc3;
 mod ship;
 mod splitscreen;
 mod mobile_controls;
@@ -110,6 +111,7 @@ fn main() {
         .insert_resource(bevy::ecs::error::DefaultErrorHandler(
             bevy::ecs::error::warn,
         ))
+        .add_plugins(sc3::Sc3Plugin)
         .add_plugins((
             ship::ShipPlugin,
             ability::AbilityPlugin,

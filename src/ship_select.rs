@@ -201,14 +201,14 @@ impl ShipOrigin {
 /// TimeWarp project itself, anything else came later with TW-Light.
 pub fn origin_of(class: ShipClass, catalog: &ShipCatalog) -> ShipOrigin {
     const SC1: [&str; 14] = [
-        "earcr", "spael", "yehte", "chmav", "kzedr", "mycpo", "shosc", "arisk", "andgu", "chebr", "ilwav", "mmrxf",
+        "earcr", "spael", "yehte", "umgdr", "kzedr", "mycpo", "shosc", "arisk", "andgu", "chebr", "ilwav", "mmrxf",
         "syrpe", "vuxin",
     ];
     const SC2: [&str; 11] = [
-        "pkufu", "thrto", "supbl", "kohma", "druma", "utwju", "zfpst", "orzne", "slypr", "umgdr", "meltr",
+        "pkufu", "thrto", "supbl", "kohma", "druma", "utwju", "zfpst", "orzne", "slypr", "chmav", "meltr",
     ];
     const SC3: [&str; 11] = [
-        "dakvi", "harra", "lk", "owavo", "plopl", "ktacr", "vyrin", "exqen", "dooco", "clapi", "xchex",
+        "dakvi", "harra", "lk_sa", "owavo", "plopl", "ktacr", "vyrin", "exqen", "dooco", "clapi", "xchex",
     ];
     let code = class.code();
     if SC1.contains(&code) {
@@ -767,6 +767,7 @@ fn begin_select(
     config: Res<MatchConfig>,
     catalog: Res<ShipCatalog>,
     online: Option<Res<OnlineSelect>>,
+    params: Option<Res<crate::netplay::NetLaunchParams>>,
     time: Res<Time<Real>>,
     mut target: ResMut<ShipDetailTarget>,
 ) {
@@ -786,6 +787,14 @@ fn begin_select(
             if st.online.is_none() {
                 st.cursor[i] = fastrand::usize(..st.order.len());
             }
+        }
+    }
+    // Test sweep (`ships=` launch param): no choosing, start on the list.
+    if let (Some(local), Some(p)) = (st.online, params.as_ref()) {
+        if !p.ships.is_empty() {
+            let class = p.ships[local % p.ships.len()];
+            st.cursor[local] = st.index_of(class);
+            st.locked[local] = true;
         }
     }
     let focus = st.online.unwrap_or(0);

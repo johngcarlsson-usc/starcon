@@ -56,6 +56,7 @@ const KILLAT = args.killat ?? '';
 const MELEE = args.melee === '1';
 // --ai=N: AI-controlled slots alongside the humans.
 const AI = args.ai ?? '';
+const SHIPS = args.ships ?? '';
 const REMATCH = args.rematch === '1';
 const LEAVE_AT = args.leaveAt ? Number(args.leaveAt) : null;
 const LEAVE_HOW = args.leaveHow ?? 'close';
@@ -137,13 +138,13 @@ async function openPeer(name) {
       const [fps, ticks, rollbacks, resim, maxrb, stalls, rbms, ping, ahead] = rs.slice(1).map(Number);
       stats.rollstat.push({ fps, ticks, rollbacks, resim, maxrb, stalls, rbms, ping, ahead });
     }
-    if (/DESYNC/.test(t)) stats.desyncs++;
+    if (/DESYNC/.test(t)) { stats.desyncs++; (stats.desyncByMatch ??= {})[stats.sessions] = ((stats.desyncByMatch ?? {})[stats.sessions] ?? 0) + 1; }
     // A rollback can re-run the winning tick and log it again: count
     // one end per session.
     if (/WINNER: Player|DRAW \(scores/.test(t) && stats.endedSession !== stats.sessions) { stats.endedSession = stats.sessions; stats.matchEnds++; }
     if (/rollnet: session started/.test(t)) stats.sessions++;
     if (/rollnet: all players ready \(confirmed/.test(t)) stats.rematches++;
-    const sp = t.match(/spawned (P\d) as ([A-Za-z' -]+?)\s*(?:color:|$)/);
+    const sp = t.match(/spawned (P\d) as ([A-Za-z_' -]+?)\s*(?:color:|$)/);
     if (sp) stats.spawns.push({ match: stats.sessions + 1, slot: sp[1], ship: sp[2].trim() });
     if (/rollnet: peer .* disconnected/.test(t)) stats.peerDisconnected++;
     if (/all opponents left/.test(t) && !stats.oppLeft) stats.oppLeft = (Date.now() - T0) / 1000;
@@ -173,6 +174,7 @@ async function openPeer(name) {
   if (KILLAT) q.set('killat', KILLAT);
   if (MELEE) q.set('melee', '1');
   if (AI) q.set('ai', AI);
+  if (SHIPS) q.set('ships', SHIPS);
   await page.goto(`http://127.0.0.1:${HTTP_PORT}/?${q}`);
   return { name, page, stats, lines };
 }
@@ -229,7 +231,7 @@ async function rematcher(p, k) {
     if (p.stats.matchEnds <= handled) continue;
     handled = p.stats.matchEnds;
     await new Promise((r) => setTimeout(r, 600 + k * 1100 + Math.random() * 800));
-    if (k === 1) await hold(p.page, 'Tab', 60);
+    if (k === 1 && !SHIPS) await hold(p.page, 'Tab', 60);
     await hold(p.page, 'KeyR', 80);
   }
 }
@@ -280,7 +282,7 @@ async function pickShip(p, k) {
   }
 }
 if (!MELEE && peers.every((p) => p.stats.sessionUpAt)) {
-  await Promise.all(peers.map((p, k) => pickShip(p, k)));
+  if (!SHIPS) await Promise.all(peers.map((p, k) => pickShip(p, k)));
   const d = Date.now() + 40_000;
   while (Date.now() < d && peers.some((p) => !p.stats.picks)) await new Promise((r) => setTimeout(r, 250));
   for (const p of peers) log(p.name, 'picks', p.stats.picks ?? 'NEVER', 'at', p.stats.picksAt ?? '-');
@@ -347,6 +349,17 @@ if (MELEE) {
 if (!MELEE) {
   verdict.select = { picks: peers.map((p) => p.stats.picks ?? null) };
   verdict.select.agree = verdict.select.picks.every((x) => x && x === verdict.select.picks[0]);
+}
+if (SHIPS) {
+  // Which ship pairs desynced (per match, from either peer's log).
+  const spawnsOf = (m) => [...new Set(peers[0].stats.spawns.filter((x) => x.match === m).map((x) => `${x.slot}=${x.ship}`))].sort().join(', ');
+  const bad = {};
+  for (const p of peers) for (const [m, n] of Object.entries(p.stats.desyncByMatch ?? {})) bad[m] = Math.max(bad[m] ?? 0, n);
+  verdict.sweep = {
+    matches: peers[0].stats.sessions,
+    tested: [...new Set(peers[0].stats.spawns.map((x) => x.ship))].length,
+    desynced: Object.entries(bad).map(([m, n]) => `match ${m} (${spawnsOf(Number(m))}): ${n}`),
+  };
 }
 if (LEAVE_AT != null) {
   const p0 = peers[0].stats;

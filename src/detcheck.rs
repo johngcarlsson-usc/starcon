@@ -42,6 +42,10 @@ pub struct DetCheck {
     pub dump_from: u64,
     /// SyncTest rollback distance (0 = off).
     pub rollback: u64,
+    /// Ship test mode (`shiptest=code[,target]`): slot 0 is placed facing
+    /// a passive slot-1 target at close range and runs a fixed weapon
+    /// script; `shiptest:` lines report crew/battery/shot counts.
+    pub shiptest: bool,
     started: bool,
     done: bool,
     tick_start: Option<Instant>,
@@ -76,6 +80,16 @@ impl DetCheck {
                     self.ships = Some((a, b));
                 }
             }
+            "shiptest" => {
+                let mut it = val.split(',').filter_map(class_from_code);
+                if let Some(a) = it.next() {
+                    self.ships = Some((a, it.next().unwrap_or(ShipClass::Earcr)));
+                    self.shiptest = true;
+                    if self.ticks == 0 {
+                        self.ticks = SHIPTEST_TICKS;
+                    }
+                }
+            }
             _ => {}
         }
     }
@@ -103,6 +117,8 @@ impl Plugin for DetCheckPlugin {
                     .run_if(in_state(AppState::InMatch)),
             )
             .add_systems(FixedLast, tick_end.run_if(in_state(AppState::InMatch)))
+            .add_systems(FixedUpdate, shiptest_place.before(crate::input::SlotInputProducerSet).run_if(in_state(AppState::InMatch)))
+            .add_systems(FixedLast, shiptest_report.before(tick_end).run_if(in_state(AppState::InMatch)))
             .add_systems(
                 RunFixedMainLoop,
                 synctest_rollback
@@ -119,7 +135,10 @@ fn read_params(mut det: ResMut<DetCheck>) {
     };
     for pair in search.trim_start_matches('?').split('&') {
         if let Some((k, v)) = pair.split_once('=') {
-            det.apply(k, v);
+            // Harness scripts build the query with URLSearchParams, which
+            // encodes ',' as %2C.
+            let v = v.replace("%2C", ",").replace("%2c", ",");
+            det.apply(k, &v);
         }
     }
 }
@@ -205,12 +224,82 @@ fn script(tick: u64, slot: usize) -> PlayerInput {
     PlayerInput { buttons, turn, ..default() }
 }
 
+/// Ship-test phases (ticks, 64/s): settle, hold fire, pause, pulse
+/// special (20 on / 20 off), pause, hold fire+special.
+pub const SHIPTEST_TICKS: u64 = 1000;
+pub const SHIPTEST_PHASES: [(u64, &str); 6] =
+    [(0, "idle"), (40, "fire"), (340, "rest"), (380, "special"), (700, "rest2"), (740, "both")];
+
+fn shiptest_phase(t: u64) -> &'static str {
+    SHIPTEST_PHASES.iter().rev().find(|(start, _)| t >= *start).map_or("idle", |p| p.1)
+}
+
+fn shiptest_script(t: u64, slot: usize) -> PlayerInput {
+    let mut buttons = 0u8;
+    if slot == 0 {
+        match shiptest_phase(t) {
+            "fire" => buttons |= INPUT_FIRE,
+            "special" if (t / 20) % 2 == 0 => buttons |= INPUT_SPECIAL,
+            "both" => buttons |= INPUT_FIRE | INPUT_SPECIAL,
+            _ => {}
+        }
+    }
+    PlayerInput { buttons, ..default() }
+}
+
+/// Ship test: on the first tick, put slot 0 at the origin facing +Y and
+/// the target 320 units ahead facing it, both at rest.
+fn shiptest_place(
+    det: Res<DetCheck>,
+    tick: Res<SimTick>,
+    mut ships: Query<(&Ship, &mut avian2d::prelude::Position, &mut Rotation, &mut LinearVelocity, &mut AngularVelocity)>,
+) {
+    if !det.shiptest || tick.0 > 2 {
+        return;
+    }
+    for (s, mut p, mut r, mut v, mut w) in &mut ships {
+        let (pos, ang) = if s.player_slot == 0 { (Vec2::ZERO, 0.0) } else { (Vec2::new(0.0, 320.0), std::f32::consts::PI) };
+        p.0 = pos;
+        *r = Rotation::radians(ang);
+        v.0 = Vec2::ZERO;
+        w.0 = 0.0;
+    }
+}
+
+fn shiptest_report(
+    det: Res<DetCheck>,
+    tick: Res<SimTick>,
+    ships: Query<(&Ship, &Crew, &Battery, &avian2d::prelude::Position)>,
+    shots: Query<&crate::ship::Projectile>,
+    sims: Query<(), With<rollback::SimEntity>>,
+) {
+    if !det.shiptest || det.done || tick.0 % 16 != 0 {
+        return;
+    }
+    let mut a = (0, 0, Vec2::ZERO);
+    let mut b = (0, 0, Vec2::ZERO);
+    for (s, c, bt, p) in &ships {
+        let v = (c.current, bt.current, p.0);
+        if s.player_slot == 0 { a = v } else { b = v }
+    }
+    info!(
+        "shiptest: tick={} phase={} a_crew={} a_batt={} b_crew={} b_batt={} shots={} sim={} a_pos=({:.0},{:.0}) b_pos=({:.0},{:.0})",
+        tick.0,
+        shiptest_phase(tick.0.saturating_sub(1)),
+        a.0, a.1, b.0, b.1,
+        shots.iter().count(),
+        sims.iter().count(),
+        a.2.x, a.2.y, b.2.x, b.2.y
+    );
+}
+
 fn scripted_inputs(det: Res<DetCheck>, tick: Res<SimTick>, mut inputs: ResMut<SlotInputs>) {
     if !det.active() {
         return;
     }
     // Inputs are indexed from 0 for the first tick of the match.
     let t = tick.0.saturating_sub(1);
+    let script = if det.shiptest { shiptest_script } else { script };
     for slot in 0..2 {
         let prev = script(t.wrapping_sub(1), slot);
         let cur = script(t, slot);

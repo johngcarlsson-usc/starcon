@@ -319,7 +319,7 @@ fn dispatch_primary(
     mut commands: Commands,
     slot_inputs: Res<input::SlotInputs>,
     assets: Res<AssetServer>,
-    mut rng: ResMut<crate::rng::GameRng>,
+    rand: crate::rng::SimRand,
     mut q: Query<(
         Entity,
         &Ship,
@@ -365,6 +365,7 @@ fn dispatch_primary(
         }
         batt.current = (batt.current - ship.stats.weapon_drain).max(0);
         let damage = ship.stats.weapon_damage.max(1);
+        let mut rng = rand.keyed(crate::rng::salt("primary"), crate::rng::ship_key(ship.player_slot, pos.0));
         let mut ctx = AbilityCtx {
             commands: &mut commands,
             assets: &assets,
@@ -410,7 +411,7 @@ fn dispatch_special(
     mut commands: Commands,
     slot_inputs: Res<input::SlotInputs>,
     assets: Res<AssetServer>,
-    mut rng: ResMut<crate::rng::GameRng>,
+    rand: crate::rng::SimRand,
     mut q: Query<(
         Entity,
         &Ship,
@@ -515,6 +516,7 @@ fn dispatch_special(
         // that lands as a `damage_override: Option<i32>` field on
         // `VolleySpec`. Not needed yet.
         let damage = ship.stats.weapon_damage.max(1);
+        let mut rng = rand.keyed(crate::rng::salt("special"), crate::rng::ship_key(ship.player_slot, pos.0));
         let mut ctx = AbilityCtx {
             commands: &mut commands,
             assets: &assets,

@@ -1303,6 +1303,7 @@ fn variant_for_class(class: ShipClass) -> UltimateVariant {
         ShipClass::Dajem => UltimateVariant::Arilou,
         ShipClass::Arkpi => UltimateVariant::Arilou,
         ShipClass::Kolfl => UltimateVariant::Arilou,
+        ShipClass::Dakvi | ShipClass::Plopl | ShipClass::Ktacr | ShipClass::Vyrin | ShipClass::Exqen | ShipClass::Dooco | ShipClass::Clapi | ShipClass::Xchex | ShipClass::Harra | ShipClass::LkSa | ShipClass::Owavo => UltimateVariant::Arilou,
     }
 }
 
@@ -3418,7 +3419,7 @@ fn detect_portrait_aspect(
 fn tick_slylandro_storm(
     mut state: ResMut<UltimateState>,
     mut commands: Commands,
-    mut rng: ResMut<crate::rng::GameRng>,
+    rand: crate::rng::SimRand,
     ships: Query<(Entity, &crate::ship::Ship, &Position, &LinearVelocity)>,
     mut asteroids: Query<
         (
@@ -3486,16 +3487,14 @@ fn tick_slylandro_storm(
     let (target_pos, target_vel) =
         target_state.unwrap_or((Vec2::ZERO, Vec2::ZERO));
 
-    // Determinism-critical: iterate asteroids in a stable
-    // order so the RNG stream consumed in the loop body
-    // assigns the same draws to the same asteroids on every
-    // peer. Bevy `Query` iteration order is not stable across
-    // machines; sort by Entity index.
+    // Draws are keyed per asteroid (see `SimRand`); Entity indices
+    // differ between machines, so sorting by them can't order this.
     let mut entries: Vec<(Entity, _, _, _, _)> = asteroids.iter_mut().collect();
     entries.sort_by_key(|(e, _, _, _, _)| e.index());
 
     let mut count = 0;
     for (_asteroid, mut vel, _ang, pos, marker) in entries {
+        let mut rng = rand.keyed(crate::rng::salt("slylandro_storm"), crate::rng::pos_key(pos.0));
         if marker.is_none() {
             // Asteroid wasn't armed during charging — skip.
             continue;
@@ -4747,7 +4746,7 @@ pub fn tick_mmrxf_split_missiles(
     time: Res<Time<Physics>>,
     mut commands: Commands,
     assets: Res<AssetServer>,
-    mut rng: ResMut<crate::rng::GameRng>,
+    rand: crate::rng::SimRand,
     mut parents: Query<(
         Entity,
         &mut MmrxfSplitMissile,
@@ -4756,13 +4755,12 @@ pub fn tick_mmrxf_split_missiles(
     )>,
 ) {
     let dt = time.delta_secs();
-    // Determinism-critical: stable iteration order so the same
-    // parent missile splits with the same child speeds on
-    // every peer. Bevy Query iteration isn't cross-machine
-    // stable — sort by Entity index.
+    // Draws are keyed per missile (see `SimRand`); Entity indices
+    // differ between machines, so sorting by them can't order this.
     let mut entries: Vec<_> = parents.iter_mut().collect();
     entries.sort_by_key(|(e, _, _, _)| e.index());
     for (e, mut split, pos, vel) in entries {
+        let mut rng = rand.keyed(crate::rng::salt("mmrxf_split"), crate::rng::pos_key(pos.0));
         split.timer_s += dt;
         if split.timer_s < split.split_at_s {
             continue;
