@@ -1,0 +1,9 @@
+Drax Griffon (TW-Light)
+
+fire = pairs of short-range missiles from alternating points on the
+wings (1 damage each).
+
+special = drop an anti-missile mine astern (at most 5; a sixth
+removes the oldest, each lasts 13 s). The mine stops, chases and rams
+enemy shots within 220 (absorbing 10 damage) and lures enemy homing
+missiles within 320 away from the Griffon.

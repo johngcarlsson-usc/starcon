@@ -1,0 +1,10 @@
+Deep Space Essence (TW-Light)
+
+fire = costs one crew: a warrior leaves the back of the ship, homes
+on the target, drains 2.5 crew per second from any enemy it touches,
+and after a long flight returns home to rejoin the crew. Warriors
+can't be shot down.
+
+special = costs one crew: every other ship within 680 loses one crew
+(Essence and Djinni ships are immune). Ramming an enemy also drains
+its crew into the Essence, 6 per second.
