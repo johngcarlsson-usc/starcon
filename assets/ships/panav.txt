@@ -1,0 +1,10 @@
+PanCoh Avian (TW-Light)
+
+fire = a crystal that flies straight ahead for 2 seconds and bounces
+off whatever it hits instead of breaking: 1 damage to each enemy ship
+it bounces off, it smashes asteroids, and it rebounds off planets. An
+enemy shot destroys it.
+
+special = release two feathers astern. For 10 seconds they drift slowly
+back along a swinging, pendulum-like path. Each one is a mine that
+deals 1 damage to the first enemy it touches.

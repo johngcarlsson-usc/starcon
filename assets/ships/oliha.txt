@@ -1,12 +1,13 @@
-Olidandee Habitat
+Olidandee Habitat (TW-Light)
 
-Main:
-some kinda rapid fire gun,
+fire = one shot (1 damage, range 480) from the tip of each arm. The
+arms swing with speed: at rest they trail behind and shoot astern; at
+full speed they sweep forward and shoot straight out to the sides.
 
-Special:
-create a habitat (cost 1 crew and entire batt).
-Adds crew every 5 seconds, with a max of the mothership maxcrew.
-If the mothership hits the habitat, the crew are absorbed (but does damage to enemies)
-Has 20 batt, which it uses for a laser.
-If the mothership gets within .. range, it recharges instantly.
-
+special = leave a habitat behind, manned by 4 of your crew (needs more
+than 4 crew; at most 5 habitats). A habitat grows one crewman every
+4 seconds and lasers the nearest enemy ship, shot or asteroid within
+200 (1 damage, five times a second) using its own 10-point battery,
+which refuels from the mothership when it flies within 240. Fly into
+a habitat to take its crew back aboard. Enemy shots and rams wear it
+down.

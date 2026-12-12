@@ -1,0 +1,7 @@
+Planet Lander (TW-Light)
+
+fire = a slow, very short-range missile (range 80, 2 damage).
+
+special = none. The original's special is an unimplemented
+placeholder. The lander stops dead whenever thrust is released and
+ignores gravity and other outside pushes.
