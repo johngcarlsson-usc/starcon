@@ -279,7 +279,7 @@ pub struct ProjState {
 /// Marker on a guest-side render-only projectile mirror. Carries a
 /// `Transform` + `Sprite` only; the host's snapshot stream is the
 /// sole driver of its pose and lifetime (no local physics/collision).
-#[derive(Component)]
+#[derive(Component, Clone)]
 pub struct ProjectileMirror;
 
 /// Last-known snapshot velocity (world units/sec) for a moving mirror
@@ -290,7 +290,7 @@ pub struct ProjectileMirror;
 /// resets both pose and velocity, so prediction error never accumulates
 /// past one interval. Ships don't need this: the guest spawns them as
 /// real Avian bodies that integrate their snapshot velocity already.
-#[derive(Component, Default)]
+#[derive(Component, Default, Clone)]
 pub struct MirrorVel(pub Vec2);
 
 // ----------------------------------------------------------------
@@ -334,7 +334,7 @@ pub struct BeamState {
 }
 
 /// A render-only mirror of a host-side `Beam` entity.
-#[derive(Component)]
+#[derive(Component, Clone)]
 pub struct BeamMirror;
 
 /// A free-standing damage zone (Glory Device burst, Kohr-Ah blade
@@ -355,7 +355,7 @@ pub struct DamageZoneState {
     pub sprite_path: String,
 }
 
-#[derive(Component)]
+#[derive(Component, Clone)]
 pub struct DamageZoneMirror;
 
 /// An attached damage zone (Umgah cone, Zoq-Fot-Pik tongue) — like
@@ -371,7 +371,7 @@ pub struct AttachedZoneState {
     pub color: [f32; 4],
 }
 
-#[derive(Component)]
+#[derive(Component, Clone)]
 pub struct AttachedZoneMirror;
 
 /// A tractor / repulsor beam visual. `tick_tractors` paints the
@@ -389,7 +389,7 @@ pub struct TractorState {
     pub sprite_path: String,
 }
 
-#[derive(Component)]
+#[derive(Component, Clone)]
 pub struct TractorMirror;
 
 /// A `SubEntity` — DOGI, Orz marine, Syreen crew pod, Kzer-Za
@@ -411,7 +411,7 @@ pub struct SubEntityState {
     pub color: [f32; 4],
 }
 
-#[derive(Component)]
+#[derive(Component, Clone)]
 pub struct SubEntityMirror;
 
 /// One of the three satellites orbiting a Chmmr Avatar. Pose-only;
@@ -428,7 +428,7 @@ pub struct SatelliteState {
     pub color: [f32; 4],
 }
 
-#[derive(Component)]
+#[derive(Component, Clone)]
 pub struct SatelliteMirror;
 
 /// Fire-and-forget asteroid explosion (KABOOM animation) spawn
@@ -626,7 +626,7 @@ pub struct CinematicSpawn {
 /// explosion, satellite zap, fighter laser) push into this; the
 /// snapshot sender drains it into the outgoing `Snapshot` message
 /// and clears. Empty on the guest / in solo.
-#[derive(Resource, Default, Debug)]
+#[derive(Resource, Default, Debug, Clone)]
 pub struct VisualEventQueue {
     pub explosions: Vec<ExplosionSpawn>,
     pub zaps: Vec<ZapSpawn>,
@@ -640,7 +640,7 @@ pub struct VisualEventQueue {
 /// queries — Bevy systems are capped at ~16 params and the
 /// snapshot sender is already near the limit with combat-mirror
 /// queries. Cleared after each successful drain.
-#[derive(Resource, Default, Debug)]
+#[derive(Resource, Default, Debug, Clone)]
 pub struct CinematicVisualBuffer {
     pub rows: Vec<CinematicVisualState>,
 }
@@ -2659,4 +2659,15 @@ mod split_conflict_tests {
         sched.add_systems(wrap_guest_mirrors);
         let _ = sched.initialize(&mut world);
     }
+}
+
+
+/// Rollback registration for this module's simulation state (see
+/// `crate::rollback`). Generated from every `Component`/`Resource` here;
+/// new sim types must be added or SyncTest will flag them.
+pub(crate) fn register_rollback(app: &mut App) {
+    use crate::rollback::RollbackAppExt;
+    app
+        .rollback_component::<NetId>()
+        .rollback_resource::<NetIdAllocator>();
 }

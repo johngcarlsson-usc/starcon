@@ -118,3 +118,13 @@ fn apply_time_scale(scale: Res<TimeScale>, mut physics_time: ResMut<Time<Physics
         physics_time.set_relative_speed(s);
     }
 }
+
+
+/// Rollback registration for this module's simulation state (see
+/// `crate::rollback`). Generated from every `Component`/`Resource` here;
+/// new sim types must be added or SyncTest will flag them.
+pub(crate) fn register_rollback(app: &mut App) {
+    use crate::rollback::RollbackAppExt;
+    app
+        .rollback_resource::<TimeScale>();
+}

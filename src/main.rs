@@ -2,6 +2,8 @@ mod ability;
 mod ai;
 mod audio;
 mod collider;
+mod detcheck;
+mod rollback;
 mod hud;
 mod lobby;
 mod netcode;
@@ -126,6 +128,8 @@ fn main() {
             audio::AudioPlugin,
             lobby::LobbyPlugin,
             netcode::NetcodePlugin,
+            detcheck::DetCheckPlugin,
+            rollback::RollbackPlugin,
             splitscreen::SplitScreenPlugin,
         ))
         .init_resource::<ship::PreloadedAssets>()

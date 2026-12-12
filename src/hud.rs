@@ -11,17 +11,17 @@ use bevy::prelude::*;
 
 use crate::ship::{Battery, Crew, Ship};
 
-#[derive(Component)]
+#[derive(Component, Clone)]
 struct CrewBarFill {
     slot: usize,
 }
 
-#[derive(Component)]
+#[derive(Component, Clone)]
 struct BatteryBarFill {
     slot: usize,
 }
 
-#[derive(Component)]
+#[derive(Component, Clone)]
 struct StatLabel {
     slot: usize,
     kind: StatKind,
@@ -34,7 +34,7 @@ enum StatKind {
     Battery,
 }
 
-#[derive(Component)]
+#[derive(Component, Clone)]
 struct StatusBanner;
 
 /// Whose turn it is in the match loop. Restarts go Live → PostMatch
@@ -126,15 +126,15 @@ const BATT_COLOR: Color = Color::srgb(0.45, 0.75, 1.00);
 
 /// Marker on the root HUD nodes so OnExit can despawn them in
 /// one recursive pass without having to remember each child id.
-#[derive(Component)]
+#[derive(Component, Clone)]
 struct HudNode;
 
 /// The right-edge stat column; `compact_hud_for_touch` resizes it.
-#[derive(Component)]
+#[derive(Component, Clone)]
 struct HudColumn;
 
 /// A per-player stat panel; goes more transparent in compact mode.
-#[derive(Component)]
+#[derive(Component, Clone)]
 struct HudPanel;
 
 /// Shrink + fade the stat HUD whenever the on-screen touch controls are
@@ -414,7 +414,7 @@ fn destroy_zero_crew_ships(
     for (entity, ship, crew) in &q {
         if crew.current <= 0 {
             info!("ship destroyed: P{} ({})", ship.player_slot + 1, ship.stats.name);
-            commands.entity(entity).try_despawn();
+            crate::rollback::SimDespawnExt::sim_despawn(&mut commands.entity(entity));
         }
     }
 }
@@ -483,11 +483,12 @@ fn detect_winner(
 fn keep_invuln_topped_up(
     config: Res<crate::ship::MatchConfig>,
     launch: Option<Res<crate::netplay::NetLaunchParams>>,
+    det: Option<Res<crate::detcheck::DetCheck>>,
     mut q: Query<(&mut crate::ship::Crew, &mut crate::ship::Battery), With<crate::ship::Ship>>,
 ) {
     // Net-harness soak tests (`god=1` launch param): crew only, so ships
     // stay alive but weapons still drain/recharge normally.
-    if launch.is_some_and(|l| l.god) {
+    if launch.is_some_and(|l| l.god) || det.is_some_and(|d| d.active()) {
         for (mut crew, _) in &mut q {
             crew.current = crew.max;
         }
@@ -590,4 +591,15 @@ fn update_status_banner(
             }
         };
     }
+}
+
+
+/// Rollback registration for this module's simulation state (see
+/// `crate::rollback`). Generated from every `Component`/`Resource` here;
+/// new sim types must be added or SyncTest will flag them.
+pub(crate) fn register_rollback(app: &mut App) {
+    use crate::rollback::RollbackAppExt;
+    app
+        .rollback_resource::<MatchPhase>()
+        .rollback_resource::<MatchOutcome>();
 }

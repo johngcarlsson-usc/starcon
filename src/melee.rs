@@ -78,7 +78,7 @@ impl Plugin for MeleePlugin {
 // ===========================================================================
 
 /// State of the team-builder screen.
-#[derive(Resource, Default)]
+#[derive(Resource, Default, Clone)]
 pub struct TeamBuilder {
     pub active: bool,
     /// Number of teams to build (local melee builds them in sequence).
@@ -119,7 +119,7 @@ impl TeamBuilder {
 
 /// Runtime state of a melee match: each slot's not-yet-deployed pool plus
 /// the per-slot "choosing next ship" / "eliminated" flags.
-#[derive(Resource, Default)]
+#[derive(Resource, Default, Clone)]
 pub struct FleetMatch {
     pub active: bool,
     /// Ships still in reserve per slot (the deployed ship is not here).
@@ -166,13 +166,13 @@ fn compass(slot: usize) -> (Vec2, f32) {
 //  Team-builder UI
 // ===========================================================================
 
-#[derive(Component)]
+#[derive(Component, Clone)]
 struct TeamBuilderRoot;
-#[derive(Component)]
+#[derive(Component, Clone)]
 struct TbTitle;
-#[derive(Component)]
+#[derive(Component, Clone)]
 struct TbStatus;
-#[derive(Component)]
+#[derive(Component, Clone)]
 struct TbFleetList;
 #[derive(Component, Clone, Copy)]
 struct PickShip(ShipClass);
@@ -825,9 +825,9 @@ fn guest_melee_apply(
 //  In-match fleet counter (top of screen)
 // ===========================================================================
 
-#[derive(Component)]
+#[derive(Component, Clone)]
 struct MeleeHudRoot;
-#[derive(Component)]
+#[derive(Component, Clone)]
 struct MeleeHudText;
 
 fn spawn_melee_hud(mut commands: Commands, config: Res<MatchConfig>) {
@@ -896,7 +896,7 @@ fn update_melee_hud(
 //  Mid-match picker overlay
 // ===========================================================================
 
-#[derive(Component)]
+#[derive(Component, Clone)]
 struct MeleePickerRoot;
 
 /// Rebuild the picker overlay to match the current choosing slot + cursor.
@@ -1019,4 +1019,14 @@ fn melee_picker_ui(
                 TextColor(Color::srgba(0.6, 0.7, 0.85, 0.85)),
             ));
         });
+}
+
+
+/// Rollback registration for this module's simulation state (see
+/// `crate::rollback`). Generated from every `Component`/`Resource` here;
+/// new sim types must be added or SyncTest will flag them.
+pub(crate) fn register_rollback(app: &mut App) {
+    use crate::rollback::RollbackAppExt;
+    app
+        .rollback_resource::<FleetMatch>();
 }

@@ -4,6 +4,8 @@ use bevy::prelude::*;
 use ini::Ini;
 use std::collections::HashMap;
 
+use crate::rollback::SimDespawnExt;
+
 use crate::input;
 
 /// Static stats for one ship class, parsed from the TimeWarp `.ini` format.
@@ -376,7 +378,7 @@ const SHIP_INIS: &[(&str, &str, &str)] = &[
     ("kolfl", include_str!("../assets/ships/kolfl.ini"), include_str!("../assets/ships/kolfl.txt")),
 ];
 
-#[derive(Resource, Debug, Default)]
+#[derive(Resource, Debug, Default, Clone)]
 pub struct ShipCatalog {
     pub ships: HashMap<String, ShipStats>,
 }
@@ -635,7 +637,7 @@ impl Default for AngularControlOverride {
 }
 
 /// Marker + per-instance data for an in-match ship entity.
-#[derive(Component, Debug)]
+#[derive(Component, Debug, Clone)]
 pub struct Ship {
     pub stats: ShipStats,
     pub player_slot: usize,
@@ -898,7 +900,7 @@ pub struct Battery {
 /// recharge tick. When it reaches zero we add the ship's
 /// `recharge_amount` to its Battery and reset to `recharge_rate`.
 /// A `recharge_rate` of 0 means "no natural recharge" (Slylandro).
-#[derive(Component, Debug)]
+#[derive(Component, Debug, Clone)]
 pub struct RechargeTimer {
     /// Seconds until the next `recharge_amount` is added to battery.
     /// Kept in seconds (not SC2 frames) so the FixedUpdate dt
@@ -1288,17 +1290,17 @@ pub(crate) fn spawn_damage_zone(
 /// (`CapitalCore`) at the prow, reached by running the turret-lined
 /// flanks. The shield + recessed-core "apex" arrives in a later slice.
 /// The shape IS the level.
-#[derive(Component, Debug)]
+#[derive(Component, Debug, Clone)]
 pub struct CapitalShip;
 
 /// Shared marker for every piece of the boss (hull, turrets, core) so a
 /// rematch tears them all down in one sweep.
-#[derive(Component, Debug)]
+#[derive(Component, Debug, Clone)]
 pub struct BossPart;
 
 /// Hit points for a damageable boss piece. The hull has none (it's an
 /// indestructible wall); turrets and the core carry their own pools.
-#[derive(Component, Debug)]
+#[derive(Component, Debug, Clone)]
 pub struct BossHealth {
     pub hp: i32,
     pub max: i32,
@@ -1307,14 +1309,14 @@ pub struct BossHealth {
 /// A little floating health bar pinned above a boss part, so you can see
 /// turret/core damage land. `part` is the boss entity it tracks; the bar
 /// despawns when that part is gone.
-#[derive(Component, Debug)]
+#[derive(Component, Debug, Clone)]
 pub struct BossHpBar {
     pub part: Entity,
 }
 
 /// The win target: the dreadnought's bridge at the prow.
 /// Destroy it and the co-op team wins.
-#[derive(Component, Debug)]
+#[derive(Component, Debug, Clone)]
 pub struct CapitalCore;
 
 /// The core's vulnerability gate. The bridge is armoured shut (shots pop
@@ -1322,7 +1324,7 @@ pub struct CapitalCore;
 /// `tick_core_shield` opens it only when the laser shield is breached AND
 /// a ship is down inside the bay, so the kill is a real trench-run apex
 /// rather than a flat HP grind.
-#[derive(Component, Debug, Default)]
+#[derive(Component, Debug, Default, Clone)]
 pub struct CoreAperture {
     /// True while the bridge is open and vulnerable.
     pub open: bool,
@@ -1330,12 +1332,12 @@ pub struct CoreAperture {
 
 /// A translucent glow disc parented behind the core; `tick_core_aperture`
 /// pulses its alpha so the strike window flares.
-#[derive(Component, Debug)]
+#[derive(Component, Debug, Clone)]
 pub struct CoreHalo;
 
 /// A turret's barrel child — `tick_boss_turrets` swivels it to track the
 /// nearest fighter so the cannons visibly aim before they fire.
-#[derive(Component, Debug)]
+#[derive(Component, Debug, Clone)]
 pub struct TurretBarrel;
 
 /// Tags every top-level boss body (hull, turrets, core) with the world
@@ -1346,7 +1348,7 @@ pub struct TurretBarrel;
 /// base (rather than integrating velocity) keeps the parts perfectly
 /// locked together and makes the motion identical on host and guest —
 /// it's a pure function of elapsed time, like the aperture pulse.
-#[derive(Component, Debug)]
+#[derive(Component, Debug, Clone)]
 pub struct BossDrift {
     pub base: Vec2,
 }
@@ -1359,7 +1361,7 @@ pub struct BossDrift {
 /// and the core becomes vulnerable while a ship is inside — then it
 /// slams back `Up`, refilled, forcing another run. Unlike turrets/core
 /// it never despawns at 0 HP; `tick_core_shield` owns the state machine.
-#[derive(Component, Debug)]
+#[derive(Component, Debug, Clone)]
 pub struct CoreShield {
     pub state: ShieldState,
     /// Seconds left in the current `Down` window (unused while `Up`).
@@ -1374,12 +1376,12 @@ pub enum ShieldState {
 
 /// A power-up's pulsing glow-ring child (`tick_powerup_visuals` breathes
 /// its alpha). Carries its own material so each pickup glows independently.
-#[derive(Component, Debug)]
+#[derive(Component, Debug, Clone)]
 pub struct PowerUpGlow;
 
 /// A hull-mounted auto-cannon. Each `interval` seconds it fires a bolt
 /// at the nearest player ship within `range`.
-#[derive(Component, Debug)]
+#[derive(Component, Debug, Clone)]
 pub struct Turret {
     pub cooldown_s: f32,
     pub interval: f32,
@@ -1388,7 +1390,7 @@ pub struct Turret {
 
 /// Marker for a bolt fired BY the boss (turret), so the damage path
 /// knows it must never scratch the boss itself.
-#[derive(Component, Debug)]
+#[derive(Component, Debug, Clone)]
 pub struct BossProjectile;
 
 /// Collision membership bit for boss parts (hull/turrets/core).
@@ -1935,7 +1937,7 @@ pub struct PowerUpPicked {
 /// The rockets are ordinary player-owned `Projectile`s, so they ride
 /// the existing `handle_projectile_hits` damage path (boss parts and
 /// enemies both) with no new mechanic.
-#[derive(Component, Debug)]
+#[derive(Component, Debug, Clone)]
 pub struct BazookaActive {
     pub remaining: f32,
     pub cooldown_s: f32,
@@ -1946,7 +1948,7 @@ pub struct BazookaActive {
 /// marker just keeps the speed cap lifted (read by `cap_velocity`,
 /// like a gravity whip) so the dash isn't clamped before it coasts
 /// back down. Expires after `remaining` seconds.
-#[derive(Component, Debug)]
+#[derive(Component, Debug, Clone)]
 pub struct NitrousActive {
     pub remaining: f32,
 }
@@ -1955,7 +1957,7 @@ pub struct NitrousActive {
 /// their `damage` scaled by `factor`. Applied centrally in
 /// `projectile_on_add`, so every ship class benefits with no
 /// per-weapon plumbing.
-#[derive(Component, Debug)]
+#[derive(Component, Debug, Clone)]
 pub struct OverchargeActive {
     pub remaining: f32,
     pub factor: f32,
@@ -1963,13 +1965,13 @@ pub struct OverchargeActive {
 
 /// A floating pickup. Static sensor body — fighters pass through it and
 /// trigger a `CollisionStart`; it never pushes anything.
-#[derive(Component, Debug)]
+#[derive(Component, Debug, Clone)]
 pub struct PowerUp {
     pub kind: PowerUpKind,
 }
 
 /// Paces power-up spawning in boss co-op.
-#[derive(Resource)]
+#[derive(Resource, Clone)]
 pub struct PowerUpSpawner {
     /// Seconds until the next spawn roll.
     pub timer: f32,
@@ -2157,7 +2159,7 @@ fn handle_powerup_pickup(
         }
         if gone.insert(pu_entity) {
             if let Ok(mut ec) = commands.get_entity(pu_entity) {
-                ec.try_despawn();
+                ec.sim_despawn();
             }
         }
     }
@@ -2466,7 +2468,7 @@ fn update_boss_hp_bars(
     for (bar_e, bar, mut xf, mut sprite) in &mut bars {
         let Ok((pos, hp)) = parts.get(bar.part) else {
             if let Ok(mut ec) = commands.get_entity(bar_e) {
-                ec.try_despawn();
+                ec.sim_despawn();
             }
             continue;
         };
@@ -2548,7 +2550,7 @@ pub(crate) fn spawn_attached_damage_zone(
 
 /// All 64 rotation frames preloaded so the renderer can pick by heading
 /// without hitting the asset server hot path.
-#[derive(Component)]
+#[derive(Component, Clone)]
 pub struct ShipFrames {
     pub frames: Vec<Handle<Image>>,
 }
@@ -2658,7 +2660,7 @@ pub struct CrystalCarrier {
 /// (`shpalabc.cpp`). The primary fires ONE slow homing torpedo per
 /// press; the torpedo splits into five warheads on proximity to a
 /// target. Muzzle alternates side each shot (legacy `side *= -1`).
-#[derive(Component, Debug)]
+#[derive(Component, Debug, Clone)]
 pub struct AlaryMirvState {
     /// Edge tracking for the fire key — the launcher is one-shot
     /// per press, not auto-fire.
@@ -2684,7 +2686,7 @@ impl Default for AlaryMirvState {
 /// (`shpalabc.cpp` special). `special` press toggles the turrets
 /// on/off; while on, each of the three turrets auto-fires at the
 /// nearest enemy on its own recharge timer.
-#[derive(Component, Debug, Default)]
+#[derive(Component, Debug, Default, Clone)]
 pub struct AlaryTurrets {
     pub on: bool,
     pub last_special_held: bool,
@@ -2721,13 +2723,13 @@ pub struct AlaryTorpedo {
 ///
 /// Used by Arilou Skiff today. Generic enough that any future ship
 /// with the same flavour can pick it up via a marker insert.
-#[derive(Component, Debug)]
+#[derive(Component, Debug, Clone)]
 pub struct InertialessDrive;
 
 /// Per-ship runtime state for the Tau Gladius's managed weapons:
 /// primary-fire cooldown + held-edge tracking, and the `side` that the
 /// special's homing missile alternates between each launch.
-#[derive(Component, Debug)]
+#[derive(Component, Debug, Clone)]
 pub struct TauglState {
     pub weapon_cd_s: f32,
     pub last_fire_held: bool,
@@ -2752,7 +2754,7 @@ impl Default for TauglState {
 /// held-edge, a fractional-battery-drain accumulator, the alternating
 /// damage-step toggle (sap pellet vs damage pellet), and the special's
 /// cooldown state.
-#[derive(Component, Debug, Default)]
+#[derive(Component, Debug, Default, Clone)]
 pub struct TauarState {
     pub charge_s: f32,
     pub last_fire_held: bool,
@@ -2766,7 +2768,7 @@ pub struct TauarState {
 /// held-edge, the rolling barrel `slot` (0..6) that drives the
 /// alternating muzzle offset (`shptauem.cpp:activate_weapon`), and the
 /// special's held-edge + live EMP-wave radius (0 = no wave).
-#[derive(Component, Debug, Default)]
+#[derive(Component, Debug, Default, Clone)]
 pub struct TauemState {
     pub weapon_cd_s: f32,
     pub last_fire_held: bool,
@@ -2779,7 +2781,7 @@ pub struct TauemState {
 /// Tau Leviathan managed-weapon runtime: primary held-edge + per-shot
 /// cooldown, special held-edge + cooldown, the alternating missile side,
 /// and the slow passive-heal accumulator.
-#[derive(Component, Debug)]
+#[derive(Component, Debug, Clone)]
 pub struct TauleState {
     pub weapon_cd_s: f32,
     pub last_fire_held: bool,
@@ -2805,7 +2807,7 @@ impl Default for TauleState {
 /// Tau Missile Cruiser runtime: the two torpedo tubes' recharge timers +
 /// which fires next, the lock-on accumulator + held-edge for the primary,
 /// and the special's ammo pool / recharge / cadence + held-edge.
-#[derive(Component, Debug)]
+#[derive(Component, Debug, Clone)]
 pub struct TaumcState {
     pub tube_cd: [f32; 2],
     pub next_tube: usize,
@@ -2839,7 +2841,7 @@ impl Default for TaumcState {
 
 /// Neo Drain runtime: primary/special cooldowns + the "special recently
 /// used" window that doubles the missile's energy cost (canon quirk).
-#[derive(Component, Debug, Default)]
+#[derive(Component, Debug, Default, Clone)]
 pub struct NeodrState {
     pub weapon_cd_s: f32,
     pub special_cd_s: f32,
@@ -2849,7 +2851,7 @@ pub struct NeodrState {
 }
 
 /// Iceci Confusion runtime: primary/special cooldowns + special held-edge.
-#[derive(Component, Debug, Default)]
+#[derive(Component, Debug, Default, Clone)]
 pub struct IcecoState {
     pub weapon_cd_s: f32,
     pub special_cd_s: f32,
@@ -2857,7 +2859,7 @@ pub struct IcecoState {
 }
 
 /// Lei Mule runtime: primary/special cooldowns.
-#[derive(Component, Debug, Default)]
+#[derive(Component, Debug, Default, Clone)]
 pub struct LeimuState {
     pub weapon_cd_s: f32,
     pub special_cd_s: f32,
@@ -2865,50 +2867,50 @@ pub struct LeimuState {
 
 /// Uxjoz / Viogen / Hellenian runtime: primary + special cooldowns and a
 /// special held-edge. Shared shape; one per ship for clarity.
-#[derive(Component, Debug, Default)]
+#[derive(Component, Debug, Default, Clone)]
 pub struct UxjbaState {
     pub weapon_cd_s: f32,
     pub special_cd_s: f32,
 }
-#[derive(Component, Debug, Default)]
+#[derive(Component, Debug, Default, Clone)]
 pub struct ViogeState {
     pub weapon_cd_s: f32,
     pub special_cd_s: f32,
 }
-#[derive(Component, Debug, Default)]
+#[derive(Component, Debug, Default, Clone)]
 pub struct HubdeState {
     pub weapon_cd_s: f32,
     pub special_cd_s: f32,
 }
-#[derive(Component, Debug, Default)]
+#[derive(Component, Debug, Default, Clone)]
 pub struct NeccrState { pub weapon_cd_s: f32, pub special_cd_s: f32, pub last_special_held: bool }
-#[derive(Component, Debug, Default)]
+#[derive(Component, Debug, Default, Clone)]
 pub struct YurpaState { pub weapon_cd_s: f32, pub special_cd_s: f32 }
-#[derive(Component, Debug, Default)]
+#[derive(Component, Debug, Default, Clone)]
 pub struct GlacrState { pub weapon_cd_s: f32, pub special_cd_s: f32 }
-#[derive(Component, Debug, Default)]
+#[derive(Component, Debug, Default, Clone)]
 pub struct LyrwaState { pub weapon_cd_s: f32, pub special_cd_s: f32 }
-#[derive(Component, Debug, Default)]
+#[derive(Component, Debug, Default, Clone)]
 pub struct VezbaState { pub weapon_cd_s: f32, pub special_cd_s: f32 }
-#[derive(Component, Debug, Default)]
+#[derive(Component, Debug, Default, Clone)]
 pub struct KoapaState { pub weapon_cd_s: f32, pub special_cd_s: f32 }
-#[derive(Component, Debug, Default)]
+#[derive(Component, Debug, Default, Clone)]
 pub struct SclfrState { pub weapon_cd_s: f32, pub special_cd_s: f32, pub side: f32 }
-#[derive(Component, Debug, Default)]
+#[derive(Component, Debug, Default, Clone)]
 pub struct UlzinState { pub weapon_cd_s: f32, pub special_cd_s: f32 }
-#[derive(Component, Debug, Default)]
+#[derive(Component, Debug, Default, Clone)]
 pub struct AlhdrState { pub weapon_cd_s: f32, pub special_cd_s: f32 }
-#[derive(Component, Debug, Default)]
+#[derive(Component, Debug, Default, Clone)]
 pub struct GahmoState { pub charge_s: f32, pub last_fire_held: bool, pub special_cd_s: f32 }
-#[derive(Component, Debug, Default)]
+#[derive(Component, Debug, Default, Clone)]
 pub struct HydcrState { pub weapon_cd_s: f32, pub special_cd_s: f32 }
-#[derive(Component, Debug, Default)]
+#[derive(Component, Debug, Default, Clone)]
 pub struct RogsqState { pub weapon_cd_s: f32, pub special_cd_s: f32 }
-#[derive(Component, Debug, Default)]
+#[derive(Component, Debug, Default, Clone)]
 pub struct DajemState { pub weapon_cd_s: f32, pub special_cd_s: f32 }
-#[derive(Component, Debug, Default)]
+#[derive(Component, Debug, Default, Clone)]
 pub struct ArkpiState { pub weapon_cd_s: f32, pub special_cd_s: f32 }
-#[derive(Component, Debug, Default)]
+#[derive(Component, Debug, Default, Clone)]
 pub struct KolflState { pub weapon_cd_s: f32, pub special_cd_s: f32 }
 
 /// A scramble stamped on a ship by an Iceci Confusion dart
@@ -2916,7 +2918,7 @@ pub struct KolflState { pub weapon_cd_s: f32, pub special_cd_s: f32 }
 /// control bits (left/right/thrust/fire/special) are remapped through the
 /// random permutation `order` — pressing one control does another.
 /// Enforced in `apply_control_scrambles`.
-#[derive(Component, Debug)]
+#[derive(Component, Debug, Clone)]
 pub struct ControlScramble {
     /// Permutation of 0..5 over the control-bit indices (0=left … 4=special).
     pub order: [u8; 5],
@@ -2925,18 +2927,18 @@ pub struct ControlScramble {
 
 /// Marker for an Iceci Confusion dart (scrambles controls on a ship hit,
 /// handled in `handle_iceco_darts`).
-#[derive(Component, Debug)]
+#[derive(Component, Debug, Clone)]
 pub struct ConfusionDart;
 
 /// Marker for a Lei Mule "REAL" shot: besides its normal damage it blocks
 /// incoming weapons — on contact with an enemy projectile both pop
 /// (`handle_blocking_shots`).
-#[derive(Component, Debug)]
+#[derive(Component, Debug, Clone)]
 pub struct BlockingShot;
 
 /// Tau T-Storm runtime: the rolling 6-slot muzzle index and the two
 /// modes' per-shot cooldown / held-edge.
-#[derive(Component, Debug, Default)]
+#[derive(Component, Debug, Default, Clone)]
 pub struct TauStormState {
     pub slot: u32,
     pub weapon_cd_s: f32,
@@ -2948,7 +2950,7 @@ pub struct TauStormState {
 /// it along the missile's heading and spinning it with the engine thrust
 /// until the fuel runs out — then it pops for 1 damage. Self-managed (no
 /// `Projectile`) so the generic hit handler never despawns it on contact.
-#[derive(Component, Debug)]
+#[derive(Component, Debug, Clone)]
 pub struct StormMissile {
     pub owner_slot: usize,
     pub fuel_s: f32,
@@ -2969,7 +2971,7 @@ pub struct StormMissile {
 
 /// A Tau MC homing torpedo: on detonation it also deals `blast` splash to
 /// enemy ships within `blast_range` (`handle_torpedo_blast`).
-#[derive(Component, Debug)]
+#[derive(Component, Debug, Clone)]
 pub struct TauMcTorpedo {
     pub owner_slot: usize,
     pub blast: i32,
@@ -2978,7 +2980,7 @@ pub struct TauMcTorpedo {
 
 /// A corrosive-slime ball fired by the Leviathan primary. On a ship hit
 /// it drops `LeviathanFood` pellets (handled in `handle_slimeball_hits`).
-#[derive(Component, Debug)]
+#[derive(Component, Debug, Clone)]
 pub struct SlimeBall {
     pub owner: Entity,
 }
@@ -2986,7 +2988,7 @@ pub struct SlimeBall {
 /// An edible "food" pellet dropped when a Leviathan slime kill lands. It
 /// drifts, decays, homes toward its owning Leviathan when near, and on
 /// contact heals the owner's crew + battery (`tick_leviathan_food`).
-#[derive(Component, Debug)]
+#[derive(Component, Debug, Clone)]
 pub struct LeviathanFood {
     pub owner: Entity,
     pub lifetime_s: f32,
@@ -2998,7 +3000,7 @@ pub struct LeviathanFood {
 /// wave caught it — are cleared from its input each tick, so exactly the
 /// controls that were active get frozen. `apply_control_jams` enforces it
 /// just after the per-slot inputs are gathered.
-#[derive(Component, Debug)]
+#[derive(Component, Debug, Clone)]
 pub struct ControlJam {
     pub mask: u8,
     pub remaining: f32,
@@ -3008,7 +3010,7 @@ pub struct ControlJam {
 /// Purely cosmetic — `tick_emp_wave_visual` grows its radius and fades it
 /// out over `duration`, then despawns it. (The jam logic lives in
 /// `tick_tauem_special`; this just makes the wave visible.)
-#[derive(Component, Debug)]
+#[derive(Component, Debug, Clone)]
 pub struct EmpWaveVisual {
     pub elapsed: f32,
     pub duration: f32,
@@ -3022,7 +3024,7 @@ pub struct EmpWaveVisual {
 /// observe it. We track the previous tick's "is a turn key held"
 /// state on the ship itself, so the rising/falling edge is detected
 /// deterministically in the same schedule that consumes it.
-#[derive(Component, Default, Debug)]
+#[derive(Component, Default, Debug, Clone)]
 pub struct LastTurnInput {
     pub had_input: bool,
 }
@@ -6443,7 +6445,7 @@ pub struct Mode {
 /// drains it each tick, advances the ship's `ShipModes.current`, and
 /// removes the marker. Keeps the ability dispatcher pure (doesn't need
 /// `&mut ShipModes` access in its query).
-#[derive(Component, Debug)]
+#[derive(Component, Debug, Clone)]
 pub struct ModeToggleRequest;
 
 fn process_mode_toggle_requests(
@@ -6568,7 +6570,7 @@ pub struct Limpet {
 /// work generalises this primitive into proper jointed Parts, but
 /// this is enough for visible turrets / satellites / decorative
 /// accessories that don't need their own collider.
-#[derive(Component, Debug)]
+#[derive(Component, Debug, Clone)]
 pub struct OverlaySprite {
     pub parent: Entity,
     /// 64 rotation frames indexed by angle, same convention as
@@ -6594,7 +6596,7 @@ fn update_overlay_sprites(
     use std::f32::consts::{PI, TAU};
     for (overlay_entity, overlay, mut sprite, mut transform) in &mut overlays {
         let Ok((parent_pos, parent_rot)) = parents.get(overlay.parent) else {
-            commands.entity(overlay_entity).try_despawn();
+            commands.entity(overlay_entity).sim_despawn();
             continue;
         };
         let n = overlay.frames.len();
@@ -6806,7 +6808,7 @@ fn tick_projectile_lifetime(
     for (entity, mut proj) in &mut q {
         proj.lifetime -= dt;
         if proj.lifetime <= 0.0 {
-            commands.entity(entity).try_despawn();
+            commands.entity(entity).sim_despawn();
         }
     }
 }
@@ -7015,7 +7017,7 @@ fn tick_chebr_crystal(
                             CollisionEventsEnabled,
                         ));
                     }
-                    commands.entity(crystal_entity).try_despawn();
+                    commands.entity(crystal_entity).sim_despawn();
                     info!("chebr crystal shatter: {} chaotic shards", n_shards);
                 }
             }
@@ -7483,7 +7485,7 @@ fn tick_orz_marines_boarded(
         let Ok((host_pos, mut host_crew, shield, host_ship)) =
             hosts.get_mut(boarded.host)
         else {
-            commands.entity(sub_entity).try_despawn();
+            commands.entity(sub_entity).sim_despawn();
             continue;
         };
         // Glue to host.
@@ -7513,7 +7515,7 @@ fn tick_orz_marines_boarded(
             // 1 per ms · 50 ms = 50 more → 0.5 % chance, marine despawns.
             } else if roll < (10.0 * TICK_MS) as i32 {
                 info!("marine succumbed on P{}", host_ship.player_slot + 1);
-                commands.entity(sub_entity).try_despawn();
+                commands.entity(sub_entity).sim_despawn();
                 break;
             }
         }
@@ -7843,7 +7845,7 @@ fn tick_emp_wave_visual(
         }
         if ring.elapsed >= ring.duration {
             if let Ok(mut ec) = commands.get_entity(e) {
-                ec.try_despawn();
+                ec.sim_despawn();
             }
         }
     }
@@ -8006,7 +8008,7 @@ fn tick_taule_special(
 }
 
 /// Marker for the Leviathan's engine-disable homing missile.
-#[derive(Component, Debug)]
+#[derive(Component, Debug, Clone)]
 pub struct LeviathanMissile;
 
 /// Leviathan on-hit effects, read off the collision stream BEFORE
@@ -8100,7 +8102,7 @@ fn tick_leviathan_food(
         f.lifetime_s -= dt;
         if f.lifetime_s <= 0.0 {
             if let Ok(mut ec) = commands.get_entity(e) {
-                ec.try_despawn();
+                ec.sim_despawn();
             }
             continue;
         }
@@ -8115,7 +8117,7 @@ fn tick_leviathan_food(
                     batt.current = (batt.current + food2batt).min(batt.max);
                 }
                 if let Ok(mut ec) = commands.get_entity(e) {
-                    ec.try_despawn();
+                    ec.sim_despawn();
                 }
                 continue;
             }
@@ -8668,7 +8670,7 @@ fn tick_storm_missiles(
         if let Some(t) = sm.latched {
             let Ok((_, mut tpos, mut tvel, mut trot, mut tcrew)) = targets.get_mut(t) else {
                 if let Ok(mut ec) = commands.get_entity(me) {
-                    ec.try_despawn();
+                    ec.sim_despawn();
                 }
                 continue;
             };
@@ -8690,7 +8692,7 @@ fn tick_storm_missiles(
                 tcrew.current = (tcrew.current - 1).max(0);
                 spawn_asteroid_explosion(&mut commands, &assets, mpos.0, 22.0);
                 if let Ok(mut ec) = commands.get_entity(me) {
-                    ec.try_despawn();
+                    ec.sim_despawn();
                 }
             }
             continue;
@@ -8700,7 +8702,7 @@ fn tick_storm_missiles(
         if sm.fuel_s <= 0.0 {
             spawn_asteroid_explosion(&mut commands, &assets, mpos.0, 16.0);
             if let Ok(mut ec) = commands.get_entity(me) {
-                ec.try_despawn();
+                ec.sim_despawn();
             }
             continue;
         }
@@ -9212,7 +9214,7 @@ fn handle_blocking_shots(
         for e in [block_e, other_e] {
             if gone.insert(e) {
                 if let Ok(mut ec) = commands.get_entity(e) {
-                    ec.try_despawn();
+                    ec.sim_despawn();
                 }
             }
         }
@@ -10449,7 +10451,7 @@ fn tick_alary_mirv(
                 CollisionEventsEnabled,
             ));
         }
-        commands.entity(t_entity).try_despawn();
+        commands.entity(t_entity).sim_despawn();
         info!("alary MIRV split into 5 warheads");
     }
 }
@@ -11008,7 +11010,7 @@ fn tick_damage_zones(
         }
         zone.lifetime -= dt;
         if zone.lifetime <= 0.0 {
-            commands.entity(zone_entity).try_despawn();
+            commands.entity(zone_entity).sim_despawn();
         }
     }
 }
@@ -11121,7 +11123,7 @@ fn handle_projectile_hits(
                 }
                 if gone.insert(proj_entity) {
                     if let Ok(mut ec) = commands.get_entity(proj_entity) {
-                        ec.try_despawn();
+                        ec.sim_despawn();
                     }
                 }
                 continue;
@@ -11132,7 +11134,7 @@ fn handle_projectile_hits(
             }
             if gone.insert(proj_entity) {
                 if let Ok(mut ec) = commands.get_entity(proj_entity) {
-                    ec.try_despawn();
+                    ec.sim_despawn();
                 }
             }
             // Shields are downed (not destroyed) by `tick_core_shield`.
@@ -11142,7 +11144,7 @@ fn handle_projectile_hits(
                 }
                 if gone.insert(other_entity) {
                     if let Ok(mut ec) = commands.get_entity(other_entity) {
-                        ec.try_despawn();
+                        ec.sim_despawn();
                     }
                 }
                 if is_core {
@@ -11174,12 +11176,12 @@ fn handle_projectile_hits(
             spawn_asteroid_explosion(&mut commands, &assets, pos.0, 24.0);
             if gone.insert(other_entity) {
                 if let Ok(mut ec) = commands.get_entity(other_entity) {
-                    ec.try_despawn();
+                    ec.sim_despawn();
                 }
             }
             if gone.insert(proj_entity) {
                 if let Ok(mut ec) = commands.get_entity(proj_entity) {
-                    ec.try_despawn();
+                    ec.sim_despawn();
                 }
             }
             continue;
@@ -11205,14 +11207,14 @@ fn handle_projectile_hits(
             sat.armour = (sat.armour - dmg).max(0);
             if gone.insert(proj_entity) {
                 if let Ok(mut ec) = commands.get_entity(proj_entity) {
-                    ec.try_despawn();
+                    ec.sim_despawn();
                 }
             }
             if sat.armour <= 0 {
                 spawn_asteroid_explosion(&mut commands, &assets, sat_pos.0, 18.0);
                 if gone.insert(other_entity) {
                     if let Ok(mut ec) = commands.get_entity(other_entity) {
-                        ec.try_despawn();
+                        ec.sim_despawn();
                     }
                 }
             }
@@ -11277,7 +11279,7 @@ fn handle_projectile_hits(
             }
             if gone.insert(proj_entity) {
                 if let Ok(mut ec) = commands.get_entity(proj_entity) {
-                    ec.try_despawn();
+                    ec.sim_despawn();
                 }
             }
             continue;
@@ -11329,7 +11331,7 @@ fn handle_projectile_hits(
                 spawn_asteroid_explosion(&mut commands, &assets, proj_pos.0, 14.0);
             }
             if let Ok(mut ec) = commands.get_entity(proj_entity) {
-                ec.try_despawn();
+                ec.sim_despawn();
             }
         }
     }
@@ -11499,13 +11501,13 @@ fn tick_point_defense(
                 match kind {
                     PdKind::Projectile => {
                         if let Ok(mut ec) = commands.get_entity(e) {
-                            ec.try_despawn();
+                            ec.sim_despawn();
                         }
                     }
                     PdKind::Asteroid => {
                         spawn_asteroid_explosion(&mut commands, &assets, target_pos, 24.0);
                         if let Ok(mut ec) = commands.get_entity(e) {
-                            ec.try_despawn();
+                            ec.sim_despawn();
                         }
                     }
                     PdKind::Ship => {
@@ -11571,7 +11573,7 @@ fn tick_attached_damage_zones(
     ) in &mut zones
     {
         let Ok((owner_ship, owner_pos, owner_rot)) = owners.get(zone.owner) else {
-            commands.entity(zone_entity).try_despawn();
+            commands.entity(zone_entity).sim_despawn();
             continue;
         };
         let world_offset = Vec2::new(
@@ -11609,7 +11611,7 @@ fn tick_attached_damage_zones(
 
         zone.lifetime -= dt;
         if zone.lifetime <= 0.0 {
-            commands.entity(zone_entity).try_despawn();
+            commands.entity(zone_entity).sim_despawn();
         }
     }
 }
@@ -11657,7 +11659,7 @@ fn tick_beams(
     let focus = camera.single().ok().map(|t| t.translation.truncate());
     for (beam_entity, mut beam, mut beam_xf, mut beam_sprite) in &mut beams {
         let Ok((owner_ship, owner_pos, owner_rot)) = owners.get(beam.owner) else {
-            commands.entity(beam_entity).try_despawn();
+            commands.entity(beam_entity).sim_despawn();
             continue;
         };
         let world_origin = owner_pos.0
@@ -11739,7 +11741,7 @@ fn tick_beams(
             // through but we kaboom the rock + despawn here.
             if let Ok(ast_pos) = asteroid_pos.get(target) {
                 spawn_asteroid_explosion(&mut commands, &assets, ast_pos.0, 24.0);
-                commands.entity(target).try_despawn();
+                commands.entity(target).sim_despawn();
             } else if let Ok(target_ship) = ship_class_of.get(target) {
                 let invisible_or_friendly = target_ship.player_slot == owner_ship.player_slot
                     || ship_pos.get(target).is_err();
@@ -11772,7 +11774,7 @@ fn tick_beams(
                     spawn_asteroid_explosion(&mut commands, &assets, hit_pos, 8.0);
                     if bh.hp <= 0 && !is_shield {
                         spawn_asteroid_explosion(&mut commands, &assets, hit_pos, 48.0);
-                        commands.entity(target).try_despawn();
+                        commands.entity(target).sim_despawn();
                         if is_core {
                             info!("boss: CORE DESTROYED (beam) — co-op victory");
                         }
@@ -11801,7 +11803,7 @@ fn tick_beams(
 
         beam.remaining -= dt;
         if beam.remaining <= 0.0 {
-            commands.entity(beam_entity).try_despawn();
+            commands.entity(beam_entity).sim_despawn();
         }
     }
 }
@@ -11829,7 +11831,7 @@ fn tick_tractors(
     let focus = camera.single().ok().map(|t| t.translation.truncate());
     for (tractor_entity, mut tractor, mut tractor_xf, mut sprite) in &mut tractors {
         let Ok((owner_ship, owner_pos, owner_rot)) = owners.get(tractor.owner) else {
-            commands.entity(tractor_entity).try_despawn();
+            commands.entity(tractor_entity).sim_despawn();
             continue;
         };
         let world_origin = owner_pos.0
@@ -11897,7 +11899,7 @@ fn tick_tractors(
 
         tractor.remaining -= dt;
         if tractor.remaining <= 0.0 {
-            commands.entity(tractor_entity).try_despawn();
+            commands.entity(tractor_entity).sim_despawn();
         }
     }
 }
@@ -11944,7 +11946,7 @@ fn tick_sub_entities(
         }
         sub.remaining_s -= dt;
         if sub.remaining_s <= 0.0 || sub.hp <= 0 {
-            commands.entity(sub_entity).try_despawn();
+            commands.entity(sub_entity).sim_despawn();
             continue;
         }
         let owner_slot = ships.get(sub.owner).ok().map(|(_, s, _)| s.player_slot);
@@ -12171,12 +12173,12 @@ fn handle_sub_entity_collisions(
                     crew.current = (crew.current + 1).min(crew.max);
                 }
                 if let Ok(mut ec) = commands.get_entity(sub_entity) {
-                    ec.try_despawn();
+                    ec.sim_despawn();
                 }
             } else if other_entity != sub.owner && ships.get(other_entity).is_ok() {
                 // Bumping into an enemy ship: just vanish. No damage.
                 if let Ok(mut ec) = commands.get_entity(sub_entity) {
-                    ec.try_despawn();
+                    ec.sim_despawn();
                 }
             }
             // Non-ship contacts (planet, projectiles) and grace-period
@@ -12242,7 +12244,7 @@ fn handle_sub_entity_collisions(
                         other_ship.player_slot + 1,
                         crew_value
                     );
-                    commands.entity(sub_entity).try_despawn();
+                    commands.entity(sub_entity).sim_despawn();
                 }
                 // Enemy contact: no effect, pod keeps drifting.
             }
@@ -12294,7 +12296,7 @@ fn tick_invisible_visual(
 /// Stamped on the Syreen ship by `DrainNearbyCrew` in apply_kind;
 /// consumed (and removed) by `apply_syreen_drain` next FixedUpdate
 /// tick where we have full access to other ships' positions / crew.
-#[derive(Component, Debug)]
+#[derive(Component, Debug, Clone)]
 pub struct SyreenDrainRequest {
     pub range: f32,
     pub max_drain: i32,
@@ -12303,7 +12305,7 @@ pub struct SyreenDrainRequest {
 /// Stamped on the Slylandro Probe by `EatAsteroidRefillBattery` in
 /// apply_kind; consumed (and removed) by `apply_slyp_harvest` next
 /// tick. Matches `shpslypr.cpp:calculate` lines 224-235.
-#[derive(Component, Debug)]
+#[derive(Component, Debug, Clone)]
 pub struct SlypHarvestRequest {
     pub range: f32,
 }
@@ -12325,7 +12327,7 @@ fn apply_slyp_harvest(
             if (ast_pos.0 - probe_pos.0).length_squared() <= r2 {
                 spawn_asteroid_explosion(&mut commands, &assets, ast_pos.0, 24.0);
                 if let Ok(mut ec) = commands.get_entity(ast_e) {
-                    ec.try_despawn();
+                    ec.sim_despawn();
                 }
                 ate_any = true;
             }
@@ -12471,7 +12473,7 @@ fn apply_syreen_drain(
 
 /// Marker on Mycon ships so newly-spawned projectiles inherit the
 /// expanding-cloud behaviour.
-#[derive(Component, Debug, Default)]
+#[derive(Component, Debug, Default, Clone)]
 pub struct MyconPlasmaShooter;
 
 /// Per-projectile state for the plasma cloud animation. Set on
@@ -12584,7 +12586,7 @@ fn tick_mycon_plasma_birth(
 
 /// Marker on a Chmmr ship that hasn't spawned its satellites yet.
 /// Consumed by `spawn_chmmr_satellites`.
-#[derive(Component, Debug)]
+#[derive(Component, Debug, Clone)]
 pub struct NeedsChmmrSatellites;
 
 /// One of three satellites orbiting a Chmmr Avatar. Position is
@@ -12604,7 +12606,7 @@ pub struct ChmmrSatellite {
 /// `tick_chmmr_satellites` (no persistent Beam — the orbit
 /// would drag the visual off-target). Faded out by
 /// `tick_zap_flashes`.
-#[derive(Component, Debug)]
+#[derive(Component, Debug, Clone)]
 pub struct ZapFlash {
     pub remaining_s: f32,
     pub total_s: f32,
@@ -12668,7 +12670,7 @@ fn tick_zap_flashes(
         flash.remaining_s -= dt;
         if flash.remaining_s <= 0.0 {
             if let Ok(mut ec) = commands.get_entity(e) {
-                ec.try_despawn();
+                ec.sim_despawn();
             }
             continue;
         }
@@ -12731,7 +12733,7 @@ fn tick_chmmr_satellites(
         // Owner death → satellite dies.
         let Ok((owner_ship, owner_pos)) = owners.get(sat.owner) else {
             if let Ok(mut ec) = commands.get_entity(sat_entity) {
-                ec.try_despawn();
+                ec.sim_despawn();
             }
             continue;
         };
@@ -13457,7 +13459,7 @@ fn tick_planet_contact(
             spawn_asteroid_explosion(&mut commands, &assets, ast_pos.0, 24.0);
             if gone.insert(other_e) {
                 if let Ok(mut ec) = commands.get_entity(other_e) {
-                    ec.try_despawn();
+                    ec.sim_despawn();
                 }
             }
             continue;
@@ -13495,7 +13497,7 @@ fn tick_planet_contact(
 /// calls then return cached handles without round-tripping the
 /// loader. Eliminates the "first time the Mycon fires a plasmoid
 /// the sprite isn't ready" stutter on the very first encounter.
-#[derive(Resource, Default)]
+#[derive(Resource, Default, Clone)]
 pub struct PreloadedAssets {
     pub handles: Vec<UntypedHandle>,
 }
@@ -13583,7 +13585,7 @@ pub fn preload_all_assets(
 /// Short-lived animated explosion spawned in place of an asteroid
 /// when it's destroyed. 20 KABOOM frames cycle over `total_s`,
 /// then the entity despawns. Pure visual — no physics, no damage.
-#[derive(Component, Debug)]
+#[derive(Component, Debug, Clone)]
 pub struct AsteroidExplosion {
     pub remaining_s: f32,
     pub total_s: f32,
@@ -13604,7 +13606,7 @@ fn tick_asteroid_explosions(
         expl.remaining_s -= dt;
         if expl.remaining_s <= 0.0 {
             if let Ok(mut ec) = commands.get_entity(e) {
-                ec.try_despawn();
+                ec.sim_despawn();
             }
             continue;
         }
@@ -13742,8 +13744,7 @@ pub fn spawn_asteroid_explosion(
 fn replenish_asteroids(
     mut commands: Commands,
     assets: Res<AssetServer>,
-    cameras: Query<(&Transform, &Projection), With<crate::starfield::PrimaryCamera>>,
-    windows: Query<&Window>,
+    ships: Query<(&Ship, &Position)>,
     asteroids: Query<(), With<Asteroid>>,
     mut rng: ResMut<crate::rng::GameRng>,
     role: Res<crate::netcode::NetRole>,
@@ -13768,29 +13769,19 @@ fn replenish_asteroids(
         return;
     }
 
-    // Compute the camera's visible half-extents so we can prefer
-    // spawn positions outside the current view ("off-screen").
-    let (cam_xy, view_hx, view_hy) = if let (Ok((cam_xf, proj)), Ok(win)) =
-        (cameras.single(), windows.single())
-    {
-        let scale = match proj {
-            Projection::Orthographic(o) => o.scale,
-            _ => 1.0,
-        };
-        (
-            cam_xf.translation.truncate(),
-            win.width() * 0.5 * scale,
-            win.height() * 0.5 * scale,
-        )
-    } else {
-        (Vec2::ZERO, 1280.0 * 0.5, 720.0 * 0.5)
-    };
+    // Prefer spawn positions well away from every ship ("off-screen"
+    // for any reasonable camera). Deliberately NOT based on the local
+    // camera/window: the sim must be a pure function of game state so
+    // every peer (and every rollback re-simulation) places the rock in
+    // the same spot. Ships are sorted by slot so the fallback anchor is
+    // order-independent.
+    const VIEW_HX: f32 = 900.0;
+    const VIEW_HY: f32 = 600.0;
+    let mut ship_xy: Vec<(usize, Vec2)> =
+        ships.iter().map(|(s, p)| (s.player_slot, p.0)).collect();
+    ship_xy.sort_by_key(|(slot, _)| *slot);
+    let anchor = ship_xy.first().map(|(_, p)| *p).unwrap_or(Vec2::ZERO);
 
-    // Only the host (or a solo player) runs this, so the camera-aware
-    // "spawn off-screen" scoring is unambiguous — there's exactly one
-    // authoritative camera. The guest receives the resulting rock via
-    // snapshot, so it doesn't matter that the host placed it relative
-    // to the host's own view.
     let mut candidates: Vec<Vec2> = Vec::with_capacity(16);
     for _ in 0..16 {
         let x = rng.signed_unit() * HALF;
@@ -13805,12 +13796,13 @@ fn replenish_asteroids(
         .find(|p| {
             let near_left = (p.x - (-740.0)).abs() < KEEP_OUT_X && p.y.abs() < KEEP_OUT_Y;
             let near_right = (p.x - 740.0).abs() < KEEP_OUT_X && p.y.abs() < KEEP_OUT_Y;
-            let off_screen = (p.x - cam_xy.x).abs() > view_hx
-                || (p.y - cam_xy.y).abs() > view_hy;
+            let off_screen = ship_xy.iter().all(|(_, s)| {
+                (p.x - s.x).abs() > VIEW_HX || (p.y - s.y).abs() > VIEW_HY
+            });
             !near_left && !near_right && off_screen
         })
         .unwrap_or_else(|| {
-            cam_xy + Vec2::new(fallback_theta.cos(), fallback_theta.sin()) * fallback_r
+            anchor + Vec2::new(fallback_theta.cos(), fallback_theta.sin()) * fallback_r
         });
 
     let theta = rng.f32() * TAU;
@@ -13849,4 +13841,121 @@ mod split_conflict_tests {
         sched.add_systems((tick_beams, tick_tractors));
         let _ = sched.initialize(&mut world);
     }
+}
+
+
+/// Rollback registration for this module's simulation state (see
+/// `crate::rollback`). Generated from every `Component`/`Resource` here;
+/// new sim types must be added or SyncTest will flag them.
+pub(crate) fn register_rollback(app: &mut App) {
+    use crate::rollback::RollbackAppExt;
+    app
+        .rollback_resource::<MatchConfig>()
+        .rollback_component::<Ship>()
+        .rollback_component::<ShipClass>()
+        .rollback_component::<Crew>()
+        .rollback_component::<Battery>()
+        .rollback_component::<RechargeTimer>()
+        .rollback_component::<WeaponCooldown>()
+        .rollback_component::<SpecialCooldown>()
+        .rollback_component::<ShipPhysicsDerived>()
+        .rollback_component::<ShieldActive>()
+        .rollback_component::<PointDefenseActive>()
+        .rollback_component::<Projectile>()
+        .rollback_component::<AndroBubble>()
+        .rollback_component::<Homing>()
+        .rollback_component::<HomingCone>()
+        .rollback_component::<FuelSap>()
+        .rollback_component::<DamageZone>()
+        .rollback_component::<CapitalShip>()
+        .rollback_component::<BossPart>()
+        .rollback_component::<BossHealth>()
+        .rollback_component::<BossHpBar>()
+        .rollback_component::<CapitalCore>()
+        .rollback_component::<CoreAperture>()
+        .rollback_component::<CoreHalo>()
+        .rollback_component::<TurretBarrel>()
+        .rollback_component::<BossDrift>()
+        .rollback_component::<CoreShield>()
+        .rollback_component::<PowerUpGlow>()
+        .rollback_component::<Turret>()
+        .rollback_component::<BossProjectile>()
+        .rollback_component::<BazookaActive>()
+        .rollback_component::<NitrousActive>()
+        .rollback_component::<OverchargeActive>()
+        .rollback_component::<PowerUp>()
+        .rollback_resource::<PowerUpSpawner>()
+        .rollback_component::<AttachedDamageZone>()
+        .rollback_component::<ShipFrames>()
+        .rollback_component::<OrzTurret>()
+        .rollback_component::<OrzMarineBoarded>()
+        .rollback_component::<SlylandroDrift>()
+        .rollback_component::<MeltrChargeState>()
+        .rollback_component::<ShofixtiGlory>()
+        .rollback_component::<CrystalCarrier>()
+        .rollback_component::<AlaryMirvState>()
+        .rollback_component::<AlaryTurrets>()
+        .rollback_component::<AlaryTorpedo>()
+        .rollback_component::<InertialessDrive>()
+        .rollback_component::<TauglState>()
+        .rollback_component::<TauarState>()
+        .rollback_component::<TauemState>()
+        .rollback_component::<TauleState>()
+        .rollback_component::<TaumcState>()
+        .rollback_component::<NeodrState>()
+        .rollback_component::<IcecoState>()
+        .rollback_component::<LeimuState>()
+        .rollback_component::<UxjbaState>()
+        .rollback_component::<ViogeState>()
+        .rollback_component::<HubdeState>()
+        .rollback_component::<NeccrState>()
+        .rollback_component::<YurpaState>()
+        .rollback_component::<GlacrState>()
+        .rollback_component::<LyrwaState>()
+        .rollback_component::<VezbaState>()
+        .rollback_component::<KoapaState>()
+        .rollback_component::<SclfrState>()
+        .rollback_component::<UlzinState>()
+        .rollback_component::<AlhdrState>()
+        .rollback_component::<GahmoState>()
+        .rollback_component::<HydcrState>()
+        .rollback_component::<RogsqState>()
+        .rollback_component::<DajemState>()
+        .rollback_component::<ArkpiState>()
+        .rollback_component::<KolflState>()
+        .rollback_component::<ControlScramble>()
+        .rollback_component::<ConfusionDart>()
+        .rollback_component::<BlockingShot>()
+        .rollback_component::<TauStormState>()
+        .rollback_component::<StormMissile>()
+        .rollback_component::<TauMcTorpedo>()
+        .rollback_component::<SlimeBall>()
+        .rollback_component::<LeviathanFood>()
+        .rollback_component::<ControlJam>()
+        .rollback_component::<EmpWaveVisual>()
+        .rollback_component::<LastTurnInput>()
+        .rollback_component::<TractorBeam>()
+        .rollback_component::<Invisible>()
+        .rollback_component::<DamageToBattery>()
+        .rollback_component::<Beam>()
+        .rollback_component::<ShipModes>()
+        .rollback_component::<ModeToggleRequest>()
+        .rollback_component::<Limpet>()
+        .rollback_component::<OverlaySprite>()
+        .rollback_component::<SubEntity>()
+        .rollback_component::<SubEntityAi>()
+        .rollback_component::<LeviathanMissile>()
+        .rollback_component::<ArchonSpiral>()
+        .rollback_component::<SyreenDrainRequest>()
+        .rollback_component::<SlypHarvestRequest>()
+        .rollback_component::<MyconPlasmaShooter>()
+        .rollback_component::<MyconPlasmaPulse>()
+        .rollback_component::<NeedsChmmrSatellites>()
+        .rollback_component::<ChmmrSatellite>()
+        .rollback_component::<ZapFlash>()
+        .rollback_component::<KohrAhBladeCarrier>()
+        .rollback_component::<KohrAhBladePassive>()
+        .rollback_component::<Asteroid>()
+        .rollback_component::<Planet>()
+        .rollback_component::<AsteroidExplosion>();
 }

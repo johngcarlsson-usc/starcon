@@ -1,9 +1,12 @@
 //! Physics integration. Owned by Avian 2D (XPBD).
 //!
-//! Avian's `PhysicsSchedule` is bolted onto `FixedUpdate`. Every
-//! gameplay system also lives on `FixedUpdate` (post the GGRS
-//! removal — see `NETCODE_REFACTOR.md`), so physics integrates one
-//! tick per gameplay tick, both online and offline.
+//! Avian's `PhysicsSchedule` runs in `FixedPreUpdate`, i.e. at the start
+//! of every simulation tick, before the gameplay systems in
+//! `FixedUpdate`. That ordering means the collision messages physics
+//! writes (`CollisionStart`) are consumed by gameplay in the same tick,
+//! so nothing is "in flight" across a tick boundary — required for
+//! rollback (see `crate::rollback`), which restores state at tick
+//! boundaries and can't restore message-reader cursors.
 
 use avian2d::prelude::*;
 use bevy::prelude::*;
@@ -48,7 +51,7 @@ pub struct PhysicsPlugin;
 
 impl Plugin for PhysicsPlugin {
     fn build(&self, app: &mut App) {
-        app.add_plugins(PhysicsPlugins::new(FixedUpdate))
+        app.add_plugins(PhysicsPlugins::new(FixedPreUpdate))
             .insert_resource(Gravity(Vec2::ZERO))
             // Avian's default `transform_to_position: true` reads
             // `Transform` back into `Position+Rotation` each step. We

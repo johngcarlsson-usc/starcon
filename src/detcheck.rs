@@ -1,0 +1,450 @@
+//! Determinism + rollback probe (test harness only).
+//!
+//! Launch with `?detcheck=TICKS[&seed=N][&ships=earcr,spael]` (wasm URL)
+//! or `STARCON_DETCHECK=TICKS` (native). The game skips the menu, starts
+//! a local 1v1 with the given seed, drives both slots from a scripted
+//! input pattern that depends only on the tick number, keeps crew topped
+//! up (so the match never ends), and logs a hash of the simulation state
+//! every `detevery` (default 30) ticks:
+//!
+//!   `detcheck: tick=N hash=H ships=S rest=R n=COUNT rng=SEED`
+//!
+//! Two instances with the same params must print identical lines if the
+//! simulation is deterministic. It also logs the average/max cost of one
+//! fixed tick.
+//!
+//! `detrollback=K` adds a SyncTest: after every tick the game rolls back
+//! K ticks (`crate::rollback`), re-simulates them, and compares each
+//! re-simulated tick's state against the original. Mismatches are logged
+//! as `synctest: MISMATCH tick=N` followed by the differing bodies.
+
+use std::collections::BTreeMap;
+
+use avian2d::prelude::*;
+use bevy::app::{RunFixedMainLoop, RunFixedMainLoopSystems};
+use bevy::platform::time::Instant;
+use bevy::prelude::*;
+
+use crate::input::{PlayerInput, SlotInputs, INPUT_FIRE, INPUT_LEFT, INPUT_RIGHT, INPUT_SPECIAL, INPUT_THRUST};
+use crate::rollback::{self, SimTick, SnapshotRing};
+use crate::ship::{Battery, Crew, Ship, ShipClass};
+use crate::AppState;
+
+#[derive(Resource, Default)]
+pub struct DetCheck {
+    /// Number of fixed ticks to run; 0 = disabled.
+    pub ticks: u64,
+    pub seed: u64,
+    pub ships: Option<(ShipClass, ShipClass)>,
+    /// Hash every N ticks (default 30).
+    pub every: u64,
+    /// Dump every body from this tick on (0 = never).
+    pub dump_from: u64,
+    /// SyncTest rollback distance (0 = off).
+    pub rollback: u64,
+    started: bool,
+    done: bool,
+    tick_start: Option<Instant>,
+    cost_sum_ms: f64,
+    cost_max_ms: f64,
+    cost_n: u32,
+    /// SyncTest: recorded (hash, body dump) per tick.
+    recorded: BTreeMap<u64, (u64, Vec<String>)>,
+    resimulating: bool,
+    last_rolled: u64,
+    mismatches: u32,
+    checked: u64,
+    rollback_ms_sum: f64,
+    rollback_ms_max: f64,
+    rollback_n: u32,
+}
+
+impl DetCheck {
+    pub fn active(&self) -> bool {
+        self.ticks > 0
+    }
+    pub fn apply(&mut self, key: &str, val: &str) {
+        match key {
+            "detcheck" => self.ticks = val.parse().unwrap_or(0),
+            "seed" => self.seed = val.parse().unwrap_or(0),
+            "detevery" => self.every = val.parse().unwrap_or(30),
+            "detdump" => self.dump_from = val.parse().unwrap_or(0),
+            "detrollback" => self.rollback = val.parse().unwrap_or(0),
+            "ships" => {
+                let mut it = val.split(',').filter_map(class_from_code);
+                if let (Some(a), Some(b)) = (it.next(), it.next()) {
+                    self.ships = Some((a, b));
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+fn class_from_code(code: &str) -> Option<ShipClass> {
+    crate::ship::ALL_CLASSES
+        .iter()
+        .copied()
+        .find(|c| c.code().eq_ignore_ascii_case(code))
+}
+
+pub struct DetCheckPlugin;
+
+impl Plugin for DetCheckPlugin {
+    fn build(&self, app: &mut App) {
+        app.init_resource::<DetCheck>()
+            .add_systems(Startup, read_params)
+            .add_systems(Update, start_match.run_if(in_state(AppState::MainMenu)))
+            .add_systems(FixedFirst, tick_begin.run_if(in_state(AppState::InMatch)))
+            .add_systems(
+                FixedUpdate,
+                scripted_inputs
+                    .after(crate::input::SlotInputProducerSet)
+                    .run_if(in_state(AppState::InMatch)),
+            )
+            .add_systems(FixedLast, tick_end.run_if(in_state(AppState::InMatch)))
+            .add_systems(
+                RunFixedMainLoop,
+                synctest_rollback
+                    .in_set(RunFixedMainLoopSystems::AfterFixedMainLoop)
+                    .run_if(in_state(AppState::InMatch)),
+            );
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+fn read_params(mut det: ResMut<DetCheck>) {
+    let Some(search) = web_sys::window().and_then(|w| w.location().search().ok()) else {
+        return;
+    };
+    for pair in search.trim_start_matches('?').split('&') {
+        if let Some((k, v)) = pair.split_once('=') {
+            det.apply(k, v);
+        }
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn read_params(mut det: ResMut<DetCheck>) {
+    for (var, key) in [
+        ("STARCON_DETCHECK", "detcheck"),
+        ("STARCON_SEED", "seed"),
+        ("STARCON_SHIPS", "ships"),
+        ("STARCON_DETEVERY", "detevery"),
+        ("STARCON_DETDUMP", "detdump"),
+        ("STARCON_DETROLLBACK", "detrollback"),
+    ] {
+        if let Ok(v) = std::env::var(var) {
+            det.apply(key, &v);
+        }
+    }
+}
+
+fn start_match(
+    mut commands: Commands,
+    mut det: ResMut<DetCheck>,
+    mut config: ResMut<crate::ship::MatchConfig>,
+    mut seed: ResMut<crate::rng::MatchSeed>,
+    mut next: ResMut<NextState<AppState>>,
+) {
+    if !det.active() || det.started {
+        return;
+    }
+    det.started = true;
+    let (a, b) = det.ships.unwrap_or((ShipClass::Earcr, ShipClass::Spael));
+    *config = crate::ship::MatchConfig::local_two(a, b);
+    seed.0 = det.seed;
+    commands.insert_resource(crate::netcode::NetRole::Solo);
+    commands.insert_resource(crate::netcode::LocalHandle(0));
+    if det.rollback > 0 {
+        commands.insert_resource(rollback::RollbackActive);
+    }
+    info!(
+        "detcheck: start ticks={} seed={} ships={:?},{:?} rollback={}",
+        det.ticks, det.seed, a, b, det.rollback
+    );
+    next.set(AppState::InMatch);
+}
+
+/// Cheap integer mix (splitmix64 finaliser).
+fn mix(mut x: u64) -> u64 {
+    x = x.wrapping_add(0x9E37_79B9_7F4A_7C15);
+    x = (x ^ (x >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    x = (x ^ (x >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    x ^ (x >> 31)
+}
+
+/// Input pattern as a pure function of (tick, slot): segments of 40
+/// ticks with a random turn direction, mostly thrusting, firing in
+/// bursts, occasional specials.
+fn script(tick: u64, slot: usize) -> PlayerInput {
+    let seg = mix(tick / 40 ^ ((slot as u64) << 32));
+    let r = mix(tick ^ ((slot as u64 + 7) << 40));
+    let mut buttons = 0u8;
+    if seg & 3 != 0 {
+        buttons |= INPUT_THRUST;
+    }
+    match (seg >> 2) % 3 {
+        0 => buttons |= INPUT_LEFT,
+        1 => buttons |= INPUT_RIGHT,
+        _ => {}
+    }
+    if (tick / 6 + slot as u64) % 3 == 0 {
+        buttons |= INPUT_FIRE;
+    }
+    if r % 97 == 0 {
+        buttons |= INPUT_SPECIAL;
+    }
+    let turn = if buttons & INPUT_LEFT != 0 {
+        100
+    } else if buttons & INPUT_RIGHT != 0 {
+        -100
+    } else {
+        0
+    };
+    PlayerInput { buttons, turn, ..default() }
+}
+
+fn scripted_inputs(det: Res<DetCheck>, tick: Res<SimTick>, mut inputs: ResMut<SlotInputs>) {
+    if !det.active() {
+        return;
+    }
+    // Inputs are indexed from 0 for the first tick of the match.
+    let t = tick.0.saturating_sub(1);
+    for slot in 0..2 {
+        let prev = script(t.wrapping_sub(1), slot);
+        let cur = script(t, slot);
+        inputs.held[slot] = cur;
+        inputs.just_pressed[slot] = PlayerInput { buttons: cur.buttons & !prev.buttons, ..default() };
+        inputs.just_released[slot] = PlayerInput { buttons: !cur.buttons & prev.buttons, ..default() };
+    }
+}
+
+fn tick_begin(mut det: ResMut<DetCheck>) {
+    if det.active() && !det.resimulating {
+        det.tick_start = Some(Instant::now());
+    }
+}
+
+fn h_f32(h: u64, v: f32) -> u64 {
+    mix(h ^ v.to_bits() as u64)
+}
+
+/// Hash of the observable simulation state, plus a per-body description
+/// (sorted) when `dump` is set.
+struct StateHash {
+    all: u64,
+    ships: u64,
+    rest: u64,
+    n: usize,
+    rng: u64,
+    dump: Vec<String>,
+}
+
+fn state_hash(world: &mut World, dump: bool) -> StateHash {
+    let rng_state = world.resource::<crate::rng::GameRng>().0.clone().get_seed();
+    let mut q = world.query::<(
+        Entity,
+        &Position,
+        &Rotation,
+        Option<&LinearVelocity>,
+        Option<&AngularVelocity>,
+        Option<&Ship>,
+        Option<&Crew>,
+        Option<&Battery>,
+    )>();
+    let mut ships = Vec::new();
+    let mut rest = Vec::new();
+    let mut dumps = Vec::new();
+    for (e, p, r, lv, av, ship, crew, batt) in q.iter(world) {
+        let mut h = 0u64;
+        h = h_f32(h, p.0.x);
+        h = h_f32(h, p.0.y);
+        h = h_f32(h, r.cos);
+        h = h_f32(h, r.sin);
+        if let Some(v) = lv {
+            h = h_f32(h_f32(h, v.0.x), v.0.y);
+        }
+        if let Some(a) = av {
+            h = h_f32(h, a.0);
+        }
+        if let Some(c) = crew {
+            h = mix(h ^ c.current as u64);
+        }
+        if let Some(b) = batt {
+            h = mix(h ^ ((b.current as u64) << 20));
+        }
+        if dump {
+            dumps.push(format!(
+                "{:?} p=({:.6},{:.6}) r=({:.6},{:.6}) v={:?} w={:?} crew={:?} batt={:?} h={:016x}",
+                e,
+                p.0.x,
+                p.0.y,
+                r.cos,
+                r.sin,
+                lv.map(|v| v.0),
+                av.map(|a| a.0),
+                crew.map(|c| c.current),
+                batt.map(|b| b.current),
+                h
+            ));
+        }
+        if let Some(s) = ship {
+            h = mix(h ^ ((s.player_slot as u64) << 50));
+            ships.push(h);
+        } else {
+            rest.push(h);
+        }
+    }
+    dumps.sort();
+    ships.sort_unstable();
+    rest.sort_unstable();
+    let fold = |v: &[u64]| v.iter().fold(0u64, |a, &x| mix(a ^ x));
+    let hs = fold(&ships);
+    let hr = fold(&rest);
+    StateHash {
+        all: mix(hs ^ mix(hr ^ mix(rng_state))),
+        ships: hs,
+        rest: hr,
+        n: ships.len() + rest.len(),
+        rng: rng_state,
+        dump: dumps,
+    }
+}
+
+fn tick_end(world: &mut World) {
+    let tick = world.resource::<SimTick>().0;
+    let (active, ticks, every, dump_from, rb, resim) = {
+        let d = world.resource::<DetCheck>();
+        (d.active(), d.ticks, d.every, d.dump_from, d.rollback, d.resimulating)
+    };
+    if !active || world.resource::<DetCheck>().done {
+        return;
+    }
+    let want_dump = (dump_from > 0 && tick >= dump_from) || rb > 0;
+    let st = state_hash(world, want_dump);
+
+    if rb > 0 {
+        // SyncTest bookkeeping + snapshot for later rollbacks.
+        let mut det = world.resource_mut::<DetCheck>();
+        if resim {
+            det.checked += 1;
+            if let Some((h, d)) = det.recorded.get(&tick).cloned() {
+                if h != st.all {
+                    det.mismatches += 1;
+                    if det.mismatches <= 5 {
+                        error!("synctest: MISMATCH tick={} orig={:016x} resim={:016x}", tick, h, st.all);
+                        for line in d.iter().filter(|l| !st.dump.contains(l)) {
+                            error!("synctest:   orig  {line}");
+                        }
+                        for line in st.dump.iter().filter(|l| !d.contains(l)) {
+                            error!("synctest:   resim {line}");
+                        }
+                    }
+                }
+            }
+        } else {
+            det.recorded.insert(tick, (st.all, st.dump.clone()));
+            while det.recorded.len() as u64 > rb + 4 {
+                let first = *det.recorded.keys().next().unwrap();
+                det.recorded.remove(&first);
+            }
+        }
+        let snap = rollback::save_snapshot(world);
+        let mut ring = world.resource_mut::<SnapshotRing>();
+        ring.cap = rb as usize + 2;
+        ring.push(snap);
+        if resim {
+            return;
+        }
+    }
+
+    let mut det = world.resource_mut::<DetCheck>();
+    if let Some(t0) = det.tick_start.take() {
+        let ms = t0.elapsed().as_secs_f64() * 1000.0;
+        det.cost_sum_ms += ms;
+        det.cost_max_ms = det.cost_max_ms.max(ms);
+        det.cost_n += 1;
+    }
+    let every = if every == 0 { 30 } else { every };
+    if tick % every == 0 || tick == ticks {
+        info!(
+            "detcheck: tick={} hash={:016x} ships={:016x} rest={:016x} n={} rng={:016x}",
+            tick, st.all, st.ships, st.rest, st.n, st.rng
+        );
+    }
+    if dump_from > 0 && tick >= dump_from {
+        for d in &st.dump {
+            info!("detdump: tick={} {}", tick, d);
+        }
+    }
+    if tick % 300 == 0 || tick == ticks {
+        let n = det.cost_n.max(1) as f64;
+        info!(
+            "detcheck: cost avg_ms={:.3} max_ms={:.3} over {} ticks",
+            det.cost_sum_ms / n,
+            det.cost_max_ms,
+            det.cost_n
+        );
+        if det.rollback > 0 {
+            let rn = det.rollback_n.max(1) as f64;
+            info!(
+                "synctest: checked={} mismatches={} rollback_ms avg={:.3} max={:.3}",
+                det.checked,
+                det.mismatches,
+                det.rollback_ms_sum / rn,
+                det.rollback_ms_max
+            );
+            det.rollback_ms_sum = 0.0;
+            det.rollback_ms_max = 0.0;
+            det.rollback_n = 0;
+        }
+        det.cost_sum_ms = 0.0;
+        det.cost_max_ms = 0.0;
+        det.cost_n = 0;
+    }
+    if tick >= ticks {
+        det.done = true;
+        info!("detcheck: done");
+    }
+}
+
+/// SyncTest: once per frame, roll back `K` ticks from the newest tick and
+/// re-simulate them (each re-simulated tick is checked in `tick_end`).
+fn synctest_rollback(world: &mut World) {
+    let (k, last, done) = {
+        let d = world.resource::<DetCheck>();
+        (d.rollback, d.last_rolled, d.done)
+    };
+    if k == 0 || done {
+        return;
+    }
+    let now = world.resource::<SimTick>().0;
+    if now <= k + 2 || now == last {
+        return;
+    }
+    let target = now - k;
+    let t0 = Instant::now();
+    let Some(snap) = world.resource_mut::<SnapshotRing>().take(target) else {
+        warn!("synctest: no snapshot for tick {target}");
+        return;
+    };
+    let saved_fixed = world.resource::<Time<Fixed>>().clone();
+    rollback::load_snapshot(world, &snap);
+    world.resource_mut::<SnapshotRing>().push(snap);
+    world.resource_mut::<DetCheck>().resimulating = true;
+    for _ in 0..k {
+        rollback::run_sim_tick(world);
+    }
+    world.resource_mut::<DetCheck>().resimulating = false;
+    *world.resource_mut::<Time<Fixed>>() = saved_fixed;
+    rollback::restore_virtual_time(world);
+    // Deaths at or before the oldest tick we can still roll back to are final.
+    rollback::finalize_dead(world, target);
+    let ms = t0.elapsed().as_secs_f64() * 1000.0;
+    let mut det = world.resource_mut::<DetCheck>();
+    det.last_rolled = now;
+    det.rollback_ms_sum += ms;
+    det.rollback_ms_max = det.rollback_ms_max.max(ms);
+    det.rollback_n += 1;
+}

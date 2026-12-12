@@ -101,3 +101,7 @@ codegen-units = 1
 # search "starcon patch".
 [patch.crates-io]
 matchbox_socket = { path = "vendor/matchbox_socket" }
+# Vendored avian2d 0.6.1: adds `Clone` to internal physics resources
+# (collider trees, proxy caches) so rollback netcode can snapshot and
+# restore the full physics state. Search "starcon patch".
+avian2d = { path = "vendor/avian2d" }

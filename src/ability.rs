@@ -1013,3 +1013,13 @@ fn spawn_one_projectile(
     }
     ent.id()
 }
+
+
+/// Rollback registration for this module's simulation state (see
+/// `crate::rollback`). Generated from every `Component`/`Resource` here;
+/// new sim types must be added or SyncTest will flag them.
+pub(crate) fn register_rollback(app: &mut App) {
+    use crate::rollback::RollbackAppExt;
+    app
+        .rollback_component::<ShipAbilities>();
+}

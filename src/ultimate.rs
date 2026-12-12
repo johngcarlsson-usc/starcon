@@ -101,7 +101,7 @@ impl Material2d for SoftBladeMaterial {
 // Sequencer state + components.
 // ----------------------------------------------------------------
 
-#[derive(Resource, Debug, Default)]
+#[derive(Resource, Debug, Default, Clone)]
 pub struct UltimateState {
     pub phase: UltimatePhase,
     pub phase_timer_s: f32,
@@ -192,14 +192,14 @@ pub struct UltimateState {
 /// has doubled it. Prevents the ultimate from doubling the same
 /// ship a second time — re-triggering plays the cinematic but
 /// the grow step no-ops.
-#[derive(Component, Debug)]
+#[derive(Component, Debug, Clone)]
 pub struct AlaryDoubled;
 
 /// Marker on the Mmrnmhrm ship during MmrxfUnleashing. Normal
 /// Mmrxf primary / special abilities check for this and skip so
 /// the ultimate's weapons replace them rather than stacking on
 /// top.
-#[derive(Component, Debug)]
+#[derive(Component, Debug, Clone)]
 pub struct MmrxfActive;
 
 /// Marker on the alt-form overlay sprite spawned during the
@@ -208,14 +208,14 @@ pub struct MmrxfActive;
 /// (otherwise the opponent sees the Mmrxf transform with no
 /// visible "unleashed" overlay — just the underlying ship sprite
 /// vanishing into invisibility).
-#[derive(Component, Debug)]
+#[derive(Component, Debug, Clone)]
 #[component(on_add = crate::ship::auto_assign_net_id_pub)]
 pub struct MmrxfOverlaySprite;
 
 /// Component on the parent guided missile fired by Mmrnmhrm's
 /// special during the ultimate. After `split_at_s` seconds it
 /// despawns + spawns `child_count` smaller homing projectiles.
-#[derive(Component, Debug)]
+#[derive(Component, Debug, Clone)]
 pub struct MmrxfSplitMissile {
     pub timer_s: f32,
     pub split_at_s: f32,
@@ -230,7 +230,7 @@ pub struct MmrxfSplitMissile {
 /// every tick to "animate" the wavy path. The fade lets each
 /// segment stay visible for a couple of render frames between
 /// physics ticks.
-#[derive(Component, Debug)]
+#[derive(Component, Debug, Clone)]
 pub struct MmrxfLaserSegment {
     pub remaining_s: f32,
     pub total_s: f32,
@@ -249,7 +249,7 @@ pub struct MmrxfLaserSegment {
 /// clone (alpha = 0) until the camera reaches its position; once
 /// the threshold is crossed, `warp_in_t` ramps from 0 → 1 over
 /// ~0.15 s for a snap-in pop.
-#[derive(Component, Debug)]
+#[derive(Component, Debug, Clone)]
 pub struct PkunkClone {
     pub remaining_s: f32,
     pub total_s: f32,
@@ -278,7 +278,7 @@ pub struct PkunkClone {
 /// can mirror the halo onto the guest as a `CinematicVisualMirror`
 /// — without it the opponent wouldn't be able to tell clones from
 /// the real Pkunk on their own screen.
-#[derive(Component, Debug)]
+#[derive(Component, Debug, Clone)]
 #[component(on_add = crate::ship::auto_assign_net_id_pub)]
 pub struct PkunkAura {
     pub clone: Entity,
@@ -290,7 +290,7 @@ pub struct PkunkAura {
 /// `damage` crew. The marker self-removes when `remaining_s` hits
 /// 0, at which point the asteroid returns to being an inert
 /// drifting rock.
-#[derive(Component, Debug)]
+#[derive(Component, Debug, Clone)]
 pub struct SlylandroLaunched {
     pub owner: Entity,
     pub damage: i32,
@@ -307,7 +307,7 @@ pub struct SlylandroLaunched {
 /// behind it for the trail effect. Carries its source sprite handle
 /// and an initial tint; tick_asteroid_ghosts decays alpha over the
 /// total lifetime and despawns on zero.
-#[derive(Component, Debug)]
+#[derive(Component, Debug, Clone)]
 pub struct AsteroidGhost {
     pub remaining_s: f32,
     pub total_s: f32,
@@ -319,7 +319,7 @@ pub struct AsteroidGhost {
 /// `NetId` on-add so the host mirrors the orbiting sprite to the
 /// guest (the projectiles it fires are already covered by the
 /// `Projectile` snapshot path).
-#[derive(Component, Debug)]
+#[derive(Component, Debug, Clone)]
 #[component(on_add = crate::ship::auto_assign_net_id_pub)]
 pub struct YehatFighter {
     pub owner: Entity,
@@ -331,7 +331,7 @@ pub struct YehatFighter {
 /// lives ~20 s in normal gameplay tracing a pentagram around its owner.
 /// Later steps add projectile/asteroid absorption (accumulating into
 /// `absorbed_damage`) and a homing-missile finish.
-#[derive(Component, Debug)]
+#[derive(Component, Debug, Clone)]
 pub struct YehatOrb {
     pub owner: Entity,
     pub owner_slot: usize,
@@ -346,7 +346,7 @@ pub struct YehatOrb {
 /// (orb starts wide, spirals in to MYCON_ORBIT_R). On phase
 /// transition to MyconHurricane the orbs convert into homing
 /// seekers via `tick_mycon_hurricane_release`.
-#[derive(Component, Debug)]
+#[derive(Component, Debug, Clone)]
 #[component(on_add = crate::ship::auto_assign_net_id_pub)]
 pub struct MyconOrbit {
     pub owner: Entity,
@@ -357,7 +357,7 @@ pub struct MyconOrbit {
 /// A spinning F.R.I.E.D. blade spawned by the Kohr-Ah ultimate.
 /// Owned-projectile-ish: damages on contact, but also accelerates
 /// outward radially over its lifetime so the kill zone expands.
-#[derive(Component, Debug)]
+#[derive(Component, Debug, Clone)]
 pub struct KohrAhBlade {
     pub owner: Entity,
     pub dir: Vec2,
@@ -632,7 +632,7 @@ pub fn is_cinematic_camera_phase(phase: UltimatePhase) -> bool {
 /// AngularVelocity / LinearVelocity / thrust. `cap_velocity` also
 /// reads it so the Earthling jump isn't clamped to speed_max.
 /// `tick_beams` reads it and fattens the regular beam visual.
-#[derive(Component, Debug)]
+#[derive(Component, Debug, Clone)]
 pub struct HyperActive {
     pub forced_ang_vel: f32,
     pub beam_width_mult: f32,
@@ -642,7 +642,7 @@ pub struct HyperActive {
 /// during the charge / stretch phases. Despawned on exit. Stamped
 /// with a `NetId` on add so the guest can mirror the halo via
 /// the cinematic snapshot stream.
-#[derive(Component)]
+#[derive(Component, Clone)]
 #[component(on_add = crate::ship::auto_assign_net_id_pub)]
 pub struct LightspeedGlow;
 
@@ -655,13 +655,13 @@ pub struct LightspeedGlow;
 ///     a force opposite the current velocity instead of forward —
 ///     so the player can shed the over-speed at will.
 /// Auto-removes when the ship's speed drops at or below speed_max.
-#[derive(Component, Debug)]
+#[derive(Component, Debug, Clone)]
 pub struct PostUltimateCoasting;
 
 /// Spawned each frame during `EarthlingBlasting` behind the ship —
 /// a stretched triangular streak with a chaotic alpha gradient.
 /// Fades and despawns over `total_s`.
-#[derive(Component, Debug)]
+#[derive(Component, Debug, Clone)]
 pub struct BlastTrail {
     pub remaining_s: f32,
     pub total_s: f32,
@@ -675,7 +675,7 @@ pub struct BlastTrail {
 /// Stamped with a `NetId` so each layer gets its own mirror on
 /// the guest — the lightsaber blade is the centrepiece of the
 /// Arilou ultimate's visible spectacle.
-#[derive(Component, Debug)]
+#[derive(Component, Debug, Clone)]
 #[component(on_add = crate::ship::auto_assign_net_id_pub)]
 pub struct UltimateBeam {
     pub layer: u8,
@@ -688,7 +688,7 @@ pub struct UltimateBeam {
 /// outward) while alpha falls. `drift_vel` pushes the ghost off the
 /// blade so the smear scatters chaotically rather than sitting in
 /// place — the "fiery" wisp effect.
-#[derive(Component, Debug)]
+#[derive(Component, Debug, Clone)]
 pub struct BeamTrail {
     pub remaining_s: f32,
     pub total_s: f32,
@@ -714,33 +714,33 @@ pub struct BeamTrail {
 /// in a resource: insert the mesh assets at Startup, store the
 /// strong handles here, hand out clones from inside the
 /// cinematic code. Strong clones keep the asset alive.
-#[derive(Resource, Default)]
+#[derive(Resource, Default, Clone)]
 pub struct UltimateMeshes {
     pub quad: Handle<Mesh>,
     pub blade: Handle<Mesh>,
 }
 
-#[derive(Component)]
+#[derive(Component, Clone)]
 pub struct UltimatePortraitTag;
 
 /// Marker on the audio entity playing the Arilou ultimate voice
 /// line. (Stinger SFX is no longer triggered on its despawn —
 /// see `tick_arilou_stinger` for the new timing.)
-#[derive(Component)]
+#[derive(Component, Clone)]
 pub struct ArilouVoicePlayer;
 
 /// Marker on the audio entity playing ANY ultimate's voice line
 /// (captain speech). `audio::tick_music_ducking` watches this to
 /// fade the combat music down while the captain talks and back up
 /// once the clip self-despawns.
-#[derive(Component)]
+#[derive(Component, Clone)]
 pub struct UltimateVoicePlayer;
 
 /// Stinger SFX entity spawned at the start of `ArilouUnleashing`.
 /// `tick_arilou_stinger` fades its volume from 1.0 → 0.0 over the
 /// attack window so the SFX matches the duration of the
 /// blade-swing, then despawns at end.
-#[derive(Component)]
+#[derive(Component, Clone)]
 pub struct ArilouStinger {
     pub total_s: f32,
     pub remaining_s: f32,
@@ -4006,7 +4006,7 @@ pub enum GuestCinematicShape {
 /// every peer unconditionally — solo never spawns these (they're
 /// only created via `spawn_guest_cinematic` from the snapshot
 /// drainer, which is itself NetSocket-gated).
-#[derive(Component, Debug)]
+#[derive(Component, Debug, Clone)]
 pub struct GuestCinematicFade {
     pub remaining_s: f32,
     pub total_s: f32,
@@ -4352,7 +4352,7 @@ pub fn tick_mmrxf_transform(
 /// white background — without it, the GC would drop the image
 /// between cinematics and the next ultimate would see a blank
 /// sprite (or a re-load that needs another strip pass).
-#[derive(Resource, Default)]
+#[derive(Resource, Default, Clone)]
 pub struct MmrxfUnleashedSprite {
     pub handle: Option<Handle<Image>>,
     pub stripped: bool,
@@ -4427,7 +4427,7 @@ pub fn strip_white_background_once(
 /// it, writes Transform.scale back to `orig`, and removes the
 /// marker. Done in a follow-up tick because `exit_cinematic`
 /// doesn't have Transform access.
-#[derive(Component, Debug)]
+#[derive(Component, Debug, Clone)]
 pub struct MmrxfNeedsRestore {
     pub orig: Vec3,
 }
@@ -5244,7 +5244,7 @@ fn tick_thraddash_restore(
 /// out alpha → 0 over `total_s` and self-despawns. Drawn as a
 /// UI Node so it sits over the gameplay layer regardless of
 /// camera scale.
-#[derive(Component, Debug)]
+#[derive(Component, Debug, Clone)]
 pub struct ChmmrFlash {
     pub remaining_s: f32,
     pub total_s: f32,
@@ -5666,4 +5666,40 @@ mod split_conflict_tests {
         sched.add_systems(hyper_trigger);
         let _ = sched.initialize(&mut world);
     }
+}
+
+
+/// Rollback registration for this module's simulation state (see
+/// `crate::rollback`). Generated from every `Component`/`Resource` here;
+/// new sim types must be added or SyncTest will flag them.
+pub(crate) fn register_rollback(app: &mut App) {
+    use crate::rollback::RollbackAppExt;
+    app
+        .rollback_resource::<UltimateState>()
+        .rollback_component::<AlaryDoubled>()
+        .rollback_component::<MmrxfActive>()
+        .rollback_component::<MmrxfOverlaySprite>()
+        .rollback_component::<MmrxfSplitMissile>()
+        .rollback_component::<MmrxfLaserSegment>()
+        .rollback_component::<PkunkClone>()
+        .rollback_component::<PkunkAura>()
+        .rollback_component::<SlylandroLaunched>()
+        .rollback_component::<AsteroidGhost>()
+        .rollback_component::<YehatFighter>()
+        .rollback_component::<YehatOrb>()
+        .rollback_component::<MyconOrbit>()
+        .rollback_component::<KohrAhBlade>()
+        .rollback_component::<HyperActive>()
+        .rollback_component::<LightspeedGlow>()
+        .rollback_component::<PostUltimateCoasting>()
+        .rollback_component::<BlastTrail>()
+        .rollback_component::<UltimateBeam>()
+        .rollback_component::<BeamTrail>()
+        .rollback_component::<UltimatePortraitTag>()
+        .rollback_component::<ArilouVoicePlayer>()
+        .rollback_component::<UltimateVoicePlayer>()
+        .rollback_component::<ArilouStinger>()
+        .rollback_component::<GuestCinematicFade>()
+        .rollback_component::<MmrxfNeedsRestore>()
+        .rollback_component::<ChmmrFlash>();
 }
