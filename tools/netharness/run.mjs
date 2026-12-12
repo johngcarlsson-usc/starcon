@@ -151,6 +151,7 @@ async function openPeer(name) {
     const dep = t.match(/melee: (P\d) deployed (\w+)/);
     if (dep) (stats.deploys ??= []).push(`${dep[1]}=${dep[2]}`);
     if (/rosters exchanged/.test(t)) stats.rostersAt = (Date.now() - T0) / 1000;
+    { const m = t.match(/ship select: (\[[^\]]*\])/); if (m) { stats.picks = m[1]; stats.picksAt = (Date.now() - T0) / 1000; } }
     const pools = t.match(/melee: pools = (\[[^\]]*\])/);
     if (pools) stats.pools = pools[1];
     const mode = t.match(/mode = (\w+)/);
@@ -260,6 +261,30 @@ if (MELEE && peers.every((p) => p.stats.sessionUpAt)) {
   while (Date.now() < d && peers.some((p) => !p.stats.sessions)) await new Promise((r) => setTimeout(r, 250));
   for (const p of peers) log(p.name, 'rosters', p.stats.rostersAt ?? 'NEVER', 'pools', p.stats.pools ?? '-');
 }
+// Quick match: everyone picks on the ship selector (peer k moves k+1
+// cards right, then locks in with Enter).
+async function pickShip(p, k) {
+  await new Promise((r) => setTimeout(r, 1500));
+  await p.page.mouse.click(4, VH - 4); // focus, with the pointer off the grid
+  for (let r = 0; r < 3 * k + 1; r++) await hold(p.page, 'ArrowRight', 40);
+  await hold(p.page, 'ArrowDown', 40);
+  // peer0 locks in a moment after the others, so the others' screens
+  // show the "waiting" state.
+  if (k === 0) {
+    await new Promise((r) => setTimeout(r, 6000));
+    await p.page.screenshot({ path: path.join(OUT, `${p.name}-select.png`) }).catch(() => {});
+    await hold(p.page, 'Enter', 60);
+  } else {
+    await hold(p.page, 'Enter', 60);
+    await p.page.screenshot({ path: path.join(OUT, `${p.name}-select.png`) }).catch(() => {});
+  }
+}
+if (!MELEE && peers.every((p) => p.stats.sessionUpAt)) {
+  await Promise.all(peers.map((p, k) => pickShip(p, k)));
+  const d = Date.now() + 40_000;
+  while (Date.now() < d && peers.some((p) => !p.stats.picks)) await new Promise((r) => setTimeout(r, 250));
+  for (const p of peers) log(p.name, 'picks', p.stats.picks ?? 'NEVER', 'at', p.stats.picksAt ?? '-');
+}
 if (peers.every((p) => p.stats.sessionUpAt)) {
   // Give the match a moment to spawn before driving.
   await new Promise((r) => setTimeout(r, 2500));
@@ -318,6 +343,10 @@ if (MELEE) {
   };
   verdict.melee.agree = verdict.melee.pools.every((x) => x === verdict.melee.pools[0]) &&
     JSON.stringify(verdict.melee.deploys[0]) === JSON.stringify(verdict.melee.deploys[1]);
+}
+if (!MELEE) {
+  verdict.select = { picks: peers.map((p) => p.stats.picks ?? null) };
+  verdict.select.agree = verdict.select.picks.every((x) => x && x === verdict.select.picks[0]);
 }
 if (LEAVE_AT != null) {
   const p0 = peers[0].stats;

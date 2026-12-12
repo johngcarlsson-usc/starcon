@@ -10920,9 +10920,14 @@ fn tick_andro_bubbles(
     ships: Query<(&Ship, &Position), (Without<Projectile>, Without<Invisible>)>,
 ) {
     let dt = time.delta_secs();
-    if dt <= 0.0 {
+    if dt <= 0.0 || bubbles.is_empty() {
         return;
     }
+    // One draw per tick from the seeded RNG, then mixed with each
+    // bubble's own position. Drawing per bubble in query order would
+    // hand peers different headings: query order follows each peer's
+    // own spawn/rollback history, not the simulation state.
+    let base = rng.0.u64(..);
     for (proj, bpos, mut vel, mut bub) in &mut bubbles {
         bub.course_s += dt;
         if bub.course_s < 0.150 {
@@ -10931,9 +10936,9 @@ fn tick_andro_bubbles(
         bub.course_s -= 0.150;
 
         // Fresh random heading at cruise speed (canon `vel = v *
-        // unit_vector(random(PI2))`). `signed_unit()` is the seeded,
-        // rollback-safe RNG so both peers' hosts would agree.
-        let ang = rng.signed_unit() * std::f32::consts::PI;
+        // unit_vector(random(PI2))`).
+        let h = crate::rng::mix64(base ^ (bpos.0.x.to_bits() as u64) ^ ((bpos.0.y.to_bits() as u64) << 32));
+        let ang = ((h >> 40) as f32 / (1u64 << 24) as f32 * 2.0 - 1.0) * std::f32::consts::PI;
         let (s, c) = ang.sin_cos();
         let mut new_vel = Vec2::new(c, s) * bub.speed;
 

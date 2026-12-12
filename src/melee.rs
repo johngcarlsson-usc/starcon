@@ -284,7 +284,7 @@ fn spawn_team_builder_ui(
                         min_height: Val::Px(0.0),
                         flex_wrap: FlexWrap::Wrap,
                         align_content: AlignContent::FlexStart,
-                        justify_content: JustifyContent::Center,
+                        justify_content: JustifyContent::FlexStart,
                         column_gap: Val::Px(6.0 * s),
                         row_gap: Val::Px(6.0 * s),
                         overflow: Overflow::scroll_y(),
@@ -293,9 +293,7 @@ fn spawn_team_builder_ui(
                     ScrollPosition::default(),
                 ))
                 .with_children(|grid| {
-                    for &class in ALL_CLASSES.iter() {
-                        crate::ship_select::spawn_ship_card(grid, &fonts, &assets, &catalog, class, s, PickShip(class));
-                    }
+                    crate::ship_select::spawn_grouped_cards(grid, &fonts, &assets, &catalog, s, PickShip);
                 });
                 body.spawn(Node {
                     flex_direction: FlexDirection::Column,
@@ -381,24 +379,36 @@ fn tb_handle_buttons(
 
 fn tb_handle_keyboard(
     keys: Res<ButtonInput<KeyCode>>,
+    catalog: Res<ShipCatalog>,
+    cards: Query<(&crate::ship_select::ShipCard, &ComputedNode, &UiGlobalTransform)>,
+    mut scroll: ResMut<crate::ship_select::ScrollToCard>,
     mut tb: ResMut<TeamBuilder>,
     mut config: ResMut<MatchConfig>,
     mut next: ResMut<NextState<AppState>>,
 ) {
     let n = ALL_CLASSES.len();
-    // Roughly 9 tiles per row at full width — close enough for up/down.
-    const COLS: usize = 9;
+    // Left/right walk the grid's (grouped) order; up/down go to the
+    // nearest card in the row above/below.
+    let order = crate::ship_select::grid_order(&catalog);
+    let cur = ALL_CLASSES[tb.cursor.min(n - 1)];
+    let pos = order.iter().position(|c| *c == cur).unwrap_or(0);
+    let m = order.len().max(1);
+    let mut to = None;
     if keys.just_pressed(KeyCode::ArrowRight) {
-        tb.cursor = (tb.cursor + 1) % n;
+        to = order.get((pos + 1) % m).copied();
     }
     if keys.just_pressed(KeyCode::ArrowLeft) {
-        tb.cursor = (tb.cursor + n - 1) % n;
+        to = order.get((pos + m - 1) % m).copied();
     }
     if keys.just_pressed(KeyCode::ArrowDown) {
-        tb.cursor = (tb.cursor + COLS) % n;
+        to = crate::ship_select::card_vertical(&cards, cur, true);
     }
     if keys.just_pressed(KeyCode::ArrowUp) {
-        tb.cursor = (tb.cursor + n - COLS) % n;
+        to = crate::ship_select::card_vertical(&cards, cur, false);
+    }
+    if let Some(class) = to {
+        tb.cursor = ALL_CLASSES.iter().position(|c| *c == class).unwrap_or(0);
+        scroll.0 = Some(class);
     }
     if keys.just_pressed(KeyCode::Space) {
         let class = ALL_CLASSES[tb.cursor.min(n - 1)];
@@ -548,11 +558,13 @@ fn online_roster_exchange(
 #[derive(Resource, Default)]
 pub struct RosterSync {
     /// Fleet (class indices) per human slot, as received / our own.
-    rosters: [Option<Vec<u8>>; 4],
+    pub rosters: [Option<Vec<u8>>; 4],
     /// Slot reported having every roster.
-    has_all: [bool; 4],
+    pub has_all: [bool; 4],
     /// Real time at which we stop resending after the match started.
-    linger_until: Option<f64>,
+    pub linger_until: Option<f64>,
+    /// Our own slot.
+    pub local: usize,
 }
 
 /// Packet: [slot, has_all, n, classes…].
@@ -562,7 +574,7 @@ fn roster_packet(slot: usize, has_all: bool, classes: &[u8]) -> Vec<u8> {
     v
 }
 
-fn roster_pump(sync: &mut RosterSync, chan: &crate::rollnet::RollChannel, local_slot: usize, submitted: bool) {
+pub(crate) fn roster_pump(sync: &mut RosterSync, chan: &crate::rollnet::RollChannel, local_slot: usize, submitted: bool) {
     let humans = chan.peers.len().min(4);
     let mut mux = chan.channel.lock().unwrap();
     for (_, pkt) in mux.recv_control() {
@@ -605,6 +617,7 @@ fn rollback_roster_exchange(
         return;
     }
     let local = tb.local_slot;
+    sync.local = local;
     if tb.submitted && sync.rosters[local].is_none() {
         let fleet: Vec<ShipClass> = match tb.fleets.first() {
             Some(f) if !f.is_empty() => f.clone(),
@@ -632,14 +645,14 @@ fn roster_linger(
     mut commands: Commands,
     chan: Option<Res<crate::rollnet::RollChannel>>,
     mut sync: ResMut<RosterSync>,
-    tb: Res<TeamBuilder>,
     time: Res<Time<Real>>,
 ) {
     let Some(chan) = chan else {
         commands.remove_resource::<RosterSync>();
         return;
     };
-    roster_pump(&mut sync, &chan, tb.local_slot, true);
+    let local = sync.local;
+    roster_pump(&mut sync, &chan, local, true);
     if sync.linger_until.is_none_or(|t| time.elapsed_secs_f64() > t) {
         commands.remove_resource::<RosterSync>();
     }

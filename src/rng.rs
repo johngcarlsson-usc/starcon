@@ -65,6 +65,16 @@ impl Default for GameRng {
     }
 }
 
+/// SplitMix64 finaliser: turns any 64-bit key into well-mixed bits.
+/// Use it to derive per-entity randomness from one RNG draw plus the
+/// entity's own state, so the result doesn't depend on query order.
+pub fn mix64(mut z: u64) -> u64 {
+    z = z.wrapping_add(0x9e37_79b9_7f4a_7c15);
+    z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+    z ^ (z >> 31)
+}
+
 impl GameRng {
     pub fn f32(&mut self) -> f32 {
         self.0.f32()

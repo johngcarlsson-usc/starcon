@@ -6,7 +6,9 @@
 //! - `AppState::ShipSelect`, before local matches: every local player
 //!   moves their own coloured cursor with their own keys (or taps a
 //!   card) and locks in; the match starts once everyone is locked.
-//! - The fleet builder (`melee`) reuses [`spawn_ship_card`],
+//! - Before online quick matches (with [`OnlineSelect`]): blind pick,
+//!   exchanged over the control channel like melee rosters.
+//! - The fleet builder (`melee`) reuses [`spawn_grouped_cards`],
 //!   [`spawn_detail_panel`] and [`ShipDetailTarget`].
 
 use bevy::input::mouse::{MouseScrollUnit, MouseWheel};
@@ -22,16 +24,17 @@ impl Plugin for ShipSelectPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<ShipDetailTarget>()
             .init_resource::<SelectState>()
+            .init_resource::<ScrollToCard>()
             .add_systems(OnEnter(AppState::ShipSelect), (begin_select, spawn_select_ui).chain())
             .add_systems(OnExit(AppState::ShipSelect), despawn_select_ui)
             .add_systems(
                 Update,
-                (select_keyboard, select_pointer, select_buttons, style_select_cards, update_chips, launch_countdown)
+                (select_keyboard, select_pointer, select_buttons, online_select_sync, style_select_cards, update_chips, launch_countdown)
                     .chain()
                     .run_if(in_state(AppState::ShipSelect)),
             )
             // Shared by the selector and the fleet builder.
-            .add_systems(Update, (update_detail_panel, scroll_grids));
+            .add_systems(Update, (update_detail_panel, scroll_grids, scroll_to_card));
     }
 }
 
@@ -169,6 +172,160 @@ pub fn stat_max(catalog: &ShipCatalog) -> StatMax {
     m
 }
 
+/// Which game a ship first appeared in. Grids are grouped by this.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum ShipOrigin {
+    Sc1,
+    Sc2,
+    Sc3,
+    TimeWarp,
+    TwLight,
+}
+
+impl ShipOrigin {
+    pub const ALL: [ShipOrigin; 5] = [Self::Sc1, Self::Sc2, Self::Sc3, Self::TimeWarp, Self::TwLight];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Sc1 => "Star Control",
+            Self::Sc2 => "Star Control II",
+            Self::Sc3 => "Star Control 3",
+            Self::TimeWarp => "TimeWarp",
+            Self::TwLight => "TW-Light",
+        }
+    }
+}
+
+/// Origin of a ship. Star Control races are known by code; the fan-made
+/// rest follow the `.ini` `Origin` tag: `TWa`/`TWs` mark ships from the
+/// TimeWarp project itself, anything else came later with TW-Light.
+pub fn origin_of(class: ShipClass, catalog: &ShipCatalog) -> ShipOrigin {
+    const SC1: [&str; 14] = [
+        "earcr", "spael", "yehte", "chmav", "kzedr", "mycpo", "shosc", "arisk", "andgu", "chebr", "ilwav", "mmrxf",
+        "syrpe", "vuxin",
+    ];
+    const SC2: [&str; 11] = [
+        "pkufu", "thrto", "supbl", "kohma", "druma", "utwju", "zfpst", "orzne", "slypr", "umgdr", "meltr",
+    ];
+    const SC3: [&str; 11] = [
+        "dakvi", "harra", "lk", "owavo", "plopl", "ktacr", "vyrin", "exqen", "dooco", "clapi", "xchex",
+    ];
+    let code = class.code();
+    if SC1.contains(&code) {
+        return ShipOrigin::Sc1;
+    }
+    if SC2.contains(&code) {
+        return ShipOrigin::Sc2;
+    }
+    if SC3.contains(&code) {
+        return ShipOrigin::Sc3;
+    }
+    let tag = catalog.stats_of(class).map(|s| s.origin.trim().to_ascii_lowercase()).unwrap_or_default();
+    if tag.starts_with("tw") {
+        ShipOrigin::TimeWarp
+    } else {
+        ShipOrigin::TwLight
+    }
+}
+
+/// Ships grouped by origin, in display order (empty groups left out).
+pub fn ship_groups(catalog: &ShipCatalog) -> Vec<(ShipOrigin, Vec<ShipClass>)> {
+    ShipOrigin::ALL
+        .iter()
+        .map(|&o| (o, ALL_CLASSES.iter().copied().filter(|&c| origin_of(c, catalog) == o).collect::<Vec<_>>()))
+        .filter(|(_, v)| !v.is_empty())
+        .collect()
+}
+
+/// Every ship in the order the grids show them.
+pub fn grid_order(catalog: &ShipCatalog) -> Vec<ShipClass> {
+    ship_groups(catalog).into_iter().flat_map(|(_, v)| v).collect()
+}
+
+/// Fill a wrapping grid with one titled section per origin.
+pub fn spawn_grouped_cards<B: Bundle>(
+    grid: &mut ChildSpawnerCommands,
+    fonts: &UiFonts,
+    assets: &AssetServer,
+    catalog: &ShipCatalog,
+    s: f32,
+    extra: impl Fn(ShipClass) -> B,
+) {
+    for (i, (origin, classes)) in ship_groups(catalog).into_iter().enumerate() {
+        grid.spawn(Node {
+            width: Val::Percent(100.0),
+            align_items: AlignItems::Center,
+            column_gap: Val::Px(10.0 * s),
+            margin: UiRect::top(Val::Px(if i == 0 { 0.0 } else { 10.0 * s })),
+            ..default()
+        })
+        .with_children(|h| {
+            h.spawn((
+                Text::new(origin.label().to_uppercase()),
+                fonts.display(13.0 * s),
+                TextColor(ui_theme::ACCENT),
+            ));
+            h.spawn((
+                Text::new(format!("{}", classes.len())),
+                fonts.bold(13.0 * s),
+                TextColor(ui_theme::TEXT_FAINT),
+            ));
+            h.spawn((Node { flex_grow: 1.0, height: Val::Px(1.0), ..default() }, BackgroundColor(ui_theme::LINE)));
+        });
+        for class in classes {
+            spawn_ship_card(grid, fonts, assets, catalog, class, s, extra(class));
+        }
+    }
+}
+
+/// The card one row above/below `from` (nearest horizontally), for
+/// arrow-key moves in grids whose rows aren't uniform.
+pub fn card_vertical(cards: &Query<(&ShipCard, &ComputedNode, &UiGlobalTransform)>, from: ShipClass, down: bool) -> Option<ShipClass> {
+    let (_, _, at) = cards.iter().find(|(c, _, _)| c.0 == from)?;
+    let p = at.translation;
+    let mut best: Option<(f32, f32, ShipClass)> = None;
+    for (c, _, gt) in cards.iter() {
+        let dy = if down { gt.translation.y - p.y } else { p.y - gt.translation.y };
+        if dy < 4.0 {
+            continue;
+        }
+        let dx = (gt.translation.x - p.x).abs();
+        let better = match best {
+            None => true,
+            Some((by, bx, _)) => dy < by - 4.0 || ((dy - by).abs() <= 4.0 && dx < bx),
+        };
+        if better {
+            best = Some((dy, dx, c.0));
+        }
+    }
+    best.map(|b| b.2)
+}
+
+/// Ask the grid holding this card to scroll it into view.
+#[derive(Resource, Default)]
+pub struct ScrollToCard(pub Option<ShipClass>);
+
+fn scroll_to_card(
+    mut req: ResMut<ScrollToCard>,
+    windows: Query<&Window>,
+    cards: Query<(&ShipCard, &ComputedNode, &UiGlobalTransform, &ChildOf)>,
+    mut grids: Query<(&mut ScrollPosition, &ComputedNode, &UiGlobalTransform), With<ScrollGrid>>,
+) {
+    let Some(class) = req.0.take() else { return };
+    let scale = windows.single().map(|w| w.scale_factor()).unwrap_or(1.0);
+    let Some((_, cn, cgt, parent)) = cards.iter().find(|(c, ..)| c.0 == class) else { return };
+    let Ok((mut sp, gn, ggt)) = grids.get_mut(parent.parent()) else { return };
+    let pad = 8.0 * scale;
+    let (ctop, cbot) = (cgt.translation.y - cn.size().y / 2.0, cgt.translation.y + cn.size().y / 2.0);
+    let (gtop, gbot) = (ggt.translation.y - gn.size().y / 2.0, ggt.translation.y + gn.size().y / 2.0);
+    let max = (gn.content_size().y - gn.size().y).max(0.0) / scale;
+    if ctop < gtop + pad {
+        sp.y = (sp.y - (gtop + pad - ctop) / scale).clamp(0.0, max);
+    } else if cbot > gbot - pad {
+        sp.y = (sp.y + (cbot - (gbot - pad)) / scale).clamp(0.0, max);
+    }
+}
+
 /// A card in a ship grid.
 #[derive(Component, Clone, Copy)]
 pub struct ShipCard(pub ShipClass);
@@ -297,7 +454,11 @@ pub fn spawn_detail_panel(parent: &mut ChildSpawnerCommands, fonts: &UiFonts, ca
             ScrollGrid,
             ScrollPosition::default(),
             Node {
+                // Shrinks vertically in a column (fleet builder) but never
+                // narrows in a row, or the grid beside it would reflow
+                // whenever the description text changes.
                 width,
+                min_width: width,
                 flex_shrink: 1.0,
                 min_height: Val::Px(0.0),
                 overflow: Overflow::scroll_y(),
@@ -455,7 +616,7 @@ fn update_detail_panel(
         t.0 = stats.name.to_uppercase();
     }
     if let Ok(mut t) = texts.p1().single_mut() {
-        t.0 = if stats.origin.is_empty() { String::new() } else { stats.origin.clone() };
+        t.0 = origin_of(class, &catalog).label().to_string();
     }
     if let Ok(mut t) = texts.p2().single_mut() {
         t.0 = format!("{} pts", stats.cost);
@@ -534,18 +695,52 @@ fn scroll_grids(
 // The pre-match selector screen
 // ---------------------------------------------------------------------------
 
+/// Present while the selector runs for an online match: only `local`
+/// picks here; the others' picks arrive as control packets and stay
+/// hidden until everyone has locked in (blind pick).
+#[derive(Resource, Clone, Copy)]
+pub struct OnlineSelect {
+    pub local: usize,
+}
+
+/// Seconds an online player gets to choose before their highlighted
+/// ship is locked in for them.
+const ONLINE_PICK_S: f64 = 30.0;
+/// Give up on an online selection that never completes (peer gone).
+const ONLINE_GIVE_UP_S: f64 = 75.0;
+
 #[derive(Resource, Default)]
 struct SelectState {
-    /// Card index under each slot's cursor.
+    /// Cards in display order (grouped by origin).
+    order: Vec<ShipClass>,
+    /// Index into `order` under each slot's cursor.
     cursor: [usize; 4],
     locked: [bool; 4],
-    /// Slots picking with keys/taps (local humans); the rest are AI.
+    /// Slots picking with keys/taps on this machine.
     human: [bool; 4],
+    /// Online players on other machines.
+    remote: [bool; 4],
     slots: usize,
     /// Real time at which the match launches (everyone locked).
     launch_at: Option<f64>,
     /// Slot the detail panel follows (last to move).
     focus: usize,
+    /// Online: local slot, and when the selector opened.
+    online: Option<usize>,
+    opened_at: Option<f64>,
+}
+
+impl SelectState {
+    fn index_of(&self, class: ShipClass) -> usize {
+        self.order.iter().position(|c| *c == class).unwrap_or(0)
+    }
+    fn class_at(&self, slot: usize) -> ShipClass {
+        self.order.get(self.cursor[slot]).copied().unwrap_or(ALL_CLASSES[0])
+    }
+    /// Slots whose cursor is shown on this machine (not remote players').
+    fn visible(&self, slot: usize) -> bool {
+        !self.remote[slot]
+    }
 }
 
 #[derive(Component)]
@@ -567,24 +762,38 @@ enum SelectAction {
     Fight,
 }
 
-fn card_index(class: ShipClass) -> usize {
-    ALL_CLASSES.iter().position(|c| *c == class).unwrap_or(0)
-}
-
-fn begin_select(mut st: ResMut<SelectState>, config: Res<MatchConfig>, mut target: ResMut<ShipDetailTarget>) {
-    *st = SelectState::default();
+fn begin_select(
+    mut st: ResMut<SelectState>,
+    config: Res<MatchConfig>,
+    catalog: Res<ShipCatalog>,
+    online: Option<Res<OnlineSelect>>,
+    time: Res<Time<Real>>,
+    mut target: ResMut<ShipDetailTarget>,
+) {
+    *st = SelectState { order: grid_order(&catalog), ..default() };
     st.slots = config.slot_count().min(4);
+    st.online = online.map(|o| o.local);
+    st.opened_at = Some(time.elapsed_secs_f64());
     for i in 0..st.slots {
         let kind = config.kind(i);
         st.human[i] = matches!(kind, Some(PlayerKind::Human));
-        st.cursor[i] = config.first(i).map(card_index).unwrap_or(0);
-        if !st.human[i] {
-            // AI opponents get a random ship; reroll with RANDOM.
-            st.cursor[i] = fastrand::usize(..ALL_CLASSES.len());
+        st.remote[i] = matches!(kind, Some(PlayerKind::Remote));
+        st.cursor[i] = config.first(i).map(|c| st.index_of(c)).unwrap_or(0);
+        if matches!(kind, Some(PlayerKind::Ai)) {
             st.locked[i] = true;
+            // Offline AI gets a random ship (reroll with RANDOM). Online
+            // it keeps the configured one so every peer agrees.
+            if st.online.is_none() {
+                st.cursor[i] = fastrand::usize(..st.order.len());
+            }
         }
     }
-    *target = ShipDetailTarget { class: Some(ALL_CLASSES[st.cursor[0]]), slot: 0 };
+    let focus = st.online.unwrap_or(0);
+    st.focus = focus;
+    *target = ShipDetailTarget { class: Some(st.class_at(focus)), slot: focus };
+    if let Some(local) = st.online {
+        info!("ship select: online, local slot {local}");
+    }
 }
 
 fn spawn_select_ui(
@@ -626,7 +835,9 @@ fn spawn_select_ui(
             .with_children(|h| {
                 h.spawn(Node { flex_direction: FlexDirection::Column, ..default() }).with_children(|t| {
                     t.spawn((Text::new("SELECT YOUR SHIP"), fonts.display(28.0 * s), TextColor(ui_theme::TEXT)));
-                    let mode = if config.boss {
+                    let mode = if st.online.is_some() {
+                        "Online match"
+                    } else if config.boss {
                         "Boss co-op"
                     } else if st.human[..st.slots].iter().filter(|h| **h).count() == 1 {
                         "Versus AI"
@@ -643,7 +854,8 @@ fn spawn_select_ui(
                 h.spawn(Node { column_gap: Val::Px(8.0 * s), flex_wrap: FlexWrap::Wrap, row_gap: Val::Px(6.0 * s), ..default() })
                     .with_children(|chips| {
                         for slot in 0..st.slots {
-                            spawn_chip(chips, &fonts, slot, st.human[slot], s);
+                            let you = st.online == Some(slot);
+                            spawn_chip(chips, &fonts, slot, you, s);
                         }
                     });
             });
@@ -665,7 +877,7 @@ fn spawn_select_ui(
                         min_height: Val::Px(0.0),
                         flex_wrap: FlexWrap::Wrap,
                         align_content: AlignContent::FlexStart,
-                        justify_content: JustifyContent::Center,
+                        justify_content: JustifyContent::FlexStart,
                         column_gap: Val::Px(6.0 * s),
                         row_gap: Val::Px(6.0 * s),
                         overflow: Overflow::scroll_y(),
@@ -674,9 +886,7 @@ fn spawn_select_ui(
                     ScrollPosition::default(),
                 ))
                 .with_children(|grid| {
-                    for class in ALL_CLASSES {
-                        spawn_ship_card(grid, &fonts, &assets, &catalog, class, s, ());
-                    }
+                    spawn_grouped_cards(grid, &fonts, &assets, &catalog, s, |_| ());
                 });
                 spawn_detail_panel(
                     body,
@@ -696,30 +906,35 @@ fn spawn_select_ui(
                 ..default()
             })
             .with_children(|f| {
+                let hint = if st.online.is_some() {
+                    "Arrows to move    / or Enter to lock in    Tap a ship, tap again to lock    Picks are revealed when everyone is ready"
+                } else {
+                    "P1: arrows, / to lock, . to undo    P2: W A S D, Z to lock    Tap a ship, tap again to lock    Esc: back"
+                };
                 f.spawn((
-                    Text::new(
-                        "P1: arrows, / to lock, . to undo    P2: W A S D, Z to lock    Tap a ship, tap again to lock    Esc: back",
-                    ),
+                    Text::new(hint),
                     fonts.body(13.0 * s),
                     TextColor(ui_theme::TEXT_FAINT),
                     Node { max_width: Val::Percent(60.0), ..default() },
                 ));
                 f.spawn(Node { column_gap: Val::Px(10.0 * s), ..default() }).with_children(|b| {
-                    ui_theme::spawn_text_button(b, &fonts, SelectAction::Back, "BACK", ui_theme::TEXT_DIM, Val::Auto, 40.0 * s, 16.0 * s);
+                    let back = if st.online.is_some() { "LEAVE" } else { "BACK" };
+                    let fight = if st.online.is_some() { "LOCK IN" } else { "FIGHT" };
+                    ui_theme::spawn_text_button(b, &fonts, SelectAction::Back, back, ui_theme::TEXT_DIM, Val::Auto, 40.0 * s, 16.0 * s);
                     ui_theme::spawn_text_button(b, &fonts, SelectAction::Random, "RANDOM", ui_theme::ACCENT, Val::Auto, 40.0 * s, 16.0 * s);
-                    ui_theme::spawn_text_button(b, &fonts, SelectAction::Fight, "FIGHT", ui_theme::AMBER, Val::Px(140.0 * s), 40.0 * s, 18.0 * s);
+                    ui_theme::spawn_text_button(b, &fonts, SelectAction::Fight, fight, ui_theme::AMBER, Val::Px(140.0 * s), 40.0 * s, 18.0 * s);
                 });
             });
         });
 }
 
-fn spawn_chip(parent: &mut ChildSpawnerCommands, fonts: &UiFonts, slot: usize, human: bool, s: f32) {
+fn spawn_chip(parent: &mut ChildSpawnerCommands, fonts: &UiFonts, slot: usize, you: bool, s: f32) {
     let color = ui_theme::player_color(slot);
     parent
         .spawn((
             SlotChip(slot),
             Node {
-                width: Val::Px(178.0 * s),
+                width: Val::Px(200.0 * s),
                 height: Val::Px(50.0 * s),
                 align_items: AlignItems::Center,
                 column_gap: Val::Px(8.0 * s),
@@ -736,42 +951,25 @@ fn spawn_chip(parent: &mut ChildSpawnerCommands, fonts: &UiFonts, slot: usize, h
             c.spawn((ChipArt(slot), ImageNode::default(), Node { height: Val::Px(34.0 * s), width: Val::Px(34.0 * s), ..default() }));
             c.spawn(Node { flex_direction: FlexDirection::Column, ..default() }).with_children(|t| {
                 t.spawn(Node { column_gap: Val::Px(6.0 * s), ..default() }).with_children(|r| {
-                    r.spawn((Text::new(format!("P{}", slot + 1)), fonts.display(12.0 * s), TextColor(color)));
-                    r.spawn((
-                        ChipStatus(slot),
-                        Text::new(if human { "CHOOSING" } else { "AI" }),
-                        fonts.display_light(10.0 * s),
-                        TextColor(ui_theme::TEXT_DIM),
-                    ));
+                    let label = if you { format!("P{} YOU", slot + 1) } else { format!("P{}", slot + 1) };
+                    r.spawn((Text::new(label), fonts.display(12.0 * s), TextColor(color)));
+                    r.spawn((ChipStatus(slot), Text::new(""), fonts.display_light(10.0 * s), TextColor(ui_theme::TEXT_DIM)));
                 });
                 t.spawn((ChipShip(slot), Text::new(""), fonts.bold(14.0 * s), TextColor(ui_theme::TEXT)));
             });
         });
 }
 
-fn despawn_select_ui(mut commands: Commands, q: Query<Entity, With<SelectRoot>>, mut target: ResMut<ShipDetailTarget>) {
+fn despawn_select_ui(
+    mut commands: Commands,
+    q: Query<Entity, With<SelectRoot>>,
+    mut target: ResMut<ShipDetailTarget>,
+) {
     for e in &q {
         commands.entity(e).try_despawn();
     }
     target.class = None;
-}
-
-/// Grid columns, measured from the laid-out cards (for up/down moves).
-fn grid_columns(cards: &Query<(&ShipCard, &ComputedNode, &UiGlobalTransform)>) -> usize {
-    let mut first_row_y = None;
-    let mut cols = 0;
-    for (card, _, gt) in cards.iter() {
-        if card.0 == ALL_CLASSES[0] || first_row_y.is_none() {
-            first_row_y.get_or_insert(gt.translation.y);
-        }
-    }
-    let Some(y0) = first_row_y else { return 1 };
-    for (_, _, gt) in cards.iter() {
-        if (gt.translation.y - y0).abs() < 4.0 {
-            cols += 1;
-        }
-    }
-    cols.max(1)
+    commands.remove_resource::<OnlineSelect>();
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -781,51 +979,53 @@ fn select_keyboard(
     mut st: ResMut<SelectState>,
     mut target: ResMut<ShipDetailTarget>,
     mut next: ResMut<NextState<AppState>>,
+    mut scroll: ResMut<ScrollToCard>,
     cards: Query<(&ShipCard, &ComputedNode, &UiGlobalTransform)>,
 ) {
     if keys.just_pressed(KeyCode::Escape) {
         next.set(AppState::MainMenu);
         return;
     }
-    let n = ALL_CLASSES.len();
-    let cols = grid_columns(&cards);
+    let n = st.order.len().max(1);
     for slot in 0..st.slots {
         if !st.human[slot] {
             continue;
         }
-        let b = &bindings.slots[slot];
-        let down = crate::input::DEFAULT_KEYMAP[slot][3].0;
+        // Online, the local player always uses the P1 keys.
+        let k = if st.online.is_some() { 0 } else { slot };
+        let b = &bindings.slots[k];
+        let down = crate::input::DEFAULT_KEYMAP[k][3].0;
         let (left, right, up, fire, special) = (b[0], b[1], b[2], b[3], b[4]);
-        let lock = keys.just_pressed(fire) || (slot == 0 && keys.just_pressed(KeyCode::Enter));
-        let undo = keys.just_pressed(special) || (slot == 0 && keys.just_pressed(KeyCode::Backspace));
+        let lock = keys.just_pressed(fire) || (k == 0 && keys.just_pressed(KeyCode::Enter));
+        let undo = keys.just_pressed(special) || (k == 0 && keys.just_pressed(KeyCode::Backspace));
         if st.locked[slot] {
-            if undo {
+            // A pick already sent to the other players can't be taken back.
+            if undo && st.online.is_none() {
                 st.locked[slot] = false;
                 st.launch_at = None;
             }
             continue;
         }
-        let mut c = st.cursor[slot] as i64;
+        let mut c = st.cursor[slot];
         let mut moved = false;
         if keys.just_pressed(left) {
-            c -= 1;
+            c = (c + n - 1) % n;
             moved = true;
         }
         if keys.just_pressed(right) {
-            c += 1;
+            c = (c + 1) % n;
             moved = true;
         }
-        if keys.just_pressed(up) {
-            c -= cols as i64;
-            moved = true;
-        }
-        if keys.just_pressed(down) {
-            c += cols as i64;
+        if keys.just_pressed(up) || keys.just_pressed(down) {
+            let from = st.class_at(slot);
+            let to = card_vertical(&cards, from, keys.just_pressed(down)).unwrap_or(from);
+            c = st.index_of(to);
             moved = true;
         }
         if moved {
-            st.cursor[slot] = c.rem_euclid(n as i64) as usize;
+            st.cursor[slot] = c;
             st.focus = slot;
+            scroll.0 = Some(st.class_at(slot));
         }
         if lock {
             st.locked[slot] = true;
@@ -833,7 +1033,7 @@ fn select_keyboard(
         }
     }
     let f = st.focus;
-    let want = ShipDetailTarget { class: Some(ALL_CLASSES[st.cursor[f]]), slot: f };
+    let want = ShipDetailTarget { class: Some(st.class_at(f)), slot: f };
     if *target != want && keys.get_just_pressed().next().is_some() {
         *target = want;
     }
@@ -857,7 +1057,7 @@ fn select_pointer(
                 // selected card again locks it in. Also keeps a scroll
                 // drag that starts on a card from picking it.
                 if let Some(slot) = active {
-                    let idx = card_index(card.0);
+                    let idx = st.index_of(card.0);
                     if st.cursor[slot] == idx {
                         st.locked[slot] = true;
                     } else {
@@ -882,21 +1082,37 @@ fn select_buttons(
         if *interaction != Interaction::Pressed {
             continue;
         }
+        let n = st.order.len().max(1);
         match action {
             SelectAction::Back => next.set(AppState::MainMenu),
             SelectAction::Random => {
                 for i in 0..st.slots {
-                    if !st.locked[i] || !st.human[i] {
-                        st.cursor[i] = fastrand::usize(..ALL_CLASSES.len());
+                    // Online, only your own unlocked pick rerolls (AI
+                    // ships must stay identical on every peer).
+                    let reroll = if st.online.is_some() {
+                        st.human[i] && !st.locked[i]
+                    } else {
+                        !st.locked[i] || !st.human[i]
+                    };
+                    if reroll {
+                        st.cursor[i] = fastrand::usize(..n);
                     }
                 }
             }
             SelectAction::Fight => {
-                // Lock everyone in as they stand and go.
-                for i in 0..st.slots {
-                    st.locked[i] = true;
+                if st.online.is_some() {
+                    for i in 0..st.slots {
+                        if st.human[i] {
+                            st.locked[i] = true;
+                        }
+                    }
+                } else {
+                    // Lock everyone in as they stand and go.
+                    for i in 0..st.slots {
+                        st.locked[i] = true;
+                    }
+                    st.launch_at = Some(time.elapsed_secs_f64());
                 }
-                st.launch_at = Some(time.elapsed_secs_f64());
             }
         }
     }
@@ -913,8 +1129,8 @@ fn style_select_cards(
         return;
     }
     for (card, mut b, kids) in &mut cards {
-        let idx = card_index(card.0);
-        let here: Vec<usize> = (0..st.slots).filter(|&s| st.cursor[s] == idx).collect();
+        let idx = st.index_of(card.0);
+        let here: Vec<usize> = (0..st.slots).filter(|&s| st.visible(s) && st.cursor[s] == idx).collect();
         let accent = here.first().map(|&s| ui_theme::player_color(s)).unwrap_or(ui_theme::ACCENT);
         let selected = !here.is_empty();
         let locked = here.iter().any(|&s| st.locked[s]);
@@ -945,30 +1161,44 @@ fn update_chips(
     catalog: Res<ShipCatalog>,
     assets: Res<AssetServer>,
     mut chips: Query<(&SlotChip, &mut BoxShadow)>,
-    mut arts: Query<(&ChipArt, &mut ImageNode)>,
+    mut arts: Query<(&ChipArt, &mut ImageNode, &mut Visibility)>,
     mut texts: ParamSet<(Query<(&ChipShip, &mut Text)>, Query<(&ChipStatus, &mut Text, &mut TextColor)>)>,
 ) {
     if !st.is_changed() {
         return;
     }
     for (chip, mut shadow) in &mut chips {
-        *shadow = if st.locked[chip.0] && st.human[chip.0] {
+        *shadow = if st.locked[chip.0] && !matches!((st.human[chip.0], st.remote[chip.0]), (false, false)) {
             ui_theme::glow(ui_theme::player_color(chip.0), 12.0)
         } else {
             ui_theme::no_glow()
         };
     }
-    for (a, mut img) in &mut arts {
-        img.image = assets.load(ship_art_path(ALL_CLASSES[st.cursor[a.0]]));
+    for (a, mut img, mut vis) in &mut arts {
+        if st.visible(a.0) {
+            img.image = assets.load(ship_art_path(st.class_at(a.0)));
+            *vis = Visibility::Inherited;
+        } else {
+            *vis = Visibility::Hidden;
+        }
     }
     for (c, mut t) in &mut texts.p0() {
-        t.0 = catalog.name_of(ALL_CLASSES[st.cursor[c.0]]);
+        t.0 = if st.visible(c.0) {
+            catalog.name_of(st.class_at(c.0))
+        } else if st.locked[c.0] {
+            "Ready".into()
+        } else {
+            "Choosing...".into()
+        };
     }
     for (c, mut t, mut color) in &mut texts.p1() {
-        let (label, col) = if !st.human[c.0] {
+        let i = c.0;
+        let (label, col) = if !st.human[i] && !st.remote[i] {
             ("AI", ui_theme::TEXT_DIM)
-        } else if st.locked[c.0] {
-            ("LOCKED IN", ui_theme::player_color(c.0))
+        } else if st.locked[i] {
+            ("LOCKED IN", ui_theme::player_color(i))
+        } else if st.remote[i] {
+            ("ONLINE", ui_theme::TEXT_DIM)
         } else {
             ("CHOOSING", ui_theme::TEXT_DIM)
         };
@@ -977,7 +1207,7 @@ fn update_chips(
     }
 }
 
-/// Everyone locked → short countdown → match.
+/// Everyone locked → short countdown → match (local play).
 fn launch_countdown(
     mut st: ResMut<SelectState>,
     time: Res<Time<Real>>,
@@ -985,6 +1215,9 @@ fn launch_countdown(
     mut next: ResMut<NextState<AppState>>,
     mut banner: Query<&mut Text, With<SelectBanner>>,
 ) {
+    if st.online.is_some() {
+        return;
+    }
     let now = time.elapsed_secs_f64();
     let all = st.slots > 0 && (0..st.slots).all(|i| st.locked[i]);
     if !all {
@@ -1002,12 +1235,85 @@ fn launch_countdown(
     }
     if now >= at {
         for i in 0..st.slots {
-            config.set_single(i, ALL_CLASSES[st.cursor[i]]);
+            config.set_single(i, st.class_at(i));
         }
-        info!(
-            "ship select: {:?}",
-            (0..st.slots).map(|i| ALL_CLASSES[st.cursor[i]]).collect::<Vec<_>>()
-        );
+        info!("ship select: {:?}", (0..st.slots).map(|i| st.class_at(i)).collect::<Vec<_>>());
         next.set(AppState::InMatch);
     }
+}
+
+/// Online: send our pick once locked, collect everyone else's over the
+/// control channel (resent every frame until every peer reports having
+/// all picks), then start the match with identical ships everywhere.
+#[allow(clippy::too_many_arguments)]
+fn online_select_sync(
+    mut commands: Commands,
+    mut st: ResMut<SelectState>,
+    chan: Option<Res<crate::rollnet::RollChannel>>,
+    sync: Option<ResMut<crate::melee::RosterSync>>,
+    time: Res<Time<Real>>,
+    mut config: ResMut<MatchConfig>,
+    mut next: ResMut<NextState<AppState>>,
+    mut banner: Query<&mut Text, With<SelectBanner>>,
+) {
+    let Some(local) = st.online else { return };
+    let (Some(chan), Some(mut sync)) = (chan, sync) else {
+        return;
+    };
+    let now = time.elapsed_secs_f64();
+    let elapsed = now - st.opened_at.unwrap_or(now);
+    // Out of time: lock in whatever is highlighted.
+    if !st.locked[local] && elapsed >= ONLINE_PICK_S {
+        st.locked[local] = true;
+    }
+    if st.locked[local] && sync.rosters[local].is_none() {
+        let class = st.class_at(local);
+        sync.rosters[local] = Some(vec![crate::ship::class_to_index(class)]);
+        info!("ship select: locked in {class:?}");
+    }
+    sync.local = local;
+    let submitted = st.locked[local];
+    crate::melee::roster_pump(&mut sync, &chan, local, submitted);
+    for i in 0..st.slots {
+        if st.remote[i] && sync.rosters[i].is_some() && !st.locked[i] {
+            st.locked[i] = true;
+        }
+    }
+    let humans = chan.peers.len().min(4);
+    let ready = submitted && (0..humans).all(|i| sync.has_all[i]);
+    if let Ok(mut t) = banner.single_mut() {
+        let msg = if ready {
+            "ALL LOCKED IN  -  LAUNCHING".to_string()
+        } else if !st.locked[local] {
+            format!("ONLINE MATCH  -  {:.0}s TO CHOOSE", (ONLINE_PICK_S - elapsed).max(0.0).ceil())
+        } else {
+            "ONLINE MATCH  -  WAITING FOR OTHER PLAYERS".to_string()
+        };
+        if t.0 != msg {
+            t.0 = msg;
+        }
+    }
+    if !ready {
+        if elapsed > ONLINE_GIVE_UP_S {
+            warn!("ship select: other players never finished choosing, leaving");
+            next.set(AppState::MainMenu);
+        }
+        return;
+    }
+    let mut picks = Vec::new();
+    for i in 0..st.slots {
+        let class = if i < humans {
+            sync.rosters[i].as_ref().and_then(|r| r.first()).map(|&c| crate::ship::class_from_index(c))
+        } else {
+            None
+        }
+        .unwrap_or_else(|| st.class_at(i));
+        config.set_single(i, class);
+        picks.push(class);
+    }
+    config.melee = false;
+    sync.linger_until = Some(now + 3.0);
+    info!("ship select: {picks:?}");
+    commands.remove_resource::<OnlineSelect>();
+    next.set(AppState::InMatch);
 }

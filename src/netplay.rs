@@ -1123,6 +1123,12 @@ fn update_lobby(
     if lobby_req.melee {
         team_builder.begin_online(local_handle);
         next.set(AppState::TeamSelect);
+    } else if rollback_mode {
+        // Everyone picks a ship on the selector (blind pick, exchanged
+        // as control packets) before the match starts.
+        commands.insert_resource(crate::ship_select::OnlineSelect { local: local_handle });
+        commands.insert_resource(crate::melee::RosterSync { local: local_handle, ..default() });
+        next.set(AppState::ShipSelect);
     } else {
         next.set(AppState::InMatch);
     }

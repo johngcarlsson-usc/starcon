@@ -1,0 +1,5 @@
+Weapon
+A fast, short-range energy dagger fired straight ahead.
+
+Special
+Syreen Song: lures crew out of a nearby enemy ship. Fly over the floating crew to take them aboard.
