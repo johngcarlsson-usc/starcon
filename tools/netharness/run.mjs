@@ -46,6 +46,9 @@ const SECONDS = Number(args.seconds ?? 20);
 const HUMANS = Number(args.humans ?? 2);
 const NETSIM = args.netsim ?? '';
 const SIGNAL_PORT = Number(args.signalPort ?? 3536);
+// --signal=URL: use an already-running signaling server (e.g. the
+// Cloudflare Worker under `wrangler dev`) instead of spawning matchbox_server.
+const SIGNAL_URL = args.signal ?? `ws://127.0.0.1:${SIGNAL_PORT}`;
 const HTTP_PORT = Number(args.httpPort ?? 8089);
 const ROOM = args.room ?? `H${Date.now().toString(36).toUpperCase()}`;
 const SCRIPT = args.script ?? 'duel';
@@ -87,14 +90,16 @@ const server = http.createServer((req, res) => {
 await new Promise((r) => server.listen(HTTP_PORT, '127.0.0.1', r));
 
 // ---- matchbox signaling server ----
-const signal = spawn('matchbox_server', [], {
+const signal = args.signal ? null : spawn('matchbox_server', [], {
   env: { ...process.env, RUST_LOG: 'info' },
   stdio: ['ignore', 'pipe', 'pipe'],
 });
-const sigLog = fs.createWriteStream(path.join(OUT, 'signaling.log'));
-signal.stdout.pipe(sigLog);
-signal.stderr.pipe(sigLog);
-await new Promise((r) => setTimeout(r, 800));
+if (signal) {
+  const sigLog = fs.createWriteStream(path.join(OUT, 'signaling.log'));
+  signal.stdout.pipe(sigLog);
+  signal.stderr.pipe(sigLog);
+  await new Promise((r) => setTimeout(r, 800));
+}
 
 const browser = await chromium.launch({
   args: [
@@ -163,7 +168,7 @@ async function openPeer(name) {
   });
   page.on('pageerror', (e) => { stats.errors++; out.write(`PAGEERROR ${e.message}\n`); });
   const q = new URLSearchParams({
-    signal: `ws://127.0.0.1:${SIGNAL_PORT}`,
+    signal: SIGNAL_URL,
     turn: 'none',
     room: ROOM,
     join: '1',
@@ -370,6 +375,6 @@ fs.writeFileSync(path.join(OUT, 'summary.json'), JSON.stringify(summary, null, 2
 log('verdict', JSON.stringify(verdict));
 
 await browser.close();
-signal.kill();
+signal?.kill();
 server.close();
 process.exit(peers.every((p) => p.stats.sessionUpAt && p.stats.panics === 0) ? 0 : 1);

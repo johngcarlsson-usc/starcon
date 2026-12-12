@@ -19,6 +19,7 @@ mod powerhud;
 mod physics;
 mod rng;
 mod settings_menu;
+mod setting_help;
 mod sc3;
 mod ship;
 mod splitscreen;
@@ -153,6 +154,9 @@ fn main() {
         .add_systems(OnEnter(AppState::InMatch), ship::spawn_capital_ship)
         .add_systems(OnEnter(AppState::InMatch), starfield::reset_for_new_match)
         .add_systems(OnEnter(AppState::Resetting), ship::teardown_match)
+        // Quitting to the menu must clear the arena too (the menu used to
+        // draw over the old match's ships, which then piled up next game).
+        .add_systems(OnExit(AppState::InMatch), ship::teardown_match)
         .add_systems(
             Update,
             (

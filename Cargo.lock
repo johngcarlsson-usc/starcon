@@ -6114,6 +6114,7 @@ dependencies = [
  "serde_json",
  "virtual_joystick",
  "wasm-bindgen",
+ "wasm-bindgen-futures",
  "web-sys",
 ]
 

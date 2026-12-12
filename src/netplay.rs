@@ -81,11 +81,16 @@ pub const MAX_PLAYERS: usize = 4;
 ///   - or `ngrok http 3536` → wss URL
 ///   Then both peers use that URL: `?signal=wss://abc.ngrok.io`.
 ///
-/// Default matchbox signaling server. Points at the deployed Replit
-/// Reserved-VM matchbox so the plain GitHub Pages URL works online with
-/// no query string. Override with `?signal=ws(s)://host` for local dev
-/// (`ws://localhost:3536`) or a different server.
-pub const SIGNALING_URL: &str = "wss://basic-boilerplate.replit.app";
+/// Default signaling server: our Cloudflare Worker (`signal/`). CI
+/// deploys the Worker first and bakes its URL in via the
+/// `STARCON_SIGNAL_URL` build env var, so the plain GitHub Pages URL works
+/// online with no query string. Override with `?signal=ws(s)://host` for
+/// local dev (`ws://localhost:8787` under `wrangler dev`, or a
+/// `matchbox_server` on `ws://localhost:3536`).
+pub const SIGNALING_URL: &str = match option_env!("STARCON_SIGNAL_URL") {
+    Some(url) if !url.is_empty() => url,
+    _ => "ws://127.0.0.1:8787",
+};
 
 /// Set by `menu.rs` when the player picks "Online". Read on
 /// OnEnter(LobbyOnline) to decide whether to open a socket.
@@ -250,6 +255,74 @@ fn next_turn_account() -> Option<(&'static str, &'static str)> {
     Some(TURN_ACCOUNTS[idx % n])
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+fn next_turn_account() -> Option<(&'static str, &'static str)> {
+    None
+}
+
+#[cfg(target_arch = "wasm32")]
+thread_local! {
+    static FETCHED_TURN: std::cell::RefCell<Option<(Vec<String>, String, String)>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+#[cfg(target_arch = "wasm32")]
+fn fetched_turn() -> Option<(Vec<String>, String, String)> {
+    FETCHED_TURN.with(|t| t.borrow().clone())
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn fetched_turn() -> Option<(Vec<String>, String, String)> {
+    None
+}
+
+/// Fetch `{urls, username, credential}` from the signaling Worker's
+/// `/turn` endpoint (http(s) twin of the ws(s) signaling URL) in the
+/// background and stash it for `build_ice_config`.
+#[cfg(target_arch = "wasm32")]
+fn prefetch_turn(signal_base: &str) {
+    use wasm_bindgen::JsCast;
+    let http = signal_base
+        .replacen("wss://", "https://", 1)
+        .replacen("ws://", "http://", 1);
+    let url = format!("{}/turn", http.trim_end_matches('/'));
+    wasm_bindgen_futures::spawn_local(async move {
+        let result: Result<(Vec<String>, String, String), String> = async {
+            let window = web_sys::window().ok_or("no window")?;
+            let resp = wasm_bindgen_futures::JsFuture::from(window.fetch_with_str(&url))
+                .await
+                .map_err(|e| format!("{e:?}"))?;
+            let resp: web_sys::Response = resp.dyn_into().map_err(|_| "not a Response")?;
+            if !resp.ok() {
+                return Err(format!("HTTP {}", resp.status()));
+            }
+            let json = wasm_bindgen_futures::JsFuture::from(
+                resp.json().map_err(|e| format!("{e:?}"))?,
+            )
+            .await
+            .map_err(|e| format!("{e:?}"))?;
+            let get = |k: &str| js_sys::Reflect::get(&json, &k.into()).ok();
+            let urls: Vec<String> = get("urls")
+                .map(|v| js_sys::Array::from(&v).iter().filter_map(|u| u.as_string()).collect())
+                .unwrap_or_default();
+            let user = get("username").and_then(|v| v.as_string()).ok_or("no username")?;
+            let cred = get("credential").and_then(|v| v.as_string()).ok_or("no credential")?;
+            if urls.is_empty() {
+                return Err("no urls".into());
+            }
+            Ok((urls, user, cred))
+        }
+        .await;
+        match result {
+            Ok(t) => {
+                info!("netplay: Cloudflare TURN ready: {:?}", t.0);
+                FETCHED_TURN.with(|f| *f.borrow_mut() = Some(t));
+            }
+            Err(e) => warn!("netplay: TURN fetch from {url} failed ({e}); using fallback relay"),
+        }
+    });
+}
+
 /// Build the ICE server list for the matchbox socket.
 ///
 /// Defaults (tuned for this game's players, who sit behind symmetric
@@ -284,12 +357,20 @@ fn build_ice_config(over: &IceOverride) -> RtcIceServerConfig {
             username: over.turn_user.clone(),
             credential: over.turn_cred.clone(),
         }
+    } else if let Some((turn_urls, user, cred)) = fetched_turn() {
+        // Short-lived Cloudflare TURN credentials minted by our signaling
+        // Worker (`GET /turn`), fetched at startup.
+        urls.extend(turn_urls);
+        RtcIceServerConfig {
+            urls,
+            username: Some(user),
+            credential: Some(cred),
+        }
     } else {
-        // No URL override: use the first rotation account. On WASM
-        // `capture_signal_override` normally sets `turn_url` from the
-        // per-launch rotation before we get here, so this fallback only
-        // bites on native or if localStorage is unavailable.
-        let (user, cred) = TURN_ACCOUNTS.first().copied().unwrap_or(("", ""));
+        // Fallback: a metered.ca account (rotated per launch on WASM).
+        let (user, cred) = next_turn_account()
+            .or_else(|| TURN_ACCOUNTS.first().copied())
+            .unwrap_or(("", ""));
         urls.push(TURN_HOST.to_string());
         RtcIceServerConfig {
             urls,
@@ -362,16 +443,11 @@ fn capture_signal_override(
     if ice.turn_url.as_deref() == Some("none") {
         return;
     }
-    // No explicit `?turn=` in the URL → rotate through the baked-in
-    // metered.ca accounts (advances a saved index each launch) so the
-    // free 500 MB pools drain evenly. A manual URL override still wins.
+    // No explicit `?turn=` → ask the signaling Worker for fresh Cloudflare
+    // TURN credentials now, so they're ready by the time the player opens
+    // the online lobby. If that fails we fall back to metered.ca.
     if ice.turn_url.is_none() {
-        if let Some((user, cred)) = next_turn_account() {
-            info!("netplay: rotating TURN account → {}", user);
-            ice.turn_url = Some(TURN_HOST.to_string());
-            ice.turn_user = Some(user.to_string());
-            ice.turn_cred = Some(cred.to_string());
-        }
+        prefetch_turn(&pick_signaling_url(&over));
     }
 }
 

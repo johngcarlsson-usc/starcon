@@ -335,7 +335,7 @@ impl Plugin for RollnetPlugin {
             )
             .add_observer(mute_resimulated_audio)
             .add_systems(Startup, spawn_notice)
-            .add_systems(Update, (show_notice, escape_leaves_online_match, poll_lingering))
+            .add_systems(Update, (show_notice, poll_lingering))
             .add_systems(OnExit(AppState::InMatch), end_session)
             .add_systems(OnEnter(AppState::MainMenu), leave_online)
             .add_systems(
@@ -404,21 +404,6 @@ fn show_notice(
         if t.0 != want {
             t.0 = want.clone();
         }
-    }
-}
-
-/// Escape during an online match leaves it (the other side sees us
-/// disconnect). There's no other way out of an online match besides
-/// closing the tab.
-fn escape_leaves_online_match(
-    keys: Res<ButtonInput<KeyCode>>,
-    state: Res<State<AppState>>,
-    online: Option<Res<OnlineMatch>>,
-    mut next: ResMut<NextState<AppState>>,
-) {
-    if online.is_some() && *state.get() == AppState::InMatch && keys.just_pressed(KeyCode::Escape) {
-        info!("rollnet: leaving online match (Escape)");
-        next.set(AppState::MainMenu);
     }
 }
 

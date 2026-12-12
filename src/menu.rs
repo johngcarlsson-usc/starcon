@@ -26,7 +26,7 @@ impl Plugin for MenuPlugin {
             .add_systems(OnExit(AppState::MainMenu), despawn_menu)
             .add_systems(
                 Update,
-                (handle_menu_buttons, update_menu_setting_labels)
+                (handle_menu_buttons, update_menu_setting_labels, update_menu_help)
                     .run_if(in_state(AppState::MainMenu)),
             );
     }
@@ -72,6 +72,13 @@ enum MenuAction {
 /// updated each frame by `update_menu_setting_labels`.
 #[derive(Component, Clone, Copy)]
 struct SettingButtonLabel(MenuAction);
+
+/// The line under the settings chips that explains the hovered (or last
+/// tapped) setting's current value.
+#[derive(Component)]
+struct MenuHelpText;
+
+const MENU_HELP_IDLE: &str = "Hover over (or tap) a setting to see what it does.";
 
 fn spawn_menu(mut commands: Commands, windows: Query<&Window>, fonts: Res<UiFonts>) {
     let portrait = ui_theme::is_portrait(&windows);
@@ -181,6 +188,19 @@ fn spawn_menu(mut commands: Commands, windows: Query<&Window>, fonts: Res<UiFont
                 spawn_setting_button(row, &fonts, MenuAction::ToggleControls, s);
                 spawn_setting_button(row, &fonts, MenuAction::OpenKeys, s);
             });
+            root.spawn((
+                Text::new(MENU_HELP_IDLE),
+                MenuHelpText,
+                fonts.body(14.0 * s),
+                TextColor(ui_theme::TEXT_DIM),
+                TextLayout::new_with_justify(Justify::Center),
+                Node {
+                    margin: UiRect::top(Val::Px(8.0 * s)),
+                    max_width: Val::Px(620.0 * s),
+                    min_height: Val::Px(36.0 * s),
+                    ..default()
+                },
+            ));
             });
         });
 }
@@ -454,12 +474,7 @@ fn update_menu_setting_labels(
     for (label, mut text) in &mut labels {
         let s = match label.0 {
             MenuAction::CycleSteering => {
-                let v = match angular.0 {
-                    None => "Default",
-                    Some(AngularControl::Classic) => "Classic",
-                    Some(AngularControl::Inertial) => "Inertial",
-                };
-                format!("Steering: {v}")
+                format!("Steering: {}", crate::setting_help::steering_name(angular.0))
             }
             MenuAction::CycleDifficulty => {
                 let v = match *difficulty {
@@ -477,6 +492,45 @@ fn update_menu_setting_labels(
         };
         if text.0 != s {
             *text = Text::new(s);
+        }
+    }
+}
+
+/// Explain the hovered (or last tapped) settings chip under the chip row.
+fn update_menu_help(
+    angular: Res<AngularControlOverride>,
+    difficulty: Res<AiDifficulty>,
+    touch_visible: Res<crate::mobile_controls::TouchButtonsVisible>,
+    chips: Query<(&Interaction, &MenuAction)>,
+    mut last: Local<Option<MenuAction>>,
+    mut help: Query<&mut Text, With<MenuHelpText>>,
+) {
+    use crate::setting_help as h;
+    let is_setting = |a: &MenuAction| {
+        matches!(
+            a,
+            MenuAction::CycleSteering
+                | MenuAction::CycleDifficulty
+                | MenuAction::ToggleControls
+                | MenuAction::OpenKeys
+        )
+    };
+    if let Some((_, a)) = chips
+        .iter()
+        .find(|(i, a)| !matches!(i, Interaction::None) && is_setting(a))
+    {
+        *last = Some(*a);
+    }
+    let s = match *last {
+        Some(MenuAction::CycleSteering) => h::steering_help(angular.0),
+        Some(MenuAction::CycleDifficulty) => h::difficulty_help(*difficulty),
+        Some(MenuAction::ToggleControls) => h::touch_controls_help(touch_visible.0),
+        Some(MenuAction::OpenKeys) => h::KEY_BINDINGS_HELP,
+        _ => MENU_HELP_IDLE,
+    };
+    for mut t in &mut help {
+        if t.0 != s {
+            t.0 = s.to_string();
         }
     }
 }
