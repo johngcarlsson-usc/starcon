@@ -1,0 +1,12 @@
+Alchero Kronos (TW-Light)
+
+fire = hold to grow a laser bar at the nose (3 battery every 0.2 s).
+Whatever the bar touches takes 2 damage and halves the bar. Let go
+and the bar flies off forward, slowing down as it goes, still dealing
+2 damage on contact until it stops.
+
+special = hold to slow time around the ship: every 0.1 s held (1
+battery) time slows further, down to 15% speed; the Kronos itself
+then moves, turns, fires and recharges that much faster than
+everything else. Release and time returns to normal over about
+a second.
