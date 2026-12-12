@@ -98,7 +98,7 @@ def ship_info(code: str) -> dict:
 
 
 def rotation_frames(code: str) -> list[Path]:
-    """Original frames, index 0 = north, counter-clockwise. A single-sprite
+    """Original frames, index 0 = north, then clockwise on screen (as the game indexes them). A single-sprite
     ship returns one frame."""
     sprites = SHIPS / code / "sprites"
     if code in SINGLE_SPRITE:
@@ -144,7 +144,7 @@ def hd_canvas(code: str) -> tuple[int, int]:
 
 def original_frame(code: str, frames, i: int):
     """Original frame i as an RGBA image on the HD canvas size / 4, pivot
-    centred. Single-sprite ships are rotated (counter-clockwise)."""
+    centred. Single-sprite ships are rotated clockwise, matching the game."""
     from PIL import Image
     w, h = hd_canvas(code)
     w, h = w // 4, h // 4
@@ -152,5 +152,5 @@ def original_frame(code: str, frames, i: int):
     canvas = Image.new("RGBA", (w, h), (0, 0, 0, 0))
     canvas.alpha_composite(src, ((w - src.width) // 2, (h - src.height) // 2))
     if len(frames) == 1:
-        canvas = canvas.rotate(i * 360 / 64, resample=Image.BICUBIC)
+        canvas = canvas.rotate(-i * 360 / 64, resample=Image.BICUBIC)
     return canvas

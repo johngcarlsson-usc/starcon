@@ -13,7 +13,7 @@ your side.
   TimeWarp, written in Rust and Bevy, running in the browser. The repo root
   is the parent of this folder; game assets live in `../assets/ships/<code>/`.
 - About 160 ships. Each ship is drawn from 64 pre-rendered rotation frames
-  (frame 0 = nose pointing up/north, then counter-clockwise in 5.625°
+  (frame 0 = nose pointing up/north, then clockwise in 5.625°
   steps). Most sprites are 1990s pixel art, roughly 30–120 px.
   - Some are decent.
   - Many fan-made TW-Light ships are crude placeholders.

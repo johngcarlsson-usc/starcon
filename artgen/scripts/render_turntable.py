@@ -196,7 +196,7 @@ def main():
 
     frames = [int(f) for f in a.frames.split(",") if f.strip()] or list(range(64))
     for i in frames:
-        pivot.rotation_euler = (0, 0, math.radians(base_yaw + i * 360 / 64))  # CCW from above
+        pivot.rotation_euler = (0, 0, math.radians(base_yaw - i * 360 / 64))  # clockwise on screen, like the game's frames
         bpy.context.scene.render.filepath = str(out / f"r{i:02}.png")
         bpy.ops.render.render(write_still=True)
         print(f"rendered r{i:02}")

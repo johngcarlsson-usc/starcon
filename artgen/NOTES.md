@@ -1,0 +1,124 @@
+# artgen notes: what worked
+
+## Pilot status (2026-12-12): waiting for style approval
+
+Three pilot ships, all passing `check_frames.py`:
+
+| Ship | Triage | Mode | Silhouette IoU (mean / min) | Contact sheet |
+|---|---|---|---|---|
+| `venke` Ven-Kek Vectora | 1 (flat-colour placeholder) | B | 0.79 / 0.79 | `artgen/sheets/venke.jpg` |
+| `kahbo` Kahr Boomerang | 3 (average) | A | 0.85 / 0.73 | `artgen/sheets/kahbo.jpg` |
+| `earcr` Earthling Cruiser | 4 (good classic) | A | 0.90 / 0.87 | `artgen/sheets/earcr.jpg` |
+
+Full-size sheets: `artgen/work/sheets/<code>.png` (gitignored). Each sheet
+shows the original (rows 1 and 3) above the HD render (rows 2 and 4), every
+4th frame.
+
+Things for the owner to decide:
+
+1. **Rotation direction.** `SPEC.md` said the frames go counter-clockwise
+   (r16 = west). The game (`swap_rotation_frame` in `src/ship.rs`,
+   `idx = -angle/TAU*64`) and every original `ship_sNN` sprite go
+   **clockwise** (r16 = east, r48 = west). The HD frames follow the game.
+   I corrected `SPEC.md`, `CLAUDE.md`, `render_turntable.py` and
+   `shiplib.py` (single-sprite reference rotation). Before this fix every
+   64-frame ship failed the IoU check (0.17), because the check compares
+   against the originals.
+2. **Size.** After lossless optimisation, 64 RGBA frames at 4× cost
+   3–7 MB a ship, so about 800 MB for the whole roster. 256-colour
+   quantisation (pngquant-style) would cut this by about 3×, but it is
+   lossy. I haven't done it yet.
+3. **Style.** Lighting is the stock rig in `render_turntable.py`: key
+   light from the upper left, cool fill and rim, EEVEE, material metallic
+   0.35 and roughness 0.55. I haven't changed it, so it stays the same
+   for every ship.
+
+## Pipeline
+
+```
+scripts/concept.py <code> --seeds 4      # Qwen-Image-Edit via ComfyUI -> work/concepts/<code>/sN.png
+  (look at the seeds, pick one)
+scripts/make_ship.sh <code> <pick>       # mesh -> GLB -> 64 frames -> optimise -> check -> sheet -> index
+```
+
+1. **Concept** (`concept.py`). Qwen-Image-Edit-Rapid-AIO **v23** checkpoint
+   in the local ComfyUI (`~/ComfyUI`, commit b0f4eedb). 4 steps, CFG 1,
+   euler/simple, 1024² input, about 17 s per image.
+   - The sprite is prepared first (`prep()`). Start from the 1× north
+     frame, fill transparent pixels with the nearest hull colour, upscale
+     the colour bicubically, and rebuild the outline from a blurred,
+     re-thresholded alpha (σ = 0.9 source px). Put the result on white.
+   - **This step matters.** Fed a nearest-neighbour upscale, Qwen
+     faithfully keeps the pixel staircase (the saw-toothed kahbo domes in
+     the first try).
+   - Prompts are in `concept.py`: `PROMPT_A` for faithful remasters,
+     `PROMPT_B` for reinterpretations, and a shared `STYLE` string
+     ("top-down orthographic, nose up, hard-surface detail, soft even
+     light, no cast shadow, plain white background").
+   - The v19 checkpoint on disk is truncated (6.7 GB) and won't load.
+2. **Mode B needs ship-specific feature hints.** The generic prompt drops
+   small intended features: all 6 venke seeds lost the tail pod. Pass them
+   with `--extra`. venke used: "Behind the tail, on the centre line, a thin
+   cyan strut connects to a separate round pod: a lavender-blue ring with a
+   glowing green core. This tail pod must be present."
+3. **Mesh** (`mesh_hy3d.py`). Hunyuan3D-2.1 shape DiT (repo commit 82920d6,
+   weights `hunyuan3d-dit-v2-1` + `hunyuan3d-vae-v2-1` fp16 in
+   `work/tools/Hunyuan3D-2.1/weights`). 50 steps, guidance 5, octree 384,
+   seed 0. **Peak VRAM 7.7 GiB, about 135 s per ship.**
+   - Free ComfyUI first (`POST /free`). Run with
+     `PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True`.
+   - The background is matted by flood fill from the image corners, which
+     is exact on the white concepts and keeps white hull details opaque.
+   - Feeding the **top-down** concept works well: Hunyuan treats it as the
+     front view and builds a plausible thickness behind it.
+   - Floater and degenerate-face removal, then reduce to 150k faces.
+4. **Model** (`build_model.py`, trimesh).
+   - Tries all 24 axis rotations and keeps the one whose top-down
+     silhouette best matches the concept alpha (IoU about 0.87–0.93).
+   - Decimates to 60k faces and projects the concept straight down as the
+     base-colour texture: planar UVs, 1024² texture, background colour
+     filled from the nearest hull pixel.
+   - **glTF is Y-up**: export as (x, z, −y), or Blender imports the ship
+     standing on its tail.
+   - GLBs are 1.5–1.8 MB, copied to `artgen/models/`.
+5. **Render.** Stock `render_turntable.py`, EEVEE (Blender **4.5.17 LTS**,
+   installed to `~/.local/opt`, symlinked into `~/.local/bin`). About 1 min
+   for 64 frames.
+6. `optimize_frames.py` zeroes the RGB of alpha-0 pixels and re-saves with
+   `optimize=True`. Lossless, about 40% smaller.
+
+## Environment
+
+- `artgen/.venv` is a **conda prefix env**, not a stdlib venv: Python 3.12
+  plus `cuda-nvcc` 12.8 (no system CUDA toolkit; nvcc is needed if the
+  Hunyuan paint rasterizer is ever built).
+  - Created with
+    `conda create -p .venv -c nvidia/label/cuda-12.8.1 -c conda-forge python=3.12 cuda-nvcc cuda-cudart-dev cuda-libraries-dev`.
+  - Then `pip install -r requirements.txt` plus torch, diffusers,
+    transformers, trimesh, pymeshlab, rembg, opencv-python-headless,
+    scikit-image, xatlas, pygltflib, timm, torchdiffeq, fast_simplification.
+- torch is **2.15.0+cu132**. It was installed as cu128, then a later
+  unpinned `pip install` upgraded it from PyPI. It works on driver 580 /
+  RTX 5070 Ti (Blackwell). Pin it if that ever breaks.
+- Versions: diffusers 0.35.2, transformers 4.56.2, trimesh 5.2.5.
+- The Hunyuan paint (texture) model isn't used: top-down projection of the
+  concept is sharper from the only angle the game shows. For future 3D
+  banking, the GLB sides carry stretched projected texture. A paint pass
+  is a possible later upgrade.
+
+## Triage
+
+`work/triage.json` (copy committed as `artgen/triage.json`): 153 ships.
+- Scores: 15 × 1, 33 × 2, 74 × 3, 30 × 4.
+- Modes: score ≥ 3 is Mode A (104 ships), ≤ 2 is Mode B (48).
+- `ayrbs` is skipped: there is no sprite in `assets/ships/ayrbs`.
+- `work_order` lists the ships worst first.
+- `scripts/gallery_grid.py` makes the labelled grids (`work/triage/grid_N.png`)
+  that the scores were judged from.
+
+## Failures and gotchas
+
+- `hf download repo a/* b/*` (multiple `--include` globs) silently fetched
+  nothing. Name the files explicitly.
+- The first renders failed IoU (0.17) because of the rotation-direction
+  bug described above.

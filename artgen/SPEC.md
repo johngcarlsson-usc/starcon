@@ -13,8 +13,11 @@ assets/ships_hd/index.json   list of codes that have HD art (build_index.py)
 ## Frames
 
 - **64 frames.** `r00` has the nose pointing straight up (north). Each next
-  frame is rotated 5.625° **counter-clockwise**, as seen on screen, so `r16`
-  points west (left), `r32` south, `r48` east.
+  frame is rotated 5.625° **clockwise**, as seen on screen, so `r16`
+  points east (right), `r32` south, `r48` west. This is the order the game
+  uses (`swap_rotation_frame` in `src/ship.rs` picks `idx = -angle/TAU*64`)
+  and the order of the original `ship_sNN` sprites. (An earlier version of
+  this file said counter-clockwise; that contradicted the game.)
 - **Size: exactly `hd_w`×`hd_h` from `work/inputs/<code>/info.json`.**
   - For ships with 64 original frames, that is 4× the original canvas
     (W×H becomes 4W×4H).
