@@ -206,8 +206,14 @@ fn read_params(mut det: ResMut<DetCheck>) {
     for pair in search.trim_start_matches('?').split('&') {
         if let Some((k, v)) = pair.split_once('=') {
             // Harness scripts build the query with URLSearchParams, which
-            // encodes ',' as %2C.
-            let v = v.replace("%2C", ",").replace("%2c", ",");
+            // encodes ',' '=' '+' as %2C %3D %2B.
+            let v = v
+                .replace("%2C", ",")
+                .replace("%2c", ",")
+                .replace("%3D", "=")
+                .replace("%3d", "=")
+                .replace("%2B", "+")
+                .replace("%2b", "+");
             det.apply(k, &v);
         }
     }
