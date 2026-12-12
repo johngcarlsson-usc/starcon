@@ -1,6 +1,13 @@
-Quai-Unionist Silentrunner
+Quai Silentrunner (TW-Light)
 
-Fire: delayed shot: it appears (is fired) only after a short time, on the "shot" position. But, it *does* already exist there, it's only invisible and motionless. It's a regular missile.
+fire = place a shot 30 px ahead of the nose. It hangs there, invisible
+and motionless, for 0.6 seconds (and already hits anything that runs
+into it), then flies off in the direction the ship faced when firing
+(2 damage, range about 1000).
 
-Special: release engine, engine moves continuously, ship body is slightly accelerated by this event. Leaves a dark, only slightly visible, shape. Thrust now only moves the released engine; turning only moves the ship. Special again, refits the engine instantly (costs half batt). Dynamo is unaffected.
-
+special = drop the engine. The engine coasts on at the ship's old
+velocity as a decoy: enemy homing missiles chasing the ship switch to
+it, and an enemy ship that touches it takes 5 damage (the engine is
+destroyed; shots wear it down too). The hull gets a small push forward
+and glides on invisible, but it can't thrust until the engine is
+reattached. Special again refits the engine (each use costs 6 battery).

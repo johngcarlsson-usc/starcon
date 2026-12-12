@@ -1,0 +1,15 @@
+Quar-Kath Wraith (TW-Light)
+
+fire = lightning: a chain of five crackling segments aimed at the
+nearest enemy. The chain grows and shrinks over 0.3 seconds while each
+segment bends toward the target; each segment that touches an enemy
+ship deals 1 damage (up to 5). Costs 6 of 20 battery.
+
+special = only while cloaked: send an illusion of the Wraith homing at
+the target. It can't hit or be hit; it stays a black silhouette until it
+is close to the target, then flickers into view. Free, but it can only be
+used with a full battery.
+
+The Wraith cloaks by itself whenever its battery is full (it fades
+through white and green into a black silhouette over 0.3 seconds), and
+decloaks as soon as it spends anything.

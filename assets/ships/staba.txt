@@ -1,0 +1,11 @@
+Starbase (TW-Light)
+
+fire = three shots at once from the hull corners, all aimed ahead of
+the target where it will be (2 damage each, range 800).
+
+special = point-defence lasers: 1 damage to every enemy ship and
+destroys every enemy shot and asteroid within 280. Costs nothing when
+there is nothing in range.
+
+The Starbase cannot move. Damage drains its battery before its crew,
+and it repairs nearby allied ships (1 crew for 6 battery, now and then).
