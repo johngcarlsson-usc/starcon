@@ -1,0 +1,14 @@
+Meknik Pincer (TW-Light)
+
+fire = a fan of five short lasers, 1 damage each. The centre beam
+reaches 360, the next pair 180 and the outer pair 120, so it works best
+up close. Each beam stops at the first ship, shot or asteroid it
+touches.
+
+special = hold to spin out three chainsaws that circle the hull once
+every 1.5 seconds at up to 60 from the centre. A saw grinds anything it
+touches very fast (1 damage every 20 ms of contact) and stops enemy
+shots. Starting the saws needs 4 battery; holding the key costs 1 every
+0.55 s, and the saws vanish when you let go. When a laser or saw
+destroys an asteroid, the Pincer flings a rock astern (2 damage) and
+gets a kick forward that can take it past top speed.
