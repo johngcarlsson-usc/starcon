@@ -1,0 +1,8 @@
+Glathriel Destroyer (TW-Light)
+
+fire = a missile (2 damage). Once 400 units out, if an enemy ship is
+within about 250 units and 30 degrees of its heading, it bursts into
+a fan of five lasers (2 damage each, 320 units).
+
+special = two fast, short-ranged missiles sprayed up to 30 degrees
+off the nose (1 damage each).

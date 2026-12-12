@@ -1,0 +1,9 @@
+Estion Gunner (TW-Light)
+
+fire = rapid light bolts (1 damage each, about 800 units of range).
+
+special = launch a gun platform ahead of the ship (up to six; a
+seventh replaces the oldest). Platforms drift to a stop and absorb
+enemy fire until destroyed. Any of your bolts that flies through a
+platform is recharged to full range and redirected, leading the
+nearest enemy or relaying on to another platform closer to it.
