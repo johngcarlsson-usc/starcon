@@ -31,7 +31,16 @@ impl Plugin for MeleePlugin {
         app.init_resource::<TeamBuilder>()
             .init_resource::<FleetMatch>()
             // Team builder screen.
-            .add_systems(OnEnter(AppState::TeamSelect), spawn_team_builder_ui)
+            .add_systems(
+                OnEnter(AppState::TeamSelect),
+                (spawn_team_builder_ui, |mut c: Commands| c.insert_resource(RosterSync::default())),
+            )
+            // Keep answering roster packets briefly after the match
+            // starts, for a peer that hasn't seen our acknowledgement.
+            .add_systems(
+                Update,
+                roster_linger.run_if(in_state(AppState::InMatch)).run_if(resource_exists::<RosterSync>),
+            )
             .add_systems(OnExit(AppState::TeamSelect), despawn_team_builder_ui)
             .add_systems(
                 Update,
@@ -39,6 +48,7 @@ impl Plugin for MeleePlugin {
                     tb_handle_buttons,
                     tb_handle_keyboard,
                     online_roster_exchange,
+                    rollback_roster_exchange,
                     tb_update_ui,
                 )
                     .run_if(in_state(AppState::TeamSelect)),
@@ -543,6 +553,108 @@ fn online_roster_exchange(
         }
     } else {
         *grace = 0;
+    }
+}
+
+/// Rollback-mode roster handshake state (control packets over the
+/// shared channel; see `rollnet::Mux::send_control`).
+#[derive(Resource, Default)]
+pub struct RosterSync {
+    /// Fleet (class indices) per human slot, as received / our own.
+    rosters: [Option<Vec<u8>>; 4],
+    /// Slot reported having every roster.
+    has_all: [bool; 4],
+    /// Real time at which we stop resending after the match started.
+    linger_until: Option<f64>,
+}
+
+/// Packet: [slot, has_all, n, classes…].
+fn roster_packet(slot: usize, has_all: bool, classes: &[u8]) -> Vec<u8> {
+    let mut v = vec![slot as u8, has_all as u8, classes.len().min(255) as u8];
+    v.extend(classes.iter().take(255));
+    v
+}
+
+fn roster_pump(sync: &mut RosterSync, chan: &crate::rollnet::RollChannel, local_slot: usize, submitted: bool) {
+    let humans = chan.peers.len().min(4);
+    let mut mux = chan.channel.lock().unwrap();
+    for (_, pkt) in mux.recv_control() {
+        if pkt.len() < 3 {
+            continue;
+        }
+        let (slot, has_all, n) = (pkt[0] as usize, pkt[1] != 0, pkt[2] as usize);
+        if slot >= humans || slot == local_slot || pkt.len() < 3 + n {
+            continue;
+        }
+        sync.rosters[slot] = Some(pkt[3..3 + n].to_vec());
+        sync.has_all[slot] |= has_all;
+    }
+    if !submitted {
+        return;
+    }
+    let all_in = (0..humans).all(|i| sync.rosters[i].is_some());
+    sync.has_all[local_slot] = all_in;
+    if let Some(mine) = &sync.rosters[local_slot] {
+        mux.send_control(&roster_packet(local_slot, all_in, mine), &chan.remotes());
+    }
+}
+
+/// Online melee roster exchange in rollback mode. Each peer broadcasts
+/// its fleet plus "I have every roster" until every peer says so; then
+/// all start the match with identical fleets. Resent every frame, so it
+/// survives packet loss without a reliable channel.
+fn rollback_roster_exchange(
+    tb: Res<TeamBuilder>,
+    chan: Option<Res<crate::rollnet::RollChannel>>,
+    sync: Option<ResMut<RosterSync>>,
+    time: Res<Time<Real>>,
+    mut config: ResMut<MatchConfig>,
+    mut next: ResMut<NextState<AppState>>,
+) {
+    let (Some(chan), Some(mut sync)) = (chan, sync) else {
+        return;
+    };
+    if !tb.online {
+        return;
+    }
+    let local = tb.local_slot;
+    if tb.submitted && sync.rosters[local].is_none() {
+        let fleet: Vec<ShipClass> = match tb.fleets.first() {
+            Some(f) if !f.is_empty() => f.clone(),
+            _ => vec![ShipClass::Earcr],
+        };
+        sync.rosters[local] = Some(fleet.iter().map(|c| crate::ship::class_to_index(*c)).collect());
+    }
+    roster_pump(&mut sync, &chan, local, tb.submitted);
+    let humans = chan.peers.len().min(4);
+    if !tb.submitted || !(0..humans).all(|i| sync.has_all[i]) {
+        return;
+    }
+    for slot in 0..humans {
+        if let (Some(r), Some(s)) = (&sync.rosters[slot], config.slots.get_mut(slot)) {
+            s.fleet = r.iter().map(|i| crate::ship::class_from_index(*i)).collect();
+        }
+    }
+    config.melee = true;
+    sync.linger_until = Some(time.elapsed_secs_f64() + 3.0);
+    info!("melee: rosters exchanged (rollback), starting online match");
+    next.set(AppState::InMatch);
+}
+
+fn roster_linger(
+    mut commands: Commands,
+    chan: Option<Res<crate::rollnet::RollChannel>>,
+    mut sync: ResMut<RosterSync>,
+    tb: Res<TeamBuilder>,
+    time: Res<Time<Real>>,
+) {
+    let Some(chan) = chan else {
+        commands.remove_resource::<RosterSync>();
+        return;
+    };
+    roster_pump(&mut sync, &chan, tb.local_slot, true);
+    if sync.linger_until.is_none_or(|t| time.elapsed_secs_f64() > t) {
+        commands.remove_resource::<RosterSync>();
     }
 }
 

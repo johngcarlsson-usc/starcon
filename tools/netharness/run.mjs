@@ -52,6 +52,10 @@ const SCRIPT = args.script ?? 'duel';
 // god=1 keeps crew topped up so soak runs aren't cut short (default on).
 const GOD = args.god ?? '1';
 const KILLAT = args.killat ?? '';
+// --melee=1: online fleet melee (each peer builds a 3-ship fleet first).
+const MELEE = args.melee === '1';
+// --ai=N: AI-controlled slots alongside the humans.
+const AI = args.ai ?? '';
 const REMATCH = args.rematch === '1';
 const LEAVE_AT = args.leaveAt ? Number(args.leaveAt) : null;
 const LEAVE_HOW = args.leaveHow ?? 'close';
@@ -144,6 +148,11 @@ async function openPeer(name) {
     if (/rollnet: peer .* disconnected/.test(t)) stats.peerDisconnected++;
     if (/all opponents left/.test(t) && !stats.oppLeft) stats.oppLeft = (Date.now() - T0) / 1000;
     if (stats.oppLeft && /rollnet: session ended/.test(t)) stats.menuAfterLeave = true;
+    const dep = t.match(/melee: (P\d) deployed (\w+)/);
+    if (dep) (stats.deploys ??= []).push(`${dep[1]}=${dep[2]}`);
+    if (/rosters exchanged/.test(t)) stats.rostersAt = (Date.now() - T0) / 1000;
+    const pools = t.match(/melee: pools = (\[[^\]]*\])/);
+    if (pools) stats.pools = pools[1];
     const mode = t.match(/mode = (\w+)/);
     if (mode) stats.mode = mode[1];
   });
@@ -161,6 +170,8 @@ async function openPeer(name) {
   if (NETSIM) q.set('netsim', NETSIM);
   if (GOD === '1') q.set('god', '1');
   if (KILLAT) q.set('killat', KILLAT);
+  if (MELEE) q.set('melee', '1');
+  if (AI) q.set('ai', AI);
   await page.goto(`http://127.0.0.1:${HTTP_PORT}/?${q}`);
   return { name, page, stats, lines };
 }
@@ -233,6 +244,22 @@ async function leaver(p) {
   }
 }
 const safe = (f) => f().catch((e) => log('driver stopped:', e.message.split('\n')[0]));
+// Fleet melee: build a 3-ship fleet (different per peer) and submit.
+async function buildFleet(p, k) {
+  await p.page.mouse.click(VW / 2, VH / 2);
+  await new Promise((r) => setTimeout(r, 1500));
+  for (let n = 0; n < 3; n++) {
+    for (let r = 0; r < k + 1; r++) await hold(p.page, 'ArrowRight', 40);
+    await hold(p.page, 'Space', 40);
+  }
+  await hold(p.page, 'Enter', 60);
+}
+if (MELEE && peers.every((p) => p.stats.sessionUpAt)) {
+  await Promise.all(peers.map((p, k) => buildFleet(p, k)));
+  const d = Date.now() + 30_000;
+  while (Date.now() < d && peers.some((p) => !p.stats.sessions)) await new Promise((r) => setTimeout(r, 250));
+  for (const p of peers) log(p.name, 'rosters', p.stats.rostersAt ?? 'NEVER', 'pools', p.stats.pools ?? '-');
+}
 if (peers.every((p) => p.stats.sessionUpAt)) {
   // Give the match a moment to spawn before driving.
   await new Promise((r) => setTimeout(r, 2500));
@@ -273,8 +300,8 @@ const verdict = {};
 if (REMATCH || KILLAT) {
   const ships = (p) => {
     const by = {};
-    for (const s of p.stats.spawns) (by[s.match] ??= []).push(`${s.slot}=${s.ship}`);
-    return Object.fromEntries(Object.entries(by).map(([m, v]) => [m, v.sort().join(',')]));
+    for (const s of p.stats.spawns) (by[s.match] ??= new Set()).add(`${s.slot}=${s.ship}`);
+    return Object.fromEntries(Object.entries(by).map(([m, v]) => [m, [...v].sort().join(',')]));
   };
   const a = ships(peers[0]), b = ships(peers[1]);
   const matches = Object.keys(a).filter((m) => m in b);
@@ -283,6 +310,14 @@ if (REMATCH || KILLAT) {
     shipsAgree: matches.every((m) => a[m] === b[m]),
     ships: matches.map((m) => `${m}: ${a[m]}${a[m] === b[m] ? '' : ' VS ' + b[m]}`),
   };
+}
+if (MELEE) {
+  verdict.melee = {
+    pools: peers.map((p) => p.stats.pools ?? null),
+    deploys: peers.map((p) => [...new Set(p.stats.deploys ?? [])]),
+  };
+  verdict.melee.agree = verdict.melee.pools.every((x) => x === verdict.melee.pools[0]) &&
+    JSON.stringify(verdict.melee.deploys[0]) === JSON.stringify(verdict.melee.deploys[1]);
 }
 if (LEAVE_AT != null) {
   const p0 = peers[0].stats;

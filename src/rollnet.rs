@@ -101,6 +101,18 @@ pub struct RollChannel {
     pub epoch: u32,
 }
 
+impl RollChannel {
+    /// Remote peers (everyone but us).
+    pub fn remotes(&self) -> Vec<PeerId> {
+        self.peers
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| *i != self.local_handle)
+            .map(|(_, p)| *p)
+            .collect()
+    }
+}
+
 /// The WebRTC channel, shared by the current match's GGRS session and the
 /// previous one while it lingers (see [`Lingering`]). Incoming packets
 /// are sorted by their match tag so each session gets only its own —
@@ -131,10 +143,32 @@ impl Mux {
             q.push_back((peer, data));
         }
         // Older matches than the one before ours are finished for good.
-        self.pending.retain(|e, _| e.wrapping_add(1) >= epoch);
+        if epoch != CONTROL_TAG {
+            self.pending.retain(|e, _| *e == CONTROL_TAG || e.wrapping_add(1) >= epoch);
+        }
         self.pending.remove(&epoch).unwrap_or_default()
     }
+
+    /// Non-GGRS control traffic (pre-match fleet rosters), tagged
+    /// [`CONTROL_TAG`]. Unreliable: callers resend until acknowledged.
+    pub fn send_control(&mut self, payload: &[u8], peers: &[PeerId]) {
+        let mut bytes = CONTROL_TAG.to_le_bytes().to_vec();
+        bytes.extend_from_slice(payload);
+        for p in peers {
+            let _ = self.channel.try_send(bytes.clone().into_boxed_slice(), *p);
+        }
+    }
+
+    pub fn recv_control(&mut self) -> Vec<(PeerId, Vec<u8>)> {
+        // Route everything first (GGRS packets stay queued for their
+        // session), then hand back the control packets.
+        let msgs = self.take(CONTROL_TAG);
+        msgs.into_iter().map(|(p, d)| (p, d[4..].to_vec())).collect()
+    }
 }
+
+/// Match tag reserved for control packets (never a real match number).
+const CONTROL_TAG: u32 = u32::MAX;
 
 /// GGRS socket over the matchbox channel, with an optional outgoing
 /// latency / jitter / loss simulator (`?netsim=`) for testing.
@@ -743,8 +777,12 @@ fn check_rematch(world: &mut World, rs: &mut RollSession) {
         (0..humans).map(|i| ri.cur[i].class).collect()
     };
     let mut config = world.resource_mut::<crate::ship::MatchConfig>();
-    for (i, vote) in votes.into_iter().enumerate() {
-        config.set_single(i, crate::ship::class_from_index(vote));
+    // Fleet melee rematches with the same fleets; quick matches take
+    // each human's ship vote.
+    if !config.melee {
+        for (i, vote) in votes.into_iter().enumerate() {
+            config.set_single(i, crate::ship::class_from_index(vote));
+        }
     }
     info!("rollnet: all players ready (confirmed at tick {at}) — rematch");
     world.resource_mut::<NextState<AppState>>().set(AppState::Resetting);

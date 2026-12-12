@@ -145,8 +145,7 @@ pub struct NetLaunchParams {
     pub melee: bool,
     pub netsim: crate::netcode::NetSimConfig,
     /// Netcode mode: rollback (default) or the older host-authoritative
-    /// snapshot path (`net=host`). Online fleet melee always uses host
-    /// mode for now (its roster exchange runs on the host path).
+    /// snapshot path (`net=host`).
     pub host_mode: bool,
     /// Test-harness only (`god=1`): crew can't drop below 1, so soak
     /// tests aren't cut short by a match ending.
@@ -1018,7 +1017,7 @@ fn update_lobby(
     if launch.netsim.enabled() {
         info!("netplay: network simulator ON: {:?}", launch.netsim);
     }
-    let rollback_mode = !launch.host_mode && !lobby_req.melee;
+    let rollback_mode = !launch.host_mode;
     commands.insert_resource(crate::rollnet::OnlineMatch);
     if rollback_mode {
         // Rollback: every peer simulates everything (role Solo); only
