@@ -1,0 +1,11 @@
+Utwig Defender (TW-Light)
+
+fire = a power bolt that empties the battery: the more charge, the
+faster, longer-ranged and harder it hits (up to 4 damage at 2000). The
+bolt weakens as it flies and does nothing at the end of its range.
+
+special = 10 seconds of personal shields for the crew. Damage taken
+throws crewmen out into space in pods (one per point) instead of
+killing them. Pods fly off along the line of the hit, loop back and
+rejoin the first ship they touch, yours or the enemy's. Shots and
+asteroids destroy them.

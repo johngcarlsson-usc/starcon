@@ -1,0 +1,10 @@
+Yush Ranger (TW-Light)
+
+fire = throw a spear (2 damage, range 640). While fire is held the hull
+can't turn and left and right push the spear sideways (along a fixed
+axis, as in the original, so the push depends on your heading).
+Releasing fire lets it go. A spear that hits a ship sticks in it for
+good, and every shot that later hits the spear damages that ship.
+
+special = bounce: your velocity is mirrored about the hull's axis and up
+to doubled, for a sudden change of course.
