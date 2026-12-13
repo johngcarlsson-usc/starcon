@@ -157,6 +157,9 @@ pub struct LineFx {
 #[derive(Component, Debug, Default, Clone)]
 pub struct B2State {
     pub weapon_cd: f32,
+    /// `weapon_cd` as last seen by `ship::recharge_reset_on_fire`; a rise
+    /// since then means the weapon fired.
+    pub cd_seen: f32,
     pub special_cd: f32,
     pub timer_a: f32,
     pub timer_b: f32,
@@ -508,8 +511,8 @@ fn gate(held: bool, cd: f32, batt: &Battery, drain: i32) -> bool {
 }
 
 fn tick_cds(st: &mut B2State, dt: f32) {
-    st.weapon_cd = (st.weapon_cd - dt).max(0.0);
-    st.special_cd = (st.special_cd - dt).max(0.0);
+    if st.weapon_cd > 0.0 { st.weapon_cd -= dt; }
+    if st.special_cd > 0.0 { st.special_cd -= dt; }
 }
 
 fn my_radius(class: ShipClass) -> f32 {
@@ -626,7 +629,7 @@ fn tick_choex(
         }
         if gate(inputs.pressed(slot, input::INPUT_FIRE), st.weapon_cd, &batt, s.weapon_drain) {
             batt.current -= s.weapon_drain;
-            st.weapon_cd = frames_s(s.weapon_rate as f32);
+            st.weapon_cd += frames_s(s.weapon_rate as f32);
             if st.timer_a > 0.0 {
                 match st.ent {
                     Some(g) if !st.grab_ship => {
@@ -652,7 +655,7 @@ fn tick_choex(
         }
         if gate(inputs.pressed(slot, input::INPUT_SPECIAL), st.special_cd, &batt, s.special_drain) {
             batt.current -= s.special_drain;
-            st.special_cd = frames_s(s.special_rate as f32);
+            st.special_cd += frames_s(s.special_rate as f32);
             let planet = planets.iter().min_by(|a, b| md(pos.0, a.0 .0).length().total_cmp(&md(pos.0, b.0 .0).length()));
             if let Some((pp, _)) = planet {
                 let dir = md(pos.0, pp.0).normalize_or_zero();
@@ -912,7 +915,7 @@ fn tick_clofl(
             if spec {
                 // Defensive mode: costs 1 and a quarter of the reload.
                 batt.current -= 1;
-                st.weapon_cd = 0.25 * rate;
+                st.weapon_cd += 0.25 * rate;
                 if target.is_some() {
                     for a in CLOFL_FAN {
                         let off = Vec2::new(0.0, 25.0) + turn(Vec2::Y, a) * 22.0;
@@ -921,7 +924,7 @@ fn tick_clofl(
                 }
             } else if let Some(t) = target {
                 batt.current -= s.weapon_drain;
-                st.weapon_cd = rate;
+                st.weapon_cd += rate;
                 for a in CLOFL_FAN {
                     let off = Vec2::new(0.0, 25.0) + turn(Vec2::Y, a) * 22.0;
                     let dir = turn(fwd(rot), a);
@@ -938,7 +941,7 @@ fn tick_clofl(
             commands.entity(g).insert(GravShotTag);
             st.ent = Some(g);
             batt.current -= s.special_drain;
-            st.special_cd = frames_s(s.special_rate as f32);
+            st.special_cd += frames_s(s.special_rate as f32);
         }
         if let Some(g) = st.ent {
             if !spec {
@@ -1010,7 +1013,7 @@ fn tick_clofl_fields(
             }
             if let (Some(sh), Some(r)) = (ship, rot) {
                 if e == *owner && inputs.pressed(sh.player_slot, input::INPUT_THRUST) {
-                    vel.0 = tw_accel(vel.0, fwd(r) * sh.stats.accel_rate * ACC * 0.3 * dt, cap);
+                    vel.0 = tw_accel(vel.0, fwd(r) * crate::ship::sc2_accel(sh.stats.accel_rate, sh.stats.hotspot_rate) * 0.3 * dt, cap);
                 }
             }
         }
@@ -1196,7 +1199,7 @@ fn tick_conca(
         let spec = inputs.pressed(slot, input::INPUT_SPECIAL);
         if !spec && gate(fire, st.weapon_cd, &batt, s.weapon_drain) {
             batt.current -= s.weapon_drain;
-            st.weapon_cd = frames_s(s.weapon_rate as f32);
+            st.weapon_cd += frames_s(s.weapon_rate as f32);
             let origin = local(pos.0, &rot, Vec2::new(0.0, 36.0 / 2.07));
             let dir = fwd(&rot);
             let range = 100.0;
@@ -1263,7 +1266,7 @@ fn tick_conca(
                 }
                 st.flag2 = false;
                 batt.current -= s.special_drain;
-                st.special_cd = frames_s(s.special_rate as f32);
+                st.special_cd += frames_s(s.special_rate as f32);
             } else if !fire {
                 // `Pull_Last_Link`, every TW frame while held.
                 let last = links.iter().filter(|(_, l, ..)| l.owner == e && l.attached).max_by_key(|(_, l, ..)| l.index).map(|(le, ..)| le);
@@ -1493,7 +1496,7 @@ fn tick_conho(
                 shot(&mut commands, &assets, e, local(pos.0, rot, Vec2::new(x, 35.0)), fwd(rot), vel.0, speed, 1, 12.0 * RANGE / speed, sprite_path("conho", "shot_a01"), 6.0);
             }
             batt.current -= s.weapon_drain;
-            st.weapon_cd = frames_s(s.weapon_rate as f32);
+            st.weapon_cd += frames_s(s.weapon_rate as f32);
         }
         if gate(inputs.pressed(slot, input::INPUT_SPECIAL), st.special_cd, &batt, s.special_drain) {
             let speed = 64.0 * VEL;
@@ -1501,7 +1504,7 @@ fn tick_conho(
             let target = pick_target(&ships, ship, pos.0).map(|t| t.e);
             commands.entity(m).insert(Homing { target, turn_rate: sc2_turning(8.0) });
             batt.current -= s.special_drain;
-            st.special_cd = frames_s(s.special_rate as f32);
+            st.special_cd += frames_s(s.special_rate as f32);
         }
         if st.flag {
             if crew.current < crew.max {
@@ -1568,7 +1571,7 @@ fn tick_crapl(
                 crate::ship::spawn_asteroid_explosion(&mut commands, &assets, rp, 24.0);
                 commands.entity(re).sim_despawn();
                 batt.current -= s.weapon_drain;
-                st.weapon_cd = frames_s(s.weapon_rate as f32);
+                st.weapon_cd += frames_s(s.weapon_rate as f32);
             }
         }
         if gate(inputs.pressed(slot, input::INPUT_SPECIAL), st.special_cd, &batt, s.special_drain) {
@@ -1578,7 +1581,7 @@ fn tick_crapl(
                 commands.entity(m).insert(CrashRock { owner: e, angle: atan(dir) });
                 commands.entity(re).sim_despawn();
                 batt.current -= s.special_drain;
-                st.special_cd = frames_s(s.special_rate as f32);
+                st.special_cd += frames_s(s.special_rate as f32);
             }
         }
     }
@@ -1650,7 +1653,7 @@ fn tick_crore(
             st.value = 0.0;
             batt.current -= s.weapon_drain;
             st.batt_lock = batt.current;
-            st.weapon_cd = frames_s(s.weapon_rate as f32);
+            st.weapon_cd += frames_s(s.weapon_rate as f32);
         }
         if st.flag && st.value < 2.0 {
             st.value += dt;
@@ -1677,7 +1680,7 @@ fn tick_crore(
         }
         if gate(inputs.pressed(slot, input::INPUT_SPECIAL), st.special_cd, &batt, s.special_drain) {
             batt.current -= s.special_drain;
-            st.special_cd = frames_s(s.special_rate as f32);
+            st.special_cd += frames_s(s.special_rate as f32);
         }
         look.on = st.special_cd > 0.0;
     }
@@ -1913,7 +1916,7 @@ fn tick_deees(
                 LinearVelocity(dir * speed),
             ));
             batt.current -= s.weapon_drain;
-            st.weapon_cd = frames_s(s.weapon_rate as f32);
+            st.weapon_cd += frames_s(s.weapon_rate as f32);
         }
         let my_crew = crews.get(e).map(|c| c.0.current).unwrap_or(0);
         if my_crew > 1 && gate(inputs.pressed(slot, input::INPUT_SPECIAL), st.special_cd, &batt, s.special_drain) {
@@ -1936,7 +1939,7 @@ fn tick_deees(
                 spawn_fx(&mut commands, &assets, pos.0 + unit(ea) * er, -unit(ea) * espeed, (1..=4).map(|i| sprite_path("deees", &format!("shot_c{:02}", i))).collect(), 0.1, 30.0);
             }
             batt.current -= s.special_drain;
-            st.special_cd = frames_s(s.special_rate as f32);
+            st.special_cd += frames_s(s.special_rate as f32);
         }
         // Contact drain.
         let me_r = my_radius(*class);
@@ -2114,7 +2117,7 @@ fn tick_djila(
                 }
             }
             batt.current -= s.weapon_drain;
-            st.weapon_cd = frames_s(s.weapon_rate as f32);
+            st.weapon_cd += frames_s(s.weapon_rate as f32);
             st.timer_a = 5.0;
             st.timer_b = 5.0;
         }
@@ -2122,7 +2125,7 @@ fn tick_djila(
             let origin = local(pos.0, rot, Vec2::new(0.0, 10.0));
             if point_lasers(&mut commands, &assets, &mut st, origin, slot, 5.0 * RANGE, [0.0, 0.0, 0.67], &ships, &shot_list, &rock_list, &mut crews) {
                 batt.current -= s.special_drain;
-                st.special_cd = frames_s(s.special_rate as f32);
+                st.special_cd += frames_s(s.special_rate as f32);
                 st.timer_a = 5.0;
                 st.timer_b = 5.0;
             }
@@ -2186,7 +2189,7 @@ fn tick_dragr(
                 shot(&mut commands, &assets, e, local(pos.0, rot, Vec2::new(x, 70.0 * 0.25)), fwd(rot), vel.0 * 0.75, speed, 1, 10.0 * RANGE / speed, sprite_path("dragr", "shot_a01"), 12.0);
             }
             batt.current -= s.weapon_drain;
-            st.weapon_cd = frames_s(s.weapon_rate as f32);
+            st.weapon_cd += frames_s(s.weapon_rate as f32);
         }
         if gate(inputs.pressed(slot, input::INPUT_SPECIAL), st.special_cd, &batt, s.special_drain) {
             let mut mine: Vec<(Entity, f32)> = mines.iter().filter(|(_, m)| m.owner == e).map(|(me, m)| (me, m.age)).collect();
@@ -2197,7 +2200,7 @@ fn tick_dragr(
             let m = shot(&mut commands, &assets, e, local(pos.0, rot, Vec2::new(0.0, -35.0)), -fwd(rot), Vec2::ZERO, 30.0 * VEL, 0, 13.0, sprite_path("dragr", "shot_b01"), 20.0);
             commands.entity(m).insert(DraxMine { owner: e, slot, moving: 5.0 * RANGE / 1000.0, hp: 10, age: 0.0 });
             batt.current -= s.special_drain;
-            st.special_cd = frames_s(s.special_rate as f32);
+            st.special_cd += frames_s(s.special_rate as f32);
         }
     }
 }
@@ -2365,7 +2368,7 @@ fn tick_ducla(
                 st.timer_a = 0.0;
             }
             batt.current -= s.weapon_drain;
-            st.weapon_cd = frames_s(s.weapon_rate as f32);
+            st.weapon_cd += frames_s(s.weapon_rate as f32);
         }
         if st.flag {
             if st.timer_a < 10.0 && fire && batt.current > 0 {
@@ -2423,7 +2426,7 @@ fn tick_ducla(
         if gate(spec, st.special_cd, &batt, s.special_drain) {
             st.value = if st.value < 0.9 { st.value + 0.1 } else { 1.0 };
             batt.current -= s.special_drain;
-            st.special_cd = frames_s(s.special_rate as f32);
+            st.special_cd += frames_s(s.special_rate as f32);
         }
         if !spec {
             st.value = 0.0;
@@ -2513,7 +2516,7 @@ fn tick_earc2(
                 commands.entity(m).insert(FusionBlast { target, angle: atan(dir), traveled: 0.0, age: 0.0 });
             }
             batt.current -= s.weapon_drain;
-            st.weapon_cd = frames_s(s.weapon_rate as f32);
+            st.weapon_cd += frames_s(s.weapon_rate as f32);
         }
         if gate(inputs.pressed(slot, input::INPUT_SPECIAL), st.special_cd, &batt, s.special_drain) {
             let list = shot_list.get_or_insert_with(|| enemy_shots(&shots, &owners));
@@ -2521,7 +2524,7 @@ fn tick_earc2(
             rock_list.sort_by_key(|r| bits(r.1));
             if point_lasers(&mut commands, &assets, &mut st, pos.0, slot, 6.0 * RANGE, [1.0, 1.0, 1.0], &ships, list, &rock_list, &mut crews) {
                 batt.current -= s.special_drain;
-                st.special_cd = frames_s(s.special_rate as f32);
+                st.special_cd += frames_s(s.special_rate as f32);
             }
         }
     }

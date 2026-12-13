@@ -210,6 +210,9 @@ pub struct ManglerLatch {
 #[derive(Component, Debug, Default, Clone)]
 pub struct B8State {
     pub weapon_cd: f32,
+    /// `weapon_cd` as last seen by `ship::recharge_reset_on_fire`; a rise
+    /// since then means the weapon fired.
+    pub cd_seen: f32,
     pub special_cd: f32,
     pub timer_a: f32,
     pub timer_b: f32,
@@ -592,9 +595,9 @@ fn hurt(crew: &mut Crew, shield: Option<&ShieldActive>, dmg: i32) {
 #[derive(Clone, Copy)]
 struct Stats8 {
     weapon_drain: i32,
-    weapon_rate: i32,
+    weapon_rate: f32,
     special_drain: i32,
-    special_rate: i32,
+    special_rate: f32,
     speed_max: f32,
     mass: f32,
 }
@@ -617,8 +620,8 @@ fn gate(held: bool, cd: f32, batt: &Battery, drain: i32) -> bool {
 }
 
 fn tick_cds(st: &mut B8State, dt: f32) {
-    st.weapon_cd = (st.weapon_cd - dt).max(0.0);
-    st.special_cd = (st.special_cd - dt).max(0.0);
+    if st.weapon_cd > 0.0 { st.weapon_cd -= dt; }
+    if st.special_cd > 0.0 { st.special_cd -= dt; }
 }
 
 type ShotQuery<'w, 's> = Query<'w, 's, (Entity, &'static Projectile, &'static Position), Without<Ship>>;
@@ -754,12 +757,12 @@ fn tick_uosli(
             let speed = 90.0 * VEL;
             shot(&mut commands, &assets, e, ship.player_slot, pos.0 + dir * 50.0, dir, Vec2::ZERO, speed, 4, 40.0 * RANGE / speed, sprite_path("uosli", "shot_a01"), Vec2::splat(16.0));
             batt.current -= s.weapon_drain;
-            st.weapon_cd = frames_s(s.weapon_rate as f32);
+            st.weapon_cd += frames_s(s.weapon_rate as f32);
         }
         if fire && spec && gate(true, st.special_cd, &batt, s.special_drain) {
             st.lasers.push(RotLaser { relangle: 0.0, age: 0.0 });
             batt.current -= s.special_drain;
-            st.special_cd = frames_s(s.special_rate as f32);
+            st.special_cd += frames_s(s.special_rate as f32);
         }
         if st.lasers.is_empty() {
             continue;
@@ -921,12 +924,12 @@ fn tick_utwde(
         st.last_crew = crew.current;
         if gate(inputs.pressed(slot, input::INPUT_FIRE), st.weapon_cd, &batt, s.weapon_drain) {
             fire_bolt(&mut commands, &assets, e, ship.player_slot, pos.0, rot, &mut batt, s.weapon_drain, &UTWDE_BOLT);
-            st.weapon_cd = frames_s(s.weapon_rate as f32);
+            st.weapon_cd += frames_s(s.weapon_rate as f32);
         }
         if gate(inputs.pressed(slot, input::INPUT_SPECIAL), st.special_cd, &batt, s.special_drain) {
             st.timer_a = 10.0;
             batt.current -= s.special_drain;
-            st.special_cd = frames_s(s.special_rate as f32);
+            st.special_cd += frames_s(s.special_rate as f32);
         }
         st.timer_a = (st.timer_a - dt).max(0.0);
     }
@@ -1089,7 +1092,7 @@ fn tick_velcr(
             vel.0 = tw_accel(vel.0, -fwd(rot) * kick, cap);
             let sp = vel.0.length();
             allow_overspeed(&mut commands, e, allow, sp, s.speed_max * VEL);
-            st.weapon_cd = frames_s(s.weapon_rate as f32);
+            st.weapon_cd += frames_s(s.weapon_rate as f32);
         }
         if gate(inputs.pressed(slot, input::INPUT_SPECIAL), st.special_cd, &batt, s.special_drain) {
             // SpecialDrainDivisor 2: every other burst is free.
@@ -1098,7 +1101,7 @@ fn tick_velcr(
                 st.count = 2;
                 batt.current -= s.special_drain;
             }
-            st.special_cd = frames_s(s.special_rate as f32);
+            st.special_cd += frames_s(s.special_rate as f32);
             let heading = atan(fwd(rot));
             let mut rng = rand.keyed(salt("velcr_pd"), ship_key(slot, pos.0));
             // (gun, arc, default) — TW angles, clockwise from the nose.
@@ -1146,7 +1149,7 @@ fn tick_velcr(
 
 /// `calculate_thrust` / `calculate_turn_*`: below 8 battery, no thrust
 /// and turning scaled by 1 − (1 − batt/8)².
-fn velcr_move(mut q: Query<(&ShipClass, &Battery, &mut AngularVelocity, &mut ConstantLocalForce)>) {
+fn velcr_move(mut q: Query<(&ShipClass, &Battery, &mut AngularVelocity, &mut crate::ship::ThrustForce)>) {
     for (class, batt, mut av, mut force) in &mut q {
         if *class != ShipClass::Velcr || batt.current >= VELCR_MIN_BATT {
             continue;
@@ -1218,13 +1221,13 @@ fn tick_venke(
             let speed = 100.0 * VEL;
             shot(&mut commands, &assets, e, ship.player_slot, at, fwd(rot), vel.0 * 0.5, speed, 1, 14.5 * RANGE / speed, sprite_path("venke", "shot_a00_bmp"), Vec2::splat(25.0));
             batt.current -= s.weapon_drain;
-            st.weapon_cd = frames_s(s.weapon_rate as f32);
+            st.weapon_cd += frames_s(s.weapon_rate as f32);
         }
         if gate(inputs.pressed(slot, input::INPUT_SPECIAL), st.special_cd, &batt, s.special_drain) {
             st.flag = true;
             st.timer_a = 2.0;
             batt.current -= s.special_drain;
-            st.special_cd = frames_s(s.special_rate as f32);
+            st.special_cd += frames_s(s.special_rate as f32);
         }
         if st.flag {
             st.timer_a -= dt;
@@ -1299,7 +1302,7 @@ fn venke_move(
         &mut B8State,
         &mut ShipPhysicsDerived,
         &mut AngularVelocity,
-        &mut ConstantLocalForce,
+        &mut crate::ship::ThrustForce,
         Option<&mut OverspeedAllowance>,
     )>,
 ) {
@@ -1382,7 +1385,7 @@ fn tick_virli(
             let m = shot(&mut commands, &assets, e, ship.player_slot, local(pos.0, rot, Vec2::new(0.0, 40.0)), fwd(rot), vel.0 * 0.5, speed, 1, 50.0 * RANGE / speed, sprite_path("virli", "shot_a01"), Vec2::splat(20.0));
             commands.entity(m).insert(Homing { target: ship.target, turn_rate: sc2_turning(9.0) });
             batt.current -= s.weapon_drain;
-            st.weapon_cd = frames_s(s.weapon_rate as f32);
+            st.weapon_cd += frames_s(s.weapon_rate as f32);
         }
         if gate(inputs.pressed(slot, input::INPUT_SPECIAL), st.special_cd, &batt, s.special_drain) {
             let hit: Vec<Entity> = others
@@ -1410,7 +1413,7 @@ fn tick_virli(
             if any {
                 pushes.push((slot, pos.0, hit));
                 batt.current -= s.special_drain;
-                st.special_cd = frames_s(s.special_rate as f32);
+                st.special_cd += frames_s(s.special_rate as f32);
                 st.timer_b = 0.3;
             }
         }
@@ -1482,7 +1485,7 @@ fn tick_vuvji(
                 ));
             }
             batt.current -= s.weapon_drain;
-            st.weapon_cd = frames_s(s.weapon_rate as f32);
+            st.weapon_cd += frames_s(s.weapon_rate as f32);
         }
     }
 }
@@ -1490,7 +1493,7 @@ fn tick_vuvji(
 /// `VuvJinx::calculate_thrust`: special held → thrust 180 rad round.
 fn vuvji_move(
     inputs: Res<input::SlotInputs>,
-    mut q: Query<(&Ship, &ShipClass, &ShipPhysicsDerived, &mut ConstantLocalForce)>,
+    mut q: Query<(&Ship, &ShipClass, &ShipPhysicsDerived, &mut crate::ship::ThrustForce)>,
 ) {
     for (ship, class, d, mut force) in &mut q {
         if *class != ShipClass::Vuvji {
@@ -1546,7 +1549,7 @@ fn tick_xilcr(
                 shot(&mut commands, &assets, e, ship.player_slot, local(pos.0, rot, Vec2::new(x, 0.0)), dir, vel.0, speed, 2, 30.0 * RANGE / speed, sprite_path("xilcr", "shot_a01"), Vec2::splat(32.0));
             }
             batt.current -= s.weapon_drain;
-            st.weapon_cd = frames_s(s.weapon_rate as f32);
+            st.weapon_cd += frames_s(s.weapon_rate as f32);
         }
         if gate(inputs.pressed(slot, input::INPUT_SPECIAL), st.special_cd, &batt, s.special_drain) {
             let o = body(&mut commands, assets.load(sprite_path("xilcr", "shot_s01")), 32.0, pos.0, rotation_for(-fwd(rot)), -fwd(rot) * 20.0 * VEL, 0.45);
@@ -1573,7 +1576,7 @@ fn tick_xilcr(
             }
             st.slots[k] = Some(o);
             batt.current -= s.special_drain;
-            st.special_cd = frames_s(s.special_rate as f32);
+            st.special_cd += frames_s(s.special_rate as f32);
         }
     }
 }
@@ -1761,7 +1764,7 @@ fn tick_xxxas(
             let p = shot(&mut commands, &assets, e, ship.player_slot, at, fwd(rot), Vec2::ZERO, speed, st.damage, 18.0 * RANGE / speed, sprite_path("xxxas", "shot_a01"), Vec2::splat(20.0));
             commands.entity(p).insert(B8Anim { frames: frames(&assets, "xxxas", (1..=4).map(|i| format!("shot_a{i:02}"))), frame_s: 0.05, age: 0.0 });
             batt.current -= wdrain;
-            st.weapon_cd = frames_s(wrate as f32);
+            st.weapon_cd += frames_s(wrate as f32);
         }
         if gate(inputs.pressed(slot, input::INPUT_SPECIAL), st.special_cd, &batt, sdrain) {
             st.damage = 1;
@@ -1770,7 +1773,7 @@ fn tick_xxxas(
             ship.stats.accel_rate = st.orig_accel;
             *derived = ShipPhysicsDerived::from_stats(&ship.stats, crate::ship::physics_spec(*class).collider_radius);
             batt.current -= sdrain;
-            st.special_cd = frames_s(srate as f32);
+            st.special_cd += frames_s(srate as f32);
         }
     }
 }
@@ -1913,7 +1916,7 @@ fn tick_xxxma(
             if st.timer_a <= 0.0 {
                 st.timer_a = 2.0;
                 batt.current -= s.weapon_drain;
-                st.weapon_cd = frames_s(s.weapon_rate as f32);
+                st.weapon_cd += frames_s(s.weapon_rate as f32);
             }
         }
         if gate(inputs.pressed(slot, input::INPUT_SPECIAL), st.special_cd, &batt, s.special_drain) {
@@ -1927,7 +1930,7 @@ fn tick_xxxma(
                 commands.entity(m).insert(SpiderMine { owner: e, slot, life: 8.0, step: 0.0, idx: 0, inc: 1, angle: atan(dir) });
             }
             batt.current -= s.special_drain;
-            st.special_cd = frames_s(s.special_rate as f32);
+            st.special_cd += frames_s(s.special_rate as f32);
         }
         // Rams: latch (during the window) and spit.
         st.acc = (st.acc - dt).max(0.0);
@@ -2157,7 +2160,7 @@ fn tick_yevme(
                 st.flag = true;
             }
             batt.current -= s.weapon_drain;
-            st.weapon_cd = frames_s(s.weapon_rate as f32);
+            st.weapon_cd += frames_s(s.weapon_rate as f32);
         }
         if !st.flag2 && gate(spec, st.special_cd, &batt, s.special_drain) {
             st.value = 315.0_f32.to_radians();
@@ -2166,7 +2169,7 @@ fn tick_yevme(
             st.flag = false;
             st.timer_a = -1.0;
             batt.current -= s.special_drain;
-            st.special_cd = frames_s(s.special_rate as f32);
+            st.special_cd += frames_s(s.special_rate as f32);
         }
         if st.timer_a >= 0.0 {
             st.timer_a += dt;
@@ -2310,7 +2313,7 @@ fn tick_yusra(
             });
             st.ent = Some(sp);
             batt.current -= s.weapon_drain;
-            st.weapon_cd = frames_s(s.weapon_rate as f32);
+            st.weapon_cd += frames_s(s.weapon_rate as f32);
         }
         if gate(inputs.pressed(slot, input::INPUT_SPECIAL), st.special_cd, &batt, s.special_drain) {
             let alpha = atan(vel.0);
@@ -2326,7 +2329,7 @@ fn tick_yusra(
             allow_overspeed(&mut commands, e, allow, v, cap);
             spawn_fx(&mut commands, frames(&assets, "yusra", (1..=4).map(|i| format!("shot_b{i:02}"))), 0.05, pos.0, None, 140.0, angle_of(rot));
             batt.current -= s.special_drain;
-            st.special_cd = frames_s(s.special_rate as f32);
+            st.special_cd += frames_s(s.special_rate as f32);
         }
     }
 }
@@ -2478,7 +2481,7 @@ fn tick_zeksh(
                 commands.entity(p).insert(B8Anim { frames: frames(&assets, "zeksh", (1..=5).map(|i| format!("shot_a{i:02}"))), frame_s: 0.012, age: 0.0 });
             }
             batt.current -= s.weapon_drain;
-            st.weapon_cd = frames_s(s.weapon_rate as f32);
+            st.weapon_cd += frames_s(s.weapon_rate as f32);
         }
         if gate(inputs.pressed(slot, input::INPUT_SPECIAL), st.special_cd, &batt, s.special_drain) {
             if !st.flag {
@@ -2488,7 +2491,7 @@ fn tick_zeksh(
                 ship.stats.recharge_amount = 0;
             }
             batt.current -= s.special_drain;
-            st.special_cd = frames_s(s.special_rate as f32);
+            st.special_cd += frames_s(s.special_rate as f32);
         }
         if st.flag {
             st.timer_a -= dt;

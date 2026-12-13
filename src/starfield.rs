@@ -718,7 +718,7 @@ fn follow_ships_with_camera(
     };
     let overflow_reframe = !sticky_fits && fresh_extent + 1.0 < sticky_extent;
     let force_fresh =
-        sticky_extent > crate::physics::ARENA_SIZE * 0.85 || overflow_reframe;
+        sticky_extent > crate::physics::arena_size() * 0.85 || overflow_reframe;
     let use_fresh = force_fresh || fresh_extent + HYSTERESIS_WU < sticky_extent;
     // A genuine reframe (the images actually move to the other side) —
     // we snap the camera straight there rather than pan, so it can't

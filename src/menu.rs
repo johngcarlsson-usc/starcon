@@ -74,6 +74,8 @@ enum MenuAction {
     OpenKeys,
     /// Ship art: HD renders or the classic sprites (`hdart`).
     ToggleArt,
+    /// Arena layout: classic (roomier) or canonical TW-Light.
+    ToggleArena,
 }
 
 /// Marks a label whose text mirrors the live value of a setting,
@@ -197,6 +199,7 @@ fn spawn_menu(mut commands: Commands, windows: Query<&Window>, fonts: Res<UiFont
                 spawn_setting_button(row, &fonts, MenuAction::CycleSteering, s);
                 spawn_setting_button(row, &fonts, MenuAction::CycleDifficulty, s);
                 spawn_setting_button(row, &fonts, MenuAction::ToggleArt, s);
+                spawn_setting_button(row, &fonts, MenuAction::ToggleArena, s);
                 spawn_setting_button(row, &fonts, MenuAction::ToggleControls, s);
                 spawn_setting_button(row, &fonts, MenuAction::OpenKeys, s);
             });
@@ -338,6 +341,7 @@ fn handle_menu_buttons(
     mut key_config_open: ResMut<crate::keyconfig::KeyConfigOpen>,
     mut team_builder: ResMut<crate::melee::TeamBuilder>,
     mut art: ResMut<crate::hdart::ShipArt>,
+    mut arena: ResMut<crate::physics::ArenaSetting>,
     interactions: Query<(&Interaction, &MenuAction), Changed<Interaction>>,
 ) {
     for (interaction, action) in &interactions {
@@ -501,6 +505,9 @@ fn handle_menu_buttons(
             MenuAction::ToggleArt => {
                 art.hd = !art.hd;
             }
+            MenuAction::ToggleArena => {
+                arena.canon = !arena.canon;
+            }
         }
     }
 }
@@ -513,6 +520,7 @@ fn update_menu_setting_labels(
     difficulty: Res<AiDifficulty>,
     touch_visible: Res<crate::mobile_controls::TouchButtonsVisible>,
     art: Res<crate::hdart::ShipArt>,
+    arena: Res<crate::physics::ArenaSetting>,
     mut labels: Query<(&SettingButtonLabel, &mut Text)>,
 ) {
     for (label, mut text) in &mut labels {
@@ -533,6 +541,9 @@ fn update_menu_setting_labels(
             }
             MenuAction::OpenKeys => "Key bindings".to_string(),
             MenuAction::ToggleArt => format!("Ship art: {}", if art.hd { "HD" } else { "Classic" }),
+            MenuAction::ToggleArena => {
+                format!("Arena: {}", if arena.canon { "Canon" } else { "Classic" })
+            }
             _ => continue,
         };
         if text.0 != s {
@@ -547,6 +558,7 @@ fn update_menu_help(
     difficulty: Res<AiDifficulty>,
     touch_visible: Res<crate::mobile_controls::TouchButtonsVisible>,
     art: Res<crate::hdart::ShipArt>,
+    arena: Res<crate::physics::ArenaSetting>,
     chips: Query<(&Interaction, &MenuAction)>,
     mut last: Local<Option<MenuAction>>,
     mut help: Query<&mut Text, With<MenuHelpText>>,
@@ -560,6 +572,7 @@ fn update_menu_help(
                 | MenuAction::ToggleControls
                 | MenuAction::OpenKeys
                 | MenuAction::ToggleArt
+                | MenuAction::ToggleArena
         )
     };
     if let Some((_, a)) = chips
@@ -574,6 +587,7 @@ fn update_menu_help(
         Some(MenuAction::ToggleControls) => h::touch_controls_help(touch_visible.0),
         Some(MenuAction::OpenKeys) => h::KEY_BINDINGS_HELP,
         Some(MenuAction::ToggleArt) => h::ship_art_help(art.hd),
+        Some(MenuAction::ToggleArena) => h::arena_help(arena.canon),
         _ => MENU_HELP_IDLE,
     };
     for mut t in &mut help {

@@ -28,7 +28,7 @@ const OUT = path.resolve(args.out ?? path.join(ROOT, 'target/detcheck-out'));
 const TICKS = Number(args.ticks ?? 1800);
 const SEED = args.seed ?? '7';
 const SHIPS = args.ships ?? 'earcr,spael';
-const EXTRA = Object.fromEntries(['detevery', 'detdump', 'detrollback', 'detheist', 'heisttest'].filter((k) => args[k]).map((k) => [k, args[k]]));
+const EXTRA = Object.fromEntries(['detevery', 'detdump', 'detrollback', 'detheist', 'heisttest', 'arena', 'steer'].filter((k) => args[k]).map((k) => [k, args[k]]));
 const HTTP_PORT = Number(args.httpPort ?? 8090);
 const TIMEOUT_S = Number(args.timeout ?? 600);
 fs.mkdirSync(OUT, { recursive: true });

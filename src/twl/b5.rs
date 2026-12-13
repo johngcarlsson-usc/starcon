@@ -141,6 +141,9 @@ pub struct LineFx {
 #[derive(Component, Debug, Default, Clone)]
 pub struct B5State {
     pub weapon_cd: f32,
+    /// `weapon_cd` as last seen by `ship::recharge_reset_on_fire`; a rise
+    /// since then means the weapon fired.
+    pub cd_seen: f32,
     pub special_cd: f32,
     pub timer_a: f32,
     pub count: u32,
@@ -557,8 +560,8 @@ fn gate(held: bool, cd: f32, batt: &Battery, drain: i32) -> bool {
 }
 
 fn tick_cds(st: &mut B5State, dt: f32) {
-    st.weapon_cd = (st.weapon_cd - dt).max(0.0);
-    st.special_cd = (st.special_cd - dt).max(0.0);
+    if st.weapon_cd > 0.0 { st.weapon_cd -= dt; }
+    if st.special_cd > 0.0 { st.special_cd -= dt; }
 }
 
 /// (entity, owner slot, position, damage), sorted by position.
@@ -712,7 +715,7 @@ fn tick_mekpi(
                 }
             }
             batt.current -= s.weapon_drain;
-            st.weapon_cd = frames_s(s.weapon_rate as f32);
+            st.weapon_cd += frames_s(s.weapon_rate as f32);
         }
         // Rock quirk (`MeknikPincer::getinformed`).
         let mut allow = allow;
@@ -760,7 +763,7 @@ fn tick_mekpi(
                 }
             }
             batt.current -= s.special_drain;
-            st.special_cd = frames_s(s.special_rate as f32);
+            st.special_cd += frames_s(s.special_rate as f32);
         }
         if st.saws.iter().any(|s| s.is_some()) {
             st.value += TAU * dt / 1.5;
@@ -878,7 +881,7 @@ fn tick_moisp(
                 sprite_path("moisp", "shot_a01"), Vec2::splat(10.0),
             );
             batt.current -= s.weapon_drain;
-            st.weapon_cd = frames_s(s.weapon_rate as f32);
+            st.weapon_cd += frames_s(s.weapon_rate as f32);
         }
         if gate(inputs.pressed(slot, input::INPUT_SPECIAL), st.special_cd, &batt, s.special_drain) {
             let speed = 90.0 * VEL;
@@ -895,7 +898,7 @@ fn tick_moisp(
                 n: 10,
             });
             batt.current -= s.special_drain;
-            st.special_cd = frames_s(s.special_rate as f32);
+            st.special_cd += frames_s(s.special_rate as f32);
         }
     }
 }
@@ -1052,13 +1055,13 @@ fn tick_narlu(
             ));
             batt.current -= s.weapon_drain;
             st.batt_lock = (st.batt_lock - s.weapon_drain).max(0);
-            st.weapon_cd = frames_s(s.weapon_rate as f32);
+            st.weapon_cd += frames_s(s.weapon_rate as f32);
         }
         // `NaroolLurker::calculate_fire_special`: toggle, free.
         if inputs.pressed(slot, input::INPUT_SPECIAL) && st.special_cd <= 0.0 && (st.flag || batt.current >= s.special_drain) {
             st.flag = !st.flag;
             st.batt_lock = batt.current;
-            st.special_cd = frames_s(s.special_rate as f32);
+            st.special_cd += frames_s(s.special_rate as f32);
         }
         if st.flag {
             // recharge_amount = 0 while cloaked.
@@ -1183,7 +1186,7 @@ fn tick_nisha(
             );
             st.count = 1 - st.count;
             batt.current -= wd;
-            st.weapon_cd = frames_s(wr as f32);
+            st.weapon_cd += frames_s(wr as f32);
         }
         let held = inputs.pressed(slot, input::INPUT_SPECIAL);
         let edge = held && !st.prev_special;
@@ -1191,7 +1194,7 @@ fn tick_nisha(
         if edge && gate(true, st.special_cd, &batt, sd) {
             st.flag = !st.flag;
             batt.current -= sd;
-            st.special_cd = frames_s(sr as f32);
+            st.special_cd += frames_s(sr as f32);
         }
         ship.stats.recharge_rate = if st.flag { 8.0 } else { st.base_recharge };
         look.on = st.flag;
@@ -1202,7 +1205,7 @@ fn tick_nisha(
 /// Runs after the player input has set the thrust force.
 #[allow(clippy::type_complexity)]
 fn nisha_drive(
-    mut q: Query<(&ShipClass, &Rotation, &mut B5State, &mut ShipPhysicsDerived, &mut LinearVelocity, &mut ConstantLocalForce)>,
+    mut q: Query<(&ShipClass, &Rotation, &mut B5State, &mut ShipPhysicsDerived, &mut LinearVelocity, &mut crate::ship::ThrustForce)>,
 ) {
     let special_speed = 60.0 * VEL;
     let special_omega = (TAU / 16.0) / 6.0 / 0.05;
@@ -1270,7 +1273,7 @@ fn tick_oliha(
                 );
             }
             batt.current -= s.weapon_drain;
-            st.weapon_cd = frames_s(s.weapon_rate as f32);
+            st.weapon_cd += frames_s(s.weapon_rate as f32);
         }
         let mine = habitats.iter().filter(|h| h.owner == e).count();
         if gate(inputs.pressed(slot, input::INPUT_SPECIAL), st.special_cd, &batt, s.special_drain) && crew.current > 4 && mine < 5 {
@@ -1289,7 +1292,7 @@ fn tick_oliha(
             });
             crew.current -= 4;
             batt.current -= s.special_drain;
-            st.special_cd = frames_s(s.special_rate as f32);
+            st.special_cd += frames_s(s.special_rate as f32);
         }
     }
 }
@@ -1481,7 +1484,7 @@ fn tick_ostdi(
                 sprite_path("ostdi", "shot_a01"), Vec2::splat(8.0),
             );
             batt.current -= s.weapon_drain;
-            st.weapon_cd = frames_s(s.weapon_rate as f32);
+            st.weapon_cd += frames_s(s.weapon_rate as f32);
         }
         if gate(inputs.pressed(slot, input::INPUT_SPECIAL), st.special_cd, &batt, s.special_drain) {
             // `OstokDisplacer::activate_special`: out of range → no
@@ -1499,7 +1502,7 @@ fn tick_ostdi(
             };
             if fire {
                 batt.current -= s.special_drain;
-                st.special_cd = frames_s(s.special_rate as f32);
+                st.special_cd += frames_s(s.special_rate as f32);
             }
         }
     }
@@ -1571,7 +1574,7 @@ fn tick_ostor(
                 }
             }
             batt.current -= s.weapon_drain;
-            st.weapon_cd = frames_s(s.weapon_rate as f32);
+            st.weapon_cd += frames_s(s.weapon_rate as f32);
         }
         if st.ent.is_none() && gate(inputs.pressed(slot, input::INPUT_SPECIAL), st.special_cd, &batt, s.special_drain) {
             let at = local(pos.0, rot, Vec2::new(0.0, -40.0));
@@ -1587,7 +1590,7 @@ fn tick_ostor(
             commands.entity(b).insert(OrionBomb { owner: e, slot, armour: 3, spin: 0.0 });
             st.ent = Some(b);
             batt.current -= s.special_drain;
-            st.special_cd = frames_s(s.special_rate as f32);
+            st.special_cd += frames_s(s.special_rate as f32);
         }
     }
 }
@@ -1774,7 +1777,7 @@ fn tick_panav(
             let c = body(&mut commands, assets.load(sprite_path("panav", "shot_a01")), 20.0, at, rotation_for(fwd(rot)), fwd(rot) * 80.0 * VEL, 0.5);
             commands.entity(c).insert((PanavCrystal { owner: e, slot, life: 2.0 }, B5Face));
             batt.current -= s.weapon_drain;
-            st.weapon_cd = frames_s(s.weapon_rate as f32);
+            st.weapon_cd += frames_s(s.weapon_rate as f32);
         }
         if gate(inputs.pressed(slot, input::INPUT_SPECIAL), st.special_cd, &batt, s.special_drain) {
             let at = local(pos.0, rot, Vec2::new(0.0, -65.0 / 1.5));
@@ -1788,7 +1791,7 @@ fn tick_panav(
                 commands.entity(f).insert(PanavFeather { angle0, alpha: i * 0.4 * PI, dalpha: 0.0 });
             }
             batt.current -= s.special_drain;
-            st.special_cd = frames_s(s.special_rate as f32);
+            st.special_cd += frames_s(s.special_rate as f32);
         }
     }
 }
@@ -1957,12 +1960,12 @@ fn tick_phepa(
                 None => {}
             }
             batt.current -= s.weapon_drain;
-            st.weapon_cd = frames_s(s.weapon_rate as f32);
+            st.weapon_cd += frames_s(s.weapon_rate as f32);
         }
         if gate(inputs.pressed(slot, input::INPUT_SPECIAL), st.special_cd, &batt, s.special_drain) {
             st.timer_a = 4.0;
             batt.current -= s.special_drain;
-            st.special_cd = frames_s(s.special_rate as f32);
+            st.special_cd += frames_s(s.special_rate as f32);
         }
         st.timer_a = (st.timer_a - dt).max(0.0);
     }
@@ -2049,7 +2052,7 @@ fn tick_plala(
                 sprite_path("plala", "shot_a00_bmp"), Vec2::new(2.0, 7.0),
             );
             batt.current -= s.weapon_drain;
-            st.weapon_cd = frames_s(s.weapon_rate as f32);
+            st.weapon_cd += frames_s(s.weapon_rate as f32);
         }
     }
 }
@@ -2117,7 +2120,7 @@ fn tick_qlore(
             }
             if any {
                 batt.current -= s.weapon_drain;
-                st.weapon_cd = frames_s(s.weapon_rate as f32);
+                st.weapon_cd += frames_s(s.weapon_rate as f32);
             }
         }
         if gate(inputs.pressed(slot, input::INPUT_SPECIAL), st.special_cd, &batt, s.special_drain) {
@@ -2132,7 +2135,7 @@ fn tick_qlore(
                 B5Anim { frames: frames(&assets, "qlore", (1..=5).map(|i| format!("shot_a{:02}", i))), frame_s: 0.1, age: 0.0 },
             ));
             batt.current -= s.special_drain;
-            st.special_cd = frames_s(s.special_rate as f32);
+            st.special_cd += frames_s(s.special_rate as f32);
         }
     }
 }

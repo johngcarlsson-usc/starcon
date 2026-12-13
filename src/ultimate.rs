@@ -4211,7 +4211,7 @@ pub fn tick_pkunk_aggressive_clones(
             &Rotation,
             &crate::ship::Battery,
             &crate::ship::ShipPhysicsDerived,
-            &mut ConstantLocalForce,
+            &mut crate::ship::ThrustForce,
             &mut AngularVelocity,
         ),
         With<crate::ship::Ship>,

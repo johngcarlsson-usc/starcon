@@ -836,6 +836,8 @@ fn melee_pick_input(
     colliders: Res<ShipColliders>,
     mut fleet: ResMut<FleetMatch>,
     mut commands: Commands,
+    mut rng: ResMut<crate::rng::GameRng>,
+    ships: Query<(&crate::ship::Ship, &avian2d::prelude::Position)>,
 ) {
     if !fleet.active {
         return;
@@ -879,7 +881,16 @@ fn melee_pick_input(
 
     if let Some(idx) = deploy {
         let class = fleet.pool[slot].remove(idx);
-        let (pos, rot) = compass(slot);
+        let (pos, rot) = if crate::physics::arena_canon() {
+            // Canonical arena: reinforcements warp in at a random spot.
+            let mut occupied: Vec<(usize, Vec2)> =
+                ships.iter().map(|(s, p)| (s.player_slot, p.0)).collect();
+            occupied.sort_by_key(|(s, _)| *s);
+            let occupied: Vec<Vec2> = occupied.into_iter().map(|(_, p)| p).collect();
+            crate::ship::canon_spawn_point(&mut rng, &occupied)
+        } else {
+            compass(slot)
+        };
         if let Some(entity) =
             spawn_class(&mut commands, &catalog, &assets, class, pos, rot, slot, &colliders)
         {

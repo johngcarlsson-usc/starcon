@@ -58,6 +58,13 @@ export const SCENARIOS = {
   xilcr: { opt: 'ang=90,d=250', expect: { fire: ['dmg'] }, note: 'broadside missiles' },
   trige: { opt: 'dx=-45,turnr=both', target: 'kzedr', expect: { fire: ['dmg'] }, note: 'missiles leave the turret 45 to port; special + turn swings the turret (sweeps to 135° fast, see the -both screenshot)' },
   // ---- wide / offset weapons: big target ----
+  // Twin wing guns wider than the 25-wide Earthling target: offset the
+  // target onto one gun line (ships no longer spin on contact, so the
+  // pair straddles a centred target cleanly).
+  ktacr: { opt: 'dx=23', expect: { fire: ['dmg'] }, note: 'wing guns 23-26 off the centreline' },
+  xchex: { opt: 'dx=20', expect: { fire: ['dmg'] }, note: 'twin guns 20 off the centreline' },
+  yehte: { opt: 'dx=24', expect: { fire: ['dmg'] }, note: 'wingtip guns 24 off the centreline' },
+  neccr: { opt: 'dx=16', expect: { fire: ['dmg'] }, note: 'twin bolts 16 off the centreline' },
   ayrbs: { opt: 'dx=73', target: 'kzedr', expect: { fire: ['dmg'] }, note: 'twin wing lasers 73 off the centreline' },
   ktesa: { target: 'kzedr', expect: { fire: ['dmg'] } },
   staba: { target: 'kzedr', expect: { fire: ['dmg'] } },

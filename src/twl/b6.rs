@@ -173,6 +173,9 @@ pub struct LineFx {
 #[derive(Component, Debug, Default, Clone)]
 pub struct B6State {
     pub weapon_cd: f32,
+    /// `weapon_cd` as last seen by `ship::recharge_reset_on_fire`; a rise
+    /// since then means the weapon fired.
+    pub cd_seen: f32,
     pub special_cd: f32,
     /// 25 ms TW-frame accumulator.
     pub acc: f32,
@@ -691,8 +694,8 @@ fn gate(held: bool, cd: f32, batt: &Battery, drain: i32) -> bool {
 }
 
 fn tick_cds(st: &mut B6State, dt: f32) {
-    st.weapon_cd = (st.weapon_cd - dt).max(0.0);
-    st.special_cd = (st.special_cd - dt).max(0.0);
+    if st.weapon_cd > 0.0 { st.weapon_cd -= dt; }
+    if st.special_cd > 0.0 { st.special_cd -= dt; }
 }
 
 /// Enemy (or every, with `slot == usize::MAX`) projectiles, sorted by
@@ -776,12 +779,12 @@ fn tick_quasi(
             // (and wake differently after a rollback), so keep it awake.
             commands.entity(m).insert((QuaiShot { wait: 0.6, dir: fwd(rot), speed }, Visibility::Hidden, SleepingDisabled));
             batt.current -= s.weapon_drain;
-            st.weapon_cd = frames_s(s.weapon_rate as f32);
+            st.weapon_cd += frames_s(s.weapon_rate as f32);
         }
         let mut allow = allow;
         if gate(inputs.pressed(slot, input::INPUT_SPECIAL), st.special_cd, &batt, s.special_drain) {
             batt.current -= s.special_drain;
-            st.special_cd = frames_s(s.special_rate as f32);
+            st.special_cd += frames_s(s.special_rate as f32);
             if !st.flag {
                 let en = body(&mut commands, &assets, sprite_path("quasi", "shot_s01"), 50.0, pos.0, vel.0, *rot);
                 commands.entity(en).insert(QuaiEngine { owner: e, slot, armour: 6.0 });
@@ -950,7 +953,7 @@ fn tick_quawr(
         };
         if gate(inputs.pressed(slot, input::INPUT_FIRE), st.weapon_cd, &batt, s.weapon_drain) {
             batt.current -= s.weapon_drain;
-            st.weapon_cd = frames_s(s.weapon_rate as f32);
+            st.weapon_cd += frames_s(s.weapon_rate as f32);
             let target = nearest_enemy(&ships, slot, pos.0, f32::INFINITY, false);
             let mut rng = rand.keyed(salt("quawr"), ship_key(slot, pos.0));
             let mut segs = Vec::new();
@@ -970,7 +973,7 @@ fn tick_quawr(
         if cloak && gate(inputs.pressed(slot, input::INPUT_SPECIAL), st.special_cd, &batt, s.special_drain) {
             if let Some(t) = pick_target(&ships, ship, pos.0) {
                 batt.current -= s.special_drain;
-                st.special_cd = frames_s(s.special_rate as f32);
+                st.special_cd += frames_s(s.special_rate as f32);
                 let speed = 80.0 * VEL;
                 let il = body(&mut commands, &assets, sprite_path("quawr", "shot_b01"), 100.0, local(pos.0, rot, Vec2::new(0.0, 100.0)), fwd(rot) * speed, *rot);
                 commands.entity(il).insert(QuawrIllusion { owner: e, target: t.e, life: 60.0 * RANGE / speed, cloak_t: 0.0, cloak: true });
@@ -1194,7 +1197,7 @@ fn tick_raame(
         if gate(inputs.pressed(slot, input::INPUT_FIRE), st.weapon_cd, &batt, s.weapon_drain) {
             if st.timer_a <= 0.0 && !st.flag {
                 st.timer_a = 0.5;
-                st.weapon_cd = frames_s(s.weapon_rate as f32);
+                st.weapon_cd += frames_s(s.weapon_rate as f32);
             } else if st.flag && st.timer_b <= 0.0 {
                 if let Some(v) = victim {
                     let f = fwd(&rot);
@@ -1205,7 +1208,7 @@ fn tick_raame(
                     let sp = vel.0.length();
                     allow_overspeed(&mut commands, e, allow, sp, ship.stats.speed_max * 0.48 / 0.05);
                     q_kick(&mut commands, v.e, f * 20.0 * VEL, Some(MAX_SPEED));
-                    st.weapon_cd = frames_s(s.weapon_rate as f32);
+                    st.weapon_cd += frames_s(s.weapon_rate as f32);
                 }
             }
         }
@@ -1214,7 +1217,7 @@ fn tick_raame(
             st.lock_timer = 1.0;
             st.lock = st.phase;
             batt.current -= s.special_drain;
-            st.special_cd = frames_s(s.special_rate as f32);
+            st.special_cd += frames_s(s.special_rate as f32);
         }
         if st.lock_timer > 0.0 {
             st.lock_timer -= dt;
@@ -1296,12 +1299,12 @@ fn tick_radfi(
             let speed = 70.0 * VEL;
             shot(&mut commands, &assets, e, local(pos.0, rot, Vec2::new(0.0, 40.0)), fwd(rot), Vec2::ZERO, speed, 4, 40.0 * RANGE / speed, sprite_path("radfi", "shot_a01"), 42.0);
             batt.current -= s.weapon_drain;
-            st.weapon_cd = frames_s(s.weapon_rate as f32);
+            st.weapon_cd += frames_s(s.weapon_rate as f32);
         }
         if gate(inputs.pressed(slot, input::INPUT_SPECIAL), st.special_cd, &batt, s.special_drain) {
             st.flag = !st.flag;
             batt.current -= s.special_drain;
-            st.special_cd = frames_s(s.special_rate as f32);
+            st.special_cd += frames_s(s.special_rate as f32);
         }
         look.on = st.flag;
     }
@@ -1340,12 +1343,12 @@ fn tick_rekas(
             let speed = vel.0.length() + 75.0 * VEL;
             shot(&mut commands, &assets, e, local(pos.0, rot, Vec2::new(0.0, 30.0)), fwd(rot), Vec2::ZERO, speed, 1, range / speed, sprite_path("rekas", "shot_w01"), 10.0);
             batt.current -= s.weapon_drain;
-            st.weapon_cd = frames_s(s.weapon_rate as f32);
+            st.weapon_cd += frames_s(s.weapon_rate as f32);
         }
         if gate(inputs.pressed(slot, input::INPUT_SPECIAL), st.special_cd, &batt, s.special_drain) {
             st.flag = !st.flag;
             batt.current -= s.special_drain;
-            st.special_cd = frames_s(s.special_rate as f32);
+            st.special_cd += frames_s(s.special_rate as f32);
         }
         let target = ship
             .target
@@ -1440,14 +1443,14 @@ fn tick_samat(
             let b = body(&mut commands, &assets, sprite_path("samat", "shot_a_01_bmp"), 35.0, anchor, unit(a) * 50.0 * VEL, Rotation::IDENTITY);
             commands.entity(b).insert(SamBoxer { owner: e, slot, armour: 8.0, angle: a, age: 0.0 });
             batt.current -= s.weapon_drain;
-            st.weapon_cd = frames_s(s.weapon_rate as f32);
+            st.weapon_cd += frames_s(s.weapon_rate as f32);
         }
         if gate(inputs.pressed(slot, input::INPUT_SPECIAL), st.special_cd, &batt, s.special_drain) && flames.iter().filter(|f| f.owner == e).count() < 3 {
             let a = rng.f32() * TAU;
             let f = body(&mut commands, &assets, sprite_path("samat", "shot_s_01_bmp"), 30.0, anchor, unit(a) * 55.0 * VEL, Rotation::IDENTITY);
             commands.entity(f).insert(SamFlame { owner: e, slot, armour: 12.0, angle: a, dmg_cd: 0.0, trail: vec![anchor] });
             batt.current -= s.special_drain;
-            st.special_cd = frames_s(s.special_rate as f32);
+            st.special_cd += frames_s(s.special_rate as f32);
         }
         for (re, rp, rr) in rock_list(&rocks) {
             if md(anchor, rp).length() < 130.0 + rr {
@@ -1758,7 +1761,7 @@ fn tick_sefn2(
                     let h = spawn_hook(&mut commands, &assets, e, slot, true, pos.0, &rot, vel.0, 1000.0);
                     st.linked = Some(h);
                     batt.current -= s.special_drain;
-                    st.special_cd = frames_s(s.special_rate as f32);
+                    st.special_cd += frames_s(s.special_rate as f32);
                 }
             }
         }
@@ -1796,7 +1799,7 @@ fn tick_sefna(
                 ));
             }
             batt.current -= s.weapon_drain;
-            st.weapon_cd = frames_s(s.weapon_rate as f32);
+            st.weapon_cd += frames_s(s.weapon_rate as f32);
         }
         if let Some(h) = st.linked {
             if hooks.get(h).is_err() {
@@ -1824,7 +1827,7 @@ fn tick_sefna(
                     let h = spawn_hook(&mut commands, &assets, e, slot, false, pos.0, rot, vel.0, 90.0 * VEL);
                     st.linked = Some(h);
                     batt.current -= s.special_drain;
-                    st.special_cd = frames_s(s.special_rate as f32);
+                    st.special_cd += frames_s(s.special_rate as f32);
                 }
             }
         }
@@ -2210,7 +2213,7 @@ fn tick_staba(
                 shot(&mut commands, &assets, e, local(pos.0, rot, off), dir, Vec2::ZERO, speed, 2, 20.0 * RANGE / speed, sprite_path("staba", "shot_a01"), 10.0);
             }
             batt.current -= s.weapon_drain;
-            st.weapon_cd = frames_s(s.weapon_rate as f32);
+            st.weapon_cd += frames_s(s.weapon_rate as f32);
         }
         if gate(inputs.pressed(slot, input::INPUT_SPECIAL), st.special_cd, &batt, s.special_drain) {
             let o = heal_from;
@@ -2240,7 +2243,7 @@ fn tick_staba(
             }
             if any {
                 batt.current -= s.special_drain;
-                st.special_cd = frames_s(s.special_rate as f32);
+                st.special_cd += frames_s(s.special_rate as f32);
             }
         }
         st.last_crew = crew.current;
@@ -2290,7 +2293,7 @@ fn tick_strsc(
                 }
             }
             batt.current -= s.weapon_drain;
-            st.weapon_cd = frames_s(s.weapon_rate as f32);
+            st.weapon_cd += frames_s(s.weapon_rate as f32);
         }
         if gate(inputs.pressed(slot, input::INPUT_SPECIAL), st.special_cd, &batt, s.special_drain) {
             let speed = 85.0 * VEL;
@@ -2301,7 +2304,7 @@ fn tick_strsc(
                 commands.entity(m).insert(StrMarker { owner: e, age: 0.0 });
             }
             batt.current -= s.special_drain;
-            st.special_cd = frames_s(s.special_rate as f32);
+            st.special_cd += frames_s(s.special_rate as f32);
         }
     }
 }
@@ -2397,7 +2400,7 @@ fn tick_taubo(
             });
             st.flag = false;
             batt.current -= s.weapon_drain;
-            st.weapon_cd = frames_s(s.weapon_rate as f32);
+            st.weapon_cd += frames_s(s.weapon_rate as f32);
         }
         if gate(inputs.pressed(slot, input::INPUT_SPECIAL), st.special_cd, &batt, s.special_drain) {
             let side = if st.side == 0.0 { -1.0 } else { st.side };
@@ -2422,7 +2425,7 @@ fn tick_taubo(
             }
             st.side = -side;
             batt.current -= s.special_drain;
-            st.special_cd = frames_s(s.special_rate as f32);
+            st.special_cd += frames_s(s.special_rate as f32);
         }
     }
 }

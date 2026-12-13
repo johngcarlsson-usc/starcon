@@ -1,4 +1,4 @@
-use avian2d::dynamics::rigid_body::forces::{ConstantLocalForce, ConstantTorque};
+use avian2d::dynamics::rigid_body::forces::ConstantTorque;
 use avian2d::prelude::*;
 use bevy::prelude::*;
 use ini::Ini;
@@ -24,19 +24,29 @@ pub struct ShipStats {
     /// `Crew`, so every other ship still starts full.
     pub crew_start: i32,
     pub batt_max: i32,
+    /// Starting battery (`.ini` `Batt`; canon `mship.cpp:316`). A few ships
+    /// start below `batt_max` (Utwig 10 of 20, Mekpi 8 of 16, ...).
+    pub batt_start: i32,
     pub speed_max: f32,
     pub accel_rate: f32,
     pub turn_rate: f32,
     pub recharge_amount: i32,
     pub recharge_rate: f32,
     pub weapon_drain: i32,
-    pub weapon_rate: i32,
+    /// SC2 frames; canon reads it as a float (`scale_frames(1.5)` = 125 ms).
+    pub weapon_rate: f32,
     pub special_drain: i32,
-    pub special_rate: i32,
+    pub special_rate: f32,
+    /// `.ini` `HotspotRate`: canon divides acceleration by `1 + HotspotRate`
+    /// (`mhelpers.cpp scale_acceleration`, `mship.cpp:339`).
+    pub hotspot_rate: f32,
     pub mass: f32,
     pub cost: i32,
     pub weapon_range: f32,
     pub weapon_damage: i32,
+    /// `.ini` `[Special] Damage`, for specials that fire damaging
+    /// projectiles; falls back to the weapon's damage when absent.
+    pub special_damage: i32,
     pub description: String,
     /// Parsed `[AI3_Default]` block — drives `tick_ai_pilots` when this
     /// ship is `AiControlled`. See `AiTactics` for the canon-derived
@@ -216,6 +226,12 @@ impl ShipStats {
                 if c > 0 { c.min(cm) } else { cm }
             },
             batt_max: g(ship, "BattMax"),
+            batt_start: {
+                // Canon `batt = get_config_int("Ship", "Batt", 0)`. Our inis
+                // all carry `Batt`; fall back to full if one ever doesn't.
+                let bm: i32 = g(ship, "BattMax");
+                if ship.get("Batt").is_some() { g::<i32>(ship, "Batt").clamp(0, bm) } else { bm }
+            },
             speed_max: g(ship, "SpeedMax"),
             accel_rate: g(ship, "AccelRate"),
             turn_rate: g(ship, "TurnRate"),
@@ -225,6 +241,7 @@ impl ShipStats {
             weapon_rate: g(ship, "WeaponRate"),
             special_drain: g(ship, "SpecialDrain"),
             special_rate: g(ship, "SpecialRate"),
+            hotspot_rate: g(ship, "HotspotRate"),
             mass: {
                 let m: f32 = g(ship, "Mass");
                 if m == 0.0 { 1.0 } else { m }
@@ -236,6 +253,11 @@ impl ShipStats {
             cost: g(info, "TWCost"),
             weapon_range: weapon.map(|w| g::<f32>(w, "Range")).unwrap_or(0.0),
             weapon_damage: weapon.map(|w| g::<i32>(w, "Damage")).unwrap_or(0),
+            special_damage: ini
+                .section(Some("Special"))
+                .filter(|sp| sp.get("Damage").is_some())
+                .map(|sp| g::<i32>(sp, "Damage"))
+                .unwrap_or_else(|| weapon.map(|w| g::<i32>(w, "Damage")).unwrap_or(0)),
             description: txt_str.to_string(),
             ai: parse_ai_tactics(&ini),
         })
@@ -851,8 +873,31 @@ pub struct AngularControlOverride(pub Option<AngularControl>);
 
 impl Default for AngularControlOverride {
     fn default() -> Self {
-        AngularControlOverride(Some(AngularControl::Inertial))
+        // `?steer=classic|default|inertial` (test harness) picks the start value.
+        match crate::physics::url_param("steer").as_deref() {
+            Some("classic") => AngularControlOverride(Some(AngularControl::Classic)),
+            Some("default") => AngularControlOverride(None),
+            _ => AngularControlOverride(Some(AngularControl::Inertial)),
+        }
     }
+}
+
+/// Mirror of the steering override for the signaling room key: peers
+/// must simulate the same steering model, so they only meet when it
+/// matches. 0 = per-class default, 1 = Classic, 2 = Inertial.
+static STEERING_KEY: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(2);
+
+pub fn steering_key() -> u8 {
+    STEERING_KEY.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+fn sync_steering_key(o: Res<AngularControlOverride>) {
+    let k = match o.0 {
+        None => 0,
+        Some(AngularControl::Classic) => 1,
+        Some(AngularControl::Inertial) => 2,
+    };
+    STEERING_KEY.store(k, std::sync::atomic::Ordering::Relaxed);
 }
 
 /// Marker + per-instance data for an in-match ship entity.
@@ -1477,7 +1522,8 @@ impl ShipPhysicsDerived {
         const DISTANCE_RATIO: f32 = 0.48; // TW pixels per SC2 pixel
 
         let speed_max = stats.speed_max * DISTANCE_RATIO / TIME_RATIO_S;
-        let accel = stats.accel_rate * DISTANCE_RATIO / TIME_RATIO_S / TIME_RATIO_S;
+        // scale_acceleration divides by (1 + HotspotRate): mship.cpp:339.
+        let accel = stats.accel_rate * DISTANCE_RATIO / (1.0 + stats.hotspot_rate) / TIME_RATIO_S / TIME_RATIO_S;
 
         // scale_turning(t) = (2π/16) / (t+1) / time_ratio
         // Note: the .ini's TurnRate is INVERSE — lower number → faster turn.
@@ -1768,6 +1814,9 @@ pub struct DamageZone {
     pub damage_per_sec: f32,
     pub lifetime: f32,
     pub source: Option<Entity>,
+    /// Fractional damage carried between ticks, so a zone deals exactly
+    /// `damage_per_sec` per second instead of rounding every 64 Hz tick up.
+    pub accum: f32,
 }
 
 /// Spawns a damage zone as a sensor circle collider. Avian's
@@ -1802,6 +1851,7 @@ pub(crate) fn spawn_damage_zone(
             damage_per_sec,
             lifetime,
             source,
+            accum: 0.0,
         },
         sprite,
         Transform::from_translation(pos.extend(0.2)),
@@ -3035,6 +3085,8 @@ pub struct AttachedDamageZone {
     pub damage_per_sec: f32,
     pub lifetime: f32,
     pub color: Color,
+    /// Fractional damage carried between ticks (see `DamageZone::accum`).
+    pub accum: f32,
 }
 
 /// Spawn an attached damage zone owned by `owner`. Position is
@@ -3066,6 +3118,7 @@ pub(crate) fn spawn_attached_damage_zone(
             damage_per_sec,
             lifetime,
             color,
+            accum: 0.0,
         },
         Sprite::from_color(color, Vec2::splat(radius * 2.0)),
         Transform::from_translation(world_pos.extend(0.2)),
@@ -3602,6 +3655,25 @@ impl Plugin for ShipPlugin {
                     .before(crate::twl::TwlSimSet)
                     .run_if(crate::netcode::role_is_authoritative),
             );
+        // Canon thrust + 64-step turning, after every system that writes
+        // this tick's thrust/turn command (FixedUpdate), before the next
+        // physics step.
+        app.add_systems(FixedPostUpdate, (sync_rotation_lock, apply_ship_motion).chain());
+        app.add_systems(Update, sync_steering_key);
+        app.add_systems(
+            FixedPostUpdate,
+            (
+                recharge_reset_on_fire::<crate::sc3::Sc3State>,
+                recharge_reset_on_fire::<crate::twl::b1::B1State>,
+                recharge_reset_on_fire::<crate::twl::b2::B2State>,
+                recharge_reset_on_fire::<crate::twl::b3::B3State>,
+                recharge_reset_on_fire::<crate::twl::b4::B4State>,
+                recharge_reset_on_fire::<crate::twl::b5::B5State>,
+                recharge_reset_on_fire::<crate::twl::b6::B6State>,
+                recharge_reset_on_fire::<crate::twl::b7::B7State>,
+                recharge_reset_on_fire::<crate::twl::b8::B8State>,
+            ),
+        );
         // Bevy 0.18's `add_systems` macro caps a single tuple at 20
         // entries. We've outgrown it; split into two FixedUpdate
         // groups (the order across groups is unconstrained, but each
@@ -3680,7 +3752,6 @@ impl Plugin for ShipPlugin {
             (
                 apply_planet_gravity.before(cap_velocity),
                 tick_planet_contact,
-                tick_planet_grind,
             )
                 .run_if(crate::netcode::role_is_authoritative),
         );
@@ -3891,6 +3962,32 @@ pub fn load_ship_catalog(mut commands: Commands) {
     commands.insert_resource(ShipCatalog { ships });
 }
 
+/// A random start for the canonical arena: anywhere on the map, clear of
+/// the central planet and of ships already placed, facing one of the 64
+/// canonical headings. Uses the seeded match RNG so peers agree.
+pub fn canon_spawn_point(rng: &mut crate::rng::GameRng, occupied: &[Vec2]) -> (Vec2, f32) {
+    let half = crate::physics::arena_half();
+    let mut best = (Vec2::ZERO, -1.0f32);
+    for _ in 0..32 {
+        let p = Vec2::new(rng.signed_unit() * half, rng.signed_unit() * half);
+        let planet = p.length();
+        let ships = occupied
+            .iter()
+            .map(|o| crate::physics::min_image(p - *o).length())
+            .fold(f32::INFINITY, f32::min);
+        // Clear of the planet's gravity well edge and other ships.
+        let score = (planet - 400.0).min(ships - 600.0);
+        if score > best.1 {
+            best = (p, score);
+        }
+        if planet > 400.0 && ships > 600.0 {
+            break;
+        }
+    }
+    let rot = rng.usize_range(0..64) as f32 * TURN_STEP;
+    (best.0, rot)
+}
+
 /// Spawn the test scene. Classes come from `MatchConfig`, which is
 /// mutable via the class-picker hotkeys (`1`..=`9`, `0` → P1;
 /// `F1`..=`F10` → P2; same index into `ALL_CLASSES`).
@@ -3903,6 +4000,7 @@ pub fn spawn_match(
     mut rng: ResMut<crate::rng::GameRng>,
     role: Res<crate::netcode::NetRole>,
     mut net_id_alloc: ResMut<crate::netcode::NetIdAllocator>,
+    arena: Res<crate::physics::ArenaSetting>,
 ) {
     // Compass-point spawns. Up to 4 players — slots 2 and 3 are
     // populated for online / 4-player local; otherwise the loop
@@ -3923,6 +4021,10 @@ pub fn spawn_match(
     // the wrap framing. (700 also sits right at the planet's gravity_range, so
     // ships feel no initial pull.)
     use std::f32::consts::{FRAC_PI_2, PI};
+    // Arena layout for this match. Boss and heist have their own fixed
+    // layouts sized for the classic arena.
+    let canon_arena = arena.canon && !config.boss && !config.heist;
+    crate::physics::set_arena(canon_arena);
     let spawn_table: [(Vec2, f32); 4] = if config.heist {
         crate::heist::SPAWNS
     } else if config.boss {
@@ -3943,6 +4045,18 @@ pub fn spawn_match(
             (Vec2::new(0.0, -740.0), 0.0),        // S, facing N
             (Vec2::new(0.0, 740.0), PI),          // N, facing S
         ]
+    };
+    // Canonical arena: every ship starts at a random spot and heading.
+    let spawn_table = if canon_arena {
+        let mut placed: Vec<Vec2> = Vec::new();
+        let mut t = spawn_table;
+        for entry in t.iter_mut().take(config.slots.len().min(4)) {
+            *entry = canon_spawn_point(&mut rng, &placed);
+            placed.push(entry.0);
+        }
+        t
+    } else {
+        spawn_table
     };
     for (slot, slot_cfg) in config.slots.iter().enumerate().take(4) {
         let (pos, rot) = spawn_table[slot];
@@ -4330,13 +4444,12 @@ fn spawn_ship(
             max: stats.crew_max,
         },
         Battery {
-            current: stats.batt_max,
+            current: stats.batt_start,
             max: stats.batt_max,
         },
         RechargeTimer {
-            // RechargeRate is in SC2 frames; convert to seconds for
-            // FixedUpdate integration (50 ms per SC2 frame).
-            remaining_s: stats.recharge_rate * 0.050,
+            // Canon `recharge_step = scale_frames(RechargeRate)`.
+            remaining_s: frames_s(stats.recharge_rate),
         },
         WeaponCooldown::default(),
         SpecialCooldown::default(),
@@ -4388,16 +4501,25 @@ fn spawn_ship(
         // longer reads spawn pose from `Transform`, so without an
         // explicit `Position` every ship starts at (0, 0).
         Position(position),
-        Rotation::radians(rotation_rad),
+        // Canon headings are whole 64ths of a turn (mship.cpp:268).
+        Rotation::radians((rotation_rad / TURN_STEP).round() * TURN_STEP),
         LinearDamping(derived.linear_damping),
         AngularDamping(derived.angular_damping),
         LinearVelocity::ZERO,
         AngularVelocity::ZERO,
-        ConstantLocalForce(Vec2::ZERO),
+        ThrustForce(Vec2::ZERO),
         ConstantTorque(0.0),
         CollisionEventsEnabled,
     );
-    let mut entity = commands.spawn((gameplay, visual, physics));
+    // Canon collisions (mframe.cpp:1055) are perfectly elastic along the
+    // line between centres, frictionless, and never turn a ship.
+    let canon_body = (
+        TurnStep(0.0),
+        LockedAxes::ROTATION_LOCKED,
+        Restitution::new(1.0).with_combine_rule(CoefficientCombine::Max),
+        Friction::new(0.0).with_combine_rule(CoefficientCombine::Min),
+    );
+    let mut entity = commands.spawn((gameplay, visual, physics, canon_body));
     // Rollback marker: bevy_ggrs only snapshots / restores
     // entities tagged with this. Ships are the primary gameplay
     // (Used to insert `bevy_ggrs::Rollback` here for the rollback
@@ -4405,7 +4527,8 @@ fn spawn_ship(
     // Attach the data-driven ability manifest. Every class has one
     // today; the dispatcher in `src/ability.rs` reads it and produces
     // the right ECS spawns.
-    if let Some(abilities) = abilities_for(class) {
+    if let Some(mut abilities) = abilities_for(class) {
+        canon_ability_rates(&mut abilities, stats);
         entity.insert(abilities);
     }
     // Multi-form ships (Mmrxf, Andgu) carry a `ShipModes` component.
@@ -4657,7 +4780,7 @@ fn modes_for(
             y_stats.turn_rate = 15.0;
             y_stats.recharge_amount = 1;
             y_stats.recharge_rate = 6.0;
-            y_stats.weapon_rate = 20;
+            y_stats.weapon_rate = 20.0;
             let yform_derived = ShipPhysicsDerived::from_stats(&y_stats, collider_radius);
 
             // Y-form sprite frames — shot_b##.png is 1-indexed PNG.
@@ -4735,7 +4858,7 @@ fn modes_for(
                     // WeaponRate = 0, so it fires every frame; the
                     // Y-form's homing missiles are deliberately slow
                     // — that's the trade for tracking + speed.)
-                    cooldown_s: 20.0 / 20.0,
+                    cooldown_s: frames_s(y_stats.weapon_rate),
                 },
                 special: AbilitySpec {
                     kind: AbilityKind::ToggleMode,
@@ -4886,6 +5009,20 @@ fn modes_for(
         }
 
         _ => None,
+    }
+}
+
+/// Canon gates every weapon activation on `weapon_rate` and every special on
+/// `special_rate`, both `scale_frames(rate)` (mship.cpp:323-328). Generic
+/// abilities take their cooldown from the ship's stats so they can't drift
+/// from the `.ini`; externally managed ones keep their own timers.
+pub(crate) fn canon_ability_rates(ab: &mut crate::ability::ShipAbilities, stats: &ShipStats) {
+    use crate::ability::AbilityKind;
+    if !matches!(ab.primary.kind, AbilityKind::ManagedExternally { .. }) {
+        ab.primary.cooldown_s = frames_s(stats.weapon_rate);
+    }
+    if !matches!(ab.special.kind, AbilityKind::ManagedExternally { .. }) {
+        ab.special.cooldown_s = frames_s(stats.special_rate);
     }
 }
 
@@ -6193,7 +6330,7 @@ pub(crate) fn apply_player_input(
         &ShipClass,
         &ShipPhysicsDerived,
         &Rotation,
-        &mut ConstantLocalForce,
+        &mut ThrustForce,
         &mut ConstantTorque,
         &mut AngularVelocity,
         &mut LinearVelocity,
@@ -6280,7 +6417,9 @@ pub(crate) fn apply_player_input(
                         err += TAU;
                     }
                     let dt = time.delta_secs().max(1e-4);
-                    ang_vel.0 = (err / dt).clamp(-derived.target_omega, derived.target_omega);
+                    // Headings move in 64ths (canon), so stop once within half a
+                // step of the stick rather than dithering around it.
+                ang_vel.0 = if err.abs() < TURN_STEP * 0.5 { 0.0 } else { (err / dt).clamp(-derived.target_omega, derived.target_omega) };
                     // Brake opposite to current travel while the stick is held.
                     let v = lin_vel.0;
                     let speed = v.length();
@@ -6317,7 +6456,7 @@ pub(crate) fn apply_player_input(
             if input.pressed(input::INPUT_THRUST) {
                 // Brake: force opposite to current velocity. Use the
                 // ship's normal thrust_force magnitude so braking
-                // feels symmetric with acceleration. ConstantLocalForce
+                // feels symmetric with acceleration. ThrustForce
                 // is in the ship's local frame, so rotate the
                 // world-space brake vector into local space.
                 let v = lin_vel.0;
@@ -6366,7 +6505,9 @@ pub(crate) fn apply_player_input(
                 // land exactly on the heading (no overshoot/oscillation),
                 // capped at its normal max turn rate.
                 let dt = time.delta_secs().max(1e-4);
-                ang_vel.0 = (err / dt).clamp(-derived.target_omega, derived.target_omega);
+                // Headings move in 64ths (canon), so stop once within half a
+                // step of the stick rather than dithering around it.
+                ang_vel.0 = if err.abs() < TURN_STEP * 0.5 { 0.0 } else { (err / dt).clamp(-derived.target_omega, derived.target_omega) };
                 torque.0 = 0.0;
                 last_turn.had_input = true;
                 // Thrust once we're facing roughly toward the target —
@@ -6461,7 +6602,7 @@ pub(crate) fn apply_player_input(
             torque.0 = 0.0;
             ang_vel.0 = 0.0;
             // Build a local-frame thrust vector from the inputs.
-            // ConstantLocalForce auto-rotates this into world space.
+            // ThrustForce auto-rotates this into world space.
             let mut local = Vec2::ZERO;
             if input.pressed(input::INPUT_LEFT) {
                 local.x -= derived.thrust_force; // lateral left
@@ -6505,7 +6646,7 @@ pub(crate) fn apply_player_input(
             .unwrap_or(false);
         thrust.0 = if thrust_locked || input.pressed(input::INPUT_THRUST) {
             // Force vector in the ship's local frame (Avian rotates it
-            // into world space because we used ConstantLocalForce).
+            // into world space because we used ThrustForce).
             Vec2::new(0.0, derived.thrust_force)
         } else {
             Vec2::ZERO
@@ -6613,6 +6754,125 @@ pub(crate) fn swap_rotation_frame(
     }
 }
 
+/// Thrust command in the ship's local frame, in force units (mass ×
+/// acceleration; `derived.thrust_force` is full throttle). Systems write it
+/// every tick; [`apply_ship_motion`] turns it into a velocity change with the
+/// canon soft speed cap. (Replaces Avian's `ConstantLocalForce`, whose plain
+/// integration can't express TW's `_accelerate`.)
+#[derive(Component, Clone, Copy, Default, Debug)]
+pub struct ThrustForce(pub Vec2);
+
+/// Canon `turn_step` (mship.cpp:722): turning accumulates here and the
+/// heading moves in whole 2π/64 steps once it passes half a step.
+#[derive(Component, Clone, Copy, Default, Debug)]
+pub struct TurnStep(pub f32);
+
+/// One canon heading step.
+pub const TURN_STEP: f32 = std::f32::consts::TAU / 64.0;
+
+/// Canon `accelerate_gravwhip` cap (mframe.cpp:942): within the nearest
+/// planet's gravity range the thrust cap becomes
+/// `max·(1 + whip·d/R) + whip2·d/R`.
+pub(crate) fn gravwhip_cap(pos: Vec2, max: f32, planets: &[(Vec2, Planet)]) -> f32 {
+    let mut best: Option<(f32, &Planet)> = None;
+    for (pp, p) in planets {
+        let d = crate::physics::min_image(*pp - pos).length();
+        if best.is_none_or(|(bd, _)| d < bd) {
+            best = Some((d, p));
+        }
+    }
+    match best {
+        Some((d, p)) if p.gravity_range > 0.0 && d <= p.gravity_range => {
+            let t = d / p.gravity_range;
+            max * (p.whip * t + 1.0) + t * p.whip2
+        }
+        _ => max,
+    }
+}
+
+/// Canon ship motion, run after every system that sets a ship's thrust or
+/// turn command for this tick (`FixedPostUpdate`; physics integrates next
+/// tick). Thrust goes through [`canon_accelerate`] with the gravity-whip cap
+/// (mship.cpp `calculate_thrust`), using the heading from *before* this
+/// tick's turn like canon. Turning accumulates the commanded rate
+/// (`AngularVelocity`, rad/s) into [`TurnStep`] and moves the heading in
+/// 64 steps (mship.cpp:620). Ships have locked rotation, so Avian never
+/// spins them; ultimates that spin a ship turn smoothly.
+pub(crate) fn apply_ship_motion(
+    time: Res<Time<Physics>>,
+    angular_override: Res<AngularControlOverride>,
+    planets: Query<(&Position, &Planet), Without<Ship>>,
+    mut q: Query<(
+        &Ship,
+        &ShipClass,
+        &ShipPhysicsDerived,
+        &Position,
+        &mut Rotation,
+        &ThrustForce,
+        &AngularVelocity,
+        &mut LinearVelocity,
+        &mut TurnStep,
+        Option<&crate::ultimate::HyperActive>,
+        Option<&NitrousActive>,
+    )>,
+) {
+    let dt = time.delta_secs();
+    if dt <= 0.0 {
+        return;
+    }
+    let planets: Vec<(Vec2, Planet)> = planets.iter().map(|(p, pl)| (p.0, pl.clone())).collect();
+    for (ship, class, derived, pos, mut rot, thrust, ang_vel, mut vel, mut ts, hyper, nitrous) in &mut q {
+        // Thrust (uses the pre-turn heading, as canon does).
+        if thrust.0 != Vec2::ZERO && ship.stats.mass > 0.0 {
+            let a = thrust.0 / ship.stats.mass;
+            let world = Vec2::new(a.x * rot.cos - a.y * rot.sin, a.x * rot.sin + a.y * rot.cos);
+            let mut cap = gravwhip_cap(pos.0, derived.speed_max, &planets);
+            if nitrous.is_some() {
+                cap *= NITROUS_CAP_MULT;
+            }
+            vel.0 = canon_accelerate(vel.0, world * dt, cap);
+        }
+        // Turning.
+        let mode = angular_override.0.unwrap_or_else(|| physics_spec(*class).angular_control);
+        if hyper.is_some() {
+            let a = rot.as_radians() + ang_vel.0 * dt;
+            *rot = Rotation::radians(a);
+            continue;
+        }
+        if mode == AngularControl::Inertial {
+            continue;
+        }
+        ts.0 += ang_vel.0 * dt;
+        if ts.0.abs() > TURN_STEP * 0.5 {
+            let mut a = rot.as_radians();
+            while ts.0.abs() > TURN_STEP * 0.5 {
+                let st = TURN_STEP.copysign(ts.0);
+                a += st;
+                ts.0 -= st;
+            }
+            *rot = Rotation::radians(a);
+        }
+    }
+}
+
+/// Ships are rotation-locked (canon collisions never turn a ship) except
+/// under the offline Inertial override, which wants impact spin.
+fn sync_rotation_lock(
+    mut commands: Commands,
+    angular_override: Res<AngularControlOverride>,
+    q: Query<(Entity, &ShipClass, Has<LockedAxes>), With<Ship>>,
+) {
+    for (e, class, locked) in &q {
+        let mode = angular_override.0.unwrap_or_else(|| physics_spec(*class).angular_control);
+        let want = mode != AngularControl::Inertial;
+        if want && !locked {
+            commands.entity(e).try_insert(LockedAxes::ROTATION_LOCKED);
+        } else if !want && locked {
+            commands.entity(e).try_remove::<LockedAxes>();
+        }
+    }
+}
+
 /// Speed-cap enforcement. Without linear damping, the constant thrust
 /// force would accelerate the ship indefinitely; this clamps each
 /// ship's `LinearVelocity` magnitude to `speed_max`. Coasting below
@@ -6626,65 +6886,26 @@ pub(crate) fn swap_rotation_frame(
 /// the magnitude cap.
 fn cap_velocity(
     mut commands: Commands,
-    planets: Query<(&Position, &Planet)>,
-    mut q: Query<(
+    q: Query<(
         Entity,
-        &Position,
         &ShipPhysicsDerived,
-        &mut LinearVelocity,
-        Option<&crate::ultimate::HyperActive>,
+        &LinearVelocity,
         Option<&crate::ultimate::PostUltimateCoasting>,
-        Option<&NitrousActive>,
-        Option<&mut OverspeedAllowance>,
+        Option<&OverspeedAllowance>,
     )>,
 ) {
-    for (entity, pos, derived, mut vel, hyper, coasting, nitrous, overspeed) in &mut q {
-        // Skip ships mid-ultimate — the lightspeed jump deliberately
-        // exceeds speed_max for the duration of the cinematic.
-        if hyper.is_some() {
-            continue;
-        }
-        // Gravity whip: within a planet's gravity range the cap is raised,
-        // so a slingshot can briefly exceed the ship's normal top speed.
-        // Use the strongest (largest multiplier) planet in range.
-        let mut whip = 1.0_f32;
-        for (planet_pos, planet) in &planets {
-            let d_sq = crate::physics::min_image(planet_pos.0 - pos.0).length_squared();
-            if d_sq <= planet.gravity_range * planet.gravity_range {
-                whip = whip.max(planet.whip_mult);
-            }
-        }
+    // Canon has no hard speed clamp: thrust can't push a ship past its cap
+    // (`apply_ship_motion` / `canon_accelerate`), but speed gained any other
+    // way (collisions, gravity, recoil, ultimates) is kept until thrust or
+    // impacts change it (mframe.cpp:898). All that's left here is retiring
+    // the legacy over-speed markers once a ship is back under its cap.
+    for (entity, derived, vel, coasting, overspeed) in &q {
         let speed = vel.0.length();
-        if coasting.is_some() {
-            // Post-ultimate: don't clamp. Once the ship has shed
-            // its over-speed (via braking + damping) and is back
-            // under speed_max, remove the marker so cap_velocity
-            // resumes normal duty.
-            if speed <= derived.speed_max * 1.02 && derived.speed_max > 0.0 {
-                commands
-                    .entity(entity)
-                    .try_remove::<crate::ultimate::PostUltimateCoasting>();
-            }
-            continue;
+        if coasting.is_some() && speed <= derived.speed_max * 1.02 && derived.speed_max > 0.0 {
+            commands.entity(entity).try_remove::<crate::ultimate::PostUltimateCoasting>();
         }
-        // Nitrous dash: lift the cap while the burst is live so the kick
-        // (added at pickup) isn't clamped away. Once the marker expires the
-        // ship coasts back under speed_max on the next tick.
-        let nitro = if nitrous.is_some() { NITROUS_CAP_MULT } else { 1.0 };
-        let mut cap = derived.speed_max * whip * nitro;
-        // A burst past top speed (Harika crew-burn) may be kept but never
-        // grown: the allowance ratchets down to the current speed and
-        // lapses once the ship is back under its normal cap.
-        if let Some(mut allow) = overspeed {
-            allow.0 = allow.0.min(speed);
-            if allow.0 <= cap {
-                commands.entity(entity).try_remove::<OverspeedAllowance>();
-            } else {
-                cap = allow.0;
-            }
-        }
-        if speed > cap && cap > 0.0 {
-            vel.0 = vel.0 / speed * cap;
+        if overspeed.is_some() && speed <= derived.speed_max {
+            commands.entity(entity).try_remove::<OverspeedAllowance>();
         }
     }
 }
@@ -6692,9 +6913,64 @@ fn cap_velocity(
 fn tick_weapon_cooldown(time: Res<Time<Physics>>, mut q: Query<&mut WeaponCooldown>) {
     let dt = time.delta_secs();
     for mut cd in &mut q {
+        // Canon counts the timer down only while positive and adds the
+        // rate on fire (mship.cpp:539, 785), so the sub-tick remainder
+        // carries over and the cadence stays exact.
         if cd.0 > 0.0 {
-            cd.0 = (cd.0 - dt).max(0.0);
+            cd.0 -= dt;
         }
+    }
+}
+
+/// Canon `calculate_fire_weapon` (mship.cpp:783): when a ship recharges more
+/// than 1 point per tick, firing its weapon restarts the recharge countdown.
+pub fn restart_recharge_on_fire(stats: &ShipStats, timer: &mut RechargeTimer) {
+    if stats.recharge_amount > 1 {
+        timer.remaining_s = frames_s(stats.recharge_rate);
+    }
+}
+
+/// Ship-module state that tracks its own weapon cooldown (the sc3 / twl
+/// ports fire from bespoke systems rather than `ability::dispatch_primary`).
+pub trait WeaponCdState {
+    fn weapon_cd(&self) -> f32;
+    fn cd_seen(&mut self) -> &mut f32;
+}
+
+macro_rules! impl_weapon_cd_state {
+    ($($t:ty),*) => {$(
+        impl WeaponCdState for $t {
+            fn weapon_cd(&self) -> f32 { self.weapon_cd }
+            fn cd_seen(&mut self) -> &mut f32 { &mut self.cd_seen }
+        }
+    )*};
+}
+impl_weapon_cd_state!(
+    crate::sc3::Sc3State,
+    crate::twl::b1::B1State,
+    crate::twl::b2::B2State,
+    crate::twl::b3::B3State,
+    crate::twl::b4::B4State,
+    crate::twl::b5::B5State,
+    crate::twl::b6::B6State,
+    crate::twl::b7::B7State,
+    crate::twl::b8::B8State
+);
+
+/// Canon `fire_weapon` (mship.cpp:783) restarts the battery recharge
+/// count when RechargeAmount > 1. For the bespoke-fire ports a rise in
+/// `weapon_cd` since last tick is the shot; runs after all ship systems.
+pub fn recharge_reset_on_fire<T>(mut q: Query<(&Ship, &mut T, &mut RechargeTimer)>)
+where
+    T: Component<Mutability = bevy::ecs::component::Mutable> + WeaponCdState,
+{
+    for (ship, mut st, mut timer) in &mut q {
+        let cd = st.weapon_cd();
+        let seen = st.cd_seen();
+        if cd > *seen + 1e-6 {
+            restart_recharge_on_fire(&ship.stats, &mut timer);
+        }
+        *seen = cd;
     }
 }
 
@@ -6725,7 +7001,12 @@ fn tick_battery_recharge(
         }
         // Period between recharge ticks in seconds: SC2 RechargeRate
         // (a frame count) × 50 ms/frame.
-        let period_s = ship.stats.recharge_rate * 0.050;
+        // Canon (mship.cpp:528): the timer only runs while the battery
+        // isn't full, with period scale_frames(RechargeRate).
+        if battery.current >= battery.max {
+            continue;
+        }
+        let period_s = frames_s(ship.stats.recharge_rate);
         timer.remaining_s -= dt;
         // Catch up if we accumulated more than one period in a slow
         // frame — won't normally fire but guards against pauses.
@@ -7409,6 +7690,40 @@ pub const SC2_RANGE_SCALE: f32 = 40.0;
 pub fn sc2_turning(t: f32) -> f32 {
     (std::f32::consts::TAU / 16.0) / (t + 1.0) / 0.050
 }
+/// `scale_frames(x) = (x + 1) · time_ratio` (mhelpers.cpp:109), in seconds.
+/// Every canon rate / recharge / duration given in SC2 frames goes through this.
+pub fn frames_s(x: f32) -> f32 {
+    (x + 1.0) * 0.050
+}
+/// `scale_acceleration(a, hotspot)` (mhelpers.cpp:136), in world u/s².
+pub fn sc2_accel(a: f32, hotspot: f32) -> f32 {
+    a * 0.48 / (1.0 + hotspot) / 0.050 / 0.050
+}
+/// Canon `game->shot_relativity` (TW-Light 0.5 `server.ini`
+/// `ShotRelativity = 0.49`): the share of the firing ship's velocity a plain
+/// `Shot`/`Missile` inherits unless its constructor passes its own value.
+/// `HomingMissile` always passes 0 (mshot.cpp HomingMissile ctor).
+pub const SHOT_RELATIVITY: f32 = 0.49;
+/// Canon `MAX_SPEED` (mframe.cpp): 1 px/ms, the cap used by gravity and other
+/// "external" accelerations.
+pub const MAX_SPEED: f32 = 1000.0;
+
+/// Canon `SpaceLocation::_accelerate(delta_v, max_speed)` (mframe.cpp:917):
+/// a soft speed cap. A push that leaves the object under `max_speed`, or that
+/// doesn't make it faster, applies as-is. Otherwise the new velocity is
+/// scaled to `max(max_speed, old speed) · |v+dv| / (that + |dv|)`, so thrust
+/// never raises speed past the cap (and steers when already above it) but
+/// never bleeds off speed gained some other way (collisions, gravity).
+pub fn canon_accelerate(vel: Vec2, delta_v: Vec2, max_speed: f32) -> Vec2 {
+    let ovm2 = vel.length_squared();
+    let nv = vel + delta_v;
+    let nvm2 = nv.length_squared();
+    if nvm2 <= max_speed * max_speed || nvm2 <= ovm2 {
+        return nv;
+    }
+    let ovm = if ovm2 <= max_speed * max_speed { max_speed } else { ovm2.sqrt() };
+    nv * ovm / (ovm + delta_v.length())
+}
 
 
 
@@ -7416,11 +7731,15 @@ fn tick_projectile_lifetime(
     mut commands: Commands,
     time: Res<Time<Physics>>,
     mut q: Query<(Entity, &mut Projectile)>,
+    alive: Query<()>,
 ) {
     let dt = time.delta_secs();
     for (entity, mut proj) in &mut q {
         proj.lifetime -= dt;
-        if proj.lifetime <= 0.0 {
+        // Canon `Shot::calculate` (mshot.cpp:71): a shot dies with the
+        // ship that fired it. (Dead ships are despawned, so a missing
+        // owner means it's gone.)
+        if proj.lifetime <= 0.0 || alive.get(proj.owner).is_err() {
             commands.entity(entity).sim_despawn();
         }
     }
@@ -8157,7 +8476,7 @@ fn tick_slylandro_drift(
             &ShipClass,
             &mut Rotation,
             &mut AngularVelocity,
-            &mut ConstantLocalForce,
+            &mut ThrustForce,
             &mut SlylandroDrift,
             &ShipPhysicsDerived,
         ),
@@ -11640,6 +11959,10 @@ fn tick_damage_zones(
     let dt = time.delta_secs();
     for (zone_entity, colliding, mut zone) in &mut zones {
         if zone.damage_per_sec > 0.0 && dt > 0.0 {
+            // Whole points due this tick; the remainder carries over.
+            zone.accum += zone.damage_per_sec * dt;
+            let whole = zone.accum.floor();
+            zone.accum -= whole;
             for &target in colliding.0.iter() {
                 if zone.source == Some(target) {
                     continue;
@@ -11648,7 +11971,7 @@ fn tick_damage_zones(
                     .get(target)
                     .map(|s| s.damage_factor)
                     .unwrap_or(1.0);
-                let dmg = (zone.damage_per_sec * dt * factor).ceil().max(0.0) as i32;
+                let dmg = (whole * factor).round().max(0.0) as i32;
                 if dmg > 0 {
                     if let Ok(mut crew) = crews.get_mut(target) {
                         crew.current = (crew.current - dmg).max(0);
@@ -12244,6 +12567,9 @@ fn tick_attached_damage_zones(
         zone_sprite.color = zone.color;
 
         if zone.damage_per_sec > 0.0 && dt > 0.0 {
+            zone.accum += zone.damage_per_sec * dt;
+            let whole = zone.accum.floor();
+            zone.accum -= whole;
             for &target in colliding.0.iter() {
                 let Ok(target_ship) = ships.get(target) else {
                     continue;
@@ -12255,7 +12581,7 @@ fn tick_attached_damage_zones(
                     .get(target)
                     .map(|s| s.damage_factor)
                     .unwrap_or(1.0);
-                let dmg = (zone.damage_per_sec * dt * factor).ceil().max(0.0) as i32;
+                let dmg = (whole * factor).round().max(0.0) as i32;
                 if dmg > 0 {
                     if let Ok(mut crew) = crews.get_mut(target) {
                         crew.current = (crew.current - dmg).max(0);
@@ -12928,8 +13254,11 @@ fn handle_sub_entity_collisions(
 fn tick_special_cooldown(time: Res<Time<Physics>>, mut q: Query<&mut SpecialCooldown>) {
     let dt = time.delta_secs();
     for mut cd in &mut q {
+        // Canon counts the timer down only while positive and adds the
+        // rate on fire (mship.cpp:539, 785), so the sub-tick remainder
+        // carries over and the cadence stays exact.
         if cd.0 > 0.0 {
-            cd.0 = (cd.0 - dt).max(0.0);
+            cd.0 -= dt;
         }
     }
 }
@@ -13770,9 +14099,8 @@ pub fn spawn_one_asteroid(commands: &mut Commands, assets: &AssetServer, spec: A
         Collider::circle(spec.radius),
         Mass(spec.mass),
         Position(spec.pos),
-        // Restitution gives the collisions some bounce — without
-        // it asteroids would just stick on contact.
-        Restitution::new(0.7),
+        // Canon (`mcbodies.cpp`): perfectly elastic rock collisions.
+        Restitution::new(1.0),
         Friction::new(0.0),
         LinearVelocity(spec.vel),
         AngularVelocity(spec.ang_vel),
@@ -13799,6 +14127,36 @@ pub fn spawn_one_asteroid(commands: &mut Commands, assets: &AssetServer, spec: A
 /// opening field deterministically gets NetId 1..N on both peers
 /// (same seeded RNG, same allocation order). The host's replenisher
 /// then hands out N+1, N+2, … for rocks added mid-match.
+/// Asteroids in the classic arena.
+pub const CLASSIC_ASTEROID_COUNT: usize = 8;
+/// Canon `[Asteroid] Number = 4` (TW-Light `server.ini`).
+pub const CANON_ASTEROID_COUNT: usize = 4;
+
+/// Roll one asteroid's motion and body: (velocity, radius, frame, mass,
+/// spin). The canonical arena uses TW-Light's rocks (`mcbodies.cpp`
+/// `Asteroid`): one of three speeds 50/100/150, mass 10–19, no spin.
+/// The classic arena keeps its slower, lighter, spinning field.
+fn roll_asteroid(rng: &mut crate::rng::GameRng) -> (Vec2, f32, u8, f32, f32) {
+    use std::f32::consts::TAU;
+    let theta = rng.f32() * TAU;
+    if crate::physics::arena_canon() {
+        let speed = 50.0 * (1 + rng.usize_range(0..3)) as f32;
+        let vel = Vec2::new(theta.cos(), theta.sin()) * speed;
+        let radius = 22.0 + rng.f32() * 16.0;
+        let frame_idx = (1 + rng.usize_range(0..ASTEROID_FRAMES)) as u8;
+        let mass = 10.0 + rng.usize_range(0..10) as f32;
+        (vel, radius, frame_idx, mass, 0.0)
+    } else {
+        let speed = 18.0 + rng.f32() * 28.0;
+        let vel = Vec2::new(theta.cos(), theta.sin()) * speed;
+        let radius = 22.0 + rng.f32() * 16.0;
+        let frame_idx = (1 + rng.usize_range(0..ASTEROID_FRAMES)) as u8;
+        let mass = 4.0 + rng.f32() * 3.0;
+        let ang_vel = rng.signed_unit() * 0.3;
+        (vel, radius, frame_idx, mass, ang_vel)
+    }
+}
+
 pub fn spawn_asteroids(
     commands: &mut Commands,
     assets: &AssetServer,
@@ -13806,12 +14164,9 @@ pub fn spawn_asteroids(
     alloc: &mut crate::netcode::NetIdAllocator,
     as_static: bool,
 ) {
-    use std::f32::consts::TAU;
-    const N: usize = 8;
-    /// Half-side of the arena (matches STAR_AREA_HALF in starfield
-    /// for symmetry — keeps asteroids visible within the starfield
-    /// region).
-    const HALF: f32 = 3000.0;
+    let canon = crate::physics::arena_canon();
+    let n: usize = if canon { CANON_ASTEROID_COUNT } else { CLASSIC_ASTEROID_COUNT };
+    let half = crate::physics::arena_half();
     /// Don't spawn asteroids too close to the ship spawn corridor.
     const KEEP_OUT_X: f32 = 600.0;
     const KEEP_OUT_Y: f32 = 350.0;
@@ -13825,10 +14180,18 @@ pub fn spawn_asteroids(
     // All draws here affect game state (asteroid position +
     // velocity + collider mass + radius → physics integration
     // diverges if peers disagree). Use the seeded RNG.
-    for _ in 0..N {
+    for _ in 0..n {
         let pos = loop {
-            let x = rng.signed_unit() * HALF;
-            let y = rng.signed_unit() * HALF;
+            let x = rng.signed_unit() * half;
+            let y = rng.signed_unit() * half;
+            if canon {
+                // Canon drops rocks anywhere; just keep them off the
+                // planet in the middle.
+                if Vec2::new(x, y).length() > 200.0 {
+                    break Vec2::new(x, y);
+                }
+                continue;
+            }
             // Avoid the spawn corridor around (±740, 0).
             let near_left = (x - (-740.0)).abs() < KEEP_OUT_X && y.abs() < KEEP_OUT_Y;
             let near_right = (x - 740.0).abs() < KEEP_OUT_X && y.abs() < KEEP_OUT_Y;
@@ -13836,13 +14199,7 @@ pub fn spawn_asteroids(
                 break Vec2::new(x, y);
             }
         };
-        let theta = rng.f32() * TAU;
-        let speed = 18.0 + rng.f32() * 28.0;
-        let vel = Vec2::new(theta.cos(), theta.sin()) * speed;
-        let radius = 22.0 + rng.f32() * 16.0;
-        let frame_idx = (1 + rng.usize_range(0..ASTEROID_FRAMES)) as u8;
-        let mass = 4.0 + rng.f32() * 3.0;
-        let ang_vel = rng.signed_unit() * 0.3;
+        let (vel, radius, frame_idx, mass, ang_vel) = roll_asteroid(rng);
         spawn_one_asteroid(
             commands,
             assets,
@@ -13858,7 +14215,7 @@ pub fn spawn_asteroids(
             },
         );
     }
-    info!("spawned {N} asteroids");
+    info!("spawned {n} asteroids");
 }
 
 // ---------------------------------------------------------------------------
@@ -13906,6 +14263,10 @@ pub struct Planet {
     /// While a ship is within `gravity_range`, its speed cap is multiplied by
     /// this — the "gravity whip" (server.ini GravityWhip = 0.5 → 1.5×).
     pub whip_mult: f32,
+    /// server.ini `GravityWhip` (0.5) and `GravityWhip2` (0.25 px/ms = 250
+    /// u/s), used by canon `accelerate_gravwhip` (mframe.cpp:942).
+    pub whip: f32,
+    pub whip2: f32,
 }
 
 impl Default for Planet {
@@ -13925,7 +14286,7 @@ impl Default for Planet {
             // The original devs flagged the scale_acceleration
             // formula as inconsistent (literally `WTF????` in the
             // engine source), so canon-fidelity isn't violated.
-            gravity_accel: 720.0,
+            gravity_accel: 288.0,
             // server.ini [Planet] GravityForce = 1.5 through
             // `mhelpers.cpp::scale_acceleration`:
             //   force·dist_ratio / time_ratio²
@@ -13937,6 +14298,8 @@ impl Default for Planet {
             // real slingshot because our smaller arena (3000 vs 3840)
             // means the same absolute pull covers more of the map.
             whip_mult: 1.5, // 1 + GravityWhip(0.5)
+            whip: 0.5,
+            whip2: 250.0,
         }
     }
 }
@@ -13960,12 +14323,19 @@ pub fn spawn_planet(commands: &mut Commands, assets: &AssetServer, rng: &mut cra
     // a quadrant so the well is a *sometimes-encountered hazard*, not a
     // guaranteed gameplay obstacle that swallows the same spawns every
     // round.
+    //
+    // The canonical arena (Arena setting) restores canon: planet at the
+    // centre, ships spawned at random (`canon_spawn_point`).
     use std::f32::consts::{FRAC_PI_4, PI};
-    let quadrant = rng.usize_range(0..4) as f32;
-    let jitter = (rng.f32() - 0.5) * (PI / 6.0); // ±30°
-    let theta = quadrant * (PI / 2.0) + FRAC_PI_4 + jitter;
-    let r = 1100.0 + rng.f32() * 200.0; // 1100..1300 wu from origin
-    let pos = Vec2::new(theta.cos() * r, theta.sin() * r);
+    let pos = if crate::physics::arena_canon() {
+        Vec2::ZERO
+    } else {
+        let quadrant = rng.usize_range(0..4) as f32;
+        let jitter = (rng.f32() - 0.5) * (PI / 6.0); // ±30°
+        let theta = quadrant * (PI / 2.0) + FRAC_PI_4 + jitter;
+        let r = 1100.0 + rng.f32() * 200.0; // 1100..1300 wu from origin
+        Vec2::new(theta.cos() * r, theta.sin() * r)
+    };
     commands.spawn((
         Sprite {
             image: assets.load(format!("ui/planet_{:02}.png", frame)),
@@ -13988,48 +14358,6 @@ pub fn spawn_planet(commands: &mut Commands, assets: &AssetServer, rng: &mut cra
         planet,
     ));
     info!("spawned planet at ({:.0}, {:.0})", pos.x, pos.y);
-}
-
-/// Per-frame canon-equivalent damage while a ship is touching the
-/// planet. Canon's `Planet::inflict_damage` was called by the per-frame
-/// pixel-overlap test, so a pinned ship was effectively taking
-/// `ceil(crew/3)` damage at 20 Hz — near-instant death. Avian only
-/// fires `CollisionStart` on transitions, so we recreate the persistent
-/// half here: every ship in the planet's `CollidingEntities` loses
-/// `PLANET_PIN_DPS` crew/second. Tuned so a ~16-crew ship that gets
-/// gravity-pinned dies in ~1.5–2 s — fast but not insta, leaving the
-/// player time to thrust away if they catch it. Bounces still cost a
-/// chunk per `CollisionStart` (see `tick_planet_contact`).
-fn tick_planet_grind(
-    time: Res<Time<Physics>>,
-    planets: Query<&CollidingEntities, With<Planet>>,
-    mut crews: Query<&mut Crew, With<Ship>>,
-    shields: Query<&ShieldActive>,
-) {
-    /// Crew per second while touching the planet. 8 means a 16-crew
-    /// ship dies in 2 s of continuous contact; small-crew ships
-    /// (Shofixti, Pkunk at half crew) die in well under 1 s.
-    const PLANET_PIN_DPS: f32 = 8.0;
-    let dt = time.delta_secs();
-    if dt <= 0.0 {
-        return;
-    }
-    for colliders in &planets {
-        for &e in colliders.0.iter() {
-            let Ok(mut crew) = crews.get_mut(e) else { continue };
-            if crew.current <= 0 {
-                continue;
-            }
-            let factor = shields.get(e).map(|s| s.damage_factor).unwrap_or(1.0);
-            let amount = PLANET_PIN_DPS * dt * factor;
-            // Ceil ensures sub-1-dmg/s ticks still count; rate is
-            // dominated by the constant above anyway.
-            let dmg = amount.ceil() as i32;
-            if dmg > 0 {
-                crew.current = (crew.current - dmg).max(0);
-            }
-        }
-    }
 }
 
 /// Pull every dynamic body toward each planet, inverse-square with distance
@@ -14083,7 +14411,8 @@ fn apply_planet_gravity(
             let r = dist.max(planet.gravity_mindist);
             let falloff = (1.0 - r / planet.gravity_range).max(0.0);
             let accel = planet.gravity_accel * falloff;
-            vel.0 += (to_planet / dist) * accel * dt;
+            // Canon `o->accelerate(..., MAX_SPEED)` (mcbodies.cpp:150).
+            vel.0 = canon_accelerate(vel.0, (to_planet / dist) * accel * dt, MAX_SPEED);
         }
     }
 }
@@ -14136,28 +14465,17 @@ fn tick_planet_contact(
             continue;
         }
 
-        // Ship hit. Grazing the planet's surface costs crew (shield-aware).
+        // Ship hit. Canon `Planet::inflict_damage` (mcbodies.cpp:121) does
+        // `ceil(crew / 3)` DIRECT damage (shields don't stop it). Canon's
+        // elastic bounce separates the bodies in the same frame, so one
+        // contact is one hit; Avian's restitution-1 bounce does the same.
         let Ok(ship) = ships.get(other_e) else { continue; };
         let Ok(mut crew) = crews.get_mut(other_e) else { continue; };
-        // Canon `Planet::inflict_damage` (`mcbodies.cpp:121`) ran every
-        // frame the ship's sprite overlapped the planet's — `collide()`
-        // is a per-frame pixel-overlap test, not a "started overlapping"
-        // event like Avian's `CollisionStart`. So canon effectively
-        // dealt `ceil(crew/3)` damage at 20 Hz while in contact, which
-        // means near-instant death when pinned.
-        //
-        // Avian only fires `CollisionStart` once per fresh contact, so
-        // we model the same thing two ways:
-        //   - per-event chunk here (small, just so a clean bounce
-        //     visibly costs crew),
-        //   - continuous grind in `tick_planet_grind` for the pinned
-        //     case (a ship dragged in by gravity and stuck against the
-        //     surface dies in a couple of seconds, like canon).
-        let factor = shields.get(other_e).map(|s| s.damage_factor).unwrap_or(1.0);
-        let dmg = ((1.0 * factor).round() as i32).max(0);
+        let _ = &shields;
+        let dmg = (crew.current as f32 / 3.0).ceil() as i32;
         if dmg > 0 {
             crew.current = (crew.current - dmg).max(0);
-            info!("P{} bounced the planet: -{} crew", ship.player_slot + 1, dmg);
+            info!("P{} hit the planet: -{} crew", ship.player_slot + 1, dmg);
         }
     }
 }
@@ -14431,13 +14749,14 @@ fn replenish_asteroids(
         return;
     }
     use std::f32::consts::TAU;
-    const TARGET_ASTEROID_COUNT: usize = 8;
-    const HALF: f32 = 3000.0;
+    let canon = crate::physics::arena_canon();
+    let target = if canon { CANON_ASTEROID_COUNT } else { CLASSIC_ASTEROID_COUNT };
+    let half = crate::physics::arena_half();
     const KEEP_OUT_X: f32 = 600.0;
     const KEEP_OUT_Y: f32 = 350.0;
 
     let count = asteroids.iter().count();
-    if count >= TARGET_ASTEROID_COUNT {
+    if count >= target {
         return;
     }
 
@@ -14456,18 +14775,18 @@ fn replenish_asteroids(
 
     let mut candidates: Vec<Vec2> = Vec::with_capacity(16);
     for _ in 0..16 {
-        let x = rng.signed_unit() * HALF;
-        let y = rng.signed_unit() * HALF;
+        let x = rng.signed_unit() * half;
+        let y = rng.signed_unit() * half;
         candidates.push(Vec2::new(x, y));
     }
     let fallback_theta = rng.f32() * TAU;
-    let fallback_r = HALF * (0.6 + 0.4 * rng.f32());
+    let fallback_r = half * (0.6 + 0.4 * rng.f32());
     let pos = candidates
         .iter()
         .copied()
         .find(|p| {
-            let near_left = (p.x - (-740.0)).abs() < KEEP_OUT_X && p.y.abs() < KEEP_OUT_Y;
-            let near_right = (p.x - 740.0).abs() < KEEP_OUT_X && p.y.abs() < KEEP_OUT_Y;
+            let near_left = !canon && (p.x - (-740.0)).abs() < KEEP_OUT_X && p.y.abs() < KEEP_OUT_Y;
+            let near_right = !canon && (p.x - 740.0).abs() < KEEP_OUT_X && p.y.abs() < KEEP_OUT_Y;
             let off_screen = ship_xy.iter().all(|(_, s)| {
                 (p.x - s.x).abs() > VIEW_HX || (p.y - s.y).abs() > VIEW_HY
             });
@@ -14477,13 +14796,7 @@ fn replenish_asteroids(
             anchor + Vec2::new(fallback_theta.cos(), fallback_theta.sin()) * fallback_r
         });
 
-    let theta = rng.f32() * TAU;
-    let speed = 18.0 + rng.f32() * 28.0;
-    let vel = Vec2::new(theta.cos(), theta.sin()) * speed;
-    let radius = 22.0 + rng.f32() * 16.0;
-    let frame_idx = (1 + rng.usize_range(0..ASTEROID_FRAMES)) as u8;
-    let mass = 4.0 + rng.f32() * 3.0;
-    let ang_vel = rng.signed_unit() * 0.3;
+    let (vel, radius, frame_idx, mass, ang_vel) = roll_asteroid(&mut rng);
     spawn_one_asteroid(
         &mut commands,
         &assets,

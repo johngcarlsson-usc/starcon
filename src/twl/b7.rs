@@ -104,6 +104,9 @@ pub fn rotation_frame_filename(class: ShipClass, frame: usize) -> Option<String>
 #[derive(Component, Debug, Default, Clone)]
 pub struct B7State {
     pub weapon_cd: f32,
+    /// `weapon_cd` as last seen by `ship::recharge_reset_on_fire`; a rise
+    /// since then means the weapon fired.
+    pub cd_seen: f32,
     pub special_cd: f32,
     /// Fractional battery drain carried between ticks.
     pub residual: f32,
@@ -364,13 +367,13 @@ fn gate(held: bool, cd: f32, batt: &Battery, drain: i32) -> bool {
 }
 
 fn cool(st: &mut B7State, dt: f32) {
-    st.weapon_cd = (st.weapon_cd - dt).max(0.0);
-    st.special_cd = (st.special_cd - dt).max(0.0);
+    if st.weapon_cd > 0.0 { st.weapon_cd -= dt; }
+    if st.special_cd > 0.0 { st.special_cd -= dt; }
 }
 
 /// Keep the generic battery recharge from ticking this frame.
 fn hold_recharge(ship: &Ship, timer: &mut RechargeTimer) {
-    timer.remaining_s = timer.remaining_s.max(ship.stats.recharge_rate * 0.05);
+    timer.remaining_s = timer.remaining_s.max(crate::ship::frames_s(ship.stats.recharge_rate));
 }
 
 /// A sensor rigid body without `Projectile` (moved by physics).
@@ -653,7 +656,7 @@ fn tick_tauda(
                 Transform::from_translation(pos.0.extend(0.3)),
             ));
             batt.current -= s.weapon_drain;
-            st.weapon_cd = frames_s(s.weapon_rate as f32);
+            st.weapon_cd += frames_s(s.weapon_rate as f32);
         }
         if gate(inputs.pressed(slot, input::INPUT_SPECIAL), st.special_cd, &batt, s.special_drain) {
             let speed = 90.0 * VEL;
@@ -684,7 +687,7 @@ fn tick_tauda(
             vel.0 -= fwd(rot) * 60.0 * VEL;
             commands.entity(e).try_insert(OverspeedAllowance(vel.0.length()));
             batt.current -= s.special_drain;
-            st.special_cd = frames_s(s.special_rate as f32);
+            st.special_cd += frames_s(s.special_rate as f32);
         }
     }
 }
@@ -777,7 +780,7 @@ fn tick_taufi(
                 });
             }
             batt.current -= s.weapon_drain;
-            st.weapon_cd = frames_s(s.weapon_rate as f32);
+            st.weapon_cd += frames_s(s.weapon_rate as f32);
         }
         // `calculate_fire_special`.
         if st.timer > 0.0 {
@@ -829,7 +832,7 @@ fn tick_taufi(
         let k = st.count as f32 / 7.0;
         derived.thrust_force = base.thrust_force * k;
         if !thrust && st.count > 0 {
-            let accel = s.accel_rate * ACC * k;
+            let accel = crate::ship::sc2_accel(s.accel_rate, s.hotspot_rate) * k;
             let nv = vel.0 + fwd(rot) * accel * dt;
             if nv.length() <= derived.speed_max || nv.length() <= vel.0.length() {
                 vel.0 = nv;
@@ -961,7 +964,7 @@ fn tick_tauhu(
                 }
             }
             batt.current -= s.weapon_drain;
-            st.weapon_cd = frames_s(s.weapon_rate as f32);
+            st.weapon_cd += frames_s(s.weapon_rate as f32);
         }
         if !held {
             st.latch = false;
@@ -980,7 +983,7 @@ fn tick_tauhu(
                 st.mode = false;
                 st.latch = false;
                 recharge.remaining_s = 0.0;
-                st.special_cd = frames_s(s.special_rate as f32);
+                st.special_cd += frames_s(s.special_rate as f32);
                 vel.0 = st.jump * s.speed_max * VEL * 0.6;
                 let me_r = crate::ship::physics_spec(*class).collider_radius;
                 if planets.iter().any(|(pp, pl)| md(pos.0, pp.0).length() < pl.radius + me_r) {
@@ -1045,7 +1048,7 @@ fn tick_taume(
                 t: 0.0,
             });
             batt.current -= s.weapon_drain;
-            st.weapon_cd = frames_s(s.weapon_rate as f32);
+            st.weapon_cd += frames_s(s.weapon_rate as f32);
         }
         // Banking (TW sign: + = right). Turn rate follows bank·|bank|.
         let left = inputs.pressed(slot, input::INPUT_LEFT);
@@ -1124,7 +1127,7 @@ fn tick_tausl(
                 commands.entity(b).insert(LineShot { life0: life, kind: 1 });
             }
             batt.current -= s.weapon_drain;
-            st.weapon_cd = frames_s(s.weapon_rate as f32);
+            st.weapon_cd += frames_s(s.weapon_rate as f32);
         }
         let mut activate = false;
         if inputs.pressed(slot, input::INPUT_SPECIAL) {
@@ -1136,7 +1139,7 @@ fn tick_tausl(
                     } else {
                         st.count += 1;
                         batt.current -= s.special_drain;
-                        st.special_cd = frames_s(s.special_rate as f32);
+                        st.special_cd += frames_s(s.special_rate as f32);
                         if st.count >= 20 {
                             activate = true;
                         }
@@ -1285,7 +1288,7 @@ fn tick_tauto(
                 commands.entity(b).insert(B7Anim { frames: frames(&assets, "tauto", (0..6).map(|i| format!("shot_a{i:02}_bmp.png"))), frame_s: 0.05, t: 0.0 });
             }
             batt.current -= drain;
-            st.weapon_cd = frames_s(rate as f32);
+            st.weapon_cd += frames_s(rate as f32);
         }
     }
 }
@@ -1341,7 +1344,7 @@ fn tick_tautu(
             st.timer2 = 0.051;
             st.timer = 0.0;
             batt.current -= s.weapon_drain;
-            st.weapon_cd = frames_s(s.weapon_rate as f32);
+            st.weapon_cd += frames_s(s.weapon_rate as f32);
         }
         if st.timer2 > 0.0 {
             st.timer2 -= dt;
@@ -1528,13 +1531,13 @@ fn tick_telno(
                 ));
                 st.count -= 1;
                 batt.current -= s.weapon_drain;
-                st.weapon_cd = frames_s(s.weapon_rate as f32);
+                st.weapon_cd += frames_s(s.weapon_rate as f32);
             }
         }
         if gate(inputs.pressed(slot, input::INPUT_SPECIAL), st.special_cd, &batt, s.special_drain) && st.count < 5 {
             st.count += 1;
             batt.current -= s.special_drain;
-            st.special_cd = frames_s(s.special_rate as f32);
+            st.special_cd += frames_s(s.special_rate as f32);
         }
         let _ = rot;
         // The bubble: swallow enemy shots, scorch enemy ships.
@@ -1644,7 +1647,7 @@ fn tick_tougr(
                 shot(&mut commands, e, at, fwd(rot), Vec2::ZERO, v, 1, 20.0 * RANGE / v, sprite_of(&assets, "tougr", "shot_a01.png", 10.0), 4.0);
             }
             batt.current -= s.weapon_drain;
-            st.weapon_cd = frames_s(s.weapon_rate as f32);
+            st.weapon_cd += frames_s(s.weapon_rate as f32);
         }
         if gate(inputs.pressed(slot, input::INPUT_SPECIAL), st.special_cd, &batt, s.special_drain) {
             let l = 5.0 * RANGE * (0.1 + 0.9 * (TAU * st.clock / 2.0).sin());
@@ -1741,7 +1744,7 @@ fn tick_trige(
             shot(&mut commands, e, tpos + dir * (GEMINI_ARM / 32.0), dir, Vec2::ZERO, speed, 1, 50.0 * RANGE / speed, sprite_of(&assets, "trige", "shot_a01.png", 15.0), 4.0);
             st.ang_speed = TRIGE_SPEED_MIN;
             batt.current -= s.weapon_drain;
-            st.weapon_cd = frames_s(s.weapon_rate as f32);
+            st.weapon_cd += frames_s(s.weapon_rate as f32);
         }
         if let Some(Ok((mut p, mut r, mut v))) = st.linked.map(|l| turrets.get_mut(l)) {
             p.0 = tpos;
@@ -1842,7 +1845,7 @@ fn tick_tulra(
         if gate(fire, st.weapon_cd, &batt, s.weapon_drain) && st.dist > TULKON_MIN {
             st.dist -= TULKON_PULL;
             batt.current -= s.weapon_drain;
-            st.weapon_cd = frames_s(s.weapon_rate as f32);
+            st.weapon_cd += frames_s(s.weapon_rate as f32);
         }
         st.dist = st.dist.clamp(TULKON_MIN, TULKON_MAX);
         let f = fwd(rot);
@@ -1909,7 +1912,7 @@ fn tick_tulra(
                 B7Anim { frames: frames(&assets, "tulra", (1..=64).map(|i| format!("shot_b{i:02}.png"))), frame_s: 0.05, t: (st.count % 64) as f32 * 0.05 },
             ));
             batt.current -= s.special_drain;
-            st.special_cd = frames_s(s.special_rate as f32);
+            st.special_cd += frames_s(s.special_rate as f32);
         }
     }
     for (be, v) in batted {

@@ -96,6 +96,9 @@ pub fn rotation_frame_filename(class: ShipClass, frame: usize) -> Option<String>
 #[derive(Component, Debug, Default, Clone)]
 pub struct B4State {
     pub weapon_cd: f32,
+    /// `weapon_cd` as last seen by `ship::recharge_reset_on_fire`; a rise
+    /// since then means the weapon fired.
+    pub cd_seen: f32,
     pub special_cd: f32,
     /// herex: cloak fade (s, 0..0.3). impka: heat-decay step. ktesa: drain step.
     pub timer_a: f32,
@@ -541,8 +544,8 @@ type MeQuery<'w, 's, F = ()> = Query<
 >;
 
 fn cool(st: &mut B4State, dt: f32) {
-    st.weapon_cd = (st.weapon_cd - dt).max(0.0);
-    st.special_cd = (st.special_cd - dt).max(0.0);
+    if st.weapon_cd > 0.0 { st.weapon_cd -= dt; }
+    if st.special_cd > 0.0 { st.special_cd -= dt; }
 }
 
 // ---------------------------------------------------------------------
@@ -572,18 +575,18 @@ fn tick_herex(
             st.flag = false;
             shot(&mut commands, &assets, e, local(pos.0, rot, Vec2::new(0.0, 54.0)), fwd(rot), vel.0, speed, 4, life, path("herex", "shot_a01.png".into()), 22.0, 5.0);
             batt.current -= s.weapon_drain;
-            st.weapon_cd = frames_s(s.weapon_rate as f32);
+            st.weapon_cd += frames_s(s.weapon_rate as f32);
         }
         // `calculate_fire_special`: holding toggles every special_rate;
         // cloaking costs special_drain, decloaking is free.
         if inputs.pressed(slot, input::INPUT_SPECIAL) && st.special_cd <= 0.0 {
             if st.flag {
                 st.flag = false;
-                st.special_cd = frames_s(s.special_rate as f32);
+                st.special_cd += frames_s(s.special_rate as f32);
             } else if batt.current >= s.special_drain {
                 st.flag = true;
                 batt.current -= s.special_drain;
-                st.special_cd = frames_s(s.special_rate as f32);
+                st.special_cd += frames_s(s.special_rate as f32);
             }
         }
         st.timer_a = if st.flag { (st.timer_a + dt).min(0.3) } else { (st.timer_a - dt).max(0.0) };
@@ -633,7 +636,7 @@ fn tick_ilwsp(
                 });
             }
             batt.current -= s.weapon_drain;
-            st.weapon_cd = frames_s(s.weapon_rate as f32);
+            st.weapon_cd += frames_s(s.weapon_rate as f32);
         }
         if gate(inputs.pressed(slot, input::INPUT_SPECIAL), st.special_cd, &batt, s.special_drain) {
             let mut rng = rand.keyed(salt("ilwsp"), ship_key(slot, pos.0));
@@ -652,7 +655,7 @@ fn tick_ilwsp(
                 ));
             }
             batt.current -= s.special_drain;
-            st.special_cd = frames_s(s.special_rate as f32);
+            st.special_cd += frames_s(s.special_rate as f32);
         }
     }
 }
@@ -828,7 +831,7 @@ fn tick_impka(
             }
             if st.weapon_cd <= 0.0 {
                 batt.current += s.weapon_drain;
-                st.weapon_cd = frames_s(s.weapon_rate as f32);
+                st.weapon_cd += frames_s(s.weapon_rate as f32);
             }
         }
         // The blade: 3·(heat/max)² per TW frame to the first thing it touches.
@@ -870,7 +873,7 @@ fn tick_impka(
                     }
                 }
                 batt.current -= s.special_drain;
-                st.special_cd = frames_s(s.special_rate as f32);
+                st.special_cd += frames_s(s.special_rate as f32);
             }
         }
     }
@@ -998,7 +1001,7 @@ fn tick_jnkla(
                 commands.entity(m).insert(LazelMissile);
             }
             batt.current -= s.weapon_drain;
-            st.weapon_cd = frames_s(s.weapon_rate as f32);
+            st.weapon_cd += frames_s(s.weapon_rate as f32);
         }
         let held = inputs.pressed(slot, input::INPUT_SPECIAL);
         for i in 0..8 {
@@ -1232,7 +1235,7 @@ fn tick_jurcu(
             let p = marker(&mut commands, pos.0, sprite, 0.2);
             commands.entity(p).insert(Portal { slot, age: 0.0, acc: 0.0 });
             batt.current -= s.special_drain;
-            st.special_cd = frames_s(s.special_rate as f32);
+            st.special_cd += frames_s(s.special_rate as f32);
         }
     }
 }
@@ -1348,7 +1351,7 @@ fn tick_jygst(
             let n = shot(&mut commands, &assets, e, local(pos.0, rot, Vec2::new(x, y)), dir, vel.0, speed, damage, r / speed, path("jygst", "shot_b01.png".into()), 22.0, 5.0);
             commands.entity(n).insert(JygShot { beacon: pos.0 + fwd(rot) * range / 3.0, stray, minturn, maxturn });
             batt.current -= s.weapon_drain;
-            st.weapon_cd = frames_s(s.weapon_rate as f32);
+            st.weapon_cd += frames_s(s.weapon_rate as f32);
         }
         let mine = bubbles.iter().filter(|b| b.owner == Some(e)).count();
         if mine < 12 && gate(inputs.pressed(slot, input::INPUT_SPECIAL), st.special_cd, &batt, s.special_drain) {
@@ -1360,7 +1363,7 @@ fn tick_jygst(
             let b = marker(&mut commands, pos.0 + d * dist, sprite, 0.45);
             commands.entity(b).insert(JygBubble { owner: Some(e), slot, dist, dangle, angle: dir_angle(d), countdown: 1.0 + rng.f32() * 2.0 });
             batt.current -= s.special_drain;
-            st.special_cd = frames_s(s.special_rate as f32);
+            st.special_cd += frames_s(s.special_rate as f32);
         }
     }
 }
@@ -1540,13 +1543,13 @@ fn tick_kahbo(
                     st.large = Some(b);
                 }
                 batt.current -= drain;
-                st.weapon_cd = frames_s(rate);
+                st.weapon_cd += frames_s(rate);
             }
         }
         if gate(inputs.pressed(slot, input::INPUT_SPECIAL), st.special_cd, &batt, s.special_drain) {
             st.level = (st.level + 1) % 3;
             batt.current -= s.special_drain;
-            st.special_cd = frames_s(s.special_rate as f32);
+            st.special_cd += frames_s(s.special_rate as f32);
         }
         // Releasing fire turns the large boomerang back.
         if !inputs.pressed(slot, input::INPUT_FIRE) {
@@ -1687,7 +1690,7 @@ fn tick_klidr(
             let t = shot(&mut commands, &assets, e, local(pos.0, rot, Vec2::new(0.0, 32.0)), fwd(rot), Vec2::ZERO, v, 5, 3.1, path("klidr", "shot_a00_bmp.png".into()), 48.0, 8.0);
             commands.entity(t).insert(KlTorp { age: 0.0, v, dir: fwd(rot) });
             batt.current -= s.weapon_drain;
-            st.weapon_cd = frames_s(s.weapon_rate as f32);
+            st.weapon_cd += frames_s(s.weapon_rate as f32);
         }
         if gate(inputs.pressed(slot, input::INPUT_SPECIAL), st.special_cd, &batt, s.special_drain) {
             // `FindMissileTarget`: the locked target if in range, else the nearest.
@@ -1721,7 +1724,7 @@ fn tick_klidr(
             let m = shot(&mut commands, &assets, e, pos.0, dir, Vec2::ZERO, mspeed, 1, mrange / mspeed, path("klidr", "shot_c01_bmp.png".into()), 20.0, 5.0);
             commands.entity(m).insert(KlMissile { target: target.map(|t| t.0), turn: sc2_turning(0.25) });
             batt.current -= s.special_drain;
-            st.special_cd = frames_s(s.special_rate as f32);
+            st.special_cd += frames_s(s.special_rate as f32);
         }
     }
 }
@@ -1805,7 +1808,7 @@ fn tick_koaja(
             let m = shot(&mut commands, &assets, e, pos.0, -fwd(rot), vel.0, 6.0 * VEL, 0, 4.0, path("koaja", "shot_a01_bmp.png".into()), 80.0, 6.0);
             commands.entity(m).insert((KoaMissile { t: 0.5, phase: 0, facing: fwd(rot) }, Swept));
             batt.current -= s.weapon_drain;
-            st.weapon_cd = frames_s(s.weapon_rate as f32);
+            st.weapon_cd += frames_s(s.weapon_rate as f32);
         }
         if gate(inputs.pressed(slot, input::INPUT_SPECIAL), st.special_cd, &batt, s.special_drain) {
             let mut rng = rand.keyed(salt("koaja"), ship_key(slot, pos.0));
@@ -1817,7 +1820,7 @@ fn tick_koaja(
                 st.sign = -st.sign;
             }
             batt.current -= s.special_drain;
-            st.special_cd = frames_s(s.special_rate as f32);
+            st.special_cd += frames_s(s.special_rate as f32);
         }
     }
 }
@@ -1888,14 +1891,14 @@ fn tick_korsn(
             let m = shot(&mut commands, &assets, e, local(pos.0, rot, Vec2::new(0.0, 40.0)), fwd(rot), vel.0, speed, 7, life, path("korsn", "shot_a01.png".into()), 60.0, 6.0);
             commands.entity(m).insert(Swept);
             batt.current -= s.weapon_drain;
-            st.weapon_cd = frames_s(s.weapon_rate as f32);
+            st.weapon_cd += frames_s(s.weapon_rate as f32);
         }
         if gate(inputs.pressed(slot, input::INPUT_SPECIAL), st.special_cd, &batt, s.special_drain) {
             if vel.0.length() > 0.00001 {
                 vel.0 = Vec2::ZERO;
                 batt.current -= s.special_drain;
             }
-            st.special_cd = frames_s(s.special_rate as f32);
+            st.special_cd += frames_s(s.special_rate as f32);
         }
     }
 }
@@ -2052,7 +2055,7 @@ fn tick_ktesa(
             der.target_omega = normal[2] * tr;
             st.timer_a = 0.0;
             batt.current -= s.special_drain;
-            st.special_cd = frames_s(s.special_rate as f32);
+            st.special_cd += frames_s(s.special_rate as f32);
         }
         if batt.current > batt.max && crew.current < crew.max {
             crew.current += 1;

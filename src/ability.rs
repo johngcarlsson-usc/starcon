@@ -334,9 +334,10 @@ fn dispatch_primary(
         Option<&crate::ultimate::PkunkClone>,
         Option<&crate::ai::AiControlled>,
         Option<&Invisible>,
+        Option<&mut crate::ship::RechargeTimer>,
     )>,
 ) {
-    for (entity, ship, abilities, mut pos, rot, mut vel, mut cd, mut batt, mut crew, mmrxf_active, pkunk_clone, ai, invisible) in &mut q {        // While Mmrnmhrm's ultimate is active the tangled laser
+    for (entity, ship, abilities, mut pos, rot, mut vel, mut cd, mut batt, mut crew, mmrxf_active, pkunk_clone, ai, invisible, recharge) in &mut q {        // While Mmrnmhrm's ultimate is active the tangled laser
         // owns the primary. Skip the normal Mmrxf beams so the
         // two don't stack.
         if mmrxf_active.is_some() {
@@ -381,7 +382,12 @@ fn dispatch_primary(
             rng: &mut rng,
         };
         apply_kind(&mut ctx, &abilities.primary.kind);
-        cd.0 = abilities.primary.cooldown_s;
+        cd.0 += abilities.primary.cooldown_s;
+        // Canon (mship.cpp:783): firing restarts the recharge timer when
+        // RechargeAmount > 1.
+        if let Some(mut t) = recharge {
+            crate::ship::restart_recharge_on_fire(&ship.stats, &mut t);
+        }
         // Canon Ilwrath: firing the primary uncloaks the ship as a
         // side effect (`shpilwav.cpp:activate_weapon` sets
         // `cloak = FALSE` after spawning the shot). Apply to any
@@ -510,12 +516,9 @@ fn dispatch_special(
             }
             batt.current = (batt.current - ship.stats.special_drain).max(0);
         }
-        // Specials reuse weapon_damage for projectile damage today;
-        // when a per-ability damage override is needed (e.g. Syreen
-        // siren song damage scales with range, not weapon_damage),
-        // that lands as a `damage_override: Option<i32>` field on
-        // `VolleySpec`. Not needed yet.
-        let damage = ship.stats.weapon_damage.max(1);
+        // Special projectiles use the `.ini` `[Special] Damage`
+        // (Spathi rear missile 2, Kohr-Ah F.R.I.E.D. 3).
+        let damage = ship.stats.special_damage.max(1);
         let mut rng = rand.keyed(crate::rng::salt("special"), crate::rng::ship_key(ship.player_slot, pos.0));
         let mut ctx = AbilityCtx {
             commands: &mut commands,
@@ -532,7 +535,7 @@ fn dispatch_special(
             rng: &mut rng,
         };
         apply_kind(&mut ctx, &abilities.special.kind);
-        cd.0 = abilities.special.cooldown_s;
+        cd.0 += abilities.special.cooldown_s;
         // Canon special SFX. sampleSpecial[0] = wave_b01.wav for
         // every ship. Pkunk is the only canon ship with multiple
         // sampleSpecial entries (the 14 taunt clips); pick one
@@ -922,7 +925,7 @@ fn spawn_volley(ctx: &mut AbilityCtx, volley: &VolleySpec) {
             ctx.entity,
             ctx.pos.0 + world_pos_offset,
             world_dir,
-            ctx.vel.0,
+            ctx.vel.0 * canon_relativity(&ctx.ship.stats.code, volley),
             volley,
             ctx.damage,
         );
@@ -941,6 +944,21 @@ fn spawn_volley(ctx: &mut AbilityCtx, volley: &VolleySpec) {
     }
 }
 
+/// Share of the firing ship's velocity a generic projectile inherits.
+/// Canon: `HomingMissile` passes 0; plain `Shot`/`Missile`/`AnimatedShot`
+/// use `game->shot_relativity` (0.49) unless the ship's `.cpp` passes its
+/// own value. Per-ship values from the audit (docs/PARITY_AUDIT.md).
+pub(crate) fn canon_relativity(code: &str, volley: &VolleySpec) -> f32 {
+    match code {
+        // Explicit relativity 1.0 in the ship's activate_weapon.
+        "pkufu" | "ilwav" => 1.0,
+        // VUX limpet: velocity overwritten on spawn (shpvuxin.cpp:104).
+        _ if volley.is_limpet => 0.0,
+        _ if volley.homing_turn_rate > 0.0 => 0.0,
+        _ => crate::ship::SHOT_RELATIVITY,
+    }
+}
+
 fn spawn_one_projectile(
     commands: &mut Commands,
     assets: &AssetServer,
@@ -951,6 +969,7 @@ fn spawn_one_projectile(
     volley: &VolleySpec,
     damage: i32,
 ) -> Entity {
+    // `ship_vel` is already scaled by the canon relativity.
     let projectile_vel = ship_vel + world_dir * volley.speed;
     // Sprite frame 1 points +Y (up). Rotate by the velocity vector's
     // angle minus π/2 so the art faces the direction of travel at spawn.
@@ -977,14 +996,11 @@ fn spawn_one_projectile(
         Transform::from_translation(muzzle.extend(0.5)),
         RigidBody::Dynamic,
         Collider::circle(volley.sprite_size * 0.5),
-        // Projectile mass scales with damage. The collision impulse
-        // Avian imparts on the target is mass·velocity, so this gives
-        // heavy weapons (Mycon plasmoid dmg=10, Kzer-Za fusion dmg=6,
-        // Druuge cannon dmg=6) a real physical kick on top of their
-        // crew damage — heavy hits visibly spin / shove the target
-        // in Inertial mode. Spathi-pellet (dmg=1) stays at 0.5 kg
-        // so machine-gun fire doesn't make ships endlessly tumble.
-        Mass(0.5 + damage.max(0) as f32 * 0.4),
+        // Canon shots have mass 0 (mframe.cpp:1055): they never push what
+        // they hit. A sensor reports the contact without a physical shove,
+        // like the sc3/twl shots.
+        Sensor,
+        Mass(0.3),
         // `Position` is required because `PhysicsTransformConfig::
         // transform_to_position` is disabled — without this Avian
         // would default the projectile to (0, 0) on its first sync

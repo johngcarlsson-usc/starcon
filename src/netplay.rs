@@ -214,10 +214,23 @@ impl NetLaunchParams {
 /// their code; the public bucket is keyed by the humans/AI mix only.
 pub fn room_path(room: Option<&str>, humans: usize, ai: usize, heist: bool) -> String {
     // Heist players only ever meet other heist players.
-    let mode = if heist { "-heist" } else { "" };
+    // Peers must agree on the arena layout, so it's part of the key.
+    let mode = if heist {
+        "-heist"
+    } else if crate::physics::arena_pref_canon() {
+        "-canon"
+    } else {
+        ""
+    };
+    // Likewise the steering model (Inertial, the default, keeps the old key).
+    let steer = match crate::ship::steering_key() {
+        0 => "-sd",
+        1 => "-sc",
+        _ => "",
+    };
     match room {
-        Some(code) => format!("starcon-r{code}-h{humans}-a{ai}{mode}"),
-        None => format!("starcon-h{humans}-a{ai}{mode}"),
+        Some(code) => format!("starcon-r{code}-h{humans}-a{ai}{mode}{steer}"),
+        None => format!("starcon-h{humans}-a{ai}{mode}{steer}"),
     }
 }
 

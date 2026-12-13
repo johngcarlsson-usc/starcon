@@ -15,7 +15,7 @@
 use avian2d::prelude::Position;
 use bevy::prelude::*;
 
-use crate::physics::ARENA_HALF_EXTENT;
+use crate::physics::arena_half;
 use crate::ship::{CapitalCore, CapitalShip, CoreAperture, MatchConfig, PowerUp, Ship, Turret};
 
 pub struct MinimapPlugin;
@@ -180,8 +180,8 @@ fn update_minimap(
     // is up, screen y is down, so v is flipped. Positions are already
     // wrapped into [-half, half] by `wrap_arena` each physics tick.
     let to_px = |p: Vec2| -> Vec2 {
-        let u = (p.x + ARENA_HALF_EXTENT) / (ARENA_HALF_EXTENT * 2.0);
-        let v = (p.y + ARENA_HALF_EXTENT) / (ARENA_HALF_EXTENT * 2.0);
+        let u = (p.x + arena_half()) / (arena_half() * 2.0);
+        let v = (p.y + arena_half()) / (arena_half() * 2.0);
         Vec2::new(u.clamp(0.0, 1.0) * MAP_SIZE, (1.0 - v.clamp(0.0, 1.0)) * MAP_SIZE)
     };
 

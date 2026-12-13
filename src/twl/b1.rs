@@ -102,6 +102,9 @@ pub fn rotation_frame_filename(class: ShipClass, frame: usize) -> Option<String>
 #[derive(Component, Debug, Default, Clone)]
 pub struct B1State {
     pub weapon_cd: f32,
+    /// `weapon_cd` as last seen by `ship::recharge_reset_on_fire`; a rise
+    /// since then means the weapon fired.
+    pub cd_seen: f32,
     pub special_cd: f32,
     /// Crew seen at the end of the last tick (damage bookkeeping:
     /// Arilou cloak, Ayron parts, Bipole hulls, Bogg herd).
@@ -708,8 +711,8 @@ fn tick_aktgu(
         if *class != ShipClass::Aktgu {
             continue;
         }
-        st.weapon_cd = (st.weapon_cd - dt).max(0.0);
-        st.special_cd = (st.special_cd - dt).max(0.0);
+        if st.weapon_cd > 0.0 { st.weapon_cd -= dt; }
+        if st.special_cd > 0.0 { st.special_cd -= dt; }
         let slot = ship.player_slot;
         let special = inputs.pressed(slot, input::INPUT_SPECIAL);
         if !special && gate(inputs.pressed(slot, input::INPUT_FIRE), st.weapon_cd, &batt, 1) {
@@ -719,7 +722,7 @@ fn tick_aktgu(
                 batt.current -= 3;
             }
             batt.current -= 1;
-            st.weapon_cd = frames_s(0.0);
+            st.weapon_cd += frames_s(0.0);
         }
         if gate(special, st.special_cd, &batt, 21) {
             let mut mine: Vec<(f32, Entity)> = sats
@@ -743,7 +746,7 @@ fn tick_aktgu(
                 Transform::from_translation(pos.0.extend(0.4)),
             ));
             batt.current -= 21;
-            st.special_cd = frames_s(6.0);
+            st.special_cd += frames_s(6.0);
         }
     }
 }
@@ -933,8 +936,8 @@ fn tick_alckr(
         let t = st.turbo.clamp(0.15, 1.0);
         // The ship's own clock runs 1/t times faster than the world's.
         let my_dt = dt / t;
-        st.weapon_cd = (st.weapon_cd - my_dt).max(0.0);
-        st.special_cd = (st.special_cd - my_dt).max(0.0);
+        if st.weapon_cd > 0.0 { st.weapon_cd -= my_dt; }
+        if st.special_cd > 0.0 { st.special_cd -= my_dt; }
         recharge.remaining_s -= my_dt - dt;
         let slot = ship.player_slot;
         let fire = inputs.pressed(slot, input::INPUT_FIRE);
@@ -964,7 +967,7 @@ fn tick_alckr(
                 st.linked = Some(l);
             }
             batt.current -= 3;
-            st.weapon_cd = frames_s(3.0);
+            st.weapon_cd += frames_s(3.0);
         }
         // `calculate_fire_special`: each 100 ms of the ship's clock,
         // holding slows the world by 0.08 (to 0.15), releasing restores
@@ -977,7 +980,7 @@ fn tick_alckr(
             } else if st.turbo < 1.0 {
                 st.turbo = (st.turbo + 0.13).min(1.0);
             }
-            st.special_cd = frames_s(1.0);
+            st.special_cd += frames_s(1.0);
         }
         // Dial turns with the time warp (visual).
         st.dial = wrap_pi(st.dial + (st.turbo - 1.0) * dt * 1000.0 / st.turbo * DEG);
@@ -1105,8 +1108,8 @@ fn tick_aritr(
             st.resid = taken_f - taken;
             crew.current += lost - taken as i32;
         }
-        st.weapon_cd = (st.weapon_cd - dt).max(0.0);
-        st.special_cd = (st.special_cd - dt).max(0.0);
+        if st.weapon_cd > 0.0 { st.weapon_cd -= dt; }
+        if st.special_cd > 0.0 { st.special_cd -= dt; }
         let slot = ship.player_slot;
         let s = &ship.stats;
         let mut uncloak = false;
@@ -1128,16 +1131,16 @@ fn tick_aritr(
                 );
             }
             batt.current -= 2;
-            st.weapon_cd = frames_s(3.0);
+            st.weapon_cd += frames_s(3.0);
         }
         if inputs.pressed(slot, input::INPUT_SPECIAL) && st.special_cd <= 0.0 {
             if st.cloak {
                 uncloak = true;
-                st.special_cd = frames_s(7.0);
+                st.special_cd += frames_s(7.0);
             } else if batt.current >= 9 {
                 st.cloak = true;
                 batt.current -= 9;
-                st.special_cd = frames_s(7.0);
+                st.special_cd += frames_s(7.0);
             }
         }
         if uncloak && st.cloak {
@@ -1189,7 +1192,7 @@ fn aritr_move(
         let slot = ship.player_slot;
         let l = inputs.pressed(slot, input::INPUT_LEFT);
         let r = inputs.pressed(slot, input::INPUT_RIGHT);
-        let a = ship.stats.accel_rate * ACC * dt;
+        let a = crate::ship::sc2_accel(ship.stats.accel_rate, ship.stats.hotspot_rate) * dt;
         let max = ship.stats.speed_max * VEL;
         if l && r {
             accelerate_tw(&mut vel.0, -fwd(rot), a / 2.0, max);
@@ -1271,7 +1274,7 @@ fn tick_artem(
         if *class != ShipClass::Artem {
             continue;
         }
-        st.weapon_cd = (st.weapon_cd - dt).max(0.0);
+        if st.weapon_cd > 0.0 { st.weapon_cd -= dt; }
         if let Some(w) = st.linked {
             match waves.get(w) {
                 Ok(wave) if wave.dist <= range / 2.0 => {}
@@ -1290,7 +1293,7 @@ fn tick_artem(
             st.linked = Some(w);
             st.ready = false;
             batt.current -= 1;
-            st.weapon_cd = frames_s(0.0);
+            st.weapon_cd += frames_s(0.0);
         }
     }
 }
@@ -1315,7 +1318,7 @@ fn artem_move(
             &mut Rotation,
             &mut LinearVelocity,
             &mut AngularVelocity,
-            &mut ConstantLocalForce,
+            &mut crate::ship::ThrustForce,
             &mut ConstantTorque,
         )>,
     )>,
@@ -1343,7 +1346,7 @@ fn artem_move(
         let l = inputs.pressed(slot, input::INPUT_LEFT);
         let r = inputs.pressed(slot, input::INPUT_RIGHT);
         let th = inputs.pressed(slot, input::INPUT_THRUST);
-        let a = ship.stats.accel_rate * ACC * dt;
+        let a = crate::ship::sc2_accel(ship.stats.accel_rate, ship.stats.hotspot_rate) * dt;
         let max = ship.stats.speed_max * VEL;
         let f = fwd(&rot);
         if th {
@@ -1466,8 +1469,8 @@ fn tick_ayrbs(
                 st.recharge_t += frames_s(20.0) / dyn_ as f32;
             }
         }
-        st.weapon_cd = (st.weapon_cd - dt).max(0.0);
-        st.special_cd = (st.special_cd - dt).max(0.0);
+        if st.weapon_cd > 0.0 { st.weapon_cd -= dt; }
+        if st.special_cd > 0.0 { st.special_cd -= dt; }
         if gate(inputs.pressed(slot, input::INPUT_FIRE), st.weapon_cd, &batt, 1) {
             let dy = (AYRON_NY / 2) as f32 * AYRON_W - 25.0;
             if st.parts[0] > 0 {
@@ -1477,7 +1480,7 @@ fn tick_ayrbs(
                 laser(&mut commands, e, slot, e, Vec2::new(75.0, dy), 0.0, None, 25.0 * RANGE, 1, frames_s(1.0), AYRON_LASER, me.pos);
             }
             batt.current -= 1;
-            st.weapon_cd = frames_s(1.0);
+            st.weapon_cd += frames_s(1.0);
         }
         if gate(inputs.pressed(slot, input::INPUT_SPECIAL), st.special_cd, &batt, 10) {
             let damaged: Vec<usize> = (0..24)
@@ -1489,7 +1492,7 @@ fn tick_ayrbs(
                 st.parts[k] += 1;
                 crew.current += 1;
                 batt.current -= 10;
-                st.special_cd = frames_s(40.0);
+                st.special_cd += frames_s(40.0);
             }
         }
         // Auto-guns: each tracks the nearest enemy ship within its ±60°
@@ -1566,12 +1569,12 @@ fn tick_bahbu(
         if *class != ShipClass::Bahbu {
             continue;
         }
-        st.weapon_cd = (st.weapon_cd - dt).max(0.0);
-        st.special_cd = (st.special_cd - dt).max(0.0);
+        if st.weapon_cd > 0.0 { st.weapon_cd -= dt; }
+        if st.special_cd > 0.0 { st.special_cd -= dt; }
         let slot = ship.player_slot;
         if gate(inputs.pressed(slot, input::INPUT_FIRE), st.weapon_cd, &batt, 0) {
             bahbu_saw(&mut commands, e, slot, e, pos.0, frames_s(0.0));
-            st.weapon_cd = frames_s(0.0);
+            st.weapon_cd += frames_s(0.0);
         }
         let count = mines.iter().filter(|m| m.owner == e && m.kind == ObjKind::BuzzMine).count();
         if count < 2 && gate(inputs.pressed(slot, input::INPUT_SPECIAL), st.special_cd, &batt, 4) {
@@ -1587,7 +1590,7 @@ fn tick_bahbu(
                 Transform::from_translation(pos.0.extend(0.4)),
             ));
             batt.current -= 4;
-            st.special_cd = frames_s(10.0);
+            st.special_cd += frames_s(10.0);
         }
     }
 }
@@ -1631,8 +1634,8 @@ fn tick_batde(
         if *class != ShipClass::Batde {
             continue;
         }
-        st.weapon_cd = (st.weapon_cd - dt).max(0.0);
-        st.special_cd = (st.special_cd - dt).max(0.0);
+        if st.weapon_cd > 0.0 { st.weapon_cd -= dt; }
+        if st.special_cd > 0.0 { st.special_cd -= dt; }
         let slot = ship.player_slot;
         if gate(inputs.pressed(slot, input::INPUT_FIRE), st.weapon_cd, &batt, 6) {
             let speed = 70.0 * VEL;
@@ -1642,7 +1645,7 @@ fn tick_batde(
             );
             commands.entity(m).insert(Homing { target: ship.target, turn_rate: sc2_turning(12.0) });
             batt.current -= 6;
-            st.weapon_cd = frames_s(6.0);
+            st.weapon_cd += frames_s(6.0);
         }
         if gate(inputs.pressed(slot, input::INPUT_SPECIAL), st.special_cd, &batt, 1) {
             // `vel *= 1 - 5·frame_time·1e-3` (25 ms frames).
@@ -1676,7 +1679,7 @@ fn tick_batde(
                 commands.entity(me).try_remove::<Homing>().try_insert(B1Decoy { cloud, turn_rate: h.turn_rate });
             }
             batt.current -= 1;
-            st.special_cd = frames_s(0.25);
+            st.special_cd += frames_s(0.25);
         }
         // Battery leaks one point per 80 units travelled.
         st.drain_dist += vel.0.length() * dt;
@@ -2008,8 +2011,8 @@ fn tick_bipka(
         crew.current = total;
         st.last_crew = crew.current;
 
-        st.weapon_cd = (st.weapon_cd - dt).max(0.0);
-        st.special_cd = (st.special_cd - dt).max(0.0);
+        if st.weapon_cd > 0.0 { st.weapon_cd -= dt; }
+        if st.special_cd > 0.0 { st.special_cd -= dt; }
         let speed = 87.0 * VEL;
         if gate(inputs.pressed(slot, input::INPUT_FIRE), st.weapon_cd, &batt, 2) {
             // Each activation toggles both hulls' `shooting`; they take turns.
@@ -2028,14 +2031,14 @@ fn tick_bipka(
                 st.shoot_left = !st.shoot_left;
             }
             batt.current -= 2;
-            st.weapon_cd = frames_s(1.0);
+            st.weapon_cd += frames_s(1.0);
         }
         let special = inputs.pressed(slot, input::INPUT_SPECIAL);
         if st.single == 0 {
             if gate(special, st.special_cd, &batt, 2) && st.range < BIPKA_MAX {
                 st.range = (st.range + 24.0).min(BIPKA_MAX);
                 batt.current -= 2;
-                st.special_cd = frames_s(0.0);
+                st.special_cd += frames_s(0.0);
             }
             if st.range > BIPKA_MIN {
                 st.range -= 0.075 * 1000.0 * dt;
@@ -2044,14 +2047,14 @@ fn tick_bipka(
         } else if gate(special, st.special_cd, &batt, 1) && vel.0 != Vec2::ZERO {
             // A lone hull's special is a brake.
             let old = vel.0;
-            let brake = ship.stats.accel_rate * ACC * 0.5 * 0.025;
+            let brake = crate::ship::sc2_accel(ship.stats.accel_rate, ship.stats.hotspot_rate) * 0.5 * 0.025;
             let d = old.normalize();
             accelerate_tw(&mut vel.0, d, -brake, ship.stats.speed_max * VEL);
             if vel.0.dot(old) < 0.0 {
                 vel.0 = Vec2::ZERO;
             }
             batt.current -= 1;
-            st.special_cd = frames_s(0.0);
+            st.special_cd += frames_s(0.0);
         }
     }
 }
@@ -2079,7 +2082,7 @@ fn bipka_move(
         let Some(he) = st.linked else { continue };
         let Ok((_, rpos, mut rrot, mut rvel, mut rav)) = hulls.get_mut(he) else { continue };
         let slot = ship.player_slot;
-        let a = ship.stats.accel_rate * ACC;
+        let a = crate::ship::sc2_accel(ship.stats.accel_rate, ship.stats.hotspot_rate);
         let smax = ship.stats.speed_max * VEL;
         let l = inputs.pressed(slot, input::INPUT_LEFT);
         let r = inputs.pressed(slot, input::INPUT_RIGHT);
@@ -2169,7 +2172,7 @@ type BipkaQ<'w, 's> = Query<
         &'static mut Rotation,
         &'static mut LinearVelocity,
         &'static mut AngularVelocity,
-        &'static mut ConstantLocalForce,
+        &'static mut crate::ship::ThrustForce,
         &'static mut ConstantTorque,
         &'static mut B1State,
     ),
@@ -2223,8 +2226,8 @@ fn tick_bogce(
             st.resid -= extra;
             crew.current += lost - tot as i32;
         }
-        st.weapon_cd = (st.weapon_cd - dt).max(0.0);
-        st.special_cd = (st.special_cd - dt).max(0.0);
+        if st.weapon_cd > 0.0 { st.weapon_cd -= dt; }
+        if st.special_cd > 0.0 { st.special_cd -= dt; }
         let fire = inputs.pressed(slot, input::INPUT_FIRE);
         // Fires once per barrel revolution at full speed.
         if gate(fire, st.weapon_cd, &batt, 1) && st.gun_phase < st.old_phase && st.full_speed && st.delay >= 0.05 {
@@ -2262,7 +2265,7 @@ fn tick_bogce(
                 BoggTracer,
             ));
             batt.current -= 1;
-            st.weapon_cd = weapon_rate;
+            st.weapon_cd += weapon_rate;
         }
         // Barrel spin-up / spin-down.
         if fire && !(batt.current < 1 || st.slowing) {
@@ -2305,7 +2308,7 @@ fn tick_bogce(
                 st.slot_n = 2;
             }
             batt.current -= 7;
-            st.special_cd = frames_s(2.5);
+            st.special_cd += frames_s(2.5);
         }
         // Exhaust: puffs behind the engines; 40 % of them scorch (1 dmg).
         if st.exhaust_t > 0.0 {
@@ -2395,21 +2398,21 @@ fn tick_bubex(
         if *class != ShipClass::Bubex {
             continue;
         }
-        st.weapon_cd = (st.weapon_cd - dt).max(0.0);
-        st.special_cd = (st.special_cd - dt).max(0.0);
+        if st.weapon_cd > 0.0 { st.weapon_cd -= dt; }
+        if st.special_cd > 0.0 { st.special_cd -= dt; }
         let slot = ship.player_slot;
         if gate(inputs.pressed(slot, input::INPUT_FIRE), st.weapon_cd, &batt, 2) {
             let at = local(pos.0, &rot, Vec2::new(10.5 * (st.offset - 1) as f32, 44.0));
             shot(&mut commands, &assets, e, at, fwd(&rot), vel.0, speed, 2, 35.0 * RANGE / speed, sprite_path("bubex", "shot_a00_bmp.png"), 16.0);
             st.offset = (st.offset + 1) % 3;
             batt.current -= 2;
-            st.weapon_cd = frames_s(1.0);
+            st.weapon_cd += frames_s(1.0);
         }
         if gate(inputs.pressed(slot, input::INPUT_SPECIAL), st.special_cd, &batt, 6) {
             st.rev_frame = 6;
             st.rev_t = 0.0;
             batt.current -= 6;
-            st.special_cd = frames_s(1.0);
+            st.special_cd += frames_s(1.0);
         }
         if st.rev_frame > 0 {
             if st.rev_t > 0.0 {
@@ -2467,7 +2470,7 @@ fn tick_chmba(
         let Some(me) = ships.iter().find(|s| s.e == e).copied() else { continue };
         let rot = Rotation::radians(me.angle);
         let slot = ship.player_slot;
-        st.weapon_cd = (st.weapon_cd - dt).max(0.0);
+        if st.weapon_cd > 0.0 { st.weapon_cd -= dt; }
         if gate(inputs.pressed(slot, input::INPUT_FIRE), st.weapon_cd, &batt, 5) {
             for x in [-6.0, 6.0] {
                 let m = shot(
@@ -2477,7 +2480,7 @@ fn tick_chmba(
                 commands.entity(m).insert(ChmbMissile);
             }
             batt.current -= 5;
-            st.weapon_cd = frames_s(4.0);
+            st.weapon_cd += frames_s(4.0);
         }
         let special = inputs.pressed(slot, input::INPUT_SPECIAL);
         let reach = 10.0 * RANGE;
