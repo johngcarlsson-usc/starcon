@@ -72,6 +72,8 @@ enum MenuAction {
     ToggleControls,
     /// Open the key-rebinding panel (`keyconfig`).
     OpenKeys,
+    /// Ship art: HD renders or the classic sprites (`hdart`).
+    ToggleArt,
 }
 
 /// Marks a label whose text mirrors the live value of a setting,
@@ -194,6 +196,7 @@ fn spawn_menu(mut commands: Commands, windows: Query<&Window>, fonts: Res<UiFont
             .with_children(|row| {
                 spawn_setting_button(row, &fonts, MenuAction::CycleSteering, s);
                 spawn_setting_button(row, &fonts, MenuAction::CycleDifficulty, s);
+                spawn_setting_button(row, &fonts, MenuAction::ToggleArt, s);
                 spawn_setting_button(row, &fonts, MenuAction::ToggleControls, s);
                 spawn_setting_button(row, &fonts, MenuAction::OpenKeys, s);
             });
@@ -334,6 +337,7 @@ fn handle_menu_buttons(
     mut touch_visible: ResMut<crate::mobile_controls::TouchButtonsVisible>,
     mut key_config_open: ResMut<crate::keyconfig::KeyConfigOpen>,
     mut team_builder: ResMut<crate::melee::TeamBuilder>,
+    mut art: ResMut<crate::hdart::ShipArt>,
     interactions: Query<(&Interaction, &MenuAction), Changed<Interaction>>,
 ) {
     for (interaction, action) in &interactions {
@@ -494,6 +498,9 @@ fn handle_menu_buttons(
             MenuAction::OpenKeys => {
                 key_config_open.0 = true;
             }
+            MenuAction::ToggleArt => {
+                art.hd = !art.hd;
+            }
         }
     }
 }
@@ -505,6 +512,7 @@ fn update_menu_setting_labels(
     angular: Res<AngularControlOverride>,
     difficulty: Res<AiDifficulty>,
     touch_visible: Res<crate::mobile_controls::TouchButtonsVisible>,
+    art: Res<crate::hdart::ShipArt>,
     mut labels: Query<(&SettingButtonLabel, &mut Text)>,
 ) {
     for (label, mut text) in &mut labels {
@@ -524,6 +532,7 @@ fn update_menu_setting_labels(
                 format!("Touch controls: {}", if touch_visible.0 { "On" } else { "Off" })
             }
             MenuAction::OpenKeys => "Key bindings".to_string(),
+            MenuAction::ToggleArt => format!("Ship art: {}", if art.hd { "HD" } else { "Classic" }),
             _ => continue,
         };
         if text.0 != s {
@@ -537,6 +546,7 @@ fn update_menu_help(
     angular: Res<AngularControlOverride>,
     difficulty: Res<AiDifficulty>,
     touch_visible: Res<crate::mobile_controls::TouchButtonsVisible>,
+    art: Res<crate::hdart::ShipArt>,
     chips: Query<(&Interaction, &MenuAction)>,
     mut last: Local<Option<MenuAction>>,
     mut help: Query<&mut Text, With<MenuHelpText>>,
@@ -549,6 +559,7 @@ fn update_menu_help(
                 | MenuAction::CycleDifficulty
                 | MenuAction::ToggleControls
                 | MenuAction::OpenKeys
+                | MenuAction::ToggleArt
         )
     };
     if let Some((_, a)) = chips
@@ -562,6 +573,7 @@ fn update_menu_help(
         Some(MenuAction::CycleDifficulty) => h::difficulty_help(*difficulty),
         Some(MenuAction::ToggleControls) => h::touch_controls_help(touch_visible.0),
         Some(MenuAction::OpenKeys) => h::KEY_BINDINGS_HELP,
+        Some(MenuAction::ToggleArt) => h::ship_art_help(art.hd),
         _ => MENU_HELP_IDLE,
     };
     for mut t in &mut help {

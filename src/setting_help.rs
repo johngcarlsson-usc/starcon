@@ -50,6 +50,14 @@ pub fn touch_controls_help(on: bool) -> &'static str {
     }
 }
 
+pub fn ship_art_help(hd: bool) -> &'static str {
+    if hd {
+        "Ship art HD: new high-resolution renders where available (more coming); other ships keep their classic sprite. Looks only: hit areas are unchanged."
+    } else {
+        "Ship art Classic: the original sprites for every ship."
+    }
+}
+
 pub const KEY_BINDINGS_HELP: &str = "Key bindings: change which keys each player uses.";
 
 pub fn colliders_help(on: bool) -> &'static str {

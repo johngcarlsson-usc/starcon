@@ -1993,7 +1993,7 @@ fn tick_bipka(
                 st.single = 2;
                 st.left_crew = 0;
                 let frames: Vec<Handle<Image>> = (1..=64).map(|i| assets.load(sprite_path("bipka", &format!("shot_b{i:02}.png")))).collect();
-                commands.entity(e).try_insert(ShipFrames { frames });
+                commands.entity(e).try_insert(ShipFrames::classic(frames));
                 st.linked = None;
                 st.left_crew = right_crew;
             } else if right_crew <= 0 {

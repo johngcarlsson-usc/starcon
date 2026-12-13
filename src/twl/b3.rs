@@ -105,7 +105,7 @@ pub fn insert_ship_components(ec: &mut EntityCommands, class: ShipClass, assets:
         // `.ini` Batt = 10 of BattMax 20.
         ec.insert((
             Battery { current: 10, max: 20 },
-            ShipFrames { frames: vec![assets.load("ships/gerhe/sprites/spec_a01.png")] },
+            ShipFrames::classic(vec![assets.load("ships/gerhe/sprites/spec_a01.png")]),
             Sprite::from_image(assets.load("ships/gerhe/sprites/spec_a01.png")),
             Collider::circle(8.0),
         ));

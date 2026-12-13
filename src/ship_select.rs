@@ -44,6 +44,9 @@ impl Plugin for ShipSelectPlugin {
 
 /// Asset path of a ship's north-facing sprite.
 pub fn ship_art_path(class: ShipClass) -> String {
+    if crate::hdart::use_hd(class) {
+        return crate::hdart::hd_frame_path(class.code(), 0);
+    }
     format!("ships/{}/sprites/{}", class.code(), rotation_frame_filename(class, 0))
 }
 
@@ -553,6 +556,7 @@ pub fn spawn_detail_panel(parent: &mut ChildSpawnerCommands, fonts: &UiFonts, ca
 #[derive(Default)]
 struct DetailFrames {
     class: Option<ShipClass>,
+    hd: bool,
     frames: Vec<Handle<Image>>,
 }
 
@@ -584,13 +588,19 @@ fn update_detail_panel(
         return;
     };
     // Rotate: cycle the 64 frames (single-sprite ships stay still).
-    if cache.class != Some(class) {
+    let hd = crate::hdart::use_hd(class);
+    if cache.class != Some(class) || cache.hd != hd {
         cache.class = Some(class);
-        let single = rotation_frame_filename(class, 0) == rotation_frame_filename(class, 1);
-        let n = if single { 1 } else { 64 };
-        cache.frames = (0..n)
-            .map(|f| assets.load(format!("ships/{}/sprites/{}", class.code(), rotation_frame_filename(class, f))))
-            .collect();
+        cache.hd = hd;
+        cache.frames = if hd {
+            (0..64).map(|f| assets.load(crate::hdart::hd_frame_path(class.code(), f))).collect()
+        } else {
+            let single = rotation_frame_filename(class, 0) == rotation_frame_filename(class, 1);
+            let n = if single { 1 } else { 64 };
+            (0..n)
+                .map(|f| assets.load(format!("ships/{}/sprites/{}", class.code(), rotation_frame_filename(class, f))))
+                .collect()
+        };
     }
     if !cache.frames.is_empty() {
         let n = cache.frames.len();

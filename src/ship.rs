@@ -1656,7 +1656,10 @@ pub(crate) fn ship_layers(slot: usize) -> CollisionLayers {
 pub(crate) fn projectile_layers(slot: usize) -> CollisionLayers {
     let slot = slot.min(3) as u32;
     let memberships = 1u32 << (5 + slot);
-    CollisionLayers::from_bits(memberships, 0xffff_ffffu32)
+    // A ship's own shots pass through each other. Without this a burst
+    // fired at point blank jams up between the two hulls, the shots
+    // shoving each other instead of reaching the target.
+    CollisionLayers::from_bits(memberships, 0xffff_ffffu32 & !memberships)
 }
 
 /// On-add hook for `Projectile`: tag the entity for rollback and stamp
@@ -1672,11 +1675,19 @@ fn projectile_on_add(
     // Fall back to slot 0 if the chain breaks (the firer was already
     // despawned, or the projectile is owned by a non-ship sub-entity).
     let owner = world.get::<Projectile>(ctx.entity).map(|p| p.owner);
-    let slot = owner
-        .and_then(|e| world.get::<Ship>(e).map(|s| s.player_slot))
-        .unwrap_or(0);
-    let layers = projectile_layers(slot);
-    let need_layers = world.get::<CollisionLayers>(ctx.entity).is_none();
+    let owner_slot = owner.and_then(|e| world.get::<Ship>(e).map(|s| s.player_slot));
+    let layers = projectile_layers(owner_slot.unwrap_or(0));
+    // `Collider` requires `CollisionLayers`, so a projectile spawned with
+    // its collider in the same bundle already carries the DEFAULT layers
+    // when this hook runs. Treat default as "not set" and stamp the slot
+    // layers; only layers a weapon chose on purpose (boss bolts, pre-
+    // stamped shots) are left alone.
+    // A shot whose owner isn't a ship (a fighter, a turret) keeps the
+    // default layers: stamping slot 0 would make player 1 immune to it.
+    let need_layers = owner_slot.is_some()
+        && world
+            .get::<CollisionLayers>(ctx.entity)
+            .is_none_or(|l| *l == CollisionLayers::default());
     // Stamp a cross-peer NetId so the host can stream this projectile
     // to the guest (which renders it as a `ProjectileMirror`). Only the
     // authoritative peer ever spawns real `Projectile`s — the guest's
@@ -3078,6 +3089,16 @@ pub(crate) fn spawn_attached_damage_zone(
 #[derive(Component, Clone)]
 pub struct ShipFrames {
     pub frames: Vec<Handle<Image>>,
+    /// Canvas scale of these frames relative to the classic sprites (HD
+    /// art is 2×). The sprite is drawn at 1/scale so the ship keeps its
+    /// in-game size.
+    pub scale: f32,
+}
+
+impl ShipFrames {
+    pub fn classic(frames: Vec<Handle<Image>>) -> Self {
+        Self { frames, scale: 1.0 }
+    }
 }
 
 /// Per-ship state for the Orz Nemesis (`shporzne.cpp`).
@@ -4325,6 +4346,7 @@ fn spawn_ship(
         LastTurnInput::default(),
         ShipFrames {
             frames: frames.to_vec(),
+            scale: frames_scale(class),
         },
         derived,
     );
@@ -4731,6 +4753,7 @@ fn modes_for(
                         derived: tform_derived,
                         mass: stats.mass,
                         frames: base_frames.to_vec(),
+                        frames_scale: frames_scale(class),
                         abilities: tform_abilities,
                         batt_drain_per_tick: 0,
                         revert_on_empty: false,
@@ -4742,6 +4765,7 @@ fn modes_for(
                         derived: yform_derived,
                         mass: stats.mass,
                         frames: yform_frames,
+                        frames_scale: 1.0,
                         abilities: yform_abilities,
                         batt_drain_per_tick: 0,
                         revert_on_empty: false,
@@ -4831,6 +4855,7 @@ fn modes_for(
                         derived: normal_derived,
                         mass: stats.mass,
                         frames: base_frames.to_vec(),
+                        frames_scale: frames_scale(class),
                         abilities: normal_abilities,
                         batt_drain_per_tick: 0,
                         revert_on_empty: false,
@@ -4844,6 +4869,7 @@ fn modes_for(
                         // so the same thrust force accelerates faster.
                         mass: 5.0,
                         frames: blazer_frames,
+                        frames_scale: 1.0,
                         abilities: blazer_abilities,
                         // canonical `recharge_amount = -1` (per-frame
                         // drain). Matches our 1 SC2-frame-per-tick.
@@ -6077,11 +6103,24 @@ pub fn rotation_frame_filename(class: ShipClass, frame: usize) -> String {
     }
 }
 
+/// Canvas scale of the frames `load_rotation_frames` picks for a ship.
+fn frames_scale(class: ShipClass) -> f32 {
+    if crate::hdart::use_hd(class) {
+        crate::hdart::HD_SCALE
+    } else {
+        1.0
+    }
+}
+
 fn load_rotation_frames(
     assets: &AssetServer,
     code: &str,
     class: ShipClass,
 ) -> Vec<Handle<Image>> {
+    // HD art (when enabled and available): always 64 frames, same order.
+    if crate::hdart::use_hd(class) {
+        return (0..64).map(|i| assets.load(crate::hdart::hd_frame_path(code, i))).collect();
+    }
     // 64 rotation frames per ship, 0-indexed (frame 0 = north, CCW).
     // The naming convention varies per ship; `rotation_frame_filename`
     // hides that. Issuing 64 loads unconditionally avoids needing
@@ -6527,9 +6566,15 @@ fn cycle_angular_override(
 /// Safe to write `Transform.rotation` here because we disabled
 /// `PhysicsTransformConfig::transform_to_position`; Avian doesn't
 /// read Transform back into the authoritative `Rotation`.
-pub(crate) fn swap_rotation_frame(mut q: Query<(&Rotation, &ShipFrames, &mut Sprite, &mut Transform)>) {
+pub(crate) fn swap_rotation_frame(
+    images: Res<Assets<Image>>,
+    // Entities whose size this system set for HD frames, so it can undo
+    // that if they switch back to classic frames (mode changes).
+    mut sized: Local<bevy::platform::collections::HashSet<Entity>>,
+    mut q: Query<(Entity, &Rotation, &ShipFrames, &mut Sprite, &mut Transform)>,
+) {
     use std::f32::consts::{PI, TAU};
-    for (rot, frames, mut sprite, mut transform) in &mut q {
+    for (e, rot, frames, mut sprite, mut transform) in &mut q {
         if frames.frames.is_empty() {
             continue;
         }
@@ -6558,6 +6603,15 @@ pub(crate) fn swap_rotation_frame(mut q: Query<(&Rotation, &ShipFrames, &mut Spr
         }
 
         sprite.image = frames.frames[idx].clone();
+        // HD frames are drawn at 1/scale so the ship keeps its size.
+        if frames.scale != 1.0 {
+            if let Some(img) = images.get(&sprite.image) {
+                sprite.custom_size = Some(img.size_f32() / frames.scale);
+                sized.insert(e);
+            }
+        } else if sized.remove(&e) {
+            sprite.custom_size = None;
+        }
         transform.rotation = Quat::from_rotation_z(residual);
     }
 }
@@ -6985,6 +7039,8 @@ pub struct Mode {
     pub derived: ShipPhysicsDerived,
     pub mass: f32,
     pub frames: Vec<Handle<Image>>,
+    /// `ShipFrames::scale` for `frames`.
+    pub frames_scale: f32,
     pub abilities: crate::ability::ShipAbilities,
     /// SC2-frames-per-tick of battery drain. Positive = drain;
     /// negative = bonus recharge; 0 = no effect.
@@ -7059,7 +7115,7 @@ fn tick_ship_modes(
             (
                 m.derived.clone(),
                 m.mass,
-                m.frames.clone(),
+                (m.frames.clone(), m.frames_scale),
                 m.abilities.clone(),
                 m.batt_drain_per_tick,
                 m.revert_on_empty,
@@ -7069,7 +7125,7 @@ fn tick_ship_modes(
         if needs_apply {
             *derived = new_derived;
             *mass = Mass(new_mass);
-            frames.frames = new_frames;
+            (frames.frames, frames.scale) = new_frames;
             commands.entity(entity).try_insert(new_abilities);
             info!(
                 "mode applied: {} (speed_max={:.0}, mass={:.1}, thrust_locked={})",
