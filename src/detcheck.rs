@@ -105,6 +105,7 @@ impl DetCheck {
 ///   d=N        target distance (default 320)
 ///   ang=DEG    attacker heading offset, counter-clockwise (180 = tail on)
 ///   tang=DEG   target heading offset from facing the attacker
+///   tfire      target also holds fire in the fire phase
 ///   thrust=P   hold thrust in phases P (`fire+special+both`, or `all`)
 ///   turn=P     hold turn-left in phases P
 ///   turnr=P    hold turn-right in phases P
@@ -133,6 +134,8 @@ pub struct ShipTestOpts {
     pub hold_special: bool,
     pub ult_tick: Option<u64>,
     pub no_special: bool,
+    /// The target holds fire during the fire phase (shot-vs-shot tests).
+    pub target_fire: bool,
 }
 
 const PH_FIRE: u8 = 1;
@@ -170,6 +173,7 @@ impl ShipTestOpts {
                 "holdsp" => o.hold_special = true,
                 "ult" => o.ult_tick = v.parse().ok(),
                 "nosp" => o.no_special = true,
+                "tfire" => o.target_fire = true,
                 _ => {}
             }
         }
@@ -367,6 +371,8 @@ fn shiptest_script(o: &ShipTestOpts, t: u64, slot: usize) -> PlayerInput {
         if o.ult_tick.is_some_and(|u| t >= u && t < u + 24 && (t - u) % 2 == 0) {
             buttons |= crate::input::INPUT_ULTIMATE;
         }
+    } else if slot == 1 && o.target_fire && shiptest_phase(t) == "fire" {
+        buttons |= INPUT_FIRE;
     }
     PlayerInput { buttons, ..default() }
 }

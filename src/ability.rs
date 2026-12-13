@@ -585,7 +585,7 @@ struct AbilityCtx<'a, 'w, 's> {
     crew: &'a mut Crew,
     damage: i32,
     /// `.ini` Armour of the shots this activation fires (weapon or
-    /// special); 4+ makes them block enemy shots (`ShotArmour`).
+    /// special): how much enemy-shot damage they soak (`ShotArmour`).
     armour: i32,
     /// Present iff the firer is currently cloaked. The Ilwrath
     /// `ToggleInvisibility` reads this to decide whether to cloak or
@@ -950,7 +950,7 @@ fn spawn_volley(ctx: &mut AbilityCtx, volley: &VolleySpec) {
             volley,
             ctx.damage,
         );
-        if ctx.armour >= crate::ship::SHOT_BLOCK_ARMOUR {
+        if ctx.armour > crate::ship::DEFAULT_SHOT_ARMOUR {
             ctx.commands.entity(proj).try_insert(crate::ship::ShotArmour(ctx.armour));
         }
         // Androsynth primary fires wandering bubbles (shpandgu.cpp).

@@ -3809,7 +3809,7 @@ impl Plugin for ShipPlugin {
                 tick_kohma_blade,
                 tick_kohma_passive_blades,
                 tick_projectile_lifetime,
-                resolve_shot_armour,
+                (assign_shot_armour, resolve_shot_collisions).chain(),
                 cycle_homing_targets,
                 steer_homing_projectiles,
                 tick_andro_bubbles,
@@ -7828,52 +7828,113 @@ pub fn canon_accelerate(vel: Vec2, delta_v: Vec2, max_speed: f32) -> Vec2 {
 
 
 
-/// Shots at or above this `.ini` Armour block enemy shots.
-pub const SHOT_BLOCK_ARMOUR: i32 = 4;
+/// Armour a shot starts with when it carries no `ShotArmour` (the
+/// common `.ini` `Armour = 1`: any enemy hit kills it).
+pub const DEFAULT_SHOT_ARMOUR: i32 = 1;
 
-/// Armour on a heavy shot (Kohr-Ah F.R.I.E.D. 99, Kohr-Ah blades 6,
-/// Chenjesu crystal 6, ...). Canon shots collide with enemy shots and
-/// each takes the other's damage off its armour (mshot.cpp
-/// `Shot::inflict_damage` / `handle_damage`); we model that only for
-/// these heavy shots, so ordinary light shots still pass each other.
+/// A shot's remaining armour (`.ini` `[Weapon]/[Special] Armour`).
+/// Canon shots collide with enemy shots and each takes the other's
+/// damage off its armour, dying at 0 (mshot.cpp `Shot::inflict_damage`
+/// / `handle_damage`). Shots without this component have
+/// `DEFAULT_SHOT_ARMOUR`.
 #[derive(Component, Debug, Clone, Copy)]
 pub struct ShotArmour(pub i32);
 
-/// A heavy shot destroys enemy shots it touches and loses armour equal
-/// to their damage, dying itself when that runs out.
-fn resolve_shot_armour(
+/// Give shots spawned by code that doesn't set an armour (the TW-Light
+/// and SC3 ports) their ship's `[Weapon] Armour`.
+fn assign_shot_armour(
     mut commands: Commands,
-    assets: Res<AssetServer>,
-    mut heavy: Query<(Entity, &Projectile, &Position, &Sprite, &Transform, &mut ShotArmour)>,
-    shots: Query<(Entity, &Projectile, &Position, &Sprite, &Transform), Without<ShotArmour>>,
-    slots: Query<&Ship>,
+    new: Query<(Entity, &Projectile), (Added<Projectile>, Without<ShotArmour>)>,
+    ships: Query<&Ship>,
 ) {
-    let slot_of = |e: Entity| slots.get(e).ok().map(|s| s.player_slot);
-    let radius = |sp: &Sprite, xf: &Transform| sp.custom_size.map_or(6.0, |v| v.x.max(v.y) * 0.5) * xf.scale.x.max(0.1);
-    let mut dead: Vec<Entity> = Vec::new();
-    for (he, hp, hpos, hs, hxf, mut armour) in &mut heavy {
-        let hslot = slot_of(hp.owner);
-        let hr = radius(hs, hxf);
-        for (e, p, pos, sp, xf) in &shots {
-            if p.owner == hp.owner || (hslot.is_some() && slot_of(p.owner) == hslot) || dead.contains(&e) {
-                continue;
-            }
-            let r = hr + radius(sp, xf);
-            if crate::physics::min_image(pos.0 - hpos.0).length_squared() > r * r {
-                continue;
-            }
-            spawn_asteroid_explosion(&mut commands, &assets, pos.0, 10.0);
-            dead.push(e);
-            armour.0 -= p.damage.max(1);
-            if armour.0 <= 0 {
-                dead.push(he);
-                break;
-            }
+    for (e, p) in &new {
+        let a = ships.get(p.owner).map_or(0, |s| s.stats.weapon_armour);
+        if a > DEFAULT_SHOT_ARMOUR {
+            commands.entity(e).try_insert(ShotArmour(a));
         }
     }
-    for e in dead {
-        if let Ok(mut ec) = commands.get_entity(e) {
-            ec.sim_despawn();
+}
+
+/// Shot vs shot (canon `SpaceObject::collide` between two shots, both
+/// `inflict_damage`): every pair of overlapping enemy shots trades
+/// damage simultaneously; a shot whose armour drops to 0 dies with a
+/// small spark. Shots of the same ship / side pass through each other
+/// (`collide_flag_sameship = 0`; team play treats a side as one ship).
+/// Order-independent, so it's deterministic under rollback.
+#[allow(clippy::type_complexity)]
+fn resolve_shot_collisions(
+    mut commands: Commands,
+    assets: Res<AssetServer>,
+    mut shots: Query<(
+        Entity,
+        &Projectile,
+        &Position,
+        Option<&avian2d::prelude::ColliderAabb>,
+        Option<&mut ShotArmour>,
+    )>,
+    ships: Query<&Ship>,
+    torpedoes: Query<(), With<AlaryTorpedo>>,
+) {
+    struct S {
+        e: Entity,
+        side: u64,
+        damage: i32,
+        pos: Vec2,
+        r: f32,
+        armour: i32,
+    }
+    let mut list: Vec<S> = shots
+        .iter()
+        .filter(|(e, ..)| torpedoes.get(*e).is_err())
+        .map(|(e, p, pos, aabb, armour)| S {
+            e,
+            // Side: the firing ship's slot, or the owner entity for
+            // shots from non-ship owners (boss turrets, drones).
+            side: ships
+                .get(p.owner)
+                .map_or(p.owner.to_bits() | (1 << 63), |s| s.player_slot as u64),
+            damage: p.damage.max(0),
+            pos: pos.0,
+            r: aabb.map_or(5.0, |a| {
+                let h = a.size() * 0.5;
+                (h.x + h.y) * 0.5
+            }),
+            armour: armour.map_or(DEFAULT_SHOT_ARMOUR, |a| a.0),
+        })
+        .collect();
+    if list.len() < 2 {
+        return;
+    }
+    list.sort_by_key(|s| s.e.to_bits());
+    let mut taken = vec![0i32; list.len()];
+    for a in 0..list.len() {
+        for b in a + 1..list.len() {
+            let (sa, sb) = (&list[a], &list[b]);
+            if sa.side == sb.side {
+                continue;
+            }
+            let r = sa.r + sb.r;
+            if crate::physics::min_image(sb.pos - sa.pos).length_squared() > r * r {
+                continue;
+            }
+            taken[a] += sb.damage;
+            taken[b] += sa.damage;
+        }
+    }
+    for (k, s) in list.iter().enumerate() {
+        if taken[k] == 0 {
+            continue;
+        }
+        let left = s.armour - taken[k];
+        if left <= 0 {
+            spawn_asteroid_explosion(&mut commands, &assets, s.pos, 7.0);
+            if let Ok(mut ec) = commands.get_entity(s.e) {
+                ec.sim_despawn();
+            }
+        } else if let Ok((.., Some(mut a))) = shots.get_mut(s.e) {
+            a.0 = left;
+        } else {
+            commands.entity(s.e).try_insert(ShotArmour(left));
         }
     }
 }
@@ -12498,13 +12559,8 @@ pub(crate) fn handle_projectile_hits(
             continue;
         }
 
-        // Projectile-vs-projectile: pass through silently. Without
-        // this, the 14-22 Chenjesu shatter-shards (or any other
-        // cluster spawn at one point) would collide with each other
-        // on the spawning tick and despawn each other before any
-        // are visibly flying. Canon doesn't model projectile-on-
-        // projectile interactions either — bullets fly past each
-        // other.
+        // Projectile-vs-projectile is resolved by
+        // `resolve_shot_collisions` (armour trade, same side passes).
         if projectiles.get(other_entity).is_ok() {
             continue;
         }
@@ -13000,7 +13056,12 @@ fn tick_attached_damage_zones(
 /// instantly stop on its own hull.
 fn tick_beams(
     mut commands: Commands,
-    (time, mut lasers): (Res<Time<Physics>>, Option<ResMut<crate::vfx::LaserHits>>),
+    (time, mut lasers, shots_q, mut shot_armour): (
+        Res<Time<Physics>>,
+        Option<ResMut<crate::vfx::LaserHits>>,
+        Query<(Entity, &Projectile)>,
+        Query<&mut ShotArmour>,
+    ),
     spatial: avian2d::prelude::SpatialQuery,
     mut beams: Query<
         (Entity, &mut Beam, &mut Transform, &mut Sprite),
@@ -13086,6 +13147,15 @@ fn tick_beams(
         for hull_e in &hull_q {
             excluded.push(hull_e);
         }
+        // Canon lasers pass their own side's shots (collide_flag_sameship)
+        // but stop at and damage enemy shots (SpaceLine hits OBJECT_LAYERS).
+        for (se, sp) in &shots_q {
+            if sp.owner == beam.owner
+                || ship_class_of.get(sp.owner).is_ok_and(|s| s.player_slot == owner_ship.player_slot)
+            {
+                excluded.push(se);
+            }
+        }
         let filter = SpatialQueryFilter::default().with_excluded_entities(excluded);
         let hit = spatial.cast_ray(
             world_origin,
@@ -13118,6 +13188,21 @@ fn tick_beams(
             if let Ok(ast_pos) = asteroid_pos.get(target) {
                 spawn_asteroid_explosion(&mut commands, &assets, ast_pos.0, 24.0);
                 commands.entity(target).sim_despawn();
+            } else if shots_q.get(target).is_ok() {
+                // Enemy shot in the beam: burn its armour down.
+                let dmg = (beam.damage_per_tick * damage_ticks).max(0);
+                if dmg > 0 {
+                    let armour = shot_armour.get(target).map_or(DEFAULT_SHOT_ARMOUR, |a| a.0);
+                    let left = armour - dmg;
+                    if left <= 0 {
+                        spawn_asteroid_explosion(&mut commands, &assets, world_origin + world_dir * hit_t, 7.0);
+                        commands.entity(target).sim_despawn();
+                    } else if let Ok(mut a) = shot_armour.get_mut(target) {
+                        a.0 = left;
+                    } else {
+                        commands.entity(target).try_insert(ShotArmour(left));
+                    }
+                }
             } else if let Ok(target_ship) = ship_class_of.get(target) {
                 let invisible_or_friendly = target_ship.player_slot == owner_ship.player_slot
                     || ship_pos.get(target).is_err();
