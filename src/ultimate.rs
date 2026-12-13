@@ -5096,6 +5096,9 @@ pub struct ChmmrSwarm {
     sats: Vec<Entity>,
     trees: Vec<Vec<SwarmEdge>>,
     tree_hit: [bool; 4],
+    /// Planets in render space (centre, radius): satellites stay out
+    /// of them and no laser edge crosses one.
+    planets: Vec<(Vec2, f32)>,
     /// Hit bursts: (entity, start time, colour index).
     bursts: Vec<(Entity, f32)>,
     built: bool,
@@ -5129,6 +5132,51 @@ fn gabriel_graph(p: &[Vec2]) -> Vec<Vec<usize>> {
         }
     }
     adj
+}
+
+fn seg_hits_disc(a: Vec2, b: Vec2, c: Vec2, r: f32) -> bool {
+    seg_dist(c, a, b).0 < r
+}
+
+/// Drop graph edges that cross a planet, then reconnect any node the
+/// cut stranded with its shortest planet-free link to the root's
+/// component, so every spanning tree still reaches the whole swarm.
+fn connect_around(p: &[Vec2], adj: Vec<Vec<usize>>, planets: &[(Vec2, f32)]) -> Vec<Vec<usize>> {
+    let clear = |i: usize, j: usize| planets.iter().all(|(c, r)| !seg_hits_disc(p[i], p[j], *c, r + 6.0));
+    let mut adj: Vec<Vec<usize>> = adj
+        .iter()
+        .enumerate()
+        .map(|(i, nb)| nb.iter().copied().filter(|&j| clear(i, j)).collect())
+        .collect();
+    loop {
+        let mut seen = vec![false; p.len()];
+        let mut stack = vec![0usize];
+        seen[0] = true;
+        while let Some(u) = stack.pop() {
+            for &v in &adj[u] {
+                if !seen[v] {
+                    seen[v] = true;
+                    stack.push(v);
+                }
+            }
+        }
+        let mut best: Option<(usize, usize, f32)> = None;
+        for i in (0..p.len()).filter(|&i| seen[i]) {
+            for j in (0..p.len()).filter(|&j| !seen[j]) {
+                let d = p[i].distance_squared(p[j]);
+                if best.is_none_or(|b| d < b.2) && clear(i, j) {
+                    best = Some((i, j, d));
+                }
+            }
+        }
+        match best {
+            Some((i, j, _)) => {
+                adj[i].push(j);
+                adj[j].push(i);
+            }
+            None => return adj, // all reached, or the rest is walled off
+        }
+    }
 }
 
 /// Parent array of a spanning tree rooted at 0 (`usize::MAX` = root).
@@ -5239,6 +5287,7 @@ pub fn tick_chmmr_ultimate(
     mut fx: Query<(&mut Transform, &mut Sprite), With<ChmmrSwarmFx>>,
     shields: Query<&crate::ship::ShieldActive>,
     mut crews: Query<&mut crate::ship::Crew>,
+    planets_q: Query<(&crate::ship::Planet, &Position)>,
 ) {
     let running = state.variant == UltimateVariant::Chmmr
         && matches!(state.phase, UltimatePhase::ChmmrCharging | UltimatePhase::ChmmrVolley);
@@ -5283,7 +5332,23 @@ pub fn tick_chmmr_ultimate(
             None => (origin, 330.0),
         };
         let phase = (origin.x * 0.013 + origin.y * 0.007).fract() * std::f32::consts::TAU;
-        let targets = sunflower(center, radius, SWARM_N, phase);
+        let planets: Vec<(Vec2, f32)> = planets_q
+            .iter()
+            .map(|(pl, p)| (origin + crate::physics::min_image(p.0 - chmmr_pos.0), pl.radius))
+            .collect();
+        // Spread over a slightly larger disc and drop spots inside a
+        // planet (with a margin), keeping the swarm size.
+        let blocked = |q: Vec2| planets.iter().any(|(c, r)| q.distance(*c) < r + 34.0);
+        let mut targets = Vec::new();
+        let mut m = SWARM_N;
+        while targets.len() < SWARM_N && m < SWARM_N * 3 {
+            targets = sunflower(center, radius * (m as f32 / SWARM_N as f32).sqrt(), m, phase)
+                .into_iter()
+                .filter(|q| !blocked(*q))
+                .collect();
+            m += 2;
+        }
+        targets.truncate(SWARM_N);
         let image: Handle<Image> = assets.load("ships/chmav/sprites/shot_b01.png");
         let sats = targets
             .iter()
@@ -5297,7 +5362,7 @@ pub fn tick_chmmr_ultimate(
                     .id()
             })
             .collect();
-        *swarm = ChmmrSwarm { active: true, origin, enemy, targets, sats, ..default() };
+        *swarm = ChmmrSwarm { active: true, origin, enemy, targets, sats, planets, ..default() };
         commands.spawn((
             AudioPlayer::<AudioSource>(assets.load("ships/chmav/sounds/wave_b01.wav")),
             PlaybackSettings::DESPAWN,
@@ -5326,7 +5391,7 @@ pub fn tick_chmmr_ultimate(
         swarm.built = true;
         let mut pts = vec![swarm.origin];
         pts.extend(swarm.targets.iter().copied());
-        let adj = gabriel_graph(&pts);
+        let adj = connect_around(&pts, gabriel_graph(&pts), &swarm.planets);
         let h = |a: usize, b: usize| {
             let (a, b) = (a.min(b) as u64, a.max(b) as u64);
             (crate::rng::mix64(a * 1009 + b * 7919 + 13) % 10_000) as f32
@@ -5610,9 +5675,19 @@ mod swarm_tests {
 
     #[test]
     fn gabriel_trees_span_the_swarm() {
+        let planet = (Vec2::new(150.0, 20.0), 90.0);
         let mut pts = vec![Vec2::new(-300.0, 40.0)];
-        pts.extend(sunflower(Vec2::new(200.0, 0.0), 520.0, SWARM_N, 1.3));
-        let adj = gabriel_graph(&pts);
+        pts.extend(
+            sunflower(Vec2::new(200.0, 0.0), 560.0, SWARM_N + 6, 1.3)
+                .into_iter()
+                .filter(|q| q.distance(planet.0) > planet.1 + 34.0),
+        );
+        let adj = connect_around(&pts, gabriel_graph(&pts), &[planet]);
+        for (i, nb) in adj.iter().enumerate() {
+            for &j in nb {
+                assert!(!seg_hits_disc(pts[i], pts[j], planet.0, planet.1), "edge crosses the planet");
+            }
+        }
         let h = |a: usize, b: usize| (crate::rng::mix64((a.min(b) * 1009 + a.max(b) * 7919) as u64) % 10_000) as f32;
         for par in [
             tree_bfs(&adj),
