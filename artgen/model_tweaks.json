@@ -1,5 +1,5 @@
 {
- "_doc": "Per-ship 3D shape tweaks applied by build_model.py after orientation, before decimation. Coordinates are normalised to the hull's top-down bbox: u = 0 left .. 1 right, v = 0 nose .. 1 tail (same as the concept image). Lengths (r, dz) are fractions of the bbox width. Ops: drop, dome, arms. Only Z changes, so the top-down silhouette and the hitbox are unaffected.",
+ "_doc": "Per-ship 3D shape tweaks applied by build_model.py after orientation, before decimation. Coordinates are normalised to the hull's top-down bbox: u = 0 left .. 1 right, v = 0 nose .. 1 tail (same as the concept image). Lengths (r, dz) are fractions of the bbox width. Ops: drop, dome, arms, clipz, ring. Only Z changes (except ring, which thins a hoop), so the top-down silhouette and the hitbox are unaffected.",
  "earcr": [
   {
    "op": "drop",
@@ -79,6 +79,34 @@
      "dz": 0.14
     }
    ]
+  }
+ ],
+ "lyrwa": [
+  {
+   "op": "clipz",
+   "comment": "Hunyuan added a second ring crossing the flat one (gyroscope); cut it back to the flat ring",
+   "h": 0.05
+  },
+  {
+   "op": "ring",
+   "comment": "ring renders ~1 px thicker than the 3-4 px original; thin it",
+   "u": 0.5,
+   "v": 0.5,
+   "r0": 0.4,
+   "r1": 0.52,
+   "k": 0.72
+  }
+ ],
+ "radfi": [
+  {
+   "op": "ring",
+   "comment": "hoop renders ~1 px thicker than the original; thin it above the saucer",
+   "u": 0.5,
+   "v": 0.31,
+   "r0": 0.4,
+   "r1": 0.52,
+   "k": 0.55,
+   "vmax": 0.55
   }
  ]
 }

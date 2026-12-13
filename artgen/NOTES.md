@@ -44,6 +44,20 @@
   RGBA: both decode to straight-alpha RGBA (the `image` crate and browsers
   expand palettes).
 
+## Build order (owner request, 2026-12-12)
+
+After the score-1 ships, follow `artgen/roster_order.txt`: two classic Star
+Control ships for every one other ship. The classic ships go SC1 first, then
+SC2-only, then SC3:
+- **SC1** (UQM files): kzedr, mmrxf, yehte, chebr, arisk, andgu, syrpe,
+  ilwav, mycpo, shosc, vuxin, umgdr. earcr and spael are already done.
+- **SC2-only** (UQM): chmav, druma, kohma, meltr, orzne, slypr, supbl,
+  thrto, utwju, zfpst, worst-rated first. pkufu is already done.
+- **SC3**: the 12 ships with origin SC3.
+
+The "other" third is the TW, TWa and TWs ships, worst-rated first. ayrbs is
+skipped because it has no sprite.
+
 ## Pilot (approved)
 
 Three pilot ships, all passing `check_frames.py`:

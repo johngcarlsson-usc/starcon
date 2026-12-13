@@ -126,6 +126,31 @@ def apply_tweaks(mesh, tweaks):
             normal = [-1, 0, 0] if left else [1, 0, 0]
             half = sph.slice_plane([cx, cy, zmid], normal, cap=True)
             extra.append(half)
+        elif t["op"] == "clipz":
+            # delete geometry far above/below the hull's main plane (e.g. a
+            # second ring Hunyuan crossed through a flat ring): keep faces
+            # whose vertices all lie within +-h (fraction of width) of the
+            # median height
+            zm = float(np.median(v[:, 2]))
+            keep = np.abs(v[:, 2] - zm) <= t["h"] * wx
+            faces = faces[keep[faces].all(axis=1)]
+        elif t["op"] == "ring":
+            # thin a ring/hoop: vertices whose distance from the centre (u, v)
+            # lies in [r0, r1] (fractions of width) move towards the ring's
+            # outer edge by factor k (0.7 = 30% thinner); the outer edge stays. Changes XY a
+            # little; use only on plain-coloured rings.
+            cx, cy = lo[0] + t["u"] * wx, hi[1] - t["v"] * wy
+            d = np.hypot(v[:, 0] - cx, v[:, 1] - cy)
+            band = (d >= t["r0"] * wx) & (d <= t["r1"] * wx)
+            if "vmax" in t:  # leave parts touching the ring lower down alone
+                band &= vv <= t["vmax"]
+            if band.any():
+                R = float(np.percentile(d[band], 99.5))  # keep the outer edge (and the bbox)
+                nd = R - (R - d[band]) * t["k"]
+                sc = nd / np.maximum(d[band], 1e-9)
+                v[band, 0] = cx + (v[band, 0] - cx) * sc
+                v[band, 1] = cy + (v[band, 1] - cy) * sc
+                v[band, 2] = np.median(v[band, 2]) + (v[band, 2] - np.median(v[band, 2])) * t["k"]
         elif t["op"] == "arms":
             # Tilt strut-and-ball arms out of the plane: each ball moves by
             # dz (fraction of width), its strut shears linearly from the hub (stays straight).
