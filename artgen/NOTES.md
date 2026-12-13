@@ -261,3 +261,14 @@ Both pilots still pass after the tweaks: earcr IoU 0.90, kahbo 0.84.
   nothing. Name the files explicitly.
 - The first renders failed IoU (0.17) because of the rotation-direction
   bug described above.
+
+## Special routes (2026-12-13)
+
+- **mycpo (route inflate):** Hunyuan put a nozzle on the back. `scripts/inflate_mesh.py` builds an ellipsoid fitted to the sprite outline, with a dimple for the mouth (`ship_build.json` inflate). `build_model.py` options:
+  - `uv: azimuthal` wraps the concept around the round hull;
+  - `cavity_dark` paints the mouth dark;
+  - `orient: fixed` skips the orientation search.
+- **slypr (route custom):** the original's 64 frames are a turning dumbbell whose two small balls spin about the rod (half a turn per 32 frames), wrapped in lightning that is redrawn every frame. `scripts/render_slypr.py` renders the spheres and rod in Blender with the standard rig; `scripts/slypr_lightning.py` traces each original frame's lightning as jagged bolts with a glow. IoU 0.77. The static GLB comes from `build_primitives.py` (frame-0 pose).
+- **flip** (ship_build.json): rolls the mesh 180° about the nose axis when the orientation search picks the underside of a near-symmetric ship (druma: side gun on the wrong side, IoU 0.59 → 0.80).
+- **PartCrafter:** run with 4 parts on the cleaned concept, about 100 s and 7.4 GB. Separate pieces read well on kzedr (IoU 0.89) and conca (0.92 with 4 parts, 0.96 with 6). On arkpi (0.25) it produced a flat bar. `scripts/pc_variant.sh` makes a candidate model for each ship, and `scripts/use_pc.sh` switches a ship to its candidate after review.
+- **Unattended roster:** `scripts/roster_run.sh` with `auto_pick.py` picks the concept seed with the best silhouette IoU.
