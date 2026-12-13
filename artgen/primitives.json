@@ -1,0 +1,212 @@
+{
+ "_doc": "Ships built from exact primitives by build_primitives.py instead of Hunyuan. Coordinates in pixels of the original north frame (x right, y down, z up). Types: sphere (c, r), rod (a, b, r), torus (c, R, r), cone (base, tip, r).",
+ "spael": {
+  "size": [
+   72,
+   72
+  ],
+  "comment": "coloured balls on straight rods around a red hub; balls tilted up/down out of the plane (owner request)",
+  "parts": [
+   {
+    "type": "sphere",
+    "c": [
+     36.0,
+     35.7,
+     0
+    ],
+    "r": 9.7,
+    "color": [
+     210,
+     20,
+     20
+    ],
+    "comment": "hub"
+   },
+   {
+    "type": "rod",
+    "a": [
+     36.0,
+     35.7,
+     0
+    ],
+    "b": [
+     17.6,
+     16.7,
+     15
+    ],
+    "r": 1.4,
+    "color": [
+     185,
+     188,
+     195
+    ],
+    "metal": 0.85,
+    "rough": 0.3,
+    "comment": "strut to green"
+   },
+   {
+    "type": "sphere",
+    "c": [
+     17.6,
+     16.7,
+     15
+    ],
+    "r": 9.1,
+    "color": [
+     20,
+     190,
+     40
+    ],
+    "comment": "green"
+   },
+   {
+    "type": "rod",
+    "a": [
+     36.0,
+     35.7,
+     0
+    ],
+    "b": [
+     51.5,
+     17.5,
+     -12
+    ],
+    "r": 1.4,
+    "color": [
+     185,
+     188,
+     195
+    ],
+    "metal": 0.85,
+    "rough": 0.3,
+    "comment": "strut to magenta"
+   },
+   {
+    "type": "sphere",
+    "c": [
+     51.5,
+     17.5,
+     -12
+    ],
+    "r": 4.4,
+    "color": [
+     200,
+     30,
+     190
+    ],
+    "comment": "magenta"
+   },
+   {
+    "type": "rod",
+    "a": [
+     36.0,
+     35.7,
+     0
+    ],
+    "b": [
+     17.2,
+     50.8,
+     -14
+    ],
+    "r": 1.4,
+    "color": [
+     185,
+     188,
+     195
+    ],
+    "metal": 0.85,
+    "rough": 0.3,
+    "comment": "strut to yellow"
+   },
+   {
+    "type": "sphere",
+    "c": [
+     17.2,
+     50.8,
+     -14
+    ],
+    "r": 4.9,
+    "color": [
+     235,
+     200,
+     20
+    ],
+    "comment": "yellow"
+   },
+   {
+    "type": "rod",
+    "a": [
+     36.0,
+     35.7,
+     0
+    ],
+    "b": [
+     57.0,
+     50.6,
+     11
+    ],
+    "r": 1.4,
+    "color": [
+     185,
+     188,
+     195
+    ],
+    "metal": 0.85,
+    "rough": 0.3,
+    "comment": "strut to blue"
+   },
+   {
+    "type": "sphere",
+    "c": [
+     57.0,
+     50.6,
+     11
+    ],
+    "r": 6.6,
+    "color": [
+     25,
+     40,
+     190
+    ],
+    "comment": "blue"
+   },
+   {
+    "type": "rod",
+    "a": [
+     36.0,
+     35.7,
+     0
+    ],
+    "b": [
+     36.2,
+     60.2,
+     8
+    ],
+    "r": 1.4,
+    "color": [
+     185,
+     188,
+     195
+    ],
+    "metal": 0.85,
+    "rough": 0.3,
+    "comment": "strut to red"
+   },
+   {
+    "type": "sphere",
+    "c": [
+     36.2,
+     60.2,
+     8
+    ],
+    "r": 3.9,
+    "color": [
+     210,
+     20,
+     20
+    ],
+    "comment": "red"
+   }
+  ]
+ }
+}

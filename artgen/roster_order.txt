@@ -1,5 +1,8 @@
 # Build order (owner, 2026-12-12): two classic Star Control ships (SC1, then SC2, then SC3) for every one other ship (worst-rated first).
 # Not listed: ships already done, ayrbs (no sprite), plus lyrwa radfi vezba oliha (in progress).
+# Parts (<ship>@<set>: turrets, satellites, alternate forms) follow their ship; mmrxf/andgu parts first since those ships are done.
+mmrxf@shot_b	part	-	-
+andgu@shot_c	part	-	-
 kzedr	UQM	3	A
 mmrxf	UQM	4	A
 yehte	UQM	4	A
@@ -25,15 +28,19 @@ meltr	UQM	3	A
 gerhe	TWa	2	B
 supbl	UQM	3	A
 chmav	UQM	4	A
+chmav@shot_b	part	-	-
 glacr	TWa	2	B
 orzne	UQM	4	A
+orzne@shot_d	part	-	-
 thrto	UQM	4	A
 hubde	TWa	2	B
 utwju	UQM	4	A
 zfpst	UQM	4	A
 hydcr	TWa	2	B
 plopl	SC3	3	A
+plopl@shot_b	part	-	-
 harra	SC3	3	A
+harra@shot_b	part	-	-
 iceco	TWa	2	B
 vyrin	SC3	3	A
 herex	SC3	3	A
@@ -49,6 +56,7 @@ exqen	SC3	4	A
 kolfl	TWa	2	B
 owavo	SC3	4	A
 dakvi	SC3	4	A
+dakvi@shot_a	part	-	-
 korsn	TWa	2	B
 leimu	TWa	2	B
 moisp	TWa	2	B
@@ -67,6 +75,7 @@ xxxas	TWa	2	B
 yurpa	TWa	2	B
 aktgu	TWa	3	A
 alabc	TWs	3	A
+alabc@shot_t	part	-	-
 alckr	TW	3	A
 alhdr	TWa	3	A
 aritr	TWa	3	A
@@ -109,6 +118,7 @@ taufi	TWa	3	A
 taugl	TWa	3	A
 taule	TWa	3	A
 taumc	TWa	3	A
+taumc@shot_e	part	-	-
 taume	TWa	3	A
 tausl	TW	3	A
 taust	TWa	3	A

@@ -67,6 +67,31 @@ def iou(a, b):
     return np.logical_and(a, b).sum() / u if u else 0
 
 
+def strip_rim(rgba, frac=0.012):
+    """Replace the concept's outer rim (the pixel-art black outline the
+    concept inherits, plus the light fringe where it met the white background)
+    with the colour just inside it. Side walls and undersides get their
+    colour from this rim through the top-down projection, which is where grey
+    or white bands on hulls came from. Parts thinner than the rim (struts,
+    antennae) are left as they are."""
+    a = (rgba[:, :, 3] > 127).astype(np.uint8)
+    rim = frac * max(a.shape)
+    dt = cv2.distanceTransform(a, cv2.DIST_L2, 5)
+    core = dt >= rim
+    if not core.any():
+        return rgba
+    d2, lab = cv2.distanceTransformWithLabels((~core).astype(np.uint8), cv2.DIST_L2, 5,
+                                              labelType=cv2.DIST_LABEL_PIXEL)
+    ys, xs = np.nonzero(core)
+    idx = np.zeros(lab.max() + 1, np.int64)
+    idx[lab[ys, xs]] = np.arange(len(ys))
+    near = idx[lab]
+    sel = (a > 0) & ~core & (d2 <= 2 * rim)
+    out = rgba.copy()
+    out[sel, :3] = rgba[ys[near[sel]], xs[near[sel]], :3]
+    return out
+
+
 def fill_background(rgba):
     a = rgba[:, :, 3] > 127
     _, lab = cv2.distanceTransformWithLabels((~a).astype(np.uint8), cv2.DIST_L2, 5,
@@ -274,7 +299,7 @@ def main():
         py = np.where(wall, spot_y, py)
     u = px / W
     v = 1.0 - py / H
-    tex = Image.fromarray(fill_background(rgba.copy())).resize((a.tex, a.tex), Image.LANCZOS)
+    tex = Image.fromarray(fill_background(strip_rim(rgba))).resize((a.tex, a.tex), Image.LANCZOS)
     mat = trimesh.visual.material.PBRMaterial(baseColorTexture=tex, metallicFactor=0.35,
                                               roughnessFactor=0.55, doubleSided=True)
     mesh.visual = trimesh.visual.TextureVisuals(uv=np.c_[u, v], material=mat)

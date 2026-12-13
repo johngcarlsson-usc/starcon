@@ -9,7 +9,7 @@ import sys
 
 from PIL import Image, ImageDraw
 
-from shiplib import HD, WORK, hd_canvas, original_frame, rotation_frames
+from shiplib import HD, WORK, hd_canvas, hd_dir, original_frame, rotation_frames
 
 
 def sheet(code: str):
@@ -23,7 +23,7 @@ def sheet(code: str):
         col, pair = n % 8, n // 8
         o = original_frame(code, frames, i).resize((cw, ch), Image.NEAREST)
         out.alpha_composite(o, (col * cw, 24 + pair * 2 * ch))
-        p = HD / code / f"r{i:02}.png"
+        p = hd_dir(code) / f"r{i:02}.png"
         if p.exists():
             out.alpha_composite(Image.open(p).convert("RGBA").resize((cw, ch)), (col * cw, 24 + (pair * 2 + 1) * ch))
     dest = WORK / "sheets"

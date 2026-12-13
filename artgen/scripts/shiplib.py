@@ -62,6 +62,36 @@ def _table_name(code: str, i: int) -> str | None:
     return None
 
 
+# Extra sprite sets the game draws for a ship besides its hull frames
+# (src/ship.rs overlay_frames_for / modes_for, src/sc3.rs AltLook).
+# Pipeline code "<ship>@<set>"; HD output in assets/ships_hd/<ship>/<set>/.
+# Value: (filename pattern, first index, role). One file = rotated at runtime.
+PARTS = {
+    "orzne@shot_d": ("shot_d_{:02}_tga.png", 0, "turret drawn on top of the hull"),
+    "taumc@shot_e": ("shot_e{:02}.png", 0, "swivelling turret drawn on top of the hull"),
+    "chmav@shot_b": ("shot_b{:02}.png", 1, "orbiting satellite (three per ship)"),
+    "alabc@shot_t": ("shot_t00.png", None, "turret (rotated at runtime)"),
+    "mmrxf@shot_b": ("shot_b{:02}.png", 1, "alternate form (Y-wing)"),
+    "andgu@shot_c": ("shot_c{:02}.png", 1, "alternate form (Blazer comet)"),
+    "plopl@shot_b": ("shot_b{:02}.png", 1, "alternate look"),
+    "dakvi@shot_a": ("shot_a{:02}.png", 1, "alternate look"),
+    "harra@shot_b": ("shot_b{:02}.png", 1, "alternate look"),
+}
+
+
+def base_code(code: str) -> str:
+    return code.split("@")[0]
+
+
+def hd_dir(code: str) -> Path:
+    """Output folder: assets/ships_hd/<ship>/ or, for a part, .../<ship>/<set>/."""
+    return HD / base_code(code) / code.split("@")[1] if "@" in code else HD / code
+
+
+def part_codes() -> list[str]:
+    return sorted(PARTS)
+
+
 def ship_codes() -> list[str]:
     return sorted(
         p.name for p in SHIPS.iterdir()
@@ -70,6 +100,11 @@ def ship_codes() -> list[str]:
 
 
 def ship_info(code: str) -> dict:
+    if "@" in code:
+        info = ship_info(base_code(code))
+        info.update(code=code, part=code.split("@")[1], role=PARTS[code][2],
+                    name=f"{info['name']}: {PARTS[code][2]}")
+        return info
     cp = configparser.ConfigParser(inline_comment_prefixes=(";",), strict=False)
     cp.optionxform = str
     try:
@@ -105,7 +140,12 @@ def ship_info(code: str) -> dict:
 def rotation_frames(code: str) -> list[Path]:
     """Original frames, index 0 = north, then clockwise on screen (as the game indexes them). A single-sprite
     ship returns one frame."""
-    sprites = SHIPS / code / "sprites"
+    sprites = SHIPS / base_code(code) / "sprites"
+    if code in PARTS:
+        pat, first, _ = PARTS[code]
+        if first is None:
+            return [sprites / pat]
+        return [sprites / pat.format(first + i) for i in range(64)]
     if code in SINGLE_SPRITE:
         return [sprites / "ship_base.png"]
     if code in SINGLE_SPRITE_FILE:

@@ -145,11 +145,15 @@ def main():
     ap.add_argument("--ckpt", default="Qwen-Rapid-AIO-NSFW-v23.safetensors")
     a = ap.parse_args()
     info = json.loads((WORK / "inputs" / a.code / "info.json").read_text())
-    tri = json.loads((WORK / "triage.json").read_text())["ships"].get(a.code, {})
+    ships = json.loads((WORK / "triage.json").read_text())["ships"]
+    tri = ships.get(a.code) or ships.get(a.code.split("@")[0], {})  # a part takes its ship's mode
     mode = a.mode or tri.get("mode", "A")
     desc = " ".join(info.get("description", "").split())[:300]
     tmpl = PROMPT_A if mode == "A" else PROMPT_B
     prompt = tmpl.format(style=STYLE, name=info["name"], desc=f" ({desc})" if desc else "")
+    if info.get("part"):
+        prompt += (f" Note: this sprite is not a whole ship but one piece of it, the {info['role']}; "
+                   "render just this piece on its own, same outline and colours.")
     hints = json.loads((ARTGEN / "ship_prompts.json").read_text()) if (ARTGEN / "ship_prompts.json").exists() else {}
     extra = a.extra or hints.get(a.code, "")
     if extra:
