@@ -297,6 +297,10 @@ def main():
         if best is None or score > best[0] + 1e-3:
             best = (score, m)
     score, m = best
+    if json.loads((ARTGEN / "ship_build.json").read_text()).get(a.code, {}).get("flip"):
+        # near-symmetric ships (druma): the search can pick the underside;
+        # roll 180 degrees about the nose axis
+        m = np.diag([-1.0, 1.0, -1.0]) @ m
     _fix = json.loads((ARTGEN / "ship_build.json").read_text()).get(a.code, {}).get("orient")
     if _fix:
         # meshes we build ourselves (inflate_mesh.py) are already in Hunyuan's

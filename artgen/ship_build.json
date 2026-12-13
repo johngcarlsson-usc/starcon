@@ -1,5 +1,5 @@
 {
- "_doc": "Per-ship build options for mesh_hy3d.py. clamp: trim the concept to the original silhouette dilated by N px (at 1024) before meshing; for Mode B ships whose concepts keep filling holes/gaps. keep_height: do not auto-squash a tall model (round or deliberately tall ships). route 2d: frames by scripts/render_2d.py (no mesh). holes: enclosed white areas of the concept are see-through. route inflate: mesh from scripts/inflate_mesh.py (sprite outline inflated to a round hull, optional mouth cavities), textured by build_model.py. uv azimuthal: wrap the concept around a round hull instead of projecting straight down. orient fixed: skip the orientation search (mesh already nose -Z, up +Y, as inflate_mesh.py writes it).",
+ "_doc": "Per-ship build options for mesh_hy3d.py. clamp: trim the concept to the original silhouette dilated by N px (at 1024) before meshing; for Mode B ships whose concepts keep filling holes/gaps. keep_height: do not auto-squash a tall model (round or deliberately tall ships). route 2d: frames by scripts/render_2d.py (no mesh). holes: enclosed white areas of the concept are see-through. route inflate: mesh from scripts/inflate_mesh.py (sprite outline inflated to a round hull, optional mouth cavities), textured by build_model.py. uv azimuthal: wrap the concept around a round hull instead of projecting straight down. orient fixed: skip the orientation search (mesh already nose -Z, up +Y, as inflate_mesh.py writes it). flip: roll the oriented mesh 180 degrees about the nose axis (search picked the underside).",
  "radfi": {
   "clamp": 10
  },
@@ -51,5 +51,8 @@
  },
  "andgu@shot_c": {
   "route": "2d"
+ },
+ "druma": {
+  "flip": true
  }
 }

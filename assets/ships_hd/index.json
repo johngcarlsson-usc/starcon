@@ -10,9 +10,11 @@
     "clofl",
     "conca",
     "dragr",
+    "druma",
     "ducla",
     "earcr",
     "fweav",
+    "gerhe",
     "ilwav",
     "kahbo",
     "klidr",
@@ -37,12 +39,16 @@
     "umgdr",
     "venke",
     "vezba",
+    "vuxin",
     "yehte",
     "yevme"
   ],
   "parts": {
     "andgu": [
       "shot_c"
+    ],
+    "mmrxf": [
+      "shot_b"
     ]
   }
 }
