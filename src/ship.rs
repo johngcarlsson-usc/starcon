@@ -3672,7 +3672,7 @@ impl Plugin for ShipPlugin {
         // this tick's thrust/turn command (FixedUpdate), before the next
         // physics step.
         app.add_systems(FixedPostUpdate, (sync_rotation_lock, apply_ship_motion).chain());
-        app.add_systems(Update, (sync_steering_key, draw_slypr_lightning));
+        app.add_systems(Update, (sync_steering_key, draw_slypr_lightning, draw_tractor_shadows));
         app.add_systems(
             FixedPostUpdate,
             (
@@ -7131,6 +7131,8 @@ pub struct TractorBeam {
     pub color: Color,
     pub width: f32,
     pub remaining: f32,
+    /// Ship currently gripped (for the shadow visual).
+    pub target: Option<Entity>,
 }
 
 pub(crate) fn spawn_tractor(
@@ -7162,6 +7164,7 @@ pub(crate) fn spawn_tractor(
             color,
             width,
             remaining: duration_s,
+            target: None,
         },
         // Spawn the sprite invisible (custom_size = ZERO) — `tick_tractors`
         // grabs a target on the very next tick and resizes it to the disc
@@ -13026,21 +13029,12 @@ fn tick_tractors(
             }
         }
 
-        // Visual: the gravity field grips the TARGET — draw a pulsing
-        // disc around it, not a beam line spanning the whole arena (the
-        // old long-line / full-range fallback). Hidden when there's no
-        // target to grip.
-        if let Some(tp) = target_pos {
-            let center = focus.map_or(tp, |f| crate::physics::nearest_image(tp, f));
-            let pulse = 90.0 + 10.0 * (time.elapsed_secs() * 8.0).sin();
-            tractor_xf.translation = center.extend(0.3);
-            tractor_xf.rotation = Quat::IDENTITY;
-            sprite.image = assets.load("ui/joystick_base.png");
-            sprite.custom_size = Some(Vec2::splat(pulse));
-            sprite.color = Color::srgba(0.55, 0.85, 1.0, 0.30);
-        } else {
-            sprite.custom_size = Some(Vec2::ZERO);
-        }
+        // Visual: `draw_tractor_shadows` streams afterimages of the
+        // gripped ship toward the owner; the tractor's own sprite stays
+        // hidden.
+        tractor.target = best.map(|(e, _, _)| e);
+        let _ = (target_pos, focus, &mut tractor_xf, &assets);
+        sprite.custom_size = Some(Vec2::ZERO);
 
         tractor.remaining -= dt;
         if tractor.remaining <= 0.0 {
@@ -13053,6 +13047,123 @@ fn tick_tractors(
     for (_, target_e, dv) in pulls {
         if let Ok((_, mut vel, _)) = ship_state.get_mut(target_e) {
             vel.0 += dv;
+        }
+    }
+}
+
+/// Render-only afterimage of a ship caught in a tractor field. Keyed by
+/// the tractor's owner (the Chmmr re-casts a short tractor every frame).
+#[derive(Component)]
+struct TractorGhost {
+    owner: Entity,
+    idx: usize,
+    /// Seconds since this owner last had a grip.
+    idle_s: f32,
+    /// Last gripped ship, so the stream can fade out after release.
+    target: Entity,
+}
+
+const TRACTOR_GHOSTS: usize = 7;
+/// After a grip ends, ghosts fade over this long, then go.
+const TRACTOR_GHOST_LINGER_S: f32 = 0.25;
+
+/// Chmmr-style gravity shadows: a stream of violet afterimages of the
+/// gripped ship sliding from it toward the tractor's owner, shrinking and
+/// fading as they go, with a few rippling field lines. Purely visual
+/// (Update, plain entities), so it never touches the simulation.
+fn draw_tractor_shadows(
+    mut commands: Commands,
+    time: Res<Time>,
+    tractors: Query<&TractorBeam>,
+    ships: Query<(&Transform, &Sprite), (With<Ship>, Without<TractorGhost>)>,
+    mut ghosts: Query<(Entity, &mut TractorGhost, &mut Transform, &mut Sprite, &mut Visibility), Without<Ship>>,
+    mut gizmos: Gizmos,
+) {
+    let t_now = time.elapsed_secs();
+    let dt = time.delta_secs();
+    // Live grips, one per owner (lowest target index wins ties).
+    let mut grips: Vec<(Entity, Entity)> = Vec::new();
+    for tr in &tractors {
+        if let Some(t) = tr.target {
+            if !grips.iter().any(|(o, _)| *o == tr.owner) {
+                grips.push((tr.owner, t));
+            }
+        }
+    }
+    let mut have: Vec<Entity> = Vec::new();
+    for (ge, mut g, mut xf, mut sprite, mut vis) in &mut ghosts {
+        if let Some((_, t)) = grips.iter().find(|(o, _)| *o == g.owner) {
+            g.idle_s = 0.0;
+            g.target = *t;
+        } else {
+            g.idle_s += dt;
+        }
+        if g.idle_s > TRACTOR_GHOST_LINGER_S {
+            commands.entity(ge).despawn();
+            continue;
+        }
+        have.push(g.owner);
+        let (Ok((txf, tsprite)), Ok((oxf, _))) = (ships.get(g.target), ships.get(g.owner)) else {
+            *vis = Visibility::Hidden;
+            continue;
+        };
+        let from = txf.translation.truncate();
+        let to = oxf.translation.truncate();
+        // Each ghost marches inward and loops; `f` runs 0 (at the
+        // victim) to 1 (at the Chmmr).
+        let f = ((g.idx as f32 + t_now * 1.6) / TRACTOR_GHOSTS as f32).fract();
+        let p = from.lerp(to, f * 0.82);
+        // A slight sideways sway so the stream looks drawn through a field.
+        let side = (to - from).perp().normalize_or_zero();
+        let sway = (t_now * 6.0 + g.idx as f32 * 1.3).sin() * 6.0 * (1.0 - f);
+        xf.translation = (p + side * sway).extend(0.45);
+        xf.rotation = txf.rotation;
+        xf.scale = Vec3::splat(1.0 - 0.45 * f) * txf.scale;
+        sprite.image = tsprite.image.clone();
+        sprite.texture_atlas = tsprite.texture_atlas.clone();
+        sprite.rect = tsprite.rect;
+        sprite.custom_size = tsprite.custom_size;
+        sprite.flip_x = tsprite.flip_x;
+        sprite.flip_y = tsprite.flip_y;
+        // Fade in just off the hull, out toward the Chmmr; shimmer; and
+        // fade the whole stream out after release.
+        let fade_in = (f / 0.12).min(1.0);
+        let shimmer = 0.85 + 0.15 * (t_now * 20.0 + g.idx as f32).sin();
+        let release = 1.0 - g.idle_s / TRACTOR_GHOST_LINGER_S;
+        let a = 0.9 * fade_in * (1.0 - f).sqrt() * shimmer * release;
+        // Light violet near the victim, cyan near the Chmmr (the tint
+        // multiplies the hull art, so keep it pale to stay visible).
+        sprite.color = Color::srgba(0.85 - 0.35 * f, 0.7 + 0.25 * f, 1.0, a);
+        *vis = Visibility::Visible;
+    }
+    for (owner, target) in &grips {
+        if !have.contains(owner) {
+            for idx in 0..TRACTOR_GHOSTS {
+                commands.spawn((
+                    TractorGhost { owner: *owner, idx, idle_s: 0.0, target: *target },
+                    Sprite::default(),
+                    Transform::default(),
+                    Visibility::Hidden,
+                ));
+            }
+        }
+        // Rippling field lines between the two ships.
+        let (Ok((txf, _)), Ok((oxf, _))) = (ships.get(*target), ships.get(*owner)) else {
+            continue;
+        };
+        let from = txf.translation.truncate();
+        let to = oxf.translation.truncate();
+        let side = (to - from).perp().normalize_or_zero();
+        for k in 0..3 {
+            let off = (k as f32 - 1.0) * 14.0;
+            let pts = (0..=16).map(|i| {
+                let u = i as f32 / 16.0;
+                let env = (u * std::f32::consts::PI).sin();
+                let w = (u * 18.0 - t_now * 9.0 + k as f32 * 2.0).sin() * 5.0 * env;
+                from.lerp(to, u) + side * (off * env + w)
+            });
+            let alpha = 0.3 + 0.12 * (t_now * 7.0 + k as f32).sin();
+            gizmos.linestrip_2d(pts, Color::srgba(0.7, 0.55, 1.0, alpha));
         }
     }
 }

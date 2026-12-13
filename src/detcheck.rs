@@ -114,6 +114,7 @@ impl DetCheck {
 ///   ast=N      park N field asteroids between the two ships
 ///   refill     top the battery up at the start of each phase
 ///   pulse      pulse fire (10 ticks on / 10 off) instead of holding it
+///   holdsp     hold special through the special phase instead of pulsing
 #[derive(Debug, Clone, Default)]
 pub struct ShipTestOpts {
     pub dist: Option<f32>,
@@ -127,6 +128,7 @@ pub struct ShipTestOpts {
     pub ast: u8,
     pub refill: bool,
     pub pulse: bool,
+    pub hold_special: bool,
 }
 
 const PH_FIRE: u8 = 1;
@@ -161,6 +163,7 @@ impl ShipTestOpts {
                 "ast" => o.ast = v.parse().unwrap_or(0),
                 "refill" => o.refill = true,
                 "pulse" => o.pulse = true,
+                "holdsp" => o.hold_special = true,
                 _ => {}
             }
         }
@@ -331,7 +334,7 @@ fn shiptest_script(o: &ShipTestOpts, t: u64, slot: usize) -> PlayerInput {
         let fire_on = (!o.pulse || (t / 10) % 2 == 0) && o.skip & phase_bit(phase) == 0;
         match phase {
             "fire" if fire_on => buttons |= INPUT_FIRE,
-            "special" if (t / 20) % 2 == 0 => buttons |= INPUT_SPECIAL,
+            "special" if o.hold_special || (t / 20) % 2 == 0 => buttons |= INPUT_SPECIAL,
             "both" => {
                 buttons |= INPUT_SPECIAL;
                 if fire_on {

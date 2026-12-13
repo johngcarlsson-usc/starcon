@@ -69,6 +69,10 @@ export const SCENARIOS = {
     { opt: '', expect: { fire: ['active'], any: ['dmg'] } },
     { opt: 'ang=180,d=60,skip=fire+both', target: 'kzedr', expect: { special: ['dmg'] }, note: 'afterburner flames drop onto a target parked astern' },
   ],
+  chmav: [
+    { opt: '', expect: { fire: ['active'], any: ['dmg'] } },
+    { opt: 'holdsp,refill,d=300', expect: { special: ['tmoved'] }, note: 'tractor held: see the gravity shadows in the -special screenshot' },
+  ],
   ayrbs: { opt: 'dx=73', target: 'kzedr', expect: { fire: ['dmg'] }, note: 'twin wing lasers 73 off the centreline' },
   ktesa: { target: 'kzedr', expect: { fire: ['dmg'] } },
   staba: { target: 'kzedr', expect: { fire: ['dmg'] } },
