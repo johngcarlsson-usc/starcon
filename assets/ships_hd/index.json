@@ -1,21 +1,27 @@
 {
   "version": 1,
   "ships": [
+    "arkpi",
+    "chebr",
     "choex",
     "ducla",
     "earcr",
     "kahbo",
     "klidr",
     "koaja",
+    "kzedr",
     "lyrwa",
     "mekpi",
+    "mmrxf",
     "neodr",
+    "oliha",
     "pkufu",
     "radfi",
     "sclfr",
     "spael",
     "venke",
     "vezba",
+    "yehte",
     "yevme"
   ]
 }

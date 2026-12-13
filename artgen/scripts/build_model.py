@@ -126,6 +126,10 @@ def apply_tweaks(mesh, tweaks):
             normal = [-1, 0, 0] if left else [1, 0, 0]
             half = sph.slice_plane([cx, cy, zmid], normal, cap=True)
             extra.append(half)
+        elif t["op"] == "scalez":
+            # squash (or stretch) the whole hull's height by factor s
+            zm = float(np.median(v[:, 2]))
+            v[:, 2] = zm + (v[:, 2] - zm) * t["s"]
         elif t["op"] == "clipz":
             # delete geometry far above/below the hull's main plane (e.g. a
             # second ring Hunyuan crossed through a flat ring): keep faces
