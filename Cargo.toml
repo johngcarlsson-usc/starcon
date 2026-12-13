@@ -37,6 +37,8 @@ bevy = { version = "0.18", default-features = false, features = [
 # the feature on costs nothing and keeps the door open if we ever
 # want to re-add rollback alongside the host/guest model.
 bevy_matchbox = { version = "0.14", features = ["ggrs"] }
+# 2D particle effects (render-only; never part of the simulation).
+bevy_enoki = { version = "0.6", default-features = false }
 # Rollback netcode session (input exchange, prediction, rollback
 # requests). Same version matchbox's `ggrs` feature implements its
 # socket trait for. State save/restore is ours (src/rollback.rs).

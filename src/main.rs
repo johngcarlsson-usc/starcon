@@ -34,6 +34,7 @@ mod ui_theme;
 mod splash;
 mod ship_select;
 mod ultimate;
+mod vfx;
 
 use bevy::prelude::*;
 
@@ -121,6 +122,7 @@ fn main() {
         .add_plugins(heist::HeistPlugin)
         .add_plugins(hdart::HdArtPlugin)
         .add_plugins(tour::TourPlugin)
+        .add_plugins(vfx::VfxPlugin)
         .add_plugins((
             ship::ShipPlugin,
             ability::AbilityPlugin,

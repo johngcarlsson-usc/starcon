@@ -115,6 +115,8 @@ impl DetCheck {
 ///   refill     top the battery up at the start of each phase
 ///   pulse      pulse fire (10 ticks on / 10 off) instead of holding it
 ///   holdsp     hold special through the special phase instead of pulsing
+///   nosp       never press special
+///   ult=N      pulse the hyper-combo (ultimate) button from tick N
 #[derive(Debug, Clone, Default)]
 pub struct ShipTestOpts {
     pub dist: Option<f32>,
@@ -129,6 +131,8 @@ pub struct ShipTestOpts {
     pub refill: bool,
     pub pulse: bool,
     pub hold_special: bool,
+    pub ult_tick: Option<u64>,
+    pub no_special: bool,
 }
 
 const PH_FIRE: u8 = 1;
@@ -164,6 +168,8 @@ impl ShipTestOpts {
                 "refill" => o.refill = true,
                 "pulse" => o.pulse = true,
                 "holdsp" => o.hold_special = true,
+                "ult" => o.ult_tick = v.parse().ok(),
+                "nosp" => o.no_special = true,
                 _ => {}
             }
         }
@@ -352,6 +358,14 @@ fn shiptest_script(o: &ShipTestOpts, t: u64, slot: usize) -> PlayerInput {
         }
         if o.turnr & bit != 0 {
             buttons |= INPUT_RIGHT;
+        }
+        if o.no_special {
+            buttons &= !INPUT_SPECIAL;
+        }
+        // The trigger is sampled once per rendered frame, which can span
+        // several ticks, so pulse it every other tick over a short window.
+        if o.ult_tick.is_some_and(|u| t >= u && t < u + 24 && (t - u) % 2 == 0) {
+            buttons |= crate::input::INPUT_ULTIMATE;
         }
     }
     PlayerInput { buttons, ..default() }

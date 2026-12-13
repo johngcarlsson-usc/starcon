@@ -3672,7 +3672,13 @@ impl Plugin for ShipPlugin {
         // this tick's thrust/turn command (FixedUpdate), before the next
         // physics step.
         app.add_systems(FixedPostUpdate, (sync_rotation_lock, apply_ship_motion).chain());
-        app.add_systems(Update, (sync_steering_key, draw_slypr_lightning, draw_tractor_shadows));
+        app.add_systems(Update, (sync_steering_key, draw_slypr_lightning));
+        app.add_systems(
+            PostUpdate,
+            draw_tractor_shadows
+                .after(crate::starfield::apply_toroidal_render_offset)
+                .before(bevy::transform::TransformSystems::Propagate),
+        );
         app.add_systems(
             FixedPostUpdate,
             (
@@ -13077,7 +13083,6 @@ fn draw_tractor_shadows(
     tractors: Query<&TractorBeam>,
     ships: Query<(&Transform, &Sprite), (With<Ship>, Without<TractorGhost>)>,
     mut ghosts: Query<(Entity, &mut TractorGhost, &mut Transform, &mut Sprite, &mut Visibility), Without<Ship>>,
-    mut gizmos: Gizmos,
 ) {
     let t_now = time.elapsed_secs();
     let dt = time.delta_secs();
@@ -13130,7 +13135,7 @@ fn draw_tractor_shadows(
         let fade_in = (f / 0.12).min(1.0);
         let shimmer = 0.85 + 0.15 * (t_now * 20.0 + g.idx as f32).sin();
         let release = 1.0 - g.idle_s / TRACTOR_GHOST_LINGER_S;
-        let a = 0.9 * fade_in * (1.0 - f).sqrt() * shimmer * release;
+        let a = 0.5 * fade_in * (1.0 - f).sqrt() * shimmer * release;
         // Light violet near the victim, cyan near the Chmmr (the tint
         // multiplies the hull art, so keep it pale to stay visible).
         sprite.color = Color::srgba(0.85 - 0.35 * f, 0.7 + 0.25 * f, 1.0, a);
@@ -13146,24 +13151,6 @@ fn draw_tractor_shadows(
                     Visibility::Hidden,
                 ));
             }
-        }
-        // Rippling field lines between the two ships.
-        let (Ok((txf, _)), Ok((oxf, _))) = (ships.get(*target), ships.get(*owner)) else {
-            continue;
-        };
-        let from = txf.translation.truncate();
-        let to = oxf.translation.truncate();
-        let side = (to - from).perp().normalize_or_zero();
-        for k in 0..3 {
-            let off = (k as f32 - 1.0) * 14.0;
-            let pts = (0..=16).map(|i| {
-                let u = i as f32 / 16.0;
-                let env = (u * std::f32::consts::PI).sin();
-                let w = (u * 18.0 - t_now * 9.0 + k as f32 * 2.0).sin() * 5.0 * env;
-                from.lerp(to, u) + side * (off * env + w)
-            });
-            let alpha = 0.3 + 0.12 * (t_now * 7.0 + k as f32).sin();
-            gizmos.linestrip_2d(pts, Color::srgba(0.7, 0.55, 1.0, alpha));
         }
     }
 }

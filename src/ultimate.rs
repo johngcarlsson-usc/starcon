@@ -30,6 +30,7 @@ use bevy::render::render_resource::AsBindGroup;
 use bevy::shader::ShaderRef;
 use bevy::sprite_render::{AlphaMode2d, Material2d, Material2dPlugin};
 
+use crate::rollback::SimDespawnExt;
 use crate::ship::{Crew, Ship, ShipClass};
 use crate::starfield::ZoomState;
 
@@ -947,7 +948,7 @@ const PHASE_UNLEASH_S: f32 = 1.6;
 /// ship).
 const HYPER_CAM_SCALE: f32 = 0.20;
 const HYPER_SPIN_RAD_PER_S: f32 = 14.0;
-const HYPER_BEAM_LEN: f32 = 380.0;
+pub const HYPER_BEAM_LEN: f32 = 380.0;
 /// Per-second crew damage applied to anything the blade is currently
 /// touching. Scaled by `dt` each tick. ~600 dmg/sec — even high-
 /// crew ships die in a couple frames of contact, and since the
@@ -2401,6 +2402,7 @@ fn tick_ultimate_beams(
     mut color_mats: ResMut<Assets<SoftBladeMaterial>>,
     ultimate_meshes: Res<UltimateMeshes>,
     asteroids: Query<(Entity, &Position), With<crate::ship::Asteroid>>,
+    projectiles: Query<(Entity, &Position, &crate::ship::Projectile), Without<Ship>>,
     assets: Res<AssetServer>,
     mut commands: Commands,
     // Determinism-critical: this system runs in `GgrsSchedule` and
@@ -2467,32 +2469,47 @@ fn tick_ultimate_beams(
         }
     }
 
-    // Asteroids in the blade's sweep arc explode. The blade spins
-    // fast (HYPER_SPIN_RAD_PER_S ≈ 14 rad/s ≈ 0.23 rad/frame at
-    // 60 fps); a ±0.18 rad window catches everything the sweep
-    // passes through without false positives behind the ship.
+    // Asteroids and other ships' shots in the blade's sweep arc are
+    // destroyed. The blade spins fast (HYPER_SPIN_RAD_PER_S ≈ 14
+    // rad/s ≈ 0.23 rad/frame at 60 fps); a ±0.18 rad window catches
+    // everything the sweep passes through without false positives
+    // behind the ship.
     let blade_angle = world_dir.y.atan2(world_dir.x);
-    const ARILOU_ASTEROID_ARC: f32 = 0.18;
-    for (ast_e, ast_pos) in &asteroids {
-        let v = ast_pos.0 - owner_pos;
+    const ARILOU_SWEEP_ARC: f32 = 0.18;
+    let in_sweep = |p: Vec2| -> bool {
+        let v = crate::physics::min_image(p - owner_pos);
         let d2 = v.length_squared();
         if d2 > HYPER_BEAM_LEN * HYPER_BEAM_LEN || d2 < 1.0 {
-            continue;
+            return false;
         }
-        let a = v.y.atan2(v.x);
-        let mut delta = a - blade_angle;
+        let mut delta = v.y.atan2(v.x) - blade_angle;
         while delta > std::f32::consts::PI {
             delta -= std::f32::consts::TAU;
         }
         while delta < -std::f32::consts::PI {
             delta += std::f32::consts::TAU;
         }
-        if delta.abs() > ARILOU_ASTEROID_ARC {
+        // Widen the window near the hilt so small shots hugging the
+        // ship are still cut (the arc is narrow in world units there).
+        let slack = (14.0 / d2.sqrt()).min(0.6);
+        delta.abs() <= ARILOU_SWEEP_ARC + slack
+    };
+    for (ast_e, ast_pos) in &asteroids {
+        if !in_sweep(ast_pos.0) {
             continue;
         }
         crate::ship::spawn_asteroid_explosion(&mut commands, &assets, ast_pos.0, 24.0);
         if let Ok(mut ec) = commands.get_entity(ast_e) {
-            ec.try_despawn();
+            ec.sim_despawn();
+        }
+    }
+    for (pe, ppos, proj) in &projectiles {
+        if proj.owner == p1 || !in_sweep(ppos.0) {
+            continue;
+        }
+        crate::ship::spawn_asteroid_explosion(&mut commands, &assets, ppos.0, 10.0);
+        if let Ok(mut ec) = commands.get_entity(pe) {
+            ec.sim_despawn();
         }
     }
 
@@ -2642,9 +2659,10 @@ fn tick_ultimate_beams(
 fn beam_layer_pose(layer: u8, phase_alpha: f32) -> (f32, Color, f32) {
     let pa = phase_alpha.clamp(0.0, 1.0);
     match layer {
-        0 => (12.0, Color::srgba(1.0, 1.0, 1.0, pa), 0.35),
-        1 => (32.0, Color::srgba(0.6, 0.95, 1.0, 0.85 * pa), 0.32),
-        _ => (68.0, Color::srgba(0.25, 0.55, 1.0, 0.45 * pa), 0.30),
+        // Flame tones: white-hot core, orange body, deep-red halo.
+        0 => (12.0, Color::srgba(1.0, 0.97, 0.8, pa), 0.35),
+        1 => (32.0, Color::srgba(1.0, 0.6, 0.15, 0.85 * pa), 0.32),
+        _ => (68.0, Color::srgba(0.95, 0.2, 0.04, 0.45 * pa), 0.30),
     }
 }
 

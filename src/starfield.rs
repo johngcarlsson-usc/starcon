@@ -835,7 +835,7 @@ fn follow_ships_with_camera(
 /// the camera is rebased into the acting ship's canonical cell (see
 /// `hyper_trigger`), so this keeps the ship and its effects framed
 /// correctly there too.
-fn apply_toroidal_render_offset(
+pub fn apply_toroidal_render_offset(
     camera: Query<&Transform, With<crate::starfield::PrimaryCamera>>,
     mut bodies: Query<(&Position, &mut Transform), (Without<Camera2d>, Without<PrimaryCamera>)>,
 ) {
