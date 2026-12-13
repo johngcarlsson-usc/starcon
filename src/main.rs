@@ -36,6 +36,7 @@ mod ship_select;
 mod ultimate;
 mod vfx;
 mod bladefx;
+mod wakefx;
 
 use bevy::prelude::*;
 
@@ -125,6 +126,7 @@ fn main() {
         .add_plugins(tour::TourPlugin)
         .add_plugins(vfx::VfxPlugin)
         .add_plugins(bladefx::BladeFxPlugin)
+        .add_plugins(wakefx::WakeFxPlugin)
         .add_plugins((
             ship::ShipPlugin,
             ability::AbilityPlugin,

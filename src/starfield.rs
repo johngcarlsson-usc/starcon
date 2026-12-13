@@ -239,7 +239,7 @@ fn setup_starfield(mut commands: Commands) {
 /// stars (parallax ≈ 0) follow the camera so they appear nearly
 /// stationary on screen. The remaining stars slide at intermediate
 /// rates → classic multi-layer parallax.
-fn tick_starfield_parallax(
+pub(crate) fn tick_starfield_parallax(
     cameras: Query<&Transform, (With<crate::starfield::PrimaryCamera>, Without<BackgroundStar>)>,
     mut stars: Query<(&BackgroundStar, &mut Transform), Without<Camera2d>>,
 ) {

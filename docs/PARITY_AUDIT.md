@@ -11,6 +11,12 @@ Planet GravityForce 1.5 / Whip 0.5 / Whip2 0.25 / Power 1 / MinDist 6 / Range 18
 Classes: ARBITRARY (no reason, fix), ENGINE (forced approximation), MISSING (not implemented),
 INTENTIONAL (owner-approved: only Chenjesu shard randomness so far).
 
+## Owner reversals (after playtesting Phase 1)
+- **Acceleration ignores HotspotRate again** and **rates are `x · 50 ms`** (rate 0 = one frame),
+  not canon `(x + 1) · 50 ms`: the canon versions made the game feel slower. See `frames_s` and
+  `sc2_accel` in `ship.rs`. (The b1-b8 / sc3 modules' own `(frames + 1)` helpers predate Phase 1
+  and are unchanged.)
+
 ## Headline findings
 1. Engine: acceleration ignores HotspotRate (ships accelerate 2-26x too fast); speed is hard-clamped
    (canon only stops thrust adding speed); collisions are inelastic + friction + spin (canon: elastic,

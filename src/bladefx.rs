@@ -34,10 +34,13 @@ enum Param {
     Turb,
     Bright,
     Streaks,
+    WakeLife,
+    Ripple,
 }
 
 impl Param {
-    const ALL: [Param; 5] = [Self::Spin, Self::Life, Self::Turb, Self::Bright, Self::Streaks];
+    const ALL: [Param; 7] =
+        [Self::Spin, Self::Life, Self::Turb, Self::Bright, Self::Streaks, Self::WakeLife, Self::Ripple];
     /// (label, min, max, step)
     fn spec(self) -> (&'static str, f32, f32, f32) {
         match self {
@@ -46,6 +49,8 @@ impl Param {
             Self::Turb => ("Turbulence", 0.0, 3.0, 0.1),
             Self::Bright => ("Brightness", 0.2, 3.0, 0.1),
             Self::Streaks => ("Streaks", 0.0, 1.0, 0.1),
+            Self::WakeLife => ("Earthling wake", 0.2, 3.0, 0.1),
+            Self::Ripple => ("Ripple", 0.0, 3.0, 0.1),
         }
     }
 }
@@ -57,11 +62,15 @@ pub struct BladeFx {
     pub turb: f32,
     pub bright: f32,
     pub streaks: f32,
+    /// Earthling blast smoke life (s).
+    pub wake_life: f32,
+    /// Earthling shock-wave ripple strength.
+    pub ripple: f32,
 }
 
 impl Default for BladeFx {
     fn default() -> Self {
-        Self { spin: 14.0, life: 1.0, turb: 1.0, bright: 1.0, streaks: 0.6 }
+        Self { spin: 14.0, life: 1.0, turb: 1.0, bright: 1.0, streaks: 0.6, wake_life: 0.8, ripple: 1.0 }
     }
 }
 
@@ -73,6 +82,8 @@ impl BladeFx {
             Param::Turb => self.turb,
             Param::Bright => self.bright,
             Param::Streaks => self.streaks,
+            Param::WakeLife => self.wake_life,
+            Param::Ripple => self.ripple,
         }
     }
     fn set(&mut self, p: Param, v: f32) {
@@ -84,24 +95,20 @@ impl BladeFx {
             Param::Turb => self.turb = v,
             Param::Bright => self.bright = v,
             Param::Streaks => self.streaks = v,
+            Param::WakeLife => self.wake_life = v,
+            Param::Ripple => self.ripple = v,
         }
     }
     fn encode(&self) -> String {
-        format!(
-            "{},{},{},{},{}",
-            self.spin,
-            self.life,
-            self.turb,
-            self.bright,
-            self.streaks
-        )
+        Param::ALL.iter().map(|p| self.get(*p).to_string()).collect::<Vec<_>>().join(",")
     }
     fn decode(s: &str) -> Option<Self> {
         let s = s.replace("%2C", ",").replace("%2c", ",");
         let v: Vec<f32> = s.split(',').filter_map(|x| x.parse().ok()).collect();
-        // Older saves led with a style index; skip it.
+        // 5: blade only; 6: older saves that led with a style index;
+        // 7: blade + Earthling wake.
         let v = match v.len() {
-            5 => &v[..],
+            5 | 7 => &v[..],
             6 => &v[1..],
             _ => return None,
         };
@@ -158,7 +165,7 @@ pub struct BladeFxPlugin;
 
 impl Plugin for BladeFxPlugin {
     fn build(&self, app: &mut App) {
-        // `?bladefx=spin,life,turb,bright,streaks` overrides the saved
+        // `?bladefx=spin,life,turb,bright,streaks,wake,ripple` overrides the saved
         // choice (handy for screenshots / sharing a look).
         let fx = crate::physics::url_param("bladefx")
             .and_then(|s| BladeFx::decode(&s))
@@ -231,13 +238,13 @@ const HALF: f32 = BLADE_LEN * 1.8;
 /// scales and drift speeds are expressed in those units.
 const LOOK: f32 = HALF / (BLADE_LEN * 1.45);
 
-fn hash(ix: i32, iy: i32) -> f32 {
+pub(crate) fn hash(ix: i32, iy: i32) -> f32 {
     let mut h = (ix as u32).wrapping_mul(374_761_393) ^ (iy as u32).wrapping_mul(668_265_263);
     h = (h ^ (h >> 13)).wrapping_mul(1_274_126_177);
     ((h ^ (h >> 16)) & 0x00ff_ffff) as f32 / 16_777_216.0
 }
 
-fn noise(x: f32, y: f32) -> f32 {
+pub(crate) fn noise(x: f32, y: f32) -> f32 {
     let (fx, fy) = (x.floor(), y.floor());
     let (ix, iy) = (fx as i32, fy as i32);
     let (tx, ty) = (x - fx, y - fy);
@@ -247,7 +254,7 @@ fn noise(x: f32, y: f32) -> f32 {
     a + (b - a) * uy
 }
 
-fn fbm(mut x: f32, mut y: f32, oct: u32) -> f32 {
+pub(crate) fn fbm(mut x: f32, mut y: f32, oct: u32) -> f32 {
     let (mut v, mut a) = (0.0, 0.5);
     for _ in 0..oct {
         v += a * noise(x, y);
@@ -258,7 +265,7 @@ fn fbm(mut x: f32, mut y: f32, oct: u32) -> f32 {
     v
 }
 
-fn smoothstep(e0: f32, e1: f32, x: f32) -> f32 {
+pub(crate) fn smoothstep(e0: f32, e1: f32, x: f32) -> f32 {
     let t = ((x - e0) / (e1 - e0)).clamp(0.0, 1.0);
     t * t * (3.0 - 2.0 * t)
 }
@@ -781,7 +788,7 @@ fn spawn_fx_ui(mut commands: Commands, mut open: ResMut<FxPanelOpen>) {
         ))
         .with_children(|panel| {
             panel.spawn((
-                Text::new("Arilou blade trail"),
+                Text::new("Hyper combo trails"),
                 TextFont::from_font_size(18.0),
                 TextColor(Color::srgba(0.8, 0.9, 1.0, 0.95)),
             ));
@@ -791,7 +798,7 @@ fn spawn_fx_ui(mut commands: Commands, mut open: ResMut<FxPanelOpen>) {
             small_button(panel, FxButton::Test, "Test combo", 280.0);
             panel.spawn((
                 Text::new(
-                    "Fly the Arilou, then press Test combo (or the ultimate chord). \
+                    "Fly the Arilou or Earthling, then press Test combo (or the ultimate chord). \
                      Hold < > to scrub. Saved in this browser. F2 opens / closes.",
                 ),
                 TextFont::from_font_size(13.0),
@@ -875,7 +882,7 @@ fn update_fx_labels(fx: Res<BladeFx>, mut q: Query<(&FxLabel, &mut Text)>) {
                 let v = fx.get(p);
                 match p {
                     Param::Spin => format!("{name}: {v:.0} rad/s"),
-                    Param::Life => format!("{name}: {v:.1} s"),
+                    Param::Life | Param::WakeLife => format!("{name}: {v:.1} s"),
                     _ if step < 1.0 => format!("{name}: {v:.1}"),
                     _ => format!("{name}: {v}"),
                 }

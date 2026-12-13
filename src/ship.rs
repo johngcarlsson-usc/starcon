@@ -1523,7 +1523,10 @@ impl ShipPhysicsDerived {
 
         let speed_max = stats.speed_max * DISTANCE_RATIO / TIME_RATIO_S;
         // scale_acceleration divides by (1 + HotspotRate): mship.cpp:339.
-        let accel = stats.accel_rate * DISTANCE_RATIO / (1.0 + stats.hotspot_rate) / TIME_RATIO_S / TIME_RATIO_S;
+        // Canon `scale_acceleration` also divides by (1 + HotspotRate)
+        // (mship.cpp:339); the owner found that too sluggish, so
+        // HotspotRate is ignored here (see `sc2_accel`).
+        let accel = stats.accel_rate * DISTANCE_RATIO / TIME_RATIO_S / TIME_RATIO_S;
 
         // scale_turning(t) = (2π/16) / (t+1) / time_ratio
         // Note: the .ini's TurnRate is INVERSE — lower number → faster turn.
@@ -1603,6 +1606,9 @@ pub struct PointDefenseActive {
     /// physics tick), so it reads as visible pulses and doesn't deal
     /// 60-per-second damage.
     pub cooldown_s: f32,
+    /// Battery paid per volley that finds a target (the Earthling's own
+    /// special, one volley per press). 0 = free (the power-up sidekick).
+    pub drain: i32,
 }
 
 /// Bevy component on-add hook: stamp the entity with a fresh
@@ -2695,6 +2701,7 @@ fn handle_powerup_pickup(
                     range: 280.0,
                     damage_per_tick: 2,
                     cooldown_s: 0.0,
+                    drain: 0,
                 });
                 info!("powerup: sidekick point-defense (8s)");
             }
@@ -3102,6 +3109,8 @@ pub(crate) fn spawn_attached_damage_zone(
     damage_per_sec: f32,
     lifetime: f32,
     color: Color,
+    owner_code: &str,
+    assets: &AssetServer,
 ) {
     // Initial world pose so the zone renders in the right place on
     // its first render frame (before tick_attached_damage_zones runs).
@@ -3110,7 +3119,7 @@ pub(crate) fn spawn_attached_damage_zone(
         local_offset.x * owner_rot.sin + local_offset.y * owner_rot.cos,
     );
     let world_pos = owner_pos + world_offset;
-    commands.spawn((
+    let zone_e = commands.spawn((
         AttachedDamageZone {
             owner,
             local_offset,
@@ -3131,7 +3140,64 @@ pub(crate) fn spawn_attached_damage_zone(
         Sensor,
         CollidingEntities::default(),
         Position(world_pos),
-    ));
+    )).id();
+    // Ships whose zone has real art: draw it instead of the debug square.
+    let sprite = match owner_code {
+        // Umgah anti-matter cone (shot_a, 120 px, apex toward the ship).
+        "umgdr" => Some(("ships/umgdr/sprites/shot_a", 6, Vec2::splat(120.0), false)),
+        // Zoq-Fot-Pik tongue (shot_b, 58 px): full lash, then retracts.
+        "zfpst" => Some(("ships/zfpst/sprites/shot_b", 6, Vec2::splat(58.0), true)),
+        _ => None,
+    };
+    if let Some((stem, n, size, over_life)) = sprite {
+        let frames = (1..=n).map(|i| assets.load(format!("{stem}{i:02}.png"))).collect();
+        commands.entity(zone_e).insert(ZoneSprite { frames, size, over_life, age: 0.0, lifetime });
+    }
+}
+
+/// Art for an `AttachedDamageZone` (see `spawn_attached_damage_zone`).
+/// Drawn by `draw_zone_sprites`, which rotates it with the owner.
+#[derive(Component, Debug, Clone)]
+pub struct ZoneSprite {
+    pub frames: Vec<Handle<Image>>,
+    pub size: Vec2,
+    /// Play the frames once over the zone's life (tongue) instead of
+    /// looping (cone).
+    pub over_life: bool,
+    pub age: f32,
+    pub lifetime: f32,
+}
+
+/// Animate zone art and turn it with the owner ship. Render-only; runs
+/// after the sim has positioned the zone (its colour/size writes are
+/// overridden here).
+fn draw_zone_sprites(
+    time: Res<Time>,
+    mut zones: Query<(&AttachedDamageZone, &mut ZoneSprite, &mut Sprite, &mut Transform)>,
+    owners: Query<&Rotation, With<Ship>>,
+) {
+    let dt = time.delta_secs();
+    let t = time.elapsed_secs();
+    for (zone, mut zs, mut sprite, mut xf) in &mut zones {
+        zs.age += dt;
+        let n = zs.frames.len().max(1);
+        let i = if zs.over_life {
+            ((zs.age / zs.lifetime.max(0.01)) * n as f32) as usize
+        } else {
+            (t * 20.0) as usize
+        };
+        let i = if zs.over_life { i.min(n - 1) } else { i % n };
+        if let Some(h) = zs.frames.get(i) {
+            if sprite.image != *h {
+                sprite.image = h.clone();
+            }
+        }
+        sprite.custom_size = Some(zs.size);
+        sprite.color = Color::WHITE;
+        if let Ok(rot) = owners.get(zone.owner) {
+            xf.rotation = Quat::from_rotation_z(rot.as_radians());
+        }
+    }
 }
 
 /// All 64 rotation frames preloaded so the renderer can pick by heading
@@ -3945,6 +4011,7 @@ impl Plugin for ShipPlugin {
                 tick_invisible_visual,
                 draw_homing_reticles,
                 draw_shield_rings,
+                draw_zone_sprites,
                 draw_gravity_field,
                 // Both peers: deterministic time-based boss drift so the
                 // guest's mirror lumbers in step with the host's.
@@ -5087,13 +5154,14 @@ fn abilities_for(class: ShipClass) -> Option<crate::ability::ShipAbilities> {
             special: AbilitySpec {
                 kind: AbilityKind::GrantPointDefense {
                     // .ini Special: Range=5 → 5·40 = 200 world units,
-                    // Damage=1 per tick, Frames=100 → 5 s; we use a
-                    // shorter 1.5 s window to match the cooldown budget.
+                    // Damage=1. Canon (shpearcr.cpp): each press fires ONE
+                    // volley at everything in range, paying SpecialDrain=4
+                    // only if something was there; SpecialRate=9 frames.
                     range: 5.0 * SC2_RANGE_SCALE,
                     damage_per_tick: 1,
-                    duration_s: 1.5,
+                    duration_s: 0.01,
                 },
-                cooldown_s: 3.0,
+                cooldown_s: 9.0 / 20.0,
             },
         }),
         // Spathi Eluder — forward cannon + BUTT homing back-missile.
@@ -5763,7 +5831,9 @@ fn abilities_for(class: ShipClass) -> Option<crate::ability::ShipAbilities> {
             primary: AbilitySpec {
                 kind: AbilityKind::SpawnProjectiles { volleys: vec![VolleySpec {
                     barrels: single_barrel(forward, 20.0),
-                    random_spread_rad: 10.0 * (std::f32::consts::TAU / 64.0),
+                    // shpzfpst.cpp: angle + ANGLE_RATIO·random(-10, 10),
+                    // ANGLE_RATIO = π/180 → ±10°, not ±10/64 of a turn.
+                    random_spread_rad: 10.0_f32.to_radians(),
                     speed: 120.0 * SC2_VEL_SCALE,
                     lifetime: (11.0 * SC2_RANGE_SCALE) / (120.0 * SC2_VEL_SCALE),
                     color: Color::srgb(1.0, 1.0, 1.0),
@@ -5869,9 +5939,11 @@ fn abilities_for(class: ShipClass) -> Option<crate::ability::ShipAbilities> {
         // ramping behaviour is left for a future tuning pass.
         ShipClass::Umgdr => Some(ShipAbilities {
             primary: AbilitySpec {
+                // shpumgdr.cpp: UmgahCone(81, ...) — the cone sprite sits
+                // 81 ahead (apex at the nose); the damage circle covers it.
                 kind: AbilityKind::SpawnAttachedDamageZone {
-                    local_offset: Vec2::new(0.0, 40.0),
-                    radius: 30.0,
+                    local_offset: Vec2::new(0.0, 81.0),
+                    radius: 42.0,
                     damage_per_sec: 400.0,
                     duration_s: 1.0 / 20.0,
                     color: Color::srgba(0.5, 1.0, 0.7, 0.45),
@@ -5880,9 +5952,9 @@ fn abilities_for(class: ShipClass) -> Option<crate::ability::ShipAbilities> {
             },
             special: AbilitySpec {
                 // shpumgdr.cpp activate_special: pos -= forward·2·size.x;
-                // vel=0. Our collider radius is ~12 → 2·24 = 48 backwards.
+                // vel=0. size.x is the 40-unit ship sprite → 80 back.
                 kind: AbilityKind::TeleportRelative {
-                    offset: Vec2::new(0.0, -48.0),
+                    offset: Vec2::new(0.0, -80.0),
                     zero_velocity: true,
                 },
                 cooldown_s: 2.0 / 20.0,
@@ -7577,14 +7649,17 @@ pub enum SubEntityAi {
         speed: f32,
         crew_drain: i32,
     },
-    /// Pure ballistic drift at the spawn-time velocity. On contact
-    /// with a ship whose `player_slot == owner_slot`, add
-    /// `crew_value` to that ship's crew and consume the pod.
-    /// Enemy contact does nothing. Models Syreen crew pods
-    /// (`shpsyrpe.cpp:CrewPod`).
+    /// Pure ballistic drift at the spawn-time velocity. Models the
+    /// floating crewmen the Syreen song lures out (canon `crew_collision`):
+    /// ANY ship that touches one takes it aboard (+`crew_value`, up to
+    /// max) — the Syreen it swims toward, or the victim flying back to
+    /// rescue it. Hitting the planet or an asteroid kills it. Ship
+    /// pickups wait out `grace_s` so a pod isn't swallowed straight
+    /// back by the hull it spawned inside.
     DriftAndCollect {
         owner_slot: usize,
         crew_value: i32,
+        grace_s: f32,
     },
     /// Kzer-Za Dreadnought fighter (`shpkzedr.cpp:KzerZaFighter`).
     /// Flies toward an orbit point off the nearest opponent's flank,
@@ -7696,14 +7771,19 @@ pub const SC2_RANGE_SCALE: f32 = 40.0;
 pub fn sc2_turning(t: f32) -> f32 {
     (std::f32::consts::TAU / 16.0) / (t + 1.0) / 0.050
 }
-/// `scale_frames(x) = (x + 1) · time_ratio` (mhelpers.cpp:109), in seconds.
-/// Every canon rate / recharge / duration given in SC2 frames goes through this.
+/// A rate / recharge / duration given in SC2 frames, in seconds. Every
+/// one goes through this.
+///
+/// Canon `scale_frames` is `(x + 1) · time_ratio` (mhelpers.cpp:109); the
+/// owner tried it and found the game slower, so we keep the earlier
+/// `x · 50 ms` (with rate 0 still meaning one frame, not every tick).
 pub fn frames_s(x: f32) -> f32 {
-    (x + 1.0) * 0.050
+    x.max(1.0) * 0.050
 }
 /// `scale_acceleration(a, hotspot)` (mhelpers.cpp:136), in world u/s².
-pub fn sc2_accel(a: f32, hotspot: f32) -> f32 {
-    a * 0.48 / (1.0 + hotspot) / 0.050 / 0.050
+/// Canon divides by (1 + hotspot); we don't (owner: too sluggish).
+pub fn sc2_accel(a: f32, _hotspot: f32) -> f32 {
+    a * 0.48 / 0.050 / 0.050
 }
 /// Canon `game->shot_relativity` (TW-Light 0.5 `server.ini`
 /// `ShotRelativity = 0.49`): the share of the firing ship's velocity a plain
@@ -11754,7 +11834,8 @@ fn draw_homing_reticles(
 }
 
 /// Draw a pulsing energy ring around any ship that currently has a
-/// `ShieldActive` (Yehat force field, Alary absorbance shield, …) so
+/// `ShieldActive` (Yehat force field, Alary absorbance shield, …) or
+/// `DamageToBattery` (Utwig shield) so
 /// the shield is actually visible. Drawn as a gizmo in the camera's
 /// wrapped frame so it lines up with the offset-rendered sprite.
 fn draw_shield_rings(
@@ -11762,16 +11843,30 @@ fn draw_shield_rings(
     mut gizmos: Gizmos,
     camera: Query<&Transform, With<crate::starfield::PrimaryCamera>>,
     colliders: Res<crate::collider::ShipColliders>,
-    ships: Query<(&Position, &Rotation, &ShipClass), (With<Ship>, With<ShieldActive>)>,
+    ships: Query<
+        (&Position, &Rotation, &ShipClass, Has<DamageToBattery>),
+        (With<Ship>, Or<(With<ShieldActive>, With<DamageToBattery>)>),
+    >,
 ) {
     // Pulse the colour, not the size — we want the outline to hug the
     // hull, matching the actual collider polygon (so you SEE what's
     // actually being protected).
     let focus = camera.single().ok().map(|t| t.translation.truncate());
     let pulse = 0.5 + 0.5 * (time.elapsed_secs() * 6.0).sin();
-    let main = Color::srgba(0.55, 0.85, 1.0, 0.65 + 0.25 * pulse);
-    let glow = Color::srgba(0.80, 0.95, 1.0, 0.30 + 0.15 * pulse);
-    for (pos, rot, class) in &ships {
+    for (pos, rot, class, absorb) in &ships {
+        // Utwig's absorbing shield (damage → battery) glows gold; the
+        // plain damage-reducing shields are blue.
+        let (main, glow) = if absorb {
+            (
+                Color::srgba(1.0, 0.8, 0.35, 0.7 + 0.25 * pulse),
+                Color::srgba(1.0, 0.92, 0.6, 0.35 + 0.15 * pulse),
+            )
+        } else {
+            (
+                Color::srgba(0.55, 0.85, 1.0, 0.65 + 0.25 * pulse),
+                Color::srgba(0.80, 0.95, 1.0, 0.30 + 0.15 * pulse),
+            )
+        };
         let c = focus.map_or(pos.0, |f| crate::physics::nearest_image(pos.0, f));
         // Fall back to a circle for ships whose polygon hasn't been
         // extracted yet (early startup race).
@@ -12579,7 +12674,7 @@ fn tick_point_defense(
     assets: Res<AssetServer>,
     spatial: avian2d::prelude::SpatialQuery,
     camera: Query<&Transform, With<crate::starfield::PrimaryCamera>>,
-    mut firers: Query<(Entity, &Ship, &Position, &mut PointDefenseActive)>,
+    mut firers: Query<(Entity, &Ship, &Position, &mut PointDefenseActive, &mut Battery)>,
     positions: Query<&Position>,
     projectiles: Query<&Projectile>,
     asteroids: Query<(), With<Asteroid>>,
@@ -12597,7 +12692,7 @@ fn tick_point_defense(
     const PD_FIRE_INTERVAL_S: f32 = 9.0 / 20.0;
     let focus = camera.single().ok().map(|t| t.translation.truncate());
     let dt = time.delta_secs();
-    for (firer_entity, firer, firer_pos, mut beam) in &mut firers {
+    for (firer_entity, firer, firer_pos, mut beam, mut batt) in &mut firers {
         beam.remaining -= dt;
         beam.cooldown_s -= dt;
         if beam.cooldown_s <= 0.0 {
@@ -12609,6 +12704,7 @@ fn tick_point_defense(
             // glued to the firer + target instead of being drawn at raw
             // arena coords (invisible once the focus has drifted).
             let firer_img = focus.map_or(firer_pos.0, |f| crate::physics::nearest_image(firer_pos.0, f));
+            let mut paid = beam.drain <= 0;
             for e in candidates {
                 let kind = if let Ok(proj) = projectiles.get(e) {
                     if proj.owner == firer_entity {
@@ -12627,6 +12723,18 @@ fn tick_point_defense(
                 };
                 let Ok(p) = positions.get(e) else { continue };
                 let target_pos = p.0;
+                // Pay on the first target (canon); no battery, no laser.
+                if !paid {
+                    if batt.current < beam.drain {
+                        break;
+                    }
+                    batt.current -= beam.drain;
+                    paid = true;
+                    commands.spawn((
+                        AudioPlayer::<AudioSource>(assets.load(format!("ships/{}/sounds/wave_b01.wav", firer.stats.code))),
+                        PlaybackSettings::DESPAWN,
+                    ));
+                }
 
                 // Laser line from firer to target, both imaged near the
                 // camera (target via min-image off the firer so it spans
@@ -12636,15 +12744,22 @@ fn tick_point_defense(
                 let len = rel.length().max(1.0);
                 let mid = (firer_img + target_img) * 0.5;
                 let angle = rel.y.atan2(rel.x) - std::f32::consts::FRAC_PI_2;
-                commands.spawn((
-                    ZapFlash { remaining_s: 0.10, total_s: 0.10 },
-                    Sprite::from_color(Color::srgba(0.6, 1.0, 1.0, 0.95), Vec2::new(3.0, len)),
-                    Transform {
-                        translation: mid.extend(0.32),
-                        rotation: Quat::from_rotation_z(angle),
-                        scale: Vec3::ONE,
-                    },
-                ));
+                // A white core inside a wider cyan glow, held long enough
+                // to see (a 3-unit, 0.1 s line vanished at normal zoom).
+                for (w, c, z) in [
+                    (12.0, Color::srgba(0.35, 0.85, 1.0, 0.45), 0.32),
+                    (4.0, Color::srgba(0.9, 1.0, 1.0, 1.0), 0.33),
+                ] {
+                    commands.spawn((
+                        ZapFlash { remaining_s: 0.2, total_s: 0.2 },
+                        Sprite::from_color(c, Vec2::new(w, len)),
+                        Transform {
+                            translation: mid.extend(z),
+                            rotation: Quat::from_rotation_z(angle),
+                            scale: Vec3::ONE,
+                        },
+                    ));
+                }
                 match kind {
                     PdKind::Projectile => {
                         if let Ok(mut ec) = commands.get_entity(e) {
@@ -12676,7 +12791,9 @@ fn tick_point_defense(
 
         if beam.remaining <= 0.0 {
             commands.entity(firer_entity).try_remove::<PointDefenseActive>();
-            info!("P{} point defense offline", firer.player_slot + 1);
+            if beam.drain == 0 {
+                info!("P{} point defense offline", firer.player_slot + 1);
+            }
         }
     }
 }
@@ -13266,8 +13383,9 @@ fn tick_sub_entities(
                 );
                 sub_vel.0 = new_dir * *speed;
             }
-            SubEntityAi::DriftAndCollect { .. } => {
-                // No steering. Drift forever at spawn velocity.
+            SubEntityAi::DriftAndCollect { grace_s, .. } => {
+                // No steering. Drift at spawn velocity.
+                *grace_s = (*grace_s - dt).max(0.0);
             }
             SubEntityAi::KzerZaFighter {
                 target,
@@ -13399,6 +13517,8 @@ fn handle_sub_entity_collisions(
     mut batteries: Query<&mut Battery>,
     ships: Query<&Ship>,
     sub_positions: Query<&Position, With<SubEntity>>,
+    planets: Query<(), With<Planet>>,
+    asteroids: Query<(), With<Asteroid>>,
 ) {
     for event in reader.read() {
         let (sub_entity, other_entity) = if subs.contains(event.collider1) {
@@ -13435,6 +13555,28 @@ fn handle_sub_entity_collisions(
             }
             // Non-ship contacts (planet, projectiles) and grace-period
             // parent bumps: ignored.
+            continue;
+        }
+        // Crew pods: any ship collects, planet / asteroid kills. Handled
+        // before the owner skip — the owner (the Syreen) is exactly who
+        // should collect them.
+        if let SubEntityAi::DriftAndCollect { crew_value, grace_s, .. } = ai {
+            if let Ok(other_ship) = ships.get(other_entity) {
+                if *grace_s > 0.0 {
+                    continue;
+                }
+                if let Ok(mut crew) = crews.get_mut(other_entity) {
+                    crew.current = (crew.current + *crew_value).min(crew.max);
+                }
+                info!("pod collected by P{}: +{} crew", other_ship.player_slot + 1, crew_value);
+                if let Ok(mut ec) = commands.get_entity(sub_entity) {
+                    ec.sim_despawn();
+                }
+            } else if planets.contains(other_entity) || asteroids.contains(other_entity) {
+                if let Ok(mut ec) = commands.get_entity(sub_entity) {
+                    ec.sim_despawn();
+                }
+            }
             continue;
         }
         if other_entity == sub.owner {
@@ -13485,22 +13627,8 @@ fn handle_sub_entity_collisions(
                 }
                 info!("marine boarded P{}", other_ship.player_slot + 1);
             }
-            SubEntityAi::DriftAndCollect {
-                owner_slot,
-                crew_value,
-            } => {
-                if other_ship.player_slot == *owner_slot {
-                    if let Ok(mut crew) = crews.get_mut(other_entity) {
-                        crew.current = (crew.current + *crew_value).min(crew.max);
-                    }
-                    info!(
-                        "pod collected by P{}: +{} crew",
-                        other_ship.player_slot + 1,
-                        crew_value
-                    );
-                    commands.entity(sub_entity).sim_despawn();
-                }
-                // Enemy contact: no effect, pod keeps drifting.
+            SubEntityAi::DriftAndCollect { .. } => {
+                // Handled above (pre-owner-skip dispatch).
             }
             SubEntityAi::KzerZaFighter { .. } => {
                 // Handled above (pre-owner-skip dispatch).
@@ -13690,6 +13818,7 @@ fn apply_syreen_drain(
                     SubEntityAi::DriftAndCollect {
                         owner_slot: firer_ship.player_slot,
                         crew_value: 1,
+                        grace_s: 0.5,
                     },
                     Sprite {
                         image: assets.load("ships/syrpe/sprites/shot_b01.png".to_string()),
@@ -13951,6 +14080,10 @@ fn tick_chmmr_satellites(
     mut sats: Query<(Entity, &mut ChmmrSatellite, &mut Transform, &mut Position)>,
     owners: Query<(&Ship, &Position), Without<ChmmrSatellite>>,
     ship_pos: Query<(Entity, &Ship, &Position), (Without<Invisible>, Without<ChmmrSatellite>)>,
+    shots: Query<(Entity, &Projectile, &Position), Without<ChmmrSatellite>>,
+    rocks: Query<(Entity, &Position), (With<Asteroid>, Without<ChmmrSatellite>)>,
+    slots: Query<&Ship>,
+    assets: Res<AssetServer>,
     shields: Query<&ShieldActive>,
     mut crews: Query<&mut Crew>,
 ) {
@@ -14017,23 +14150,43 @@ fn tick_chmmr_satellites(
             continue;
         }
 
-        // Find nearest non-friendly non-invisible ship in range.
-        let mut best: Option<(Entity, Vec2, f32)> = None;
+        // Canon (shpchmav.cpp ChmmrZapSat::calculate): zap the first
+        // non-friendly, visible object in range — enemy ships, their
+        // shots and missiles, asteroids. We take the nearest.
+        // 0 = ship, 1 = shot, 2 = asteroid.
+        let mut best: Option<(Entity, Vec2, f32, u8)> = None;
+        let mut consider = |e: Entity, p: Vec2, kind: u8| {
+            let d2 = crate::physics::min_image(p - world).length_squared();
+            if d2 <= ZAP_RANGE * ZAP_RANGE && best.map_or(true, |(_, _, b, _)| d2 < b) {
+                best = Some((e, world + crate::physics::min_image(p - world), d2, kind));
+            }
+        };
         for (e, s, p) in &ship_pos {
-            if s.player_slot == owner_ship.player_slot {
-                continue;
-            }
-            let d2 = (p.0 - world).length_squared();
-            if d2 > ZAP_RANGE * ZAP_RANGE {
-                continue;
-            }
-            if best.map_or(true, |(_, _, b)| d2 < b) {
-                best = Some((e, p.0, d2));
+            if s.player_slot != owner_ship.player_slot {
+                consider(e, p.0, 0);
             }
         }
-        let Some((target_entity, target_pos, _)) = best else {
+        for (e, proj, p) in &shots {
+            let friendly = slots.get(proj.owner).is_ok_and(|s| s.player_slot == owner_ship.player_slot);
+            if !friendly {
+                consider(e, p.0, 1);
+            }
+        }
+        for (e, p) in &rocks {
+            consider(e, p.0, 2);
+        }
+        let Some((target_entity, target_pos, _, kind)) = best else {
             continue;
         };
+        if kind != 0 {
+            // A 1-damage laser kills a shot or a rock.
+            if kind == 2 {
+                spawn_asteroid_explosion(&mut commands, &assets, target_pos, 24.0);
+            }
+            if let Ok(mut ec) = commands.get_entity(target_entity) {
+                ec.sim_despawn();
+            }
+        }
 
         // Apply damage directly (skip the persistent-Beam path
         // because a Beam follows its owner-ship, not the
@@ -14045,7 +14198,7 @@ fn tick_chmmr_satellites(
             .map(|s| s.damage_factor)
             .unwrap_or(1.0);
         let dmg = ((ZAP_DAMAGE as f32 * factor).round() as i32).max(0);
-        if dmg > 0 {
+        if dmg > 0 && kind == 0 {
             if let Ok(mut crew) = crews.get_mut(target_entity) {
                 crew.current = (crew.current - dmg).max(0);
             }

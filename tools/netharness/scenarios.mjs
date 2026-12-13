@@ -39,6 +39,10 @@ export const SCENARIOS = {
   tulra: { opt: 'thrust=fire,d=200,pulse', expect: { fire: ['batt'], any: ['dmg'] }, note: 'wind the ram plate, slam on release' },
   // ---- short range: park close ----
   bahbu: { opt: 'd=80', expect: { fire: ['dmg'] }, note: 'free saw-blade spin, 80 range' },
+  earcr: [
+    { opt: 'd=150', expect: { fire: ['batt'], special: ['batt', 'dmg'] }, note: 'point-defense laser fries the target in range (200)' },
+    { opt: 'd=320,skip=fire+both', expect: { special: [] }, note: 'nothing in range: no laser, no battery spent' },
+  ],
   qlore: { opt: 'd=150', expect: { fire: ['batt', 'dmg'], special: ['batt'] }, note: 'point lasers 200 range' },
   conca: { opt: 'd=90', expect: { fire: ['dmg'] } },
   dragr: { opt: 'd=150,dx=30', expect: { fire: ['dmg'] }, note: 'wing missiles 30 off the centreline' },

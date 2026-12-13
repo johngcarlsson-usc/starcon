@@ -2703,8 +2703,7 @@ fn tick_lightspeed_glow(
 
 /// Earthling blast: ship slams forward at 4× speed_max along the
 /// direction it was facing at the start of the blast, deals massive
-/// contact damage to anything overlapping it each tick, and spawns
-/// a jagged streak trail behind itself.
+/// contact damage to anything overlapping it each tick.
 fn tick_earthling_blast(
     time: Res<Time>,
     mut state: ResMut<UltimateState>,
@@ -2714,12 +2713,6 @@ fn tick_earthling_blast(
     derived_q: Query<&crate::ship::ShipPhysicsDerived>,
     mut lin_vels: Query<&mut LinearVelocity, With<Ship>>,
     mut crews: Query<&mut Crew>,
-    mut color_mats: ResMut<Assets<SoftBladeMaterial>>,
-    ultimate_meshes: Res<UltimateMeshes>,
-    mut commands: Commands,
-    // Trail-jitter draws — needs seeded RNG so the spawned BeamTrail
-    // entities have matching properties across peers in GgrsSchedule.
-    mut rng: ResMut<crate::rng::GameRng>,
 ) {
     if state.variant != UltimateVariant::Earthling
         || state.phase != UltimatePhase::EarthlingBlasting
@@ -2781,67 +2774,7 @@ fn tick_earthling_blast(
         }
     }
 
-    // Emit jagged streak trails behind the ship. 3 ghosts per
-    // frame, each with random lateral offset and angle jitter so
-    // the trail reads as "broken / shattering" rather than a clean
-    // line.
-    const TRAILS_PER_FRAME: usize = 3;
-    for i in 0..TRAILS_PER_FRAME {
-        let t = (i as f32 + 0.5) / TRAILS_PER_FRAME as f32;
-        let lateral = (rng.f32() - 0.5) * 22.0;
-        let along = -t * frame_travel * 0.7;
-        let tangent = Vec2::new(-dir.y, dir.x);
-        let origin = pos.0 + dir * along + tangent * lateral;
-
-        // Random jagged angle offset so segments fork at angles.
-        let angle_jit = (rng.f32() - 0.5) * 0.30;
-        let trail_dir = Vec2::new(
-            dir.x * angle_jit.cos() - dir.y * angle_jit.sin(),
-            dir.x * angle_jit.sin() + dir.y * angle_jit.cos(),
-        );
-        let local_angle = trail_dir.y.atan2(trail_dir.x) - std::f32::consts::FRAC_PI_2;
-
-        // Length-jittered streak, oriented BACKWARDS along the
-        // blast direction (apex AT the ship, base extending behind).
-        // To flip the triangle (apex behind, base toward us), we
-        // simply rotate by +π so local +Y points opposite to dir.
-        let streak_len = 70.0 + rng.f32() * 140.0;
-        let streak_width = 8.0 + rng.f32() * 14.0;
-        let lifetime = 0.45 + rng.f32() * 0.40;
-        let peak = 0.85 + rng.f32() * 0.15;
-
-        // Gradient: hot-white center fading toward blue. The
-        // shader-less version just uses one solid colour per trail,
-        // varied by the ghost — gives the gradient feel across the
-        // population of ghosts.
-        let hot = rng.f32();
-        let color = Color::srgba(
-            0.55 + 0.45 * hot,
-            0.75 + 0.25 * hot,
-            1.0,
-            peak,
-        );
-        let mat_handle =
-            color_mats.add(SoftBladeMaterial { color: color.to_linear() });
-        commands.spawn((
-            BlastTrail {
-                remaining_s: lifetime,
-                total_s: lifetime,
-                peak_alpha: peak,
-                base_color: color,
-                material: mat_handle.clone(),
-            },
-            Mesh2d(ultimate_meshes.blade.clone()),
-            MeshMaterial2d(mat_handle),
-            Transform {
-                translation: origin.extend(0.28),
-                // Rotate by π extra so the triangle's apex sits at
-                // the ship side and the base trails behind.
-                rotation: Quat::from_rotation_z(local_angle + std::f32::consts::PI),
-                scale: Vec3::new(streak_width, streak_len, 1.0),
-            },
-        ));
-    }
+    // The smoke wake and shock-wave ripple are drawn by crate::wakefx.
 }
 
 /// Tick + fade out the jagged blast trails. Same shape as

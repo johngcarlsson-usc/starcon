@@ -510,7 +510,15 @@ fn dispatch_special(
         // (it only refunds when the dispatcher charged it upfront).
         let is_free_uncloak = matches!(abilities.special.kind, AbilityKind::ToggleInvisibility)
             && invisible.is_some();
-        if !is_recharge && !is_free_uncloak {
+        // Earthling point defense pays (and plays its sound) only when
+        // the laser actually finds something in range — `shpearcr.cpp`
+        // spawn_point_defense charges SPECIAL_ENERGY_COST on the first
+        // target. `tick_point_defense` handles both.
+        let is_point_defense = matches!(abilities.special.kind, AbilityKind::GrantPointDefense { .. });
+        if is_point_defense && (ship.stats.special_drain > 0 && batt.current < ship.stats.special_drain) {
+            continue;
+        }
+        if !is_recharge && !is_free_uncloak && !is_point_defense {
             if ship.stats.special_drain > 0 && batt.current < ship.stats.special_drain {
                 continue;
             }
@@ -536,6 +544,9 @@ fn dispatch_special(
         };
         apply_kind(&mut ctx, &abilities.special.kind);
         cd.0 += abilities.special.cooldown_s;
+        if is_point_defense {
+            continue;
+        }
         // Canon special SFX. sampleSpecial[0] = wave_b01.wav for
         // every ship. Pkunk is the only canon ship with multiple
         // sampleSpecial entries (the 14 taunt clips); pick one
@@ -715,6 +726,7 @@ fn apply_kind(ctx: &mut AbilityCtx, kind: &AbilityKind) {
                     SubEntityAi::DriftAndCollect {
                         owner_slot: ctx.ship.player_slot,
                         crew_value: *crew_value,
+                        grace_s: 0.5,
                     }
                 }
             };
@@ -745,8 +757,8 @@ fn apply_kind(ctx: &mut AbilityCtx, kind: &AbilityKind) {
                 range: *range,
                 damage_per_tick: *damage_per_tick,
                 cooldown_s: 0.0,
+                drain: ctx.ship.stats.special_drain,
             });
-            info!("P{} point defense online", slot);
         }
         AbilityKind::GrantShield {
             duration_s,
@@ -874,6 +886,8 @@ fn apply_kind(ctx: &mut AbilityCtx, kind: &AbilityKind) {
                 *damage_per_sec,
                 *duration_s,
                 *color,
+                &ctx.ship.stats.code,
+                ctx.assets,
             );
         }
         AbilityKind::Sequence(steps) => {
