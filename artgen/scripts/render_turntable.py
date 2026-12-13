@@ -44,6 +44,9 @@ def parse():
     ap.add_argument("--samples", type=int, default=64)
     ap.add_argument("--frames", default="")
     ap.add_argument("--source", default="")
+    ap.add_argument("--axis", default="z", choices=["z", "y"],
+                    help="z: turn on screen (normal ships); y: spin about the nose axis "
+                         "(chmav satellite: body stays put, panels roll)")
     return ap.parse_args(argv)
 
 
@@ -182,6 +185,8 @@ def main():
         cy = -((y0 + y1) / 2 - info["orig_h"] / 2) * k
         mc = (lo + hi) / 2
         root.location = (cx - mc.x, cy - mc.y, -hi.z)  # top of hull at z=0
+        if a.axis == "y":  # spin about the body's own centre line
+            root.location = (cx - mc.x, cy - mc.y, -mc.z)
 
     lo, hi = world_bbox(meshes)
     setup_camera(W, H, max(W, H, hi.z - lo.z) + 10)
@@ -197,7 +202,10 @@ def main():
 
     frames = [int(f) for f in a.frames.split(",") if f.strip()] or list(range(64))
     for i in frames:
-        pivot.rotation_euler = (0, 0, math.radians(base_yaw - i * 360 / 64))  # clockwise on screen, like the game's frames
+        if a.axis == "y":
+            pivot.rotation_euler = (0, math.radians(i * 360 / 64), 0)
+        else:
+            pivot.rotation_euler = (0, 0, math.radians(base_yaw - i * 360 / 64))  # clockwise on screen, like the game's frames
         bpy.context.scene.render.filepath = str(out / f"r{i:02}.png")
         bpy.ops.render.render(write_still=True)
         print(f"rendered r{i:02}")

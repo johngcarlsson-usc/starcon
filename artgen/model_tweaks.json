@@ -115,5 +115,12 @@
    "comment": "Hunyuan built the U as tall walls; squash to a low armoured freighter",
    "s": 0.4
   }
+ ],
+ "chmav@shot_b": [
+  {
+   "op": "scalez",
+   "s": 1.5,
+   "xband": 0.12
+  }
  ]
 }

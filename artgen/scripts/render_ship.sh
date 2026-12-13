@@ -7,8 +7,9 @@ cd "$(dirname "$0")/.."
 code=$1
 out=$(.venv/bin/python -c "import sys; sys.path.insert(0,'scripts'); from shiplib import hd_dir; print(hd_dir('$code'))")
 rm -f "$out"/r*.png
+axis=$(.venv/bin/python -c "import json; print(json.load(open('ship_build.json')).get('$code', {}).get('axis', 'z'))")
 pick=$(tr -d '\n' < "work/concepts/$code/pick.txt" 2>/dev/null || echo "?")
-blender -b -P scripts/render_turntable.py -- --model "work/models/$code.glb" --code "$code" --out "$out" \
+blender -b -P scripts/render_turntable.py -- --model "work/models/$code.glb" --code "$code" --out "$out" --axis "$axis" \
     --source "concept: Qwen-Image-Edit Rapid AIO v23 ($pick); mesh: Hunyuan3D-2.1 shape; texture: top-down projection of the concept; render: Blender 4.5 EEVEE" \
     2>&1 | grep -c rendered
 mkdir -p models

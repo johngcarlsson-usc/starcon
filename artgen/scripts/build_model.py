@@ -207,7 +207,16 @@ def apply_tweaks(mesh, tweaks):
         elif t["op"] == "scalez":
             # squash (or stretch) the whole hull's height by factor s
             zm = float(np.median(v[:, 2]))
-            v[:, 2] = zm + (v[:, 2] - zm) * t["s"]
+            if "xband" in t:
+                # only a central lengthwise band (|x - centre| < xband * width),
+                # fading out over the next 30%: rounds a flat body without
+                # thickening side panels (chmav satellite)
+                xc = (v[:, 0].max() + v[:, 0].min()) / 2
+                dx = np.abs(v[:, 0] - xc) / (t["xband"] * wx)
+                f = np.clip((1.3 - dx) / 0.3, 0, 1)
+                v[:, 2] = zm + (v[:, 2] - zm) * (1 + (t["s"] - 1) * f)
+            else:
+                v[:, 2] = zm + (v[:, 2] - zm) * t["s"]
         elif t["op"] == "clipz":
             # delete geometry far above/below the hull's main plane (e.g. a
             # second ring Hunyuan crossed through a flat ring): keep faces
