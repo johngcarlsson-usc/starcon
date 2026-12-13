@@ -44,6 +44,23 @@
   RGBA: both decode to straight-alpha RGBA (the `image` crate and browsers
   expand palettes).
 
+## Extra sprite sets / parts (2026-12-12)
+
+The owner pointed out that some ships are made of several pieces. The game
+draws these extra 64-frame sets:
+- turrets: Orz `shot_d`, Tau MC `shot_e`, and Alary `shot_t` (one image,
+  rotated at runtime);
+- Chmmr satellites: `shot_b`;
+- alternate forms: Mmrnmhrm Y-wing `shot_b`, Androsynth Blazer `shot_c`;
+- SC3 alternate looks: Ploxis `shot_b`, Daktaklakpak `shot_a`,
+  Harika `shot_b`.
+
+Each runs through the same pipeline under the code `<ship>@<set>` (see
+`PARTS` in shiplib.py), and its output goes to
+`assets/ships_hd/<ship>/<set>/` (SPEC.md, "Extra sprite sets"). A part
+takes its ship's triage mode. The concept prompt says it is one piece, not a
+whole ship. Parts follow their ship in roster_order.txt.
+
 ## Build order (owner request, 2026-12-12)
 
 After the score-1 ships, follow `artgen/roster_order.txt`: two classic Star

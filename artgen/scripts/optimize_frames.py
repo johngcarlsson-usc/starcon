@@ -21,7 +21,7 @@ import numpy as np
 from PIL import Image
 
 ARTGEN = Path(__file__).resolve().parent.parent
-HD = ARTGEN.parent / "assets" / "ships_hd"
+from shiplib import HD, hd_dir  # noqa: E402
 PNGQUANT = shutil.which("pngquant") or str(ARTGEN / ".venv" / "bin" / "pngquant")
 COLORS = (256, 192, 128, 96)
 
@@ -40,7 +40,7 @@ def main():
     ap.add_argument("--lossless", action="store_true")
     a = ap.parse_args()
     for code in a.codes:
-        d = HD / code
+        d = hd_dir(code)
         frames = sorted(d.glob("r*.png"))
         before = sum(p.stat().st_size for p in frames)
         for p in frames:

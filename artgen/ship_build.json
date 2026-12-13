@@ -1,1 +1,38 @@
-{"_doc": "Per-ship build options for mesh_hy3d.py. clamp: trim the concept to the original silhouette dilated by N px (at 1024) before meshing; for Mode B ships whose concepts keep filling holes/gaps.", "radfi": {"clamp": 10}, "vezba": {"clamp": 10}, "oliha": {"clamp": 10}}
+{
+ "_doc": "Per-ship build options for mesh_hy3d.py. clamp: trim the concept to the original silhouette dilated by N px (at 1024) before meshing; for Mode B ships whose concepts keep filling holes/gaps. keep_height: do not auto-squash a tall model (round or deliberately tall ships). route 2d: frames by scripts/render_2d.py (no mesh). holes: enclosed white areas of the concept are see-through.",
+ "radfi": {
+  "clamp": 10
+ },
+ "vezba": {
+  "clamp": 10
+ },
+ "oliha": {
+  "clamp": 10
+ },
+ "spael": {
+  "keep_height": true
+ },
+ "andgu": {
+  "keep_height": true
+ },
+ "mycpo": {
+  "keep_height": true
+ },
+ "clofl": {
+  "keep_height": true
+ },
+ "umgdr": {
+  "keep_height": true
+ },
+ "batde": {
+  "keep_height": true
+ },
+ "slypr": {
+  "holes": true,
+  "route": "2d",
+  "grow": 4
+ },
+ "andgu@shot_c": {
+  "route": "2d"
+ }
+}

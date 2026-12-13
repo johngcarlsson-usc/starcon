@@ -7,7 +7,7 @@ For each ship `<code>` (for example `earcr`, `aktgu`; the folder names under
 assets/ships_hd/<code>/
   r00.png … r63.png   64 rotation frames
   meta.json
-assets/ships_hd/index.json   list of codes that have HD art (build_index.py)
+assets/ships_hd/index.json   codes that have HD art, plus their extra sets (build_index.py)
 ```
 
 ## Frames
@@ -57,3 +57,27 @@ assets/ships_hd/index.json   list of codes that have HD art (build_index.py)
 ```
 
 `model` is optional (omit it if no GLB was produced).
+
+## Extra sprite sets (turrets, satellites, alternate forms)
+
+Some ships draw more than their hull frames: the Orz turret, the Chmmr
+satellites, the Mmrnmhrm Y-wing form and others (see `PARTS` in
+`scripts/shiplib.py`). Each such set gets its own folder inside the ship's
+folder. The folder is named after the original sprite prefix, so the game can
+map an original path to its HD path directly:
+
+```
+assets/ships_hd/orzne/shot_d/r00.png … r63.png   HD of ships/orzne/sprites/shot_d_NN_tga.png
+assets/ships_hd/orzne/shot_d/meta.json
+```
+
+The frames and `meta.json` follow the same rules as the hull frames.
+- `r00` is the original's first frame: the frame for which the original
+  file has index 0, or index 1 for 1-indexed sets.
+- `code` is `<ship>@<set>`, for example `orzne@shot_d`.
+- A set drawn from one image rotated at runtime (`alabc@shot_t`, made from
+  `shot_t00.png`) still has 64 frames.
+
+`index.json` lists them under `"parts"`, for example
+`{"orzne": ["shot_d"]}`. A part has the same scale as its hull, so it lines
+up when drawn at the same pivot as the original.

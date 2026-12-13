@@ -2,20 +2,26 @@
   "version": 1,
   "ships": [
     "andgu",
+    "arisk",
     "arkpi",
     "batde",
     "chebr",
     "choex",
     "clofl",
+    "conca",
+    "dragr",
     "ducla",
     "earcr",
+    "fweav",
     "ilwav",
     "kahbo",
     "klidr",
     "koaja",
+    "kohma",
     "kzedr",
     "lyrwa",
     "mekpi",
+    "meltr",
     "mmrxf",
     "mycpo",
     "neodr",
@@ -23,11 +29,20 @@
     "pkufu",
     "radfi",
     "sclfr",
+    "shosc",
+    "slypr",
     "spael",
+    "supbl",
     "syrpe",
+    "umgdr",
     "venke",
     "vezba",
     "yehte",
     "yevme"
-  ]
+  ],
+  "parts": {
+    "andgu": [
+      "shot_c"
+    ]
+  }
 }

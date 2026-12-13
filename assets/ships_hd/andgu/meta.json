@@ -6,7 +6,7 @@
   "orig_h": 60,
   "hd_w": 120,
   "hd_h": 120,
-  "source": "concept: Qwen-Image-Edit Rapid AIO v23 (s2); mesh: Hunyuan3D-2.1 shape; texture: top-down projection of the concept; render: Blender 4.5 EEVEE",
+  "source": "concept: Qwen-Image-Edit Rapid AIO v23 (s2c); mesh: Hunyuan3D-2.1 shape; texture: top-down projection of the concept; render: Blender 4.5 EEVEE",
   "model": "artgen/models/andgu.glb",
   "notes": "Mode A (faithful reconstruction of the original art)",
   "palette": 256

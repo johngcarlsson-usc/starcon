@@ -13,7 +13,7 @@ import sys
 import numpy as np
 from PIL import Image
 
-from shiplib import HD, SCALE, hd_canvas, load_json, original_frame, rotation_frames
+from shiplib import HD, SCALE, hd_canvas, hd_dir, load_json, original_frame, rotation_frames
 
 IOU_MIN = 0.70
 
@@ -32,7 +32,7 @@ def orig_mask(code, frames, i):
 
 
 def check(code: str) -> bool:
-    d = HD / code
+    d = hd_dir(code)
     problems = []
     frames = rotation_frames(code)
     if not frames:
