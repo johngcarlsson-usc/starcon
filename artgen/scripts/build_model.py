@@ -266,13 +266,15 @@ def main():
     ap.add_argument("code")
     ap.add_argument("--faces", type=int, default=60000)
     ap.add_argument("--tex", type=int, default=1024)
+    ap.add_argument("--raw", help="raw mesh to use instead of work/models/<code>_raw.glb (e.g. PartCrafter parts)")
+    ap.add_argument("--out", help="output GLB instead of work/models/<code>.glb")
     ap.add_argument("--seams", action="store_true",
                     help="experimental: cut seams and height steps between colour parts "
                          "(tested 2026-12-12 on kzedr and conca: ragged, crumpled look; off by default)")
     ap.add_argument("--step", type=float, default=0.012, help="part height step, fraction of width")
     a = ap.parse_args()
 
-    raw = trimesh.load(WORK / "models" / f"{a.code}_raw.glb", force="mesh")
+    raw = trimesh.load(a.raw or WORK / "models" / f"{a.code}_raw.glb", force="mesh")
     rgba = np.asarray(Image.open(WORK / "concepts" / a.code / "rgba.png").convert("RGBA"))
     cmask, (bx0, by0, bx1, by1) = concept_mask(rgba[:, :, 3])
 
@@ -295,6 +297,21 @@ def main():
         if best is None or score > best[0] + 1e-3:
             best = (score, m)
     score, m = best
+    _fix = json.loads((ARTGEN / "ship_build.json").read_text()).get(a.code, {}).get("orient")
+    if _fix:
+        # meshes we build ourselves (inflate_mesh.py) are already in Hunyuan's
+        # frame: x right, y up, z toward the tail -> nose +Y, top +Z
+        m = np.array([[1, 0, 0], [0, 0, -1], [0, 1, 0]], float)
+        v = v0 @ m.T
+        tm, _ = topdown_mask(v, raw.faces)
+        ys, xs = np.nonzero(tm)
+        tm = tm[ys.min():ys.max() + 1, xs.min():xs.max() + 1]
+        h, w = tm.shape
+        s_ = (R - 1) / max(h, w)
+        tm = cv2.resize(tm, (max(1, round(w * s_)), max(1, round(h * s_))), interpolation=cv2.INTER_NEAREST)
+        pad = np.zeros((R, R), np.uint8)
+        pad[:tm.shape[0], :tm.shape[1]] = tm
+        score = iou(pad, cmask)
     # Resolve the remaining up/down ambiguity: the input view is the side that
     # Hunyuan models in most detail; keep +Z, but flip if the mesh is mirrored
     # relative to the concept (checked by IoU above). Recompute mesh.
@@ -370,6 +387,34 @@ def main():
     ok = dt[cy2, cx2] >= dt[iy, ix]
     px = np.where(ok, cand[:, 0], px)
     py = np.where(ok, cand[:, 1], py)
+    if bopt.get("uv") == "azimuthal":
+        # Round hulls (mycpo): wrap the top-down concept around the body.
+        # A vertex's angle from the vertical axis maps linearly to the
+        # distance from the image centre (equator -> outline); the underside
+        # mirrors the top. No smearing down steep sides.
+        c = (lo + hi) / 2
+        rad = np.maximum((hi - lo) / 2, 1e-6)
+        n = (mesh.vertices - c) / rad
+        th = np.arccos(np.clip(np.abs(n[:, 2]) / np.maximum(np.linalg.norm(n, axis=1), 1e-9), 0, 1))
+        ph = np.arctan2(n[:, 1], n[:, 0])
+        rr = th / (np.pi / 2)
+        cxi, cyi = (bx0 + bx1) / 2, (by0 + by1) / 2
+        px = cxi + rr * np.cos(ph) * (bx1 - bx0) / 2
+        py = cyi - rr * np.sin(ph) * (by1 - by0) / 2
+    if bopt.get("cavity_dark"):
+        # Hollows (mycpo's mouth) sample one dark spot of the concept instead
+        # of whatever lies above them.
+        # round hull: a vertex well inside the body's ellipsoid is in a hollow
+        c0 = (mesh.vertices.max(0) + mesh.vertices.min(0)) / 2
+        r0 = np.maximum(mesh.extents / 2, 1e-6)
+        cav = np.linalg.norm((mesh.vertices - c0) / r0, axis=1) < 0.95
+        inside = rgba[:, :, 3] > 127
+        lum = rgba[:, :, :3].astype(float).mean(axis=2)
+        lum[~inside] = 1e9
+        ys_, xs_ = np.unravel_index(np.argsort(lum, axis=None)[:200], lum.shape)
+        px = np.where(cav, float(np.median(xs_)), px)
+        py = np.where(cav, float(np.median(ys_)), py)
+        print(f"{a.code}: {cav.sum()} cavity vertices set dark")
     # Dome walls (flat inner faces made by the "dome" tweak): every vertex sits
     # on one column of the concept, so sample the dome body instead.
     vx = mesh.vertices
@@ -404,7 +449,7 @@ def main():
     mat = trimesh.visual.material.PBRMaterial(baseColorTexture=tex, normalTexture=normal_tex, metallicFactor=0.35,
                                               roughnessFactor=0.55, doubleSided=True)
     mesh.visual = trimesh.visual.TextureVisuals(uv=np.c_[u, v], material=mat)
-    out = WORK / "models" / f"{a.code}.glb"
+    out = Path(a.out) if a.out else WORK / "models" / f"{a.code}.glb"
     # glTF is Y-up: Blender (x, y, z) == glTF (x, z, -y). Convert on export so
     # Blender imports the ship nose +Y, top +Z.
     gl = mesh.copy()
