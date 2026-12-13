@@ -511,8 +511,9 @@ fn pick_target(ships: &[ShipInfo], me: &Ship, my_pos: Vec2) -> Option<ShipInfo> 
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Hit {
     Ship(Entity),
-    Shot(Entity),
-    Rock(Entity, Vec2),
+    /// A shared laser obstacle (enemy shot / asteroid / planet) and the
+    /// impact point.
+    Obj(super::LaserHit, Vec2),
 }
 
 /// Distance along the ray at which it enters circle (c, r), if within `len`.
@@ -532,52 +533,39 @@ fn ray_circle(origin: Vec2, dir: Vec2, len: f32, c: Vec2, r: f32) -> Option<f32>
 
 struct World3 {
     ships: Vec<ShipInfo>,
-    shots: Vec<(Entity, usize, Vec2, i32)>,
-    rocks: Vec<(Entity, Vec2, f32)>,
 }
 
-/// First enemy ship / enemy shot / asteroid along a ray (TW `SpaceLine`).
-fn ray_hit(origin: Vec2, dir: Vec2, len: f32, slot: usize, w: &World3) -> Option<(f32, Hit)> {
+/// Nearest enemy ship / enemy shot / asteroid / planet along a ray (TW
+/// `SpaceLine`): ships from the batch snapshot, everything else from the
+/// shared `LaserWorld`.
+fn ray_hit(origin: Vec2, dir: Vec2, len: f32, slot: usize, w: &World3, lw: &super::LaserWorld) -> Option<(f32, Hit)> {
     let mut best: Option<(f32, u64, Hit)> = None;
-    let mut consider = |d: f32, key: u64, h: Hit| {
-        if best.map_or(true, |(bd, bk, _)| d < bd || (d == bd && key < bk)) {
-            best = Some((d, key, h));
-        }
-    };
     for s in &w.ships {
         if s.slot != slot {
             if let Some(d) = ray_circle(origin, dir, len, s.pos, s.radius) {
-                consider(d, pos_key(s.pos), Hit::Ship(s.e));
+                let key = pos_key(s.pos);
+                if best.map_or(true, |(bd, bk, _)| d < bd || (d == bd && key < bk)) {
+                    best = Some((d, key, Hit::Ship(s.e)));
+                }
             }
         }
     }
-    for (e, sl, p, _) in &w.shots {
-        if *sl != slot {
-            if let Some(d) = ray_circle(origin, dir, len, *p, 5.0) {
-                consider(d, pos_key(*p), Hit::Shot(*e));
-            }
-        }
-    }
-    for (e, p, r) in &w.rocks {
-        if let Some(d) = ray_circle(origin, dir, len, *p, *r) {
-            consider(d, pos_key(*p), Hit::Rock(*e, *p));
+    if let Some(h) = lw.cast(origin, dir, best.map_or(len, |b| b.0), slot) {
+        if best.is_none_or(|b| h.t < b.0) {
+            return Some((h.t, Hit::Obj(h, origin + dir * h.t)));
         }
     }
     best.map(|(d, _, h)| (d, h))
 }
 
-fn apply_hit(commands: &mut Commands, assets: &AssetServer, hit: Hit, dmg: i32, crews: &mut CrewQuery) {
+fn apply_hit(commands: &mut Commands, assets: &AssetServer, hit: Hit, dmg: i32, crews: &mut CrewQuery, lw: &mut super::LaserWorld) {
     match hit {
         Hit::Ship(e) => {
             if let Ok((mut c, sh)) = crews.get_mut(e) {
                 hurt(&mut c, sh, dmg);
             }
         }
-        Hit::Shot(e) => commands.entity(e).sim_despawn(),
-        Hit::Rock(e, p) => {
-            crate::ship::spawn_asteroid_explosion(commands, assets, p, 24.0);
-            commands.entity(e).sim_despawn();
-        }
+        Hit::Obj(h, at) => lw.strike(commands, assets, &h, at, dmg),
     }
 }
 
@@ -697,12 +685,13 @@ fn tick_beams(
     mut commands: Commands,
     time: Res<Time<Physics>>,
     assets: Res<AssetServer>,
-    (info, owners, shots, rocks): (ShipInfoQuery, Query<&Ship>, ShotQuery, RockQuery),
+    info: ShipInfoQuery,
     mut beams: Query<(Entity, &mut B7Beam)>,
     mut crews: CrewQuery,
+    mut lw: ResMut<super::LaserWorld>,
 ) {
     let dt = time.delta_secs();
-    let w = World3 { ships: gather(&info), shots: gather_shots(&shots, &owners), rocks: gather_rocks(&rocks) };
+    let w = World3 { ships: gather(&info) };
     for (be, mut b) in &mut beams {
         let Some(o) = w.ships.iter().find(|s| s.e == b.owner).copied() else {
             commands.entity(be).sim_despawn();
@@ -713,17 +702,17 @@ fn tick_beams(
         let dir = turn(fwd(&rot), b.rel);
         if !b.spent {
             b.len = b.base;
-            if let Some((d, hit)) = ray_hit(origin, dir, b.base, o.slot, &w) {
+            if let Some((d, hit)) = ray_hit(origin, dir, b.base, o.slot, &w, &lw) {
                 b.len = d;
                 if b.once {
                     b.spent = true;
-                    apply_hit(&mut commands, &assets, hit, b.damage.round() as i32, &mut crews);
+                    apply_hit(&mut commands, &assets, hit, b.damage.round() as i32, &mut crews, &mut lw);
                 } else {
                     b.acc += b.damage * dt / b.total;
                     let n = b.acc.floor();
                     if n >= 1.0 {
                         b.acc -= n;
-                        apply_hit(&mut commands, &assets, hit, n as i32, &mut crews);
+                        apply_hit(&mut commands, &assets, hit, n as i32, &mut crews, &mut lw);
                     }
                 }
             }

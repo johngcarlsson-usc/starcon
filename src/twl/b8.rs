@@ -646,43 +646,26 @@ fn rock_list(rocks: &RockQuery) -> Vec<(Entity, Vec2, f32)> {
 #[derive(Clone, Copy, PartialEq)]
 enum LaserHit {
     Ship(usize),
-    Shot(usize),
-    Rock(usize),
+    /// A shared laser obstacle (enemy shot / asteroid / planet).
+    Obj(super::LaserHit),
 }
 
-/// First enemy ship / enemy shot / asteroid along a laser.
-fn laser_trace(
-    origin: Vec2,
-    dir: Vec2,
-    range: f32,
-    slot: usize,
-    ships: &[ShipInfo],
-    shots: &[(Entity, usize, Vec2, i32)],
-    rocks: &[(Entity, Vec2, f32)],
-) -> (f32, Option<LaserHit>) {
+/// Nearest enemy ship / enemy shot / asteroid / planet along a laser
+/// (ships from the batch snapshot, the rest from `LaserWorld`).
+fn laser_trace(origin: Vec2, dir: Vec2, range: f32, slot: usize, ships: &[ShipInfo], lw: &super::LaserWorld) -> (f32, Option<LaserHit>) {
     let mut best: Option<(f32, LaserHit)> = None;
-    let mut consider = |d: f32, h: LaserHit| {
-        if best.map_or(true, |b| d < b.0) {
-            best = Some((d, h));
-        }
-    };
     for (i, t) in ships.iter().enumerate() {
         if t.slot != slot {
             if let Some(d) = ray_circle(origin, dir, range, t.pos, t.radius) {
-                consider(d, LaserHit::Ship(i));
+                if best.map_or(true, |b| d < b.0) {
+                    best = Some((d, LaserHit::Ship(i)));
+                }
             }
         }
     }
-    for (i, (_, sl, sp, _)) in shots.iter().enumerate() {
-        if *sl != slot {
-            if let Some(d) = ray_circle(origin, dir, range, *sp, 5.0) {
-                consider(d, LaserHit::Shot(i));
-            }
-        }
-    }
-    for (i, (_, rp, rr)) in rocks.iter().enumerate() {
-        if let Some(d) = ray_circle(origin, dir, range, *rp, *rr) {
-            consider(d, LaserHit::Rock(i));
+    if let Some(h) = lw.cast(origin, dir, best.map_or(range, |b| b.0), slot) {
+        if best.is_none_or(|b| h.t < b.0) {
+            best = Some((h.t, LaserHit::Obj(h)));
         }
     }
     match best {
@@ -711,16 +694,12 @@ fn tick_uosli(
     assets: Res<AssetServer>,
     inputs: Res<input::SlotInputs>,
     info: ShipInfoQuery,
-    owners: Query<&Ship>,
-    shots: ShotQuery,
-    rocks: RockQuery,
     mut q: Query<(Entity, &Ship, &ShipClass, &Position, &Rotation, &mut B8State, &mut Battery)>,
     mut crews: Query<(&mut Crew, Option<&ShieldActive>)>,
+    mut lw: ResMut<super::LaserWorld>,
 ) {
     let dt = time.delta_secs();
     let ships = gather(&info);
-    let mut shot_l: Option<Vec<(Entity, usize, Vec2, i32)>> = None;
-    let mut rock_l: Option<Vec<(Entity, Vec2, f32)>> = None;
     let step = TAU / 64.0;
     let turret_rate = sc2_turning(2.0);
     let laser_rate = sc2_turning(8.0);
@@ -767,8 +746,6 @@ fn tick_uosli(
         if st.lasers.is_empty() {
             continue;
         }
-        let shots_v = shot_l.get_or_insert_with(|| shot_list(&shots, &owners));
-        let rocks_v = rock_l.get_or_insert_with(|| rock_list(&rocks));
         let mut keep = Vec::with_capacity(st.lasers.len());
         for mut l in std::mem::take(&mut st.lasers) {
             l.relangle += laser_rate * dt;
@@ -779,23 +756,14 @@ fn tick_uosli(
             let len = UOSLI_LASER_RANGE * (1.0 - l.age / UOSLI_LASER_LIFE);
             let dir = turn(fwd(rot), -l.relangle);
             let origin = pos.0 + dir * 50.0;
-            let (_, hit) = laser_trace(origin, dir, len, slot, &ships, shots_v, rocks_v);
+            let (t, hit) = laser_trace(origin, dir, len, slot, &ships, &lw);
             match hit {
                 Some(LaserHit::Ship(k)) => {
                     if let Ok((mut c, sh)) = crews.get_mut(ships[k].e) {
                         hurt(&mut c, sh, 1);
                     }
                 }
-                Some(LaserHit::Shot(k)) => {
-                    let se = shots_v[k].0;
-                    commands.entity(se).sim_despawn();
-                    shots_v.remove(k);
-                }
-                Some(LaserHit::Rock(k)) => {
-                    crate::ship::spawn_asteroid_explosion(&mut commands, &assets, rocks_v[k].1, 24.0);
-                    commands.entity(rocks_v[k].0).sim_despawn();
-                    rocks_v.remove(k);
-                }
+                Some(LaserHit::Obj(h)) => lw.strike(&mut commands, &assets, &h, origin + dir * t, 1),
                 None => keep.push(l),
             }
         }

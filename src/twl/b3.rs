@@ -2275,10 +2275,10 @@ fn tick_glads_missiles(
     assets: Res<AssetServer>,
     info: ShipInfoQuery,
     owners: Query<&Ship>,
-    asteroids: Query<(Entity, &Position, &Asteroid), Without<Ship>>,
     mut missiles: Query<(Entity, &Projectile, &mut GladsMissile, &Position, &LinearVelocity), (Without<Ship>, Without<Asteroid>)>,
     mut spots: Query<(Entity, &mut GladsSpot)>,
     mut crews: Query<(&mut Crew, Option<&ShieldActive>)>,
+    mut lw: ResMut<super::LaserWorld>,
 ) {
     let dt = time.delta_secs();
     let ships = gather(&info);
@@ -2290,7 +2290,6 @@ fn tick_glads_missiles(
             commands.entity(se).sim_despawn();
         }
     }
-    let mut gone: Vec<Entity> = Vec::new();
     for (me, p, mut m, mpos, mvel) in &mut missiles {
         m.age += dt;
         if m.age * m.speed <= 10.0 * RANGE {
@@ -2310,39 +2309,22 @@ fn tick_glads_missiles(
         let mut ends = Vec::new();
         for k in 0..5 {
             let d = turn(heading, 2.0 * sweep * (-2.0 + k as f32) / 5.0);
-            // (distance, kind, entity)
-            let mut best: Option<(f32, bool, Entity)> = None;
+            // Nearest enemy ship; then the shared laser obstacles (enemy
+            // shots, asteroids, planets) may cut the beam first.
+            let mut best: Option<(f32, Entity)> = None;
             for t in ships.iter().filter(|t| t.slot != slot) {
                 if let Some(h) = ray_circle(mpos.0, d, t.pos, t.radius, laser_range) {
                     if best.map_or(true, |b| h < b.0) {
-                        best = Some((h, true, t.e));
+                        best = Some((h, t.e));
                     }
                 }
             }
-            for (ae, ap, a) in &asteroids {
-                if gone.contains(&ae) {
-                    continue;
-                }
-                if let Some(h) = ray_circle(mpos.0, d, ap.0, a.radius, laser_range) {
-                    if best.map_or(true, |b| h < b.0) {
-                        best = Some((h, false, ae));
-                    }
-                }
-            }
-            let len = best.map_or(laser_range, |b| b.0);
+            let (len, ship_hit) = lw.trace(&mut commands, &assets, mpos.0, d, laser_range, slot, best.map(|b| b.0), 2);
             ends.push(mpos.0 + d * len);
-            match best {
-                Some((_, true, t)) => {
-                    if let Ok((mut crew, sh)) = crews.get_mut(t) {
-                        hurt(&mut crew, sh, 2);
-                    }
+            if let (true, Some((_, t))) = (ship_hit, best) {
+                if let Ok((mut crew, sh)) = crews.get_mut(t) {
+                    hurt(&mut crew, sh, 2);
                 }
-                Some((h, false, ae)) => {
-                    gone.push(ae);
-                    crate::ship::spawn_asteroid_explosion(&mut commands, &assets, mpos.0 + d * h, 24.0);
-                    commands.entity(ae).sim_despawn();
-                }
-                None => {}
             }
         }
         commands.spawn((GladsSpot { age: 0.0, origin: mpos.0, ends }, Transform::from_translation(mpos.0.extend(0.6))));

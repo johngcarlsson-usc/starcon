@@ -466,8 +466,9 @@ fn gather_rocks(rocks: &RockQuery) -> Vec<(Entity, Vec2, f32)> {
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Hit {
     Ship(Entity),
-    Shot(Entity),
-    Rock(Entity, Vec2),
+    /// A shared laser obstacle (enemy shot / asteroid / planet) and the
+    /// impact point.
+    Obj(super::LaserHit, Vec2),
 }
 
 /// Distance along the ray at which it enters circle (c, r), if within `len`.
@@ -491,48 +492,37 @@ struct World3 {
     rocks: Vec<(Entity, Vec2, f32)>,
 }
 
-/// First enemy ship / enemy shot / asteroid along a ray (TW `SpaceLine`).
-fn ray_hit(origin: Vec2, dir: Vec2, len: f32, slot: usize, w: &World3) -> Option<(f32, Hit)> {
+/// Nearest enemy ship / enemy shot / asteroid / planet along a ray (TW
+/// `SpaceLine`): ships from the batch snapshot, everything else from the
+/// shared `LaserWorld`.
+fn ray_hit(origin: Vec2, dir: Vec2, len: f32, slot: usize, w: &World3, lw: &super::LaserWorld) -> Option<(f32, Hit)> {
     let mut best: Option<(f32, u64, Hit)> = None;
-    let mut consider = |d: f32, key: u64, h: Hit| {
-        if best.map_or(true, |(bd, bk, _)| d < bd || (d == bd && key < bk)) {
-            best = Some((d, key, h));
-        }
-    };
     for s in &w.ships {
         if s.slot != slot {
             if let Some(d) = ray_circle(origin, dir, len, s.pos, s.radius) {
-                consider(d, pos_key(s.pos), Hit::Ship(s.e));
+                let key = pos_key(s.pos);
+                if best.map_or(true, |(bd, bk, _)| d < bd || (d == bd && key < bk)) {
+                    best = Some((d, key, Hit::Ship(s.e)));
+                }
             }
         }
     }
-    for (e, sl, p) in &w.shots {
-        if *sl != slot {
-            if let Some(d) = ray_circle(origin, dir, len, *p, 5.0) {
-                consider(d, pos_key(*p), Hit::Shot(*e));
-            }
-        }
-    }
-    for (e, p, r) in &w.rocks {
-        if let Some(d) = ray_circle(origin, dir, len, *p, *r) {
-            consider(d, pos_key(*p), Hit::Rock(*e, *p));
+    if let Some(h) = lw.cast(origin, dir, best.map_or(len, |b| b.0), slot) {
+        if best.is_none_or(|b| h.t < b.0) {
+            return Some((h.t, Hit::Obj(h, origin + dir * h.t)));
         }
     }
     best.map(|(d, _, h)| (d, h))
 }
 
-fn apply_hit(commands: &mut Commands, assets: &AssetServer, hit: Hit, dmg: i32, crews: &mut CrewQuery) {
+fn apply_hit(commands: &mut Commands, assets: &AssetServer, hit: Hit, dmg: i32, crews: &mut CrewQuery, lw: &mut super::LaserWorld) {
     match hit {
         Hit::Ship(e) => {
             if let Ok((mut c, sh)) = crews.get_mut(e) {
                 hurt(&mut c, sh, dmg);
             }
         }
-        Hit::Shot(e) => commands.entity(e).sim_despawn(),
-        Hit::Rock(e, p) => {
-            crate::ship::spawn_asteroid_explosion(commands, assets, p, 24.0);
-            commands.entity(e).sim_despawn();
-        }
+        Hit::Obj(h, at) => lw.strike(commands, assets, &h, at, dmg),
     }
 }
 
@@ -804,6 +794,7 @@ fn tick_impka(
     radios: Query<(Entity, &Radio)>,
     mut q: Query<(Entity, &Ship, &ShipClass, &Position, &Rotation, &mut B4State, &mut Battery), Without<Radio>>,
     mut crews: CrewQuery,
+    mut lw: ResMut<super::LaserWorld>,
 ) {
     let dt = time.delta_secs();
     let w = World3 { ships: gather(&info), shots: gather_shots(&shots, &owners), rocks: gather_rocks(&rocks) };
@@ -838,12 +829,12 @@ fn tick_impka(
         let rate = batt.current as f32 / batt.max as f32;
         let per_frame = 3.0 * rate * rate;
         let origin = local(pos.0, rot, Vec2::new(0.0, 25.0));
-        if let Some((_, hit)) = ray_hit(origin, fwd(rot), KATANA_BLADE, slot, &w) {
+        if let Some((_, hit)) = ray_hit(origin, fwd(rot), KATANA_BLADE, slot, &w, &lw) {
             st.acc += per_frame * dt / TW_FRAME;
             let n = st.acc.floor();
             if n >= 1.0 {
                 st.acc -= n;
-                apply_hit(&mut commands, &assets, hit, n as i32, &mut crews);
+                apply_hit(&mut commands, &assets, hit, n as i32, &mut crews, &mut lw);
             }
         }
         // Radioactivity build-up.
@@ -1086,6 +1077,7 @@ fn tick_lazel_lasers(
     (info, owners, shots, rocks): (ShipInfoQuery, Query<&Ship>, ShotQuery, RockQuery),
     mut lasers: Query<(Entity, &mut LazelLaser)>,
     mut crews: CrewQuery,
+    mut lw: ResMut<super::LaserWorld>,
 ) {
     let dt = time.delta_secs();
     let w = World3 { ships: gather(&info), shots: gather_shots(&shots, &owners), rocks: gather_rocks(&rocks) };
@@ -1128,11 +1120,11 @@ fn tick_lazel_lasers(
         }
         let dir = Vec2::from_angle(l.angle);
         l.len = l.base_len;
-        if let Some((d, hit)) = ray_hit(cpos, dir, l.base_len, o.slot, &w) {
+        if let Some((d, hit)) = ray_hit(cpos, dir, l.base_len, o.slot, &w, &lw) {
             l.len = d;
             if l.armed {
                 l.armed = false;
-                apply_hit(&mut commands, &assets, hit, 1, &mut crews);
+                apply_hit(&mut commands, &assets, hit, 1, &mut crews, &mut lw);
             }
         }
         if let Some(tp) = tpos {
@@ -1247,6 +1239,7 @@ fn tick_cut_lasers(
     (info, owners, shots, rocks): (ShipInfoQuery, Query<&Ship>, ShotQuery, RockQuery),
     mut lasers: Query<(Entity, &mut CutLaser)>,
     mut crews: CrewQuery,
+    mut lw: ResMut<super::LaserWorld>,
 ) {
     let dt = time.delta_secs();
     let w = World3 { ships: gather(&info), shots: gather_shots(&shots, &owners), rocks: gather_rocks(&rocks) };
@@ -1260,10 +1253,10 @@ fn tick_cut_lasers(
         let origin = local(o.pos, &rot, l.off);
         l.len = range;
         if !l.hit {
-            if let Some((d, hit)) = ray_hit(origin, fwd(&rot), range, o.slot, &w) {
+            if let Some((d, hit)) = ray_hit(origin, fwd(&rot), range, o.slot, &w, &lw) {
                 l.hit = true;
                 l.len = d;
-                apply_hit(&mut commands, &assets, hit, 1, &mut crews);
+                apply_hit(&mut commands, &assets, hit, 1, &mut crews, &mut lw);
             }
         }
         l.life -= dt;

@@ -1174,6 +1174,7 @@ fn tick_conca(
         ShipInfoQuery,
         Query<(Entity, &Ship, &ShipClass, &mut Position, &mut Rotation, &mut LinearVelocity, &mut B2State, &mut Battery), Without<CargoLink>>,
     )>,
+    mut lw: ResMut<super::LaserWorld>,
 ) {
     let dt = time.delta_secs();
     let ships = gather(&set.p0());
@@ -1207,6 +1208,7 @@ fn tick_conca(
                 Ship(Entity),
                 Link(Entity, bool, Entity),
                 Rock(Entity, Vec2),
+                Blocked,
             }
             let mut best: Option<(f32, Hit)> = None;
             for t in ships.iter().filter(|t| t.slot != slot) {
@@ -1233,9 +1235,18 @@ fn tick_conca(
                     }
                 }
             }
+            // Enemy shots and planets (shared laser obstacles) nearer
+            // than anything above cut the beam first.
+            if let Some(h) = lw.cast(origin, dir, best.as_ref().map_or(range, |b| b.0), slot) {
+                if best.as_ref().is_none_or(|b| h.t < b.0) {
+                    lw.strike(&mut commands, &assets, &h, origin + dir * h.t, 1);
+                    best = Some((h.t, Hit::Blocked));
+                }
+            }
             let len = best.as_ref().map_or(range, |b| b.0);
             st.fx.push(LineFx { a: origin, b: origin + dir * len, life: 0.06, color: [34.0 / 255.0, 34.0 / 255.0, 1.0] });
             match best.map(|b| b.1) {
+                Some(Hit::Blocked) => {}
                 Some(Hit::Ship(t)) => {
                     if let Ok((mut c, sh)) = crews.get_mut(t) {
                         hurt(&mut c, sh, 1);
@@ -2054,6 +2065,7 @@ fn tick_djila(
     rocks: Query<(Entity, &Position, &Asteroid), (Without<Ship>, Without<Projectile>)>,
     mut q: Query<(Entity, &Ship, &ShipClass, &Position, &Rotation, &mut B2State, &mut Battery)>,
     mut crews: Query<(&mut Crew, Option<&ShieldActive>)>,
+    mut lw: ResMut<super::LaserWorld>,
 ) {
     let dt = time.delta_secs();
     let ships = gather(&info);
@@ -2073,47 +2085,22 @@ fn tick_djila(
             for (x, a) in [(-4.0, -la), (4.0, la)] {
                 let origin = local(pos.0, rot, Vec2::new(x, 2.0));
                 let dir = turn(fwd(rot), a);
-                let mut best: Option<(f32, u8, usize)> = None;
+                let mut best: Option<(f32, usize)> = None;
                 for (i, t) in ships.iter().enumerate().filter(|(_, t)| t.slot != slot) {
                     if let Some(d) = ray_circle(origin, dir, range, t.pos, t.radius) {
                         if best.map_or(true, |b| d < b.0) {
-                            best = Some((d, 0, i));
+                            best = Some((d, i));
                         }
                     }
                 }
-                for (i, (_, sl, sp, _)) in shot_list.iter().enumerate() {
-                    if *sl == slot {
-                        continue;
-                    }
-                    if let Some(d) = ray_circle(origin, dir, range, *sp, 5.0) {
-                        if best.map_or(true, |b| d < b.0) {
-                            best = Some((d, 1, i));
-                        }
-                    }
-                }
-                for (i, (_, rp, rr)) in rock_list.iter().enumerate() {
-                    if let Some(d) = ray_circle(origin, dir, range, *rp, *rr) {
-                        if best.map_or(true, |b| d < b.0) {
-                            best = Some((d, 2, i));
-                        }
-                    }
-                }
-                let len = best.map_or(range, |b| b.0);
+                // Nearest of that ship and any enemy shot / asteroid /
+                // planet (shared laser obstacles, armour-aware).
+                let (len, ship_hit) = lw.trace(&mut commands, &assets, origin, dir, range, slot, best.map(|b| b.0), 1);
                 st.fx.push(LineFx { a: origin, b: origin + dir * len, life: frames_s(s.weapon_rate as f32), color: [0.35, 0.35, 1.0] });
-                match best {
-                    Some((_, 0, i)) => {
-                        if let Ok((mut c, sh)) = crews.get_mut(ships[i].e) {
-                            hurt(&mut c, sh, 1);
-                        }
+                if let (true, Some((_, i))) = (ship_hit, best) {
+                    if let Ok((mut c, sh)) = crews.get_mut(ships[i].e) {
+                        hurt(&mut c, sh, 1);
                     }
-                    Some((_, 1, i)) => {
-                        commands.entity(shot_list[i].0).sim_despawn();
-                    }
-                    Some((_, 2, i)) => {
-                        crate::ship::spawn_asteroid_explosion(&mut commands, &assets, rock_list[i].1, 24.0);
-                        commands.entity(rock_list[i].0).sim_despawn();
-                    }
-                    _ => {}
                 }
             }
             batt.current -= s.weapon_drain;

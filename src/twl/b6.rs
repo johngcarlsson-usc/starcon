@@ -986,6 +986,8 @@ fn tick_quawr(
 fn tick_quawr_objects(
     mut commands: Commands,
     time: Res<Time<Physics>>,
+    assets: Res<AssetServer>,
+    mut lw: ResMut<super::LaserWorld>,
     info: ShipInfoQuery,
     mut bolts: Query<(Entity, &mut QuawrBolt)>,
     mut illusions: Query<(Entity, &mut QuawrIllusion, &Position, &mut LinearVelocity, &mut Rotation), Without<Ship>>,
@@ -1032,11 +1034,16 @@ fn tick_quawr_objects(
                         }
                     }
                 }
-                if let Some((d, te)) = best {
+                // Enemy shots / asteroids / planets nearer than the ship
+                // stop the segment first.
+                let (d, ship_hit) = lw.trace(&mut commands, &assets, start, dir, len, slot, best.map(|b| b.0), 1);
+                if ship_hit || d < len {
                     seg.hit = true;
                     seg.clip = d;
                     end_len = d;
-                    q_hurt(&mut commands, te, 1, 0);
+                    if let (true, Some((_, te))) = (ship_hit, best) {
+                        q_hurt(&mut commands, te, 1, 0);
+                    }
                 }
             }
             let end = start + dir * end_len;
@@ -2100,7 +2107,14 @@ fn tick_hooks(
 }
 
 /// Lasers that follow their ship (Nautilus jaws).
-fn tick_lasers(mut commands: Commands, time: Res<Time<Physics>>, info: ShipInfoQuery, mut q: Query<(Entity, &mut B6Laser)>) {
+fn tick_lasers(
+    mut commands: Commands,
+    time: Res<Time<Physics>>,
+    assets: Res<AssetServer>,
+    info: ShipInfoQuery,
+    mut q: Query<(Entity, &mut B6Laser)>,
+    mut lw: ResMut<super::LaserWorld>,
+) {
     let dt = time.delta_secs();
     if q.is_empty() {
         return;
@@ -2127,11 +2141,15 @@ fn tick_lasers(mut commands: Commands, time: Res<Time<Physics>>, info: ShipInfoQ
                 }
             }
         }
-        let len = best.map_or(l.range, |b| b.0);
-        if let Some((_, te)) = best {
+        // Enemy shots / asteroids / planets nearer than the ship cut it.
+        let dmg = if l.hit { 0 } else { l.damage };
+        let (len, ship_hit) = lw.trace(&mut commands, &assets, origin, dir, l.range, l.slot, best.map(|b| b.0), dmg);
+        if ship_hit || len < l.range {
             if !l.hit {
                 l.hit = true;
-                q_hurt(&mut commands, te, l.damage, 0);
+                if let (true, Some((_, te))) = (ship_hit, best) {
+                    q_hurt(&mut commands, te, l.damage, 0);
+                }
             }
         }
         l.a = origin;

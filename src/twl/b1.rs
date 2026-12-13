@@ -645,6 +645,8 @@ fn tick_lasers(
     targets: Query<&Position>,
     mut lasers: Query<(Entity, &mut B1Laser)>,
     mut crews: CrewQuery,
+    mut lw: ResMut<super::LaserWorld>,
+    assets: Res<AssetServer>,
 ) {
     let dt = time.delta_secs();
     let ships = gather(&info);
@@ -667,12 +669,17 @@ fn tick_lasers(
         };
         let mut len = reach;
         if l.target.is_none() {
-            if let Some((s, t)) = ray_ships(&ships, l.slot, from, dir, l.range) {
-                len = t;
-                if l.damage > 0 {
-                    dmg.push((s.e, l.damage));
-                    l.damage = 0;
+            // Nearest enemy ship, shot, asteroid or planet stops the beam.
+            let ship = ray_ships(&ships, l.slot, from, dir, l.range);
+            let (t, ship_hit) = lw.trace(&mut commands, &assets, from, dir, l.range, l.slot, ship.map(|h| h.1), l.damage);
+            len = t;
+            if ship_hit || t < l.range {
+                if let (true, Some((s, _))) = (ship_hit, ship) {
+                    if l.damage > 0 {
+                        dmg.push((s.e, l.damage));
+                    }
                 }
+                l.damage = 0;
             }
         }
         l.from = from;
@@ -1006,6 +1013,8 @@ fn tick_alc_lasers(
     owners: Query<(&Position, &Rotation, &LinearVelocity, &Battery), With<Ship>>,
     mut lasers: Query<(Entity, &mut AlcLaser)>,
     mut crews: CrewQuery,
+    mut lw: ResMut<super::LaserWorld>,
+    assets: Res<AssetServer>,
 ) {
     let dt = time.delta_secs();
     let ships = gather(&info);
@@ -1045,7 +1054,14 @@ fn tick_alc_lasers(
         // Collision (once per 50 ms step): the line is cut at the hit.
         let mut hit = false;
         if l.armed {
-            if let Some((s, t)) = ray_ships(&ships, l.slot, l.pos, l.dir, l.len) {
+            let ship = ray_ships(&ships, l.slot, l.pos, l.dir, l.len);
+            let (pos, dir, len) = (l.pos, l.dir, l.len);
+            if let Some(h) = lw.cast(pos, dir, ship.map_or(len, |s| s.1), l.slot).filter(|h| ship.is_none_or(|s| h.t < s.1)) {
+                lw.strike(&mut commands, &assets, &h, pos + dir * h.t, 2);
+                l.len = h.t;
+                l.armed = false;
+                hit = true;
+            } else if let Some((s, t)) = ship {
                 dmg.push((s.e, 2));
                 l.len = t;
                 l.armed = false;
@@ -2198,6 +2214,7 @@ fn tick_bogce(
     info: ShipInfoQuery,
     mut q: Query<(Entity, &Ship, &ShipClass, &mut B1State, &mut Battery, &mut Crew), Without<Projectile>>,
     mut crews: Query<(&mut Crew, Option<&ShieldActive>), (Without<B1State>, Without<Projectile>)>,
+    mut lw: ResMut<super::LaserWorld>,
 ) {
     let dt = time.delta_secs();
     let ships = gather(&info);
@@ -2235,14 +2252,12 @@ fn tick_bogce(
             let reach = 17.0 * RANGE * rng.f32().sqrt();
             let from = local(me.pos, &rot, Vec2::new(8.0 + 8.0 * r, 21.0));
             let dir = turn(fwd(&rot), -r * 5.0 * DEG);
-            let len = match ray_ships(&ships, slot, from, dir, reach) {
-                Some((s, t)) => {
-                    dmg.push((s.e, 2));
-                    crate::ship::spawn_asteroid_explosion(&mut commands, &assets, from + dir * t, 8.0);
-                    t
-                }
-                None => reach,
-            };
+            let ship = ray_ships(&ships, slot, from, dir, reach);
+            let (len, ship_hit) = lw.trace(&mut commands, &assets, from, dir, reach, slot, ship.map(|h| h.1), 2);
+            if let (true, Some((s, t))) = (ship_hit, ship) {
+                dmg.push((s.e, 2));
+                crate::ship::spawn_asteroid_explosion(&mut commands, &assets, from + dir * t, 8.0);
+            }
             // A faint tracer so the stream is visible.
             commands.spawn((
                 B1Laser {
@@ -2559,19 +2574,17 @@ fn tick_chmb_lasers(
     mut commands: Commands,
     time: Res<Time<Physics>>,
     info: ShipInfoQuery,
-    shots_q: Query<(Entity, &Projectile, &Position)>,
-    owners: Query<&Ship>,
     targets: Query<&Position>,
     mut lasers: Query<(Entity, &mut ChmbLaser)>,
     mut crews: CrewQuery,
+    mut lw: ResMut<super::LaserWorld>,
+    assets: Res<AssetServer>,
 ) {
     let dt = time.delta_secs();
     let ships = gather(&info);
-    let shots = gather_shots(&shots_q, &owners);
     let frame_count = 1.0 / 4.0; // Frames 1000 ms / 4 damage
     let reach = 10.0 * RANGE;
     let mut dmg: Vec<(Entity, i32)> = Vec::new();
-    let mut killed: Vec<Entity> = Vec::new();
     for (e, mut l) in &mut lasers {
         let Some(me) = ships.iter().find(|s| s.e == l.owner).copied() else {
             commands.entity(e).sim_despawn();
@@ -2608,24 +2621,16 @@ fn tick_chmb_lasers(
         }
         let dir = Vec2::from_angle(l.angle);
         let mut len = l.base_len;
-        // First enemy ship or enemy shot on the line.
-        let mut hit: Option<(Entity, bool, f32)> = ray_ships(&ships, l.slot, from, dir, len).map(|(s, t)| (s.e, true, t));
-        for s in shots.iter().filter(|s| s.slot != l.slot && !killed.contains(&s.e)) {
-            if let Some(t) = ray_circle(from, dir, len, s.pos, 6.0) {
-                if hit.map_or(true, |h| t < h.2) {
-                    hit = Some((s.e, false, t));
-                }
-            }
-        }
-        if let Some((he, is_ship, t)) = hit {
+        // Nearest enemy ship, enemy shot, asteroid or planet on the line.
+        let ship = ray_ships(&ships, l.slot, from, dir, len);
+        let ready = l.ready;
+        let (t, ship_hit) = lw.trace(&mut commands, &assets, from, dir, len, l.slot, ship.map(|h| h.1), if ready { 1 } else { 0 });
+        if t < len || ship_hit {
             len = t;
-            if l.ready {
+            if ready {
                 l.ready = false;
-                if is_ship {
-                    dmg.push((he, 1));
-                } else {
-                    killed.push(he);
-                    commands.entity(he).sim_despawn();
+                if let (true, Some((s, _))) = (ship_hit, ship) {
+                    dmg.push((s.e, 1));
                 }
             }
         }

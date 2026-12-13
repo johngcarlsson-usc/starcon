@@ -585,41 +585,26 @@ enum LaserHit {
     Ship(usize),
     Shot(usize),
     Rock(usize),
+    /// A shared laser obstacle (enemy shot / asteroid / planet).
+    Obj(super::LaserHit),
 }
 
-/// First enemy ship / enemy shot / asteroid along a laser.
-fn laser_trace(
-    origin: Vec2,
-    dir: Vec2,
-    range: f32,
-    slot: usize,
-    ships: &[ShipInfo],
-    shots: &[(Entity, usize, Vec2, i32)],
-    rocks: &[(Entity, Vec2, f32)],
-) -> (f32, Option<LaserHit>) {
+/// Nearest enemy ship / enemy shot / asteroid / planet along a laser
+/// (ships from the batch snapshot, the rest from `LaserWorld`).
+fn laser_trace(origin: Vec2, dir: Vec2, range: f32, slot: usize, ships: &[ShipInfo], lw: &super::LaserWorld) -> (f32, Option<LaserHit>) {
     let mut best: Option<(f32, LaserHit)> = None;
-    let mut consider = |d: f32, h: LaserHit| {
-        if best.map_or(true, |b| d < b.0) {
-            best = Some((d, h));
-        }
-    };
     for (i, t) in ships.iter().enumerate() {
         if t.slot != slot {
             if let Some(d) = ray_circle(origin, dir, range, t.pos, t.radius) {
-                consider(d, LaserHit::Ship(i));
+                if best.map_or(true, |b| d < b.0) {
+                    best = Some((d, LaserHit::Ship(i)));
+                }
             }
         }
     }
-    for (i, (_, sl, sp, _)) in shots.iter().enumerate() {
-        if *sl != slot {
-            if let Some(d) = ray_circle(origin, dir, range, *sp, 5.0) {
-                consider(d, LaserHit::Shot(i));
-            }
-        }
-    }
-    for (i, (_, rp, rr)) in rocks.iter().enumerate() {
-        if let Some(d) = ray_circle(origin, dir, range, *rp, *rr) {
-            consider(d, LaserHit::Rock(i));
+    if let Some(h) = lw.cast(origin, dir, best.map_or(range, |b| b.0), slot) {
+        if best.is_none_or(|b| h.t < b.0) {
+            best = Some((h.t, LaserHit::Obj(h)));
         }
     }
     match best {
@@ -649,9 +634,6 @@ fn tick_mekpi(
     time: Res<Time<Physics>>,
     assets: Res<AssetServer>,
     inputs: Res<input::SlotInputs>,
-    owners: Query<&Ship>,
-    shots: Query<(Entity, &Projectile, &Position), Without<Ship>>,
-    rocks: Query<(Entity, &Position, &Asteroid), (Without<Ship>, Without<Projectile>)>,
     saws: Query<&MekSaw>,
     mut set: ParamSet<(
         ShipInfoQuery,
@@ -669,12 +651,10 @@ fn tick_mekpi(
         )>,
     )>,
     mut crews: Query<(&mut Crew, Option<&ShieldActive>)>,
+    mut lw: ResMut<super::LaserWorld>,
 ) {
     let dt = time.delta_secs();
     let ships = gather(&set.p0());
-    let shots = shot_list(&shots, &owners);
-    let rocks = rock_list(&rocks);
-    let mut gone: Vec<Entity> = Vec::new();
     for (e, ship, class, pos, rot, mut vel, derived, allow, mut st, mut batt) in &mut set.p1() {
         if *class != ShipClass::Mekpi {
             continue;
@@ -688,7 +668,7 @@ fn tick_mekpi(
                 let origin = local(pos.0, rot, Vec2::new(50.0 * da.sin(), 5.0 + 50.0 * da.cos()));
                 let dir = turn(fwd(rot), -da);
                 let range = 9.0 * RANGE / (1.0 + i.abs() as f32);
-                let (len, hit) = laser_trace(origin, dir, range, slot, &ships, &shots, &rocks);
+                let (len, hit) = laser_trace(origin, dir, range, slot, &ships, &lw);
                 st.fx.push(LineFx { a: origin, b: origin + dir * len, life: frames_s(s.weapon_rate as f32), color: COL_MEKPI });
                 match hit {
                     Some(LaserHit::Ship(k)) => {
@@ -696,22 +676,14 @@ fn tick_mekpi(
                             hurt(&mut c, sh, 1);
                         }
                     }
-                    Some(LaserHit::Shot(k)) => {
-                        if !gone.contains(&shots[k].0) {
-                            gone.push(shots[k].0);
-                            commands.entity(shots[k].0).sim_despawn();
-                        }
-                    }
-                    Some(LaserHit::Rock(k)) => {
-                        if !gone.contains(&rocks[k].0) {
-                            gone.push(rocks[k].0);
-                            crate::ship::spawn_asteroid_explosion(&mut commands, &assets, rocks[k].1, 24.0);
-                            commands.entity(rocks[k].0).sim_despawn();
+                    Some(LaserHit::Obj(h)) => {
+                        if h.kind == super::LaserHitKind::Asteroid {
                             // `LaserInform` → `getinformed(1, asteroid)`.
                             st.count += 1;
                         }
+                        lw.strike(&mut commands, &assets, &h, origin + dir * len, 1);
                     }
-                    None => {}
+                    _ => {}
                 }
             }
             batt.current -= s.weapon_drain;
@@ -1370,6 +1342,7 @@ fn tick_habitats(
                     LaserHit::Ship(i) => ships[i].pos,
                     LaserHit::Shot(i) => shots[i].2,
                     LaserHit::Rock(i) => rocks[i].1,
+                    LaserHit::Obj(_) => hp.0,
                 };
                 let origin = hp.0;
                 h.fx.push(LineFx { a: origin, b: origin + md(origin, tp), life: 0.2, color: COL_PAL9 });
@@ -1388,6 +1361,7 @@ fn tick_habitats(
                         crate::ship::spawn_asteroid_explosion(&mut commands, &assets, rocks[i].1, 24.0);
                         commands.entity(rocks[i].0).sim_despawn();
                     }
+                    LaserHit::Obj(_) => {}
                 }
             }
         }
@@ -1907,16 +1881,12 @@ fn tick_phepa(
     inputs: Res<input::SlotInputs>,
     rand: SimRand,
     info: ShipInfoQuery,
-    owners: Query<&Ship>,
-    shots: Query<(Entity, &Projectile, &Position), Without<Ship>>,
-    rocks: Query<(Entity, &Position, &Asteroid), (Without<Ship>, Without<Projectile>)>,
     mut q: Query<(Entity, &Ship, &ShipClass, &Position, &Rotation, &mut B5State, &mut Battery)>,
     mut crews: Query<(&mut Crew, Option<&ShieldActive>)>,
+    mut lw: ResMut<super::LaserWorld>,
 ) {
     let dt = time.delta_secs();
     let ships = gather(&info);
-    let shots = shot_list(&shots, &owners);
-    let rocks = rock_list(&rocks);
     for (e, ship, class, pos, rot, mut st, mut batt) in &mut q {
         if *class != ShipClass::Phepa {
             continue;
@@ -1944,7 +1914,7 @@ fn tick_phepa(
         if gate(inputs.pressed(slot, input::INPUT_FIRE), st.weapon_cd, &batt, s.weapon_drain) {
             let origin = local(pos.0, rot, Vec2::new(0.0, 24.0));
             let dir = fwd(rot);
-            let (len, hit) = laser_trace(origin, dir, 2.0 * RANGE, slot, &ships, &shots, &rocks);
+            let (len, hit) = laser_trace(origin, dir, 2.0 * RANGE, slot, &ships, &lw);
             st.fx.push(LineFx { a: origin, b: origin + dir * len, life: 0.1, color: COL_PAL15 });
             match hit {
                 Some(LaserHit::Ship(k)) => {
@@ -1952,12 +1922,8 @@ fn tick_phepa(
                         hurt(&mut c, sh, 1);
                     }
                 }
-                Some(LaserHit::Shot(k)) => commands.entity(shots[k].0).sim_despawn(),
-                Some(LaserHit::Rock(k)) => {
-                    crate::ship::spawn_asteroid_explosion(&mut commands, &assets, rocks[k].1, 24.0);
-                    commands.entity(rocks[k].0).sim_despawn();
-                }
-                None => {}
+                Some(LaserHit::Obj(h)) => lw.strike(&mut commands, &assets, &h, origin + dir * len, 1),
+                _ => {}
             }
             batt.current -= s.weapon_drain;
             st.weapon_cd += frames_s(s.weapon_rate as f32);

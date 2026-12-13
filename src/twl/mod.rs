@@ -159,6 +159,14 @@ pub struct TwlPlugin;
 impl Plugin for TwlPlugin {
     fn build(&self, app: &mut App) {
         app.configure_sets(FixedUpdate, TwlSimSet.after(crate::input::SlotInputProducerSet));
+        app.init_resource::<LaserWorld>();
+        app.add_systems(
+            FixedUpdate,
+            gather_laser_world
+                .after(crate::input::SlotInputProducerSet)
+                .before(TwlSimSet)
+                .run_if(crate::netcode::role_is_authoritative),
+        );
         app.add_plugins(b1::BatchPlugin);
         app.add_plugins(b2::BatchPlugin);
         app.add_plugins(b3::BatchPlugin);
@@ -179,4 +187,189 @@ pub(crate) fn register_rollback(app: &mut App) {
     b6::register_rollback(app);
     b7::register_rollback(app);
     b8::register_rollback(app);
+}
+
+// ---------------------------------------------------------------------
+// Shared laser obstacle test (canon `SpaceLine`, mframe.cpp:1165,1226)
+// ---------------------------------------------------------------------
+
+/// What a laser stopped on (besides ships, which every batch tests with
+/// its own ship snapshot).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LaserHitKind {
+    /// An enemy `Projectile` (shot or deployable): the beam's damage comes
+    /// off its armour.
+    Shot,
+    /// An asteroid: any damage destroys it.
+    Asteroid,
+    /// A planet: blocks the beam, takes no damage.
+    Planet,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct LaserHit {
+    pub e: Entity,
+    pub kind: LaserHitKind,
+    /// Distance along the ray to the hit.
+    pub t: f32,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Obstacle {
+    e: Entity,
+    side: u64,
+    pos: Vec2,
+    r: f32,
+    kind: LaserHitKind,
+    armour: i32,
+    alive: bool,
+}
+
+/// Snapshot of every non-ship object a laser can stop on, gathered once
+/// per tick before `TwlSimSet` (sorted by entity bits, so the nearest
+/// pick is deterministic). Lasers that destroy something mark it dead
+/// here, so later beams in the same tick pass through.
+#[derive(Resource, Default)]
+pub struct LaserWorld {
+    obs: Vec<Obstacle>,
+}
+
+/// The "side" of a ship slot as used by `LaserWorld` (same encoding as
+/// `crate::ship::resolve_shot_collisions`).
+pub fn side_of_slot(slot: usize) -> u64 {
+    slot as u64
+}
+
+fn ray_circle_wrapped(o: Vec2, d: Vec2, len: f32, c: Vec2, r: f32) -> Option<f32> {
+    let rel = crate::physics::min_image(c - o);
+    let t = rel.dot(d);
+    let perp2 = rel.length_squared() - t * t;
+    if perp2 > r * r {
+        return None;
+    }
+    let th = (r * r - perp2).sqrt();
+    let t0 = t - th;
+    if t0 > len || t + th < 0.0 {
+        return None;
+    }
+    Some(t0.max(0.0))
+}
+
+impl LaserWorld {
+    /// Nearest obstacle the ray `o + d·t` (`d` unit, `t ∈ [0, len]`)
+    /// meets that isn't on `slot`'s side. Same-side shots never block.
+    pub fn cast(&self, o: Vec2, d: Vec2, len: f32, slot: usize) -> Option<LaserHit> {
+        let side = side_of_slot(slot);
+        let mut best: Option<LaserHit> = None;
+        for ob in &self.obs {
+            if !ob.alive || (ob.kind == LaserHitKind::Shot && ob.side == side) {
+                continue;
+            }
+            if let Some(t) = ray_circle_wrapped(o, d, len, ob.pos, ob.r) {
+                if best.is_none_or(|b| t < b.t) {
+                    best = Some(LaserHit { e: ob.e, kind: ob.kind, t });
+                }
+            }
+        }
+        best
+    }
+
+    /// Apply `dmg` of laser damage to a hit from `cast`: an enemy shot
+    /// loses armour (dying at 0), an asteroid is destroyed, a planet is
+    /// unharmed. `at` is the impact point (for the spark).
+    pub fn strike(&mut self, commands: &mut Commands, assets: &AssetServer, hit: &LaserHit, at: Vec2, dmg: i32) {
+        if dmg <= 0 {
+            return;
+        }
+        let Some(ob) = self.obs.iter_mut().find(|o| o.e == hit.e && o.alive) else { return };
+        use crate::rollback::SimDespawnExt;
+        match ob.kind {
+            LaserHitKind::Planet => {}
+            LaserHitKind::Asteroid => {
+                ob.alive = false;
+                crate::ship::spawn_asteroid_explosion(commands, assets, ob.pos, 24.0);
+                commands.entity(ob.e).sim_despawn();
+            }
+            LaserHitKind::Shot => {
+                let left = ob.armour - dmg;
+                ob.armour = left;
+                if left <= 0 {
+                    ob.alive = false;
+                    crate::ship::spawn_asteroid_explosion(commands, assets, at, 7.0);
+                    commands.entity(ob.e).sim_despawn();
+                } else {
+                    commands.entity(ob.e).try_insert(crate::ship::ShotArmour(left));
+                }
+            }
+        }
+    }
+
+    /// The common laser step: given the distance `ship_t` to the first
+    /// enemy ship the caller's own test found (or `None`), find whether a
+    /// nearer obstacle blocks the beam first. If so, strike it with
+    /// `dmg` and return `(t, false)`: the beam is cut there and the ship
+    /// must NOT be damaged. Otherwise return `(ship_t or len, ship_t.is_some())`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn trace(
+        &mut self,
+        commands: &mut Commands,
+        assets: &AssetServer,
+        o: Vec2,
+        d: Vec2,
+        len: f32,
+        slot: usize,
+        ship_t: Option<f32>,
+        dmg: i32,
+    ) -> (f32, bool) {
+        let limit = ship_t.map_or(len, |t| t.min(len));
+        match self.cast(o, d, limit, slot) {
+            Some(h) if ship_t.is_none_or(|st| h.t < st) => {
+                self.strike(commands, assets, &h, o + d * h.t, dmg);
+                (h.t, false)
+            }
+            _ => (limit, ship_t.is_some()),
+        }
+    }
+}
+
+#[allow(clippy::type_complexity)]
+fn gather_laser_world(
+    mut lw: ResMut<LaserWorld>,
+    shots: Query<(
+        Entity,
+        &crate::ship::Projectile,
+        &avian2d::prelude::Position,
+        Option<&avian2d::prelude::ColliderAabb>,
+        Option<&crate::ship::ShotArmour>,
+    )>,
+    rocks: Query<(Entity, &crate::ship::Asteroid, &avian2d::prelude::Position)>,
+    planets: Query<(Entity, &crate::ship::Planet, &avian2d::prelude::Position)>,
+    ships: Query<&crate::ship::Ship>,
+    torpedoes: Query<(), With<crate::ship::AlaryTorpedo>>,
+) {
+    lw.obs.clear();
+    for (e, p, pos, aabb, armour) in &shots {
+        if torpedoes.get(e).is_ok() {
+            continue;
+        }
+        lw.obs.push(Obstacle {
+            e,
+            side: ships.get(p.owner).map_or(p.owner.to_bits() | (1 << 63), |s| side_of_slot(s.player_slot)),
+            pos: pos.0,
+            r: aabb.map_or(5.0, |a| {
+                let h = a.size() * 0.5;
+                ((h.x + h.y) * 0.5).max(2.0)
+            }),
+            kind: LaserHitKind::Shot,
+            armour: armour.map_or(crate::ship::DEFAULT_SHOT_ARMOUR, |a| a.0),
+            alive: true,
+        });
+    }
+    for (e, a, pos) in &rocks {
+        lw.obs.push(Obstacle { e, side: u64::MAX, pos: pos.0, r: a.radius, kind: LaserHitKind::Asteroid, armour: 1, alive: true });
+    }
+    for (e, p, pos) in &planets {
+        lw.obs.push(Obstacle { e, side: u64::MAX, pos: pos.0, r: p.radius, kind: LaserHitKind::Planet, armour: i32::MAX, alive: true });
+    }
+    lw.obs.sort_by_key(|o| o.e.to_bits());
 }
