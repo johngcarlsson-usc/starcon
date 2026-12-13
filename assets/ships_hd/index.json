@@ -13,7 +13,6 @@
     "ducla",
     "earcr",
     "fweav",
-    "gerhe",
     "ilwav",
     "kahbo",
     "klidr",
@@ -38,9 +37,12 @@
     "umgdr",
     "venke",
     "vezba",
-    "vuxin",
     "yehte",
     "yevme"
   ],
-  "parts": {}
+  "parts": {
+    "andgu": [
+      "shot_c"
+    ]
+  }
 }
