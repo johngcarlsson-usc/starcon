@@ -1656,10 +1656,7 @@ pub(crate) fn ship_layers(slot: usize) -> CollisionLayers {
 pub(crate) fn projectile_layers(slot: usize) -> CollisionLayers {
     let slot = slot.min(3) as u32;
     let memberships = 1u32 << (5 + slot);
-    // A ship's own shots pass through each other. Without this a burst
-    // fired at point blank jams up between the two hulls, the shots
-    // shoving each other instead of reaching the target.
-    CollisionLayers::from_bits(memberships, 0xffff_ffffu32 & !memberships)
+    CollisionLayers::from_bits(memberships, 0xffff_ffffu32)
 }
 
 /// On-add hook for `Projectile`: tag the entity for rollback and stamp
