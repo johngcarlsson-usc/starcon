@@ -387,6 +387,7 @@ fn shiptest_place(
     tick: Res<SimTick>,
     mut ships: Query<(&Ship, &mut avian2d::prelude::Position, &mut Rotation, &mut LinearVelocity, &mut AngularVelocity, &mut Crew, &mut Battery)>,
     mut rocks: Query<(&crate::ship::Asteroid, &mut avian2d::prelude::Position, &mut LinearVelocity), Without<Ship>>,
+    mut planets: Query<(&mut avian2d::prelude::Position, &mut Transform), (With<crate::ship::Planet>, Without<Ship>, Without<crate::ship::Asteroid>)>,
 ) {
     if !det.shiptest {
         return;
@@ -404,6 +405,15 @@ fn shiptest_place(
         return;
     }
     let d = o.dist.unwrap_or(320.0);
+    // The canon arena puts the planet at the origin, exactly where the
+    // attacker is parked. Move it well off the test lane (behind the
+    // attacker, to one side) so it neither swallows the ship nor sits
+    // between the pair.
+    for (mut p, mut xf) in &mut planets {
+        p.0 = Vec2::new(-1100.0, -900.0);
+        xf.translation.x = p.0.x;
+        xf.translation.y = p.0.y;
+    }
     for (s, mut p, mut r, mut v, mut w, mut crew, _) in &mut ships {
         if s.player_slot == 1 {
             crew.max = 999;
