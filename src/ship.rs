@@ -3210,6 +3210,121 @@ fn draw_zone_sprites(
     }
 }
 
+/// Animated shot art, keyed on the first frame's path: (first frame,
+/// path stem, first index, frame count, seconds per frame, play once).
+/// `attach_shot_anims` gives matching shots a `ShotAnim`.
+const SHOT_ANIMS: &[(&str, &str, u32, u32, f32, bool)] = &[
+    ("ships/ilwav/sprites/shot_a01.png", "ships/ilwav/sprites/shot_a", 1, 50, 0.012, true),
+    ("ships/thrto/sprites/shot_b02.png", "ships/thrto/sprites/shot_b", 2, 39, 0.1, true),
+    ("ships/kohma/sprites/shot_c01.png", "ships/kohma/sprites/shot_c", 1, 20, 0.05, false),
+];
+
+/// Frame animation on a shot or effect sprite. Render-only.
+#[derive(Component, Clone)]
+pub struct ShotAnim {
+    pub frames: Vec<Handle<Image>>,
+    pub frame_s: f32,
+    pub once: bool,
+    pub age: f32,
+}
+
+/// A visual-only animation (no simulation): despawns after its last
+/// frame. Used for canon `Animation` objects such as the Glory Device.
+#[derive(Component)]
+pub struct AnimFx;
+
+/// Frame handles `<stem><NN>.png` for NN in first..first+count.
+pub fn anim_frames(assets: &AssetServer, stem: &str, first: u32, count: u32) -> Vec<Handle<Image>> {
+    (first..first + count).map(|i| assets.load(format!("{stem}{i:02}.png"))).collect()
+}
+
+/// Spawn a one-shot animation at `pos` (sim space), `size` across.
+pub fn spawn_anim_fx(
+    commands: &mut Commands,
+    assets: &AssetServer,
+    stem: &str,
+    first: u32,
+    count: u32,
+    frame_s: f32,
+    pos: Vec2,
+    size: f32,
+) {
+    let frames = anim_frames(assets, stem, first, count);
+    commands.spawn((
+        Sprite {
+            image: frames[0].clone(),
+            custom_size: Some(Vec2::splat(size)),
+            ..default()
+        },
+        Transform::from_translation(pos.extend(0.25)),
+        ShotAnim { frames, frame_s, once: true, age: 0.0 },
+        AnimFx,
+    ));
+}
+
+fn attach_shot_anims(
+    mut commands: Commands,
+    assets: Res<AssetServer>,
+    new: Query<(Entity, &Sprite), (Added<Projectile>, Without<ShotAnim>)>,
+) {
+    for (e, sprite) in &new {
+        let Some(path) = assets.get_path(sprite.image.id()) else { continue };
+        let path = path.path().to_string_lossy().replace('\\', "/");
+        if let Some(&(_, stem, first, count, frame_s, once)) =
+            SHOT_ANIMS.iter().find(|a| a.0 == path)
+        {
+            commands.entity(e).try_insert(ShotAnim {
+                frames: anim_frames(&assets, stem, first, count),
+                frame_s,
+                once,
+                age: 0.0,
+            });
+        }
+    }
+}
+
+fn animate_shots(
+    mut commands: Commands,
+    time: Res<Time>,
+    mut q: Query<(Entity, &mut ShotAnim, &mut Sprite, Has<AnimFx>)>,
+) {
+    let dt = time.delta_secs();
+    for (e, mut a, mut sprite, fx) in &mut q {
+        a.age += dt;
+        let n = a.frames.len().max(1);
+        let mut i = (a.age / a.frame_s.max(0.001)) as usize;
+        if i >= n {
+            if fx {
+                commands.entity(e).despawn();
+                continue;
+            }
+            i = if a.once { n - 1 } else { i % n };
+        }
+        if let Some(h) = a.frames.get(i) {
+            if sprite.image != *h {
+                sprite.image = h.clone();
+            }
+        }
+    }
+}
+
+/// Alternate rotation frames shown while `ShieldActive` (Yehat).
+#[derive(Component, Clone)]
+pub struct ShieldFrames(pub Vec<Handle<Image>>);
+
+fn ensure_shield_frames(
+    mut commands: Commands,
+    assets: Res<AssetServer>,
+    q: Query<(Entity, &ShipClass), (With<ShipFrames>, Without<ShieldFrames>)>,
+) {
+    for (e, class) in &q {
+        if *class == ShipClass::Yehte {
+            let frames = anim_frames(&assets, "ships/yehte/sprites/shot_b", 1, 64);
+            commands.entity(e).try_insert(ShieldFrames(frames));
+        }
+    }
+}
+
 /// All 64 rotation frames preloaded so the renderer can pick by heading
 /// without hitting the asset server hot path.
 #[derive(Component, Clone)]
@@ -4027,6 +4142,9 @@ impl Plugin for ShipPlugin {
                 draw_homing_reticles,
                 draw_shield_rings,
                 draw_zone_sprites,
+                attach_shot_anims,
+                animate_shots,
+                ensure_shield_frames,
                 draw_gravity_field,
                 // Both peers: deterministic time-based boss drift so the
                 // guest's mirror lumbers in step with the host's.
@@ -5490,9 +5608,12 @@ fn abilities_for(class: ShipClass) -> Option<crate::ability::ShipAbilities> {
                     // (mean alpha ~0.003) — use our generated fireball
                     // for the short-range orange "fire breath" so there's
                     // actually something visible on screen.
-                    color: Color::srgb(1.0, 0.6, 0.25),
-                    sprite_size: 18.0,
-                    sprite_path: Some("ui/fireball.png".into()),
+                    color: Color::WHITE,
+                    sprite_size: 36.0,
+                    // Canon AnimatedShot(spriteWeapon, 50, 12): the
+                    // fireball grows from a spark over its flight (see
+                    // SHOT_ANIMS).
+                    sprite_path: Some("ships/ilwav/sprites/shot_a01.png".into()),
                     homing_turn_rate: 0.0,
                     is_limpet: false,
                     recoil_impulse: 0.0,
@@ -5545,9 +5666,10 @@ fn abilities_for(class: ShipClass) -> Option<crate::ability::ShipAbilities> {
                         random_spread_rad: 0.0,
                         speed: 0.0,
                         lifetime: 3.9,
-                        color: Color::srgba(1.0, 0.8, 0.5, 0.85),
-                        sprite_size: 30.0,
-                        sprite_path: Some("ui/fireball.png".into()),
+                        color: Color::WHITE,
+                        sprite_size: 40.0,
+                        // Canon ThraddashFlame(spriteSpecial, 39, 100).
+                        sprite_path: Some("ships/thrto/sprites/shot_b02.png".into()),
                         homing_turn_rate: 0.0,
                         is_limpet: false,
                         recoil_impulse: 0.0,
@@ -5666,9 +5788,10 @@ fn abilities_for(class: ShipClass) -> Option<crate::ability::ShipAbilities> {
                         random_spread_rad: 0.0,
                         speed: fried_speed,
                         lifetime: fried_life * 1.6,
-                        color: Color::srgb(1.0, 0.85, 0.5),
-                        sprite_size: 18.0,
-                        sprite_path: Some("ui/fireball.png".into()),
+                        color: Color::WHITE,
+                        sprite_size: 30.0,
+                        // Canon KohrAhFRIED(spriteSpecial, 20).
+                        sprite_path: Some("ships/kohma/sprites/shot_c01.png".into()),
                         homing_turn_rate: 0.0,
                         is_limpet: false,
                         recoil_impulse: 0.0,
@@ -6799,10 +6922,18 @@ pub(crate) fn swap_rotation_frame(
     // Entities whose size this system set for HD frames, so it can undo
     // that if they switch back to classic frames (mode changes).
     mut sized: Local<bevy::platform::collections::HashSet<Entity>>,
-    mut q: Query<(Entity, &Rotation, &ShipFrames, &mut Sprite, &mut Transform)>,
+    mut q: Query<(
+        Entity,
+        &Rotation,
+        &ShipFrames,
+        &mut Sprite,
+        &mut Transform,
+        Option<&ShieldFrames>,
+        Has<ShieldActive>,
+    )>,
 ) {
     use std::f32::consts::{PI, TAU};
-    for (e, rot, frames, mut sprite, mut transform) in &mut q {
+    for (e, rot, frames, mut sprite, mut transform, shield_frames, shielded) in &mut q {
         if frames.frames.is_empty() {
             continue;
         }
@@ -6830,9 +6961,18 @@ pub(crate) fn swap_rotation_frame(
             residual += TAU;
         }
 
-        sprite.image = frames.frames[idx].clone();
-        // HD frames are drawn at 1/scale so the ship keeps its size.
-        if frames.scale != 1.0 {
+        // Canon Yehat: the shielded hull is its own sprite set
+        // (shpyehte.cpp draws spriteSpecial instead of the ship).
+        if let Some(sf) = shield_frames.filter(|sf| shielded && sf.0.len() == n) {
+            sprite.image = sf.0[idx].clone();
+            sprite.custom_size = None;
+            sized.insert(e);
+        } else {
+            sprite.image = frames.frames[idx].clone();
+        }
+        if shielded && shield_frames.is_some() {
+            // Classic-size shield frames: drawn at native size.
+        } else if frames.scale != 1.0 {
             if let Some(img) = images.get(&sprite.image) {
                 sprite.custom_size = Some(img.size_f32() / frames.scale);
                 sized.insert(e);
@@ -12090,6 +12230,7 @@ fn draw_gravity_field(
 /// leave the ship primed.
 fn tick_shofixti_glory(
     mut commands: Commands,
+    assets: Res<AssetServer>,
     time: Res<Time<Physics>>,
     slot_inputs: Res<input::SlotInputs>,
     mut ships: Query<(&Ship, &Position, &mut ShofixtiGlory)>,
@@ -12117,8 +12258,19 @@ fn tick_shofixti_glory(
                     13.0 * SC2_RANGE_SCALE,
                     1_000_000.0,
                     0.12,
-                    Color::srgba(1.0, 0.6, 0.2, 0.55),
+                    Color::NONE,
                     None,
+                );
+                // Canon: Animation(spriteSpecial, 30 frames, 50 ms).
+                spawn_anim_fx(
+                    &mut commands,
+                    &assets,
+                    "ships/shosc/sprites/shot_b",
+                    1,
+                    30,
+                    0.05,
+                    pos.0,
+                    13.0 * SC2_RANGE_SCALE * 2.0,
                 );
                 info!("P{} GLORY DEVICE detonates", ship.player_slot + 1);
             }
@@ -12424,7 +12576,12 @@ pub(crate) fn handle_projectile_hits(
     // under Bevy's 16-system-param ceiling now that the boss-health
     // query has joined. (Alary MIRV torpedoes deal no contact damage and
     // never despawn on touch — they only split on proximity.)
-    (limpets, torpedoes): (Query<&Limpet>, Query<&AlaryTorpedo>),
+    (limpets, torpedoes, mut subs, zones): (
+        Query<&Limpet>,
+        Query<&AlaryTorpedo>,
+        Query<(&mut SubEntity, &SubEntityAi, &Position)>,
+        Query<(), Or<(With<DamageZone>, With<AttachedDamageZone>)>>,
+    ),
     shields: Query<&ShieldActive>,
     damage_to_batt: Query<&DamageToBattery>,
     asteroids_q: Query<&Position, With<Asteroid>>,
@@ -12562,6 +12719,41 @@ pub(crate) fn handle_projectile_hits(
         // Projectile-vs-projectile is resolved by
         // `resolve_shot_collisions` (armour trade, same side passes).
         if projectiles.get(other_entity).is_ok() {
+            continue;
+        }
+
+        // Damage zones (Umgah cone, ZFP tongue, Shofixti blast) are
+        // sensor areas, not bodies: shots fly through them.
+        if zones.get(other_entity).is_ok() {
+            continue;
+        }
+
+        // Fighters, DOGIs, marines, crew pods (canon: shots / objects
+        // in the special layer). Same-side shots pass through; an enemy
+        // shot chips `hp` and is spent. Crew pods die from any damage
+        // and don't stop the shot (shpsyrpe.cpp crew `handle_damage`).
+        if let Ok((mut sub, ai, sub_pos)) = subs.get_mut(other_entity) {
+            let same_side = sub.owner == proj.owner
+                || ships.get(sub.owner).ok().zip(ships.get(proj.owner).ok())
+                    .is_some_and(|(a, b)| a.player_slot == b.player_slot);
+            if same_side || proj.damage <= 0 {
+                continue;
+            }
+            let pod = matches!(ai, SubEntityAi::DriftAndCollect { .. });
+            sub.hp -= proj.damage;
+            if pod || sub.hp <= 0 {
+                spawn_asteroid_explosion(&mut commands, &assets, sub_pos.0, 12.0);
+                if gone.insert(other_entity) {
+                    if let Ok(mut ec) = commands.get_entity(other_entity) {
+                        ec.sim_despawn();
+                    }
+                }
+            }
+            if !pod && gone.insert(proj_entity) {
+                if let Ok(mut ec) = commands.get_entity(proj_entity) {
+                    ec.sim_despawn();
+                }
+            }
             continue;
         }
 
@@ -12841,6 +13033,7 @@ fn tick_point_defense(
     ship_data: Query<&Ship>,
     mut crews: Query<&mut Crew>,
     shields: Query<&ShieldActive>,
+    (mut subs, mut shot_armour): (Query<&mut SubEntity>, Query<&mut ShotArmour>),
 ) {
     use avian2d::prelude::SpatialQueryFilter;
     // Canonical SDI laser (shpearcr.cpp activate_special): every cycle it
@@ -12865,11 +13058,21 @@ fn tick_point_defense(
             let firer_img = focus.map_or(firer_pos.0, |f| crate::physics::nearest_image(firer_pos.0, f));
             let mut paid = beam.drain <= 0;
             for e in candidates {
+                let same_side = |owner: Entity| {
+                    owner == firer_entity
+                        || ship_data.get(owner).is_ok_and(|s| s.player_slot == firer.player_slot)
+                };
                 let kind = if let Ok(proj) = projectiles.get(e) {
-                    if proj.owner == firer_entity {
+                    if same_side(proj.owner) {
                         continue;
                     }
                     PdKind::Projectile
+                } else if let Ok(sub) = subs.get(e) {
+                    // Fighters, DOGIs, marines, pods (canon: special layer).
+                    if same_side(sub.owner) {
+                        continue;
+                    }
+                    PdKind::Sub
                 } else if asteroids.get(e).is_ok() {
                     PdKind::Asteroid
                 } else if let Ok(ts) = ship_data.get(e) {
@@ -12924,8 +13127,25 @@ fn tick_point_defense(
                 }
                 match kind {
                     PdKind::Projectile => {
-                        if let Ok(mut ec) = commands.get_entity(e) {
-                            ec.sim_despawn();
+                        // Burns `damage` off the shot's armour.
+                        let dmg = beam.damage_per_tick.max(1);
+                        let armour = shot_armour.get(e).map_or(DEFAULT_SHOT_ARMOUR, |a| a.0);
+                        if armour - dmg <= 0 {
+                            if let Ok(mut ec) = commands.get_entity(e) {
+                                ec.sim_despawn();
+                            }
+                        } else if let Ok(mut a) = shot_armour.get_mut(e) {
+                            a.0 = armour - dmg;
+                        } else {
+                            commands.entity(e).try_insert(ShotArmour(armour - dmg));
+                        }
+                    }
+                    PdKind::Sub => {
+                        if let Ok(mut sub) = subs.get_mut(e) {
+                            sub.hp -= beam.damage_per_tick.max(1);
+                            if sub.hp <= 0 {
+                                spawn_asteroid_explosion(&mut commands, &assets, target_pos, 12.0);
+                            }
                         }
                     }
                     PdKind::Asteroid => {
@@ -12963,6 +13183,7 @@ fn tick_point_defense(
 #[derive(Clone, Copy)]
 enum PdKind {
     Projectile,
+    Sub,
     Asteroid,
     Ship,
 }
@@ -13056,11 +13277,13 @@ fn tick_attached_damage_zones(
 /// instantly stop on its own hull.
 fn tick_beams(
     mut commands: Commands,
-    (time, mut lasers, shots_q, mut shot_armour): (
+    (time, mut lasers, shots_q, mut shot_armour, mut subs, zones_q): (
         Res<Time<Physics>>,
         Option<ResMut<crate::vfx::LaserHits>>,
         Query<(Entity, &Projectile)>,
         Query<&mut ShotArmour>,
+        Query<(Entity, &mut SubEntity)>,
+        Query<Entity, Or<(With<DamageZone>, With<AttachedDamageZone>)>>,
     ),
     spatial: avian2d::prelude::SpatialQuery,
     mut beams: Query<
@@ -13156,6 +13379,15 @@ fn tick_beams(
                 excluded.push(se);
             }
         }
+        for (se, sub) in &subs {
+            if sub.owner == beam.owner
+                || ship_class_of.get(sub.owner).is_ok_and(|s| s.player_slot == owner_ship.player_slot)
+            {
+                excluded.push(se);
+            }
+        }
+        // Zones are areas, not bodies.
+        excluded.extend(zones_q.iter());
         let filter = SpatialQueryFilter::default().with_excluded_entities(excluded);
         let hit = spatial.cast_ray(
             world_origin,
@@ -13203,10 +13435,15 @@ fn tick_beams(
                         commands.entity(target).try_insert(ShotArmour(left));
                     }
                 }
+            } else if let Ok((_, mut sub)) = subs.get_mut(target) {
+                // Enemy fighter / DOGI / marine / pod: chip its hp
+                // (tick_sub_entities despawns it at 0).
+                sub.hp -= (beam.damage_per_tick * damage_ticks).max(0);
             } else if let Ok(target_ship) = ship_class_of.get(target) {
-                let invisible_or_friendly = target_ship.player_slot == owner_ship.player_slot
-                    || ship_pos.get(target).is_err();
-                if !invisible_or_friendly && damage_ticks > 0 {
+                // Cloaking hides a ship from aiming, not from a laser that
+                // runs into it (canon).
+                let friendly = target_ship.player_slot == owner_ship.player_slot;
+                if !friendly && damage_ticks > 0 {
                     if let Ok(mut crew) = crews.get_mut(target) {
                         let factor = shields
                             .get(target)
@@ -13507,7 +13744,12 @@ fn tick_sub_entities(
             continue;
         }
         sub.remaining_s -= dt;
-        if sub.remaining_s <= 0.0 || sub.hp <= 0 {
+        // DOGIs, marines and fighters are shots in canon and die with the
+        // ship that launched them (mshot.cpp:71). Crew pods are people:
+        // they keep floating.
+        let orphan = ships.get(sub.owner).is_err()
+            && !matches!(&*ai, SubEntityAi::DriftAndCollect { .. });
+        if sub.remaining_s <= 0.0 || sub.hp <= 0 || orphan {
             commands.entity(sub_entity).sim_despawn();
             continue;
         }
