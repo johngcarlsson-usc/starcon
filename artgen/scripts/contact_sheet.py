@@ -1,4 +1,4 @@
-"""Old-vs-new contact sheet: original frames (upscaled x4, top row of each
+"""Old-vs-new contact sheet: original frames (upscaled to the HD size, top row of each
 pair) above the HD frames, 16 frames per row (every 4th frame over two
 rows). Writes work/sheets/<code>.png.
 

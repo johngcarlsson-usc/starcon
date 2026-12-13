@@ -13,17 +13,23 @@ assets/ships_hd/index.json   list of codes that have HD art (build_index.py)
 ## Frames
 
 - **64 frames.** `r00` has the nose pointing straight up (north). Each next
-  frame is rotated 5.625° **counter-clockwise**, as seen on screen, so `r16`
-  points west (left), `r32` south, `r48` east.
+  frame is rotated 5.625° **clockwise**, as seen on screen, so `r16`
+  points east (right), `r32` south, `r48` west. This is the order the game
+  uses (`swap_rotation_frame` in `src/ship.rs` picks `idx = -angle/TAU*64`)
+  and the order of the original `ship_sNN` sprites. (An earlier version of
+  this file said counter-clockwise; that contradicted the game.)
 - **Size: exactly `hd_w`×`hd_h` from `work/inputs/<code>/info.json`.**
-  - For ships with 64 original frames, that is 4× the original canvas
-    (W×H becomes 4W×4H).
+  - For ships with 64 original frames, that is 2× the original canvas
+    (W×H becomes 2W×2H). The factor is `scale` in `meta.json` (currently
+    2; set once as `SCALE` in `scripts/shiplib.py`).
   - For single-sprite ships (the game used to rotate one image), it is a
     square canvas big enough for the hull at any angle.
 
-  The pivot is always the canvas centre. The game draws HD frames at 0.25
-  scale, so 1 HD pixel = 1/4 original pixel and the ship keeps its in-game
-  size and collision shape.
+  The pivot is always the canvas centre. The game draws HD frames at
+  1/`scale` (0.5), so 1 HD pixel = 1/2 original pixel and the ship keeps its
+  in-game size and collision shape.
+- Frames are palette-quantized PNGs (pngquant, see `artgen/NOTES.md`):
+  they decode as normal RGBA with straight alpha.
 - RGBA PNG with a transparent background, straight (non-premultiplied)
   alpha, no drop shadow outside the hull. Engine glow is fine, but keep it
   dim: the game composites its own effects.
@@ -41,9 +47,9 @@ assets/ships_hd/index.json   list of codes that have HD art (build_index.py)
 {
   "code": "aktgu",
   "frames": 64,
-  "scale": 4,
+  "scale": 2,
   "orig_w": 64, "orig_h": 100,
-  "hd_w": 352, "hd_h": 352,
+  "hd_w": 176, "hd_h": 176,
   "source": "concept: SDXL+ControlNet lineart; mesh: Hunyuan3D-2mini; render: Blender EEVEE",
   "model": "artgen/models/aktgu.glb",
   "notes": "free text"

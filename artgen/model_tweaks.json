@@ -1,0 +1,119 @@
+{
+ "_doc": "Per-ship 3D shape tweaks applied by build_model.py after orientation, before decimation. Coordinates are normalised to the hull's top-down bbox: u = 0 left .. 1 right, v = 0 nose .. 1 tail (same as the concept image). Lengths (r, dz) are fractions of the bbox width. Ops: drop, dome, arms, clipz, ring, scalez. Only Z changes (except ring, which thins a hoop), so the top-down silhouette and the hitbox are unaffected.",
+ "earcr": [
+  {
+   "op": "drop",
+   "comment": "side pods hang below the spine like landing legs; struts slope down to them",
+   "t0": 0.22,
+   "t1": 0.62,
+   "v0": 0.33,
+   "v1": 0.42,
+   "dz": 0.55
+  }
+ ],
+ "kahbo": [
+  {
+   "op": "dome",
+   "comment": "left half-disc pod -> half-dome",
+   "u": 0.3,
+   "v": 0.689,
+   "r": 0.295,
+   "side": "left",
+   "top": 0.85,
+   "bottom": 0.25
+  },
+  {
+   "op": "dome",
+   "comment": "right half-disc pod -> half-dome",
+   "u": 0.7,
+   "v": 0.689,
+   "r": 0.295,
+   "side": "right",
+   "top": 0.85,
+   "bottom": 0.25
+  }
+ ],
+ "spael": [
+  {
+   "op": "arms",
+   "comment": "balls on struts point in different directions, not all in one plane",
+   "hub": [
+    0.514,
+    0.514
+   ],
+   "hub_r": 0.17,
+   "arms": [
+    {
+     "name": "green",
+     "u": 0.166,
+     "v": 0.159,
+     "r": 0.17,
+     "dz": 0.28
+    },
+    {
+     "name": "magenta",
+     "u": 0.795,
+     "v": 0.182,
+     "r": 0.1,
+     "dz": -0.22
+    },
+    {
+     "name": "yellow",
+     "u": 0.167,
+     "v": 0.78,
+     "r": 0.11,
+     "dz": -0.26
+    },
+    {
+     "name": "blue",
+     "u": 0.893,
+     "v": 0.775,
+     "r": 0.13,
+     "dz": 0.2
+    },
+    {
+     "name": "red",
+     "u": 0.515,
+     "v": 0.94,
+     "r": 0.07,
+     "dz": 0.14
+    }
+   ]
+  }
+ ],
+ "lyrwa": [
+  {
+   "op": "clipz",
+   "comment": "Hunyuan added a second ring crossing the flat one (gyroscope); cut it back to the flat ring",
+   "h": 0.05
+  },
+  {
+   "op": "ring",
+   "comment": "ring renders ~1 px thicker than the 3-4 px original; thin it",
+   "u": 0.5,
+   "v": 0.5,
+   "r0": 0.4,
+   "r1": 0.52,
+   "k": 0.72
+  }
+ ],
+ "radfi": [
+  {
+   "op": "ring",
+   "comment": "hoop renders ~1 px thicker than the original; thin it above the saucer",
+   "u": 0.5,
+   "v": 0.31,
+   "r0": 0.4,
+   "r1": 0.52,
+   "k": 0.55,
+   "vmax": 0.55
+  }
+ ],
+ "vezba": [
+  {
+   "op": "scalez",
+   "comment": "Hunyuan built the U as tall walls; squash to a low armoured freighter",
+   "s": 0.4
+  }
+ ]
+}

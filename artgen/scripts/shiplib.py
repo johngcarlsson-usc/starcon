@@ -16,6 +16,11 @@ SHIPS = REPO / "assets" / "ships"
 HD = REPO / "assets" / "ships_hd"
 WORK = ARTGEN / "work"
 
+# HD output scale: HD frames are SCALE x the original canvas, and the game
+# draws them at 1/SCALE. The one place to change it; export_inputs.py writes
+# it into info.json, which the renderer and checks read back.
+SCALE = 2
+
 # Ships that carry one hull image the game rotates at runtime.
 SINGLE_SPRITE = {
     "neodr", "iceco", "leimu", "uxjba", "vioge", "hubde", "neccr", "yurpa",
@@ -98,7 +103,7 @@ def ship_info(code: str) -> dict:
 
 
 def rotation_frames(code: str) -> list[Path]:
-    """Original frames, index 0 = north, counter-clockwise. A single-sprite
+    """Original frames, index 0 = north, then clockwise on screen (as the game indexes them). A single-sprite
     ship returns one frame."""
     sprites = SHIPS / code / "sprites"
     if code in SINGLE_SPRITE:
@@ -139,18 +144,21 @@ def hd_canvas(code: str) -> tuple[int, int]:
     info = load_json(WORK / "inputs" / code / "info.json", None)
     if info is None:
         raise SystemExit(f"run `python scripts/export_inputs.py {code}` first")
+    if info.get("scale", 4) != SCALE:
+        raise SystemExit(f"{code}: info.json is for scale {info.get('scale', 4)}, SCALE is {SCALE}: "
+                         "re-run scripts/export_inputs.py")
     return info["hd_w"], info["hd_h"]
 
 
 def original_frame(code: str, frames, i: int):
-    """Original frame i as an RGBA image on the HD canvas size / 4, pivot
-    centred. Single-sprite ships are rotated (counter-clockwise)."""
+    """Original frame i as an RGBA image on the HD canvas size / SCALE, pivot
+    centred. Single-sprite ships are rotated clockwise, matching the game."""
     from PIL import Image
     w, h = hd_canvas(code)
-    w, h = w // 4, h // 4
+    w, h = w // SCALE, h // SCALE
     src = Image.open(frames[0] if len(frames) == 1 else frames[i]).convert("RGBA")
     canvas = Image.new("RGBA", (w, h), (0, 0, 0, 0))
     canvas.alpha_composite(src, ((w - src.width) // 2, (h - src.height) // 2))
     if len(frames) == 1:
-        canvas = canvas.rotate(i * 360 / 64, resample=Image.BICUBIC)
+        canvas = canvas.rotate(-i * 360 / 64, resample=Image.BICUBIC)
     return canvas

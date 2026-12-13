@@ -12,7 +12,7 @@ import sys
 
 from PIL import Image
 
-from shiplib import WORK, rotation_frames, ship_codes, ship_info
+from shiplib import SCALE, WORK, rotation_frames, ship_codes, ship_info
 
 OUT = WORK / "inputs"
 
@@ -39,10 +39,11 @@ def main():
             cx, cy = first.width / 2, first.height / 2
             r = max(math.hypot(x - cx, y - cy) for x in (x0, x1) for y in (y0, y1))
             side = 2 * math.ceil(r) + 2
-            hd_w = hd_h = side * 4
+            hd_w = hd_h = side * SCALE
         else:
-            hd_w, hd_h = first.width * 4, first.height * 4
+            hd_w, hd_h = first.width * SCALE, first.height * SCALE
         info.update(
+            scale=SCALE,
             hd_w=hd_w,
             hd_h=hd_h,
             orig_bbox=list(bbox),
@@ -52,7 +53,8 @@ def main():
             single_sprite=len(frames) == 1,
             original_frames=[str(p.relative_to(frames[0].parents[3])) for p in frames],
         )
-        picks = {"north": 0, "west": 16, "south": 32, "east": 48} if len(frames) == 64 else {"north": 0}
+        picks = ({"north": 0, "east": 16, "south": 32, "west": 48}  # clockwise, like the game
+                 if len(frames) == 64 else {"north": 0})
         for label, idx in picks.items():
             im = Image.open(frames[idx]).convert("RGBA")
             im.resize((im.width * 4, im.height * 4), Image.NEAREST).save(d / f"{label}_x4.png")
