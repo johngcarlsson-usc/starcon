@@ -5065,6 +5065,8 @@ fn tick_thraddash_restore(
 pub struct ChmmrFlash {
     pub remaining_s: f32,
     pub total_s: f32,
+    /// Starting alpha; the fade scales down from here.
+    pub peak: f32,
 }
 
 // The Chmmr hyper combo: a satellite swarm wired into spanning trees.
@@ -5544,7 +5546,7 @@ pub fn tick_chmmr_ultimate(
             PlaybackSettings::DESPAWN,
         ));
         commands.spawn((
-            ChmmrFlash { remaining_s: CHMMR_FLASH_S, total_s: CHMMR_FLASH_S },
+            ChmmrFlash { remaining_s: CHMMR_FLASH_S, total_s: CHMMR_FLASH_S, peak: 0.12 },
             Node {
                 position_type: PositionType::Absolute,
                 top: Val::Px(0.0),
@@ -5580,7 +5582,7 @@ fn tick_chmmr_flashes(
         }
         let frac = (flash.remaining_s / flash.total_s).clamp(0.0, 1.0);
         let lin = bg.0.to_linear();
-        bg.0 = Color::srgba(lin.red, lin.green, lin.blue, frac);
+        bg.0 = Color::srgba(lin.red, lin.green, lin.blue, frac * flash.peak);
     }
 }
 
