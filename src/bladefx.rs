@@ -1,19 +1,11 @@
 //! Arilou hyper-blade light trail, with an in-match tuning panel ("FX"
-//! button or F2) for comparing looks:
-//!
-//! - **Classic**: the original smeared copies of the blade mesh
-//!   (spawned by `ultimate::tick_ultimate_beams`).
-//! - **A · Smoke**: light painted into a CPU density grid that is
-//!   pushed along curl noise, blurred and dimmed every frame.
-//! - **B · Fluid**: a small CPU fluid simulation (stable fluids); the
-//!   blade stirs the "air" and the glow rides the eddies.
-//! - **C · Noise**: no memory; a shader works out how long ago the
-//!   blade passed each point and dissolves that into wisps.
+//! button or F2). Light is painted into a CPU density grid that is
+//! pushed along curl noise, blurred and dimmed every frame, then drawn
+//! by `assets/shaders/blade_trail.wgsl` as gaseous blue smoke.
 //!
 //! Everything here is render-only (Update, plain entities, `Time<Real>`).
-//! Ultimates are disabled online, and the only things the panel changes
-//! in the cinematic (spin speed, whether the classic smear spawns) are
-//! local-only too.
+//! Ultimates are disabled online, and the only thing the panel changes
+//! in the cinematic (spin speed) is local-only too.
 
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
@@ -34,29 +26,6 @@ use crate::AppState;
 // ----------------------------------------------------------------
 // Settings
 // ----------------------------------------------------------------
-
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum BladeStyle {
-    Classic,
-    Smoke,
-    Fluid,
-    Noise,
-}
-
-impl BladeStyle {
-    const ALL: [BladeStyle; 4] = [Self::Classic, Self::Smoke, Self::Fluid, Self::Noise];
-    fn name(self) -> &'static str {
-        match self {
-            Self::Classic => "Classic",
-            Self::Smoke => "A · Smoke",
-            Self::Fluid => "B · Fluid",
-            Self::Noise => "C · Noise",
-        }
-    }
-    fn code(self) -> u8 {
-        self as u8
-    }
-}
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Param {
@@ -83,7 +52,6 @@ impl Param {
 
 #[derive(Resource, Clone, Copy, Debug, PartialEq)]
 pub struct BladeFx {
-    pub style: BladeStyle,
     pub spin: f32,
     pub life: f32,
     pub turb: f32,
@@ -93,7 +61,7 @@ pub struct BladeFx {
 
 impl Default for BladeFx {
     fn default() -> Self {
-        Self { style: BladeStyle::Smoke, spin: 14.0, life: 1.0, turb: 1.0, bright: 1.0, streaks: 0.6 }
+        Self { spin: 14.0, life: 1.0, turb: 1.0, bright: 1.0, streaks: 0.6 }
     }
 }
 
@@ -120,8 +88,7 @@ impl BladeFx {
     }
     fn encode(&self) -> String {
         format!(
-            "{},{},{},{},{},{}",
-            self.style.code(),
+            "{},{},{},{},{}",
             self.spin,
             self.life,
             self.turb,
@@ -132,14 +99,14 @@ impl BladeFx {
     fn decode(s: &str) -> Option<Self> {
         let s = s.replace("%2C", ",").replace("%2c", ",");
         let v: Vec<f32> = s.split(',').filter_map(|x| x.parse().ok()).collect();
-        if v.len() != 6 {
-            return None;
-        }
-        let mut fx = Self {
-            style: *BladeStyle::ALL.get(v[0] as usize)?,
-            ..default()
+        // Older saves led with a style index; skip it.
+        let v = match v.len() {
+            5 => &v[..],
+            6 => &v[1..],
+            _ => return None,
         };
-        for (p, val) in Param::ALL.iter().zip(&v[1..]) {
+        let mut fx = Self::default();
+        for (p, val) in Param::ALL.iter().zip(v) {
             fx.set(*p, *val);
         }
         Some(fx)
@@ -168,16 +135,11 @@ fn save_pref(_v: &str) {}
 
 // Cheap global reads for the cinematic code in ultimate.rs.
 static SPIN_BITS: AtomicU32 = AtomicU32::new(0x4160_0000); // 14.0
-static CLASSIC: AtomicBool = AtomicBool::new(false);
 static TEST_ULT: AtomicBool = AtomicBool::new(false);
 
 /// Arilou blade spin speed (rad/s) chosen in the FX panel.
 pub fn spin() -> f32 {
     f32::from_bits(SPIN_BITS.load(Ordering::Relaxed))
-}
-/// Whether the classic mesh-smear trail should be spawned.
-pub fn classic_trail() -> bool {
-    CLASSIC.load(Ordering::Relaxed)
 }
 /// One-shot "fire the ultimate for slot 0" request from the panel.
 pub fn take_test_request() -> bool {
@@ -186,7 +148,6 @@ pub fn take_test_request() -> bool {
 
 fn publish(fx: &BladeFx) {
     SPIN_BITS.store(fx.spin.to_bits(), Ordering::Relaxed);
-    CLASSIC.store(fx.style == BladeStyle::Classic, Ordering::Relaxed);
 }
 
 // ----------------------------------------------------------------
@@ -197,7 +158,7 @@ pub struct BladeFxPlugin;
 
 impl Plugin for BladeFxPlugin {
     fn build(&self, app: &mut App) {
-        // `?bladefx=style,spin,life,turb,bright,streaks` overrides the saved
+        // `?bladefx=spin,life,turb,bright,streaks` overrides the saved
         // choice (handy for screenshots / sharing a look).
         let fx = crate::physics::url_param("bladefx")
             .and_then(|s| BladeFx::decode(&s))
@@ -256,15 +217,19 @@ impl Material2d for BladeTrailMaterial {
 }
 
 // ----------------------------------------------------------------
-// CPU field (styles A and B)
+// CPU smoke field
 // ----------------------------------------------------------------
 
 /// Grid cells per side.
-const N: usize = 192;
+const N: usize = 240;
 /// Blade length (matches ultimate.rs HYPER_BEAM_LEN).
 const BLADE_LEN: f32 = 380.0;
-/// Half the side of the trail quad, world units.
-const HALF: f32 = BLADE_LEN * 1.45;
+/// Half the side of the trail quad, world units. Roomy, so drifting
+/// smoke fades out well before the round edge of the field.
+const HALF: f32 = BLADE_LEN * 1.8;
+/// The look was tuned on a field of half-width BLADE_LEN * 1.45; noise
+/// scales and drift speeds are expressed in those units.
+const LOOK: f32 = HALF / (BLADE_LEN * 1.45);
 
 fn hash(ix: i32, iy: i32) -> f32 {
     let mut h = (ix as u32).wrapping_mul(374_761_393) ^ (iy as u32).wrapping_mul(668_265_263);
@@ -370,27 +335,29 @@ impl Sweep {
 struct Field {
     d: Vec<f32>,
     tmp: Vec<f32>,
-    u: Vec<f32>,
-    v: Vec<f32>,
-    u2: Vec<f32>,
-    v2: Vec<f32>,
-    p: Vec<f32>,
-    div: Vec<f32>,
-    curl: Vec<f32>,
+    mask: Vec<f32>,
 }
 
 impl Field {
     fn reset(&mut self) {
-        for g in [
-            &mut self.d, &mut self.tmp, &mut self.u, &mut self.v, &mut self.u2, &mut self.v2,
-            &mut self.p, &mut self.div, &mut self.curl,
-        ] {
+        for g in [&mut self.d, &mut self.tmp] {
             g.clear();
             g.resize(N * N, 0.0);
         }
+        if self.mask.len() != N * N {
+            // Smoke is absorbed towards a round border, so nothing piles
+            // up along the grid's square edge.
+            let c = N as f32 / 2.0;
+            self.mask = (0..N * N)
+                .map(|i| {
+                    let (x, y) = ((i % N) as f32 + 0.5 - c, (i / N) as f32 + 0.5 - c);
+                    smoothstep(0.97, 0.78, (x * x + y * y).sqrt() / c)
+                })
+                .collect();
+        }
     }
 
-    fn inject(&mut self, sw: &Sweep, t: f32, fx: &BladeFx, amount: f32, stir: bool) {
+    fn inject(&mut self, sw: &Sweep, t: f32, fx: &BladeFx, amount: f32) {
         let (x0, x1, y0, y1) = sw.cells();
         for y in y0..=y1 {
             for x in x0..=x1 {
@@ -402,18 +369,13 @@ impl Field {
                 let (dx, dy) = (cx - sw.ox, cy - sw.oy);
                 let r = (dx * dx + dy * dy).sqrt();
                 let i = at(x, y);
-                self.d[i] = (self.d[i] + w * amount * streak(r / (N as f32 / 2.0), t, fx.streaks)).min(2.0);
-                if stir && r > 0.5 {
-                    // Tangential push along the swing, ~1/3 of tip speed.
-                    let k = sw.sgn * sw.spin * 0.32 * w;
-                    self.u[i] += -dy * k;
-                    self.v[i] += dx * k;
-                }
+                let rn = r / (N as f32 / 2.0) * LOOK;
+                self.d[i] = (self.d[i] + w * amount * streak(rn, t, fx.streaks)).min(2.0);
             }
         }
     }
 
-    /// Style A: advect along curl noise + swirl, blur, fade.
+    /// Advect along curl noise + swirl, blur, fade.
     fn step_smoke(&mut self, dt: f32, t: f32, fx: &BladeFx, ox: f32, oy: f32) {
         // Coarse curl-noise velocity grid (cells/s), bilinearly sampled.
         const M: usize = 33;
@@ -422,8 +384,8 @@ impl Field {
         for j in 0..M {
             for i in 0..M {
                 // Normalised position, -1..1 across the grid.
-                let px = i as f32 / (M - 1) as f32 * 2.0 - 1.0;
-                let py = j as f32 / (M - 1) as f32 * 2.0 - 1.0;
+                let px = (i as f32 / (M - 1) as f32 * 2.0 - 1.0) * LOOK;
+                let py = (j as f32 / (M - 1) as f32 * 2.0 - 1.0) * LOOK;
                 let (nx, ny) = (px * 1.6 + t * 0.15, py * 1.6 + t * 0.15);
                 let e = 0.02;
                 let dn = fbm(nx, ny + e, 3) - fbm(nx, ny - e, 3);
@@ -433,12 +395,12 @@ impl Field {
                 vy *= 0.22 * fx.turb;
                 // Swirl along the spin + gentle outward drift (relative
                 // to the blade origin).
-                let (rx, ry) = (px - (ox / half - 1.0), py - (oy / half - 1.0));
+                let (rx, ry) = (px - (ox / half - 1.0) * LOOK, py - (oy / half - 1.0) * LOOK);
                 let r = (rx * rx + ry * ry).sqrt().max(0.05);
                 let sw = fx.spin * 0.02 * (-r * 1.5).exp();
                 vx += -ry / r * sw * 1.0f32.copysign(fx.spin) + rx * 0.08;
                 vy += rx / r * sw * 1.0f32.copysign(fx.spin) + ry * 0.08;
-                vel[j * M + i] = [vx * half, vy * half];
+                vel[j * M + i] = [vx * half / LOOK, vy * half / LOOK];
             }
         }
         let decay = (-dt / fx.life.max(0.05)).exp();
@@ -461,82 +423,9 @@ impl Field {
                         + sample(&self.d, qx, qy + 1.0)
                         + sample(&self.d, qx, qy - 1.0))
                         * 0.1;
-                self.tmp[at(x, y)] = s * decay;
+                self.tmp[at(x, y)] = s * decay * self.mask[at(x, y)];
             }
         }
-        std::mem::swap(&mut self.d, &mut self.tmp);
-    }
-
-    /// Style B: stable-fluids step (vorticity, projection, advection).
-    fn step_fluid(&mut self, dt: f32, fx: &BladeFx) {
-        let idx = |x: i32, y: i32| at(x.clamp(0, N as i32 - 1) as usize, y.clamp(0, N as i32 - 1) as usize);
-        // Vorticity confinement.
-        for y in 0..N as i32 {
-            for x in 0..N as i32 {
-                self.curl[idx(x, y)] = 0.5
-                    * (self.v[idx(x + 1, y)] - self.v[idx(x - 1, y)] - self.u[idx(x, y + 1)]
-                        + self.u[idx(x, y - 1)]);
-            }
-        }
-        let k = 8.0 + fx.turb * 14.0;
-        for y in 0..N as i32 {
-            for x in 0..N as i32 {
-                let c = self.curl[idx(x, y)];
-                let mut fx_ = self.curl[idx(x, y + 1)].abs() - self.curl[idx(x, y - 1)].abs();
-                let mut fy_ = self.curl[idx(x + 1, y)].abs() - self.curl[idx(x - 1, y)].abs();
-                let l = (fx_ * fx_ + fy_ * fy_).sqrt() + 1e-4;
-                fx_ = fx_ / l * k * c;
-                fy_ = -fy_ / l * k * c;
-                let i = idx(x, y);
-                self.u[i] = (self.u[i] + fx_ * dt).clamp(-1000.0, 1000.0);
-                self.v[i] = (self.v[i] + fy_ * dt).clamp(-1000.0, 1000.0);
-            }
-        }
-        // Projection.
-        for y in 0..N as i32 {
-            for x in 0..N as i32 {
-                self.div[idx(x, y)] = 0.5
-                    * (self.u[idx(x + 1, y)] - self.u[idx(x - 1, y)] + self.v[idx(x, y + 1)]
-                        - self.v[idx(x, y - 1)]);
-            }
-        }
-        for p in self.p.iter_mut() {
-            *p *= 0.8;
-        }
-        for _ in 0..20 {
-            for y in 0..N as i32 {
-                for x in 0..N as i32 {
-                    self.tmp[idx(x, y)] = (self.p[idx(x - 1, y)]
-                        + self.p[idx(x + 1, y)]
-                        + self.p[idx(x, y - 1)]
-                        + self.p[idx(x, y + 1)]
-                        - self.div[idx(x, y)])
-                        * 0.25;
-                }
-            }
-            std::mem::swap(&mut self.p, &mut self.tmp);
-        }
-        for y in 0..N as i32 {
-            for x in 0..N as i32 {
-                let i = idx(x, y);
-                self.u[i] -= self.p[idx(x + 1, y)] - self.p[idx(x - 1, y)];
-                self.v[i] -= self.p[idx(x, y + 1)] - self.p[idx(x, y - 1)];
-            }
-        }
-        // Advect velocity, then dye.
-        let vd = 1.0 / (1.0 + 0.6 * dt);
-        let dd = 1.0 / (1.0 + dt / fx.life.max(0.05));
-        for y in 0..N {
-            for x in 0..N {
-                let i = at(x, y);
-                let (qx, qy) = (x as f32 - self.u[i] * dt, y as f32 - self.v[i] * dt);
-                self.u2[i] = sample(&self.u, qx, qy) * vd;
-                self.v2[i] = sample(&self.v, qx, qy) * vd;
-                self.tmp[i] = sample(&self.d, qx, qy) * dd;
-            }
-        }
-        std::mem::swap(&mut self.u, &mut self.u2);
-        std::mem::swap(&mut self.v, &mut self.v2);
         std::mem::swap(&mut self.d, &mut self.tmp);
     }
 
@@ -545,7 +434,9 @@ impl Field {
         for y in 0..N {
             let row = N - 1 - y;
             for x in 0..N {
-                let v = (self.d[at(x, y)] * 0.5).clamp(0.0, 1.0);
+                // Square-root encoded: 8 bits linear left visible steps in
+                // the faint tail; the shader squares it back.
+                let v = (self.d[at(x, y)] * 0.5).clamp(0.0, 1.0).sqrt();
                 let o = (row * N + x) * 4;
                 bytes[o] = (v * 255.0) as u8;
                 bytes[o + 1] = 0;
@@ -568,7 +459,7 @@ struct TrailState {
     entity: Option<Entity>,
     material: Option<Handle<BladeTrailMaterial>>,
     image: Option<Handle<Image>>,
-    style: Option<BladeStyle>,
+    active: bool,
     field: Field,
     anchor: Vec2,
     /// Unwrapped blade angle (rad).
@@ -577,7 +468,6 @@ struct TrailState {
     spin_est: f32,
     active_s: f32,
     since_end: f32,
-    theta_start: f32,
     clock: f32,
     was_live: bool,
 }
@@ -592,7 +482,7 @@ fn retire(commands: &mut Commands, st: &mut TrailState) {
             ec.try_despawn();
         }
     }
-    st.style = None;
+    st.active = false;
     st.was_live = false;
 }
 
@@ -629,7 +519,7 @@ fn drive_trail(
     // Start a fresh trail at the beginning of each combo.
     if live && !st.was_live {
         retire(&mut commands, &mut st);
-        if fx.style != BladeStyle::Classic {
+        {
             let (pos, _) = owner.unwrap();
             st.anchor = pos.0;
             st.field.reset();
@@ -638,7 +528,7 @@ fn drive_trail(
             st.spin_est = fx.spin;
             st.active_s = 0.0;
             st.since_end = 0.0;
-            st.style = Some(fx.style);
+            st.active = true;
             let image = st.image.get_or_insert_with(|| {
                 let mut img = Image::new_fill(
                     Extent3d { width: N as u32, height: N as u32, depth_or_array_layers: 1 },
@@ -665,7 +555,9 @@ fn drive_trail(
         }
     }
     st.was_live = live;
-    let Some(style) = st.style else { return };
+    if !st.active {
+        return;
+    }
 
     // Blade pose.
     let mut on = 0.0;
@@ -686,7 +578,6 @@ fn drive_trail(
                 st.theta = raw + k * std::f32::consts::TAU;
             } else {
                 st.theta = raw;
-                st.theta_start = raw;
             }
             st.last_raw = Some(raw);
             on = phase_alpha(&ult);
@@ -700,15 +591,14 @@ fn drive_trail(
     let th1 = st.theta;
     let th0 = if st.last_raw.is_some() && live { th0 } else { th1 };
 
-    // CPU field styles.
-    if matches!(style, BladeStyle::Smoke | BladeStyle::Fluid) {
+    // Smoke field.
+    {
         let cell = HALF * 2.0 / N as f32;
         let rel = (origin - st.anchor) / cell + Vec2::splat(N as f32 / 2.0);
         // Sub-step so a slow frame still paints a smooth arc instead of
         // one big wedge.
         let sweep = (th1 - th0).clamp(-std::f32::consts::TAU, std::f32::consts::TAU);
-        let max_steps = if style == BladeStyle::Smoke { 8 } else { 4 };
-        let steps = ((sweep.abs() / 0.15).ceil() as usize).clamp(1, max_steps);
+        let steps = ((sweep.abs() / 0.15).ceil() as usize).clamp(1, 8);
         let sdt = dt / steps as f32;
         let fxv = *fx;
         let t0 = st.clock - dt;
@@ -727,17 +617,10 @@ fn drive_trail(
                 strength: on,
             };
             let t = t0 + sdt * (k + 1) as f32;
-            if style == BladeStyle::Smoke {
-                if on > 0.0 {
-                    field.inject(&sw, t, &fxv, 0.5, false);
-                }
-                field.step_smoke(sdt, t, &fxv, sw.ox, sw.oy);
-            } else {
-                if on > 0.0 {
-                    field.inject(&sw, t, &fxv, 0.45, true);
-                }
-                field.step_fluid(sdt, &fxv);
+            if on > 0.0 {
+                field.inject(&sw, t, &fxv, 0.5);
             }
+            field.step_smoke(sdt, t, &fxv, sw.ox, sw.oy);
         }
         if let Some(h) = st.image.clone() {
             if let Some(img) = images.get_mut(&h) {
@@ -752,22 +635,10 @@ fn drive_trail(
     if let Some(h) = st.material.clone() {
         if let Some(m) = mats.get_mut(&h) {
             let off = (origin - st.anchor) / HALF;
-            let style_code = match style {
-                BladeStyle::Smoke => 1.0,
-                BladeStyle::Fluid => 2.0,
-                _ => 3.0,
-            };
             m.p = TrailParams {
-                // Style C assumes a steady spin; use the average the blade
-                // actually achieved so frame drops can't desync it.
-                a: Vec4::new(
-                    th1,
-                    if st.active_s > 0.2 { ((th1 - st.theta_start) / st.active_s).abs().max(1.0) } else { fx.spin },
-                    st.active_s,
-                    st.since_end,
-                ),
+                a: Vec4::new(th1, fx.spin.abs(), st.active_s, st.since_end),
                 b: Vec4::new(on, BLADE_LEN / HALF, fx.life, fx.turb),
-                c: Vec4::new(st.clock % 1000.0, style_code, 0.0, fx.bright),
+                c: Vec4::new(st.clock % 1000.0, 1.0, LOOK, fx.bright),
                 d: Vec4::new(if st.spin_est < 0.0 { -1.0 } else { 1.0 }, off.x, off.y, fx.streaks),
             };
         }
@@ -795,8 +666,6 @@ struct FxPanel;
 #[derive(Component, Clone, Copy, PartialEq)]
 enum FxButton {
     Toggle,
-    PrevStyle,
-    NextStyle,
     Dec(Param),
     Inc(Param),
     Test,
@@ -804,7 +673,6 @@ enum FxButton {
 
 #[derive(Component, Clone, Copy)]
 enum FxLabel {
-    Style,
     Value(Param),
 }
 
@@ -917,7 +785,6 @@ fn spawn_fx_ui(mut commands: Commands, mut open: ResMut<FxPanelOpen>) {
                 TextFont::from_font_size(18.0),
                 TextColor(Color::srgba(0.8, 0.9, 1.0, 0.95)),
             ));
-            row(panel, FxButton::PrevStyle, FxButton::NextStyle, FxLabel::Style);
             for p in Param::ALL {
                 row(panel, FxButton::Dec(p), FxButton::Inc(p), FxLabel::Value(p));
             }
@@ -977,11 +844,8 @@ fn handle_fx_buttons(
     if !fire {
         return;
     }
-    let idx = BladeStyle::ALL.iter().position(|s| *s == fx.style).unwrap_or(0);
     match b {
         FxButton::Toggle => open.0 = !open.0,
-        FxButton::PrevStyle => fx.style = BladeStyle::ALL[(idx + 3) % 4],
-        FxButton::NextStyle => fx.style = BladeStyle::ALL[(idx + 1) % 4],
         FxButton::Dec(p) => {
             let v = fx.get(p) - p.spec().3;
             fx.set(p, v);
@@ -1006,7 +870,6 @@ fn apply_fx_visibility(open: Res<FxPanelOpen>, mut q: Query<&mut Visibility, Wit
 fn update_fx_labels(fx: Res<BladeFx>, mut q: Query<(&FxLabel, &mut Text)>) {
     for (l, mut t) in &mut q {
         let s = match *l {
-            FxLabel::Style => format!("Style: {}", fx.style.name()),
             FxLabel::Value(p) => {
                 let (name, _, _, step) = p.spec();
                 let v = fx.get(p);

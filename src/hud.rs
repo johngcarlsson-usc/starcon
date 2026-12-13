@@ -69,7 +69,15 @@ impl Plugin for HudPlugin {
             // `MatchConfig.slot_count()` — going from 2-player
             // local to a 4-player online match without restarting
             // the app needs to add two more panels.
-            .add_systems(OnEnter(crate::AppState::InMatch), setup_hud)
+            // Every match starts live. The rematch path cleared this in
+            // `resume_from_reset`, but going back to the menu and starting
+            // a new match didn't, so the last match's "P_ WINS" banner and
+            // Rematch button greeted the next one.
+            .add_systems(OnEnter(crate::AppState::InMatch), (reset_match_phase, setup_hud))
+            // A fresh session from the menu starts the score at 0-0.
+            .add_systems(OnEnter(crate::AppState::MainMenu), |mut o: ResMut<MatchOutcome>| {
+                *o = MatchOutcome::default();
+            })
             .add_systems(OnExit(crate::AppState::InMatch), despawn_hud)
             // Death + winner detection ride in `GgrsSchedule` so they
             // tick once per confirmed GGRS frame on BOTH peers — same
@@ -427,6 +435,12 @@ fn destroy_zero_crew_ships(
             crate::rollback::SimDespawnExt::sim_despawn(&mut commands.entity(entity));
         }
     }
+}
+
+fn reset_match_phase(mut outcome: ResMut<MatchOutcome>, mut phase: ResMut<MatchPhase>) {
+    outcome.winner = None;
+    outcome.boss_victory = None;
+    *phase = MatchPhase::Live;
 }
 
 fn detect_winner(

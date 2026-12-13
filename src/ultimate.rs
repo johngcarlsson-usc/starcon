@@ -2402,17 +2402,10 @@ fn tick_ultimate_beams(
     mut crews: Query<&mut Crew>,
     mut beams: Query<(&UltimateBeam, &mut Transform, &Visibility), Without<BeamTrail>>,
     mut color_mats: ResMut<Assets<SoftBladeMaterial>>,
-    ultimate_meshes: Res<UltimateMeshes>,
     asteroids: Query<(Entity, &Position), With<crate::ship::Asteroid>>,
     projectiles: Query<(Entity, &Position, &crate::ship::Projectile), Without<Ship>>,
     assets: Res<AssetServer>,
     mut commands: Commands,
-    // Determinism-critical: this system runs in `GgrsSchedule` and
-    // spawns `BeamTrail` entities whose properties (lifetime, color,
-    // width) all need to be identical across peers — otherwise the
-    // snapshotted world diverges. Use seeded `GameRng` instead of
-    // global `fastrand`.
-    mut rng: ResMut<crate::rng::GameRng>,
 ) {
     if state.phase == UltimatePhase::Idle {
         return;
@@ -2537,124 +2530,8 @@ fn tick_ultimate_beams(
         }
     }
 
-    // Trail emission — interpolate between last frame's blade angle
-    // and this frame's so the smear is continuous at any frame rate.
-    // Spawn TRAIL_SAMPLES_PER_FRAME * 3 layers of ghost copies (one
-    // set per layer), each at a sub-frame interpolated angle. Result:
-    // at 60 fps + 42 rad/s the blade moves ~12° per frame; we emit
-    // 6 copies across that arc, so the trail looks smoothly swept.
-    if state.phase != UltimatePhase::ArilouUnleashing || !crate::bladefx::classic_trail() {
-        // Always record the latest angle even on phases that don't
-        // emit, so the next-Unleashing frame doesn't see a stale gap.
-        state.last_blade_angle = Some(angle);
-        return;
-    }
-
-    const TRAIL_SAMPLES_PER_FRAME: usize = 8;
-    const TRAIL_LIFETIME_S: f32 = 1.0;
-    const TRAIL_PEAK_ALPHA: f32 = 0.95;
-    /// Max tangential drift speed (world units/sec) of a trail ghost.
-    /// Higher = wisps fling off sideways more aggressively.
-    const TRAIL_DRIFT_MAX: f32 = 65.0;
-
-    let last_angle = state.last_blade_angle.unwrap_or(angle);
-    // Take the shorter signed sweep between angles so we interpolate
-    // along the actual blade motion rather than the long way around.
-    let mut sweep = angle - last_angle;
-    while sweep > std::f32::consts::PI {
-        sweep -= std::f32::consts::TAU;
-    }
-    while sweep < -std::f32::consts::PI {
-        sweep += std::f32::consts::TAU;
-    }
+    // The trail itself is drawn by crate::bladefx.
     state.last_blade_angle = Some(angle);
-
-    for i in 0..TRAIL_SAMPLES_PER_FRAME {
-        // t goes 0..1 (exclusive) — 0 = last frame's pose, 1 would be
-        // this frame's pose. We never emit at t=1 because that's the
-        // live blade.
-        let t = (i as f32 + 0.5) / TRAIL_SAMPLES_PER_FRAME as f32;
-        // Add a tiny per-sample angle jitter so even the interpolated
-        // ghosts don't sit on the perfect arc — feels less mechanical.
-        let angle_jitter = (rng.f32() - 0.5) * 0.10;
-        let sample_angle = last_angle + sweep * t + angle_jitter;
-
-        // Direction along this ghost's blade, for the tangential
-        // drift below.
-        let dir_polar = sample_angle + std::f32::consts::FRAC_PI_2;
-        let sample_dir = Vec2::new(dir_polar.cos(), dir_polar.sin());
-        // Tangent = perpendicular to the blade; flick wisps sideways
-        // off the swing.
-        let tangent = Vec2::new(-sample_dir.y, sample_dir.x);
-        // Mostly tangential, with a small radial outward component
-        // — flames lick off and outward.
-        let drift_tang = tangent
-            * (rng.f32() * 2.0 - 1.0)
-            * TRAIL_DRIFT_MAX;
-        let drift_rad = sample_dir * rng.f32() * TRAIL_DRIFT_MAX * 0.4;
-        let drift_vel = drift_tang + drift_rad;
-
-        // Spawn all three layers as trails. Earlier interpolated
-        // samples (smaller `t`) start with slightly lower alpha so
-        // the freshest part of the smear is brightest.
-        let freshness = t;
-        for layer in 0u8..3 {
-            let (w, color, z) = beam_layer_pose(layer, phase_alpha);
-            let (life_mult, alpha_mult) = match layer {
-                0 => (0.55, 0.75),
-                1 => (1.00, 1.00),
-                _ => (1.30, 0.85),
-            };
-            // Per-ghost lifetime jitter (0.65..1.35×) so trails
-            // don't all snuff out together — flickering effect.
-            let life_jitter = 0.65 + rng.f32() * 0.70;
-            let lifetime = TRAIL_LIFETIME_S * life_mult * life_jitter;
-            // Width / length jitter so the smear has texture rather
-            // than reading as uniform slabs.
-            let width_jitter = 0.6 + rng.f32() * 0.9; // 0.6..1.5
-            let length_jitter = 0.8 + rng.f32() * 0.4; // 0.8..1.2
-            let peak =
-                TRAIL_PEAK_ALPHA * phase_alpha * alpha_mult * (0.55 + 0.45 * freshness);
-            let lin = color.to_linear();
-            // Small per-ghost RGB jitter — hue chaos for the fiery
-            // flicker (each wisp a slightly different shade).
-            let r_jit = (rng.f32() - 0.5) * 0.18;
-            let g_jit = (rng.f32() - 0.5) * 0.12;
-            let b_jit = (rng.f32() - 0.5) * 0.10;
-            let trail_color = Color::srgba(
-                (lin.red + r_jit).clamp(0.0, 1.5),
-                (lin.green + g_jit).clamp(0.0, 1.5),
-                (lin.blue + b_jit).clamp(0.0, 1.5),
-                peak,
-            );
-            let mat_handle =
-                color_mats.add(SoftBladeMaterial { color: trail_color.to_linear() });
-            // Per-ghost width growth — some wisps puff out big,
-            // others stay tight. Range 1.5..4.0× so the mix of
-            // tight cores and big billows gives texture.
-            let width_growth = 1.5 + rng.f32() * 2.5;
-            commands.spawn((
-                BeamTrail {
-                    remaining_s: lifetime,
-                    total_s: lifetime,
-                    peak_alpha: peak,
-                    base_color: trail_color,
-                    start_width: w * width_jitter,
-                    start_length: blade_len * length_jitter,
-                    material: mat_handle.clone(),
-                    drift_vel,
-                    width_growth,
-                },
-                Mesh2d(ultimate_meshes.blade.clone()),
-                MeshMaterial2d(mat_handle),
-                Transform {
-                    translation: owner_pos.extend(z - 0.05 - layer as f32 * 0.01),
-                    rotation: Quat::from_rotation_z(sample_angle),
-                    scale: Vec3::new(w * width_jitter, blade_len * length_jitter, 1.0),
-                },
-            ));
-        }
-    }
 }
 
 /// Width / colour / z per beam layer (0 core, 1 mid, 2 halo).
