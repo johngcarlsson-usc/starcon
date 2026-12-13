@@ -47,7 +47,11 @@ jobs:
       - name: Deploy Worker
         if: env.CLOUDFLARE_API_TOKEN != ''
         working-directory: signal
-        run: npx wrangler deploy 2>&1 | tee deploy.log
+        # pipefail: without it `tee` hides a failed deploy (GitHub's default
+        # shell is `bash -e` with no pipefail).
+        run: |
+          set -o pipefail
+          npx wrangler deploy 2>&1 | tee deploy.log
 
       - name: Set TURN secrets
         if: env.CLOUDFLARE_API_TOKEN != '' && env.TURN_KEY_ID != '' && env.TURN_KEY_API_TOKEN != ''
@@ -63,7 +67,7 @@ jobs:
         run: |
           HTTPS=$(grep -oE 'https://[a-zA-Z0-9.-]+\.workers\.dev' deploy.log | head -1)
           echo "Worker: $HTTPS"
-          [ -n "$HTTPS" ] && echo "url=${HTTPS/https:/wss:}" >> "$GITHUB_OUTPUT"
+          if [ -n "$HTTPS" ]; then echo "url=${HTTPS/https:/wss:}" >> "$GITHUB_OUTPUT"; fi
           echo "## Signaling server: ${HTTPS:-not found}" >> "$GITHUB_STEP_SUMMARY"
 
   build:

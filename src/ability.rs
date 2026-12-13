@@ -378,9 +378,11 @@ fn dispatch_primary(
             batt: &mut batt,
             crew: &mut crew,
             damage,
+            armour: 0,
             invisible: invisible.map(|_| ()),
             rng: &mut rng,
         };
+        ctx.armour = ship.stats.weapon_armour;
         apply_kind(&mut ctx, &abilities.primary.kind);
         cd.0 += abilities.primary.cooldown_s;
         // Canon (mship.cpp:783): firing restarts the recharge timer when
@@ -539,9 +541,11 @@ fn dispatch_special(
             batt: &mut batt,
             crew: &mut crew,
             damage,
+            armour: 0,
             invisible: invisible.map(|_| ()),
             rng: &mut rng,
         };
+        ctx.armour = ship.stats.special_armour;
         apply_kind(&mut ctx, &abilities.special.kind);
         cd.0 += abilities.special.cooldown_s;
         if is_point_defense {
@@ -580,6 +584,9 @@ struct AbilityCtx<'a, 'w, 's> {
     batt: &'a mut Battery,
     crew: &'a mut Crew,
     damage: i32,
+    /// `.ini` Armour of the shots this activation fires (weapon or
+    /// special); 4+ makes them block enemy shots (`ShotArmour`).
+    armour: i32,
     /// Present iff the firer is currently cloaked. The Ilwrath
     /// `ToggleInvisibility` reads this to decide whether to cloak or
     /// uncloak; everything else ignores it.
@@ -943,6 +950,9 @@ fn spawn_volley(ctx: &mut AbilityCtx, volley: &VolleySpec) {
             volley,
             ctx.damage,
         );
+        if ctx.armour >= crate::ship::SHOT_BLOCK_ARMOUR {
+            ctx.commands.entity(proj).try_insert(crate::ship::ShotArmour(ctx.armour));
+        }
         // Androsynth primary fires wandering bubbles (shpandgu.cpp).
         // Tag them so `tick_andro_bubbles` drives the random-drift +
         // loose-homing course. Andgu's only projectile source is this

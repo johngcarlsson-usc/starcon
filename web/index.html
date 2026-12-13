@@ -121,6 +121,20 @@
       });
     })();
   </script>
+  <script>
+    // Keep the browser from acting on game keys. Firefox opens Quick
+    // Find on "/" (P1's fire key) and "'", stealing focus mid-hold, so a
+    // held fire key read as released (the Melnorme charge shot let go on
+    // its own); arrows/space scroll the page. Skip text inputs (the lobby
+    // room code field) and keys with Ctrl/Meta/Alt held (browser shortcuts).
+    window.addEventListener('keydown', function (e) {
+      var t = e.target;
+      if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) return;
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      if (e.key === 'F5' || e.key === 'F11' || e.key === 'F12') return;
+      e.preventDefault();
+    }, { capture: true });
+  </script>
   <script type="module">
     // ?v=__BUILD_SHA__ is replaced by the CI workflow with this
     // commit's short SHA so the import URL changes on every deploy.

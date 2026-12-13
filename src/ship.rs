@@ -47,6 +47,10 @@ pub struct ShipStats {
     /// `.ini` `[Special] Damage`, for specials that fire damaging
     /// projectiles; falls back to the weapon's damage when absent.
     pub special_damage: i32,
+    /// `[Weapon]` / `[Special]` `Armour`: shots with 4+ block enemy shots
+    /// (see `ShotArmour`).
+    pub weapon_armour: i32,
+    pub special_armour: i32,
     pub description: String,
     /// Parsed `[AI3_Default]` block — drives `tick_ai_pilots` when this
     /// ship is `AiControlled`. See `AiTactics` for the canon-derived
@@ -258,6 +262,12 @@ impl ShipStats {
                 .filter(|sp| sp.get("Damage").is_some())
                 .map(|sp| g::<i32>(sp, "Damage"))
                 .unwrap_or_else(|| weapon.map(|w| g::<i32>(w, "Damage")).unwrap_or(0)),
+            weapon_armour: weapon.filter(|w| w.get("Armour").is_some()).map(|w| g::<f32>(w, "Armour") as i32).unwrap_or(0),
+            special_armour: ini
+                .section(Some("Special"))
+                .filter(|sp| sp.get("Armour").is_some())
+                .map(|sp| g::<f32>(sp, "Armour") as i32)
+                .unwrap_or(0),
             description: txt_str.to_string(),
             ai: parse_ai_tactics(&ini),
         })
@@ -3305,6 +3315,10 @@ pub struct MeltrChargeState {
     pub last_damage: i32,
     /// Seconds remaining of a "charge tier crossed" white flash.
     pub flash_remaining_s: f32,
+    /// Consecutive ticks fire has read as up while charging; the shot
+    /// is released on the second, so one dropped input sample can't
+    /// let it go early.
+    pub up_ticks: u8,
 }
 
 /// Per-ship state for ships whose primary launches a charging or
@@ -3795,6 +3809,7 @@ impl Plugin for ShipPlugin {
                 tick_kohma_blade,
                 tick_kohma_passive_blades,
                 tick_projectile_lifetime,
+                resolve_shot_armour,
                 cycle_homing_targets,
                 steer_homing_projectiles,
                 tick_andro_bubbles,
@@ -7813,6 +7828,56 @@ pub fn canon_accelerate(vel: Vec2, delta_v: Vec2, max_speed: f32) -> Vec2 {
 
 
 
+/// Shots at or above this `.ini` Armour block enemy shots.
+pub const SHOT_BLOCK_ARMOUR: i32 = 4;
+
+/// Armour on a heavy shot (Kohr-Ah F.R.I.E.D. 99, Kohr-Ah blades 6,
+/// Chenjesu crystal 6, ...). Canon shots collide with enemy shots and
+/// each takes the other's damage off its armour (mshot.cpp
+/// `Shot::inflict_damage` / `handle_damage`); we model that only for
+/// these heavy shots, so ordinary light shots still pass each other.
+#[derive(Component, Debug, Clone, Copy)]
+pub struct ShotArmour(pub i32);
+
+/// A heavy shot destroys enemy shots it touches and loses armour equal
+/// to their damage, dying itself when that runs out.
+fn resolve_shot_armour(
+    mut commands: Commands,
+    assets: Res<AssetServer>,
+    mut heavy: Query<(Entity, &Projectile, &Position, &Sprite, &Transform, &mut ShotArmour)>,
+    shots: Query<(Entity, &Projectile, &Position, &Sprite, &Transform), Without<ShotArmour>>,
+    slots: Query<&Ship>,
+) {
+    let slot_of = |e: Entity| slots.get(e).ok().map(|s| s.player_slot);
+    let radius = |sp: &Sprite, xf: &Transform| sp.custom_size.map_or(6.0, |v| v.x.max(v.y) * 0.5) * xf.scale.x.max(0.1);
+    let mut dead: Vec<Entity> = Vec::new();
+    for (he, hp, hpos, hs, hxf, mut armour) in &mut heavy {
+        let hslot = slot_of(hp.owner);
+        let hr = radius(hs, hxf);
+        for (e, p, pos, sp, xf) in &shots {
+            if p.owner == hp.owner || (hslot.is_some() && slot_of(p.owner) == hslot) || dead.contains(&e) {
+                continue;
+            }
+            let r = hr + radius(sp, xf);
+            if crate::physics::min_image(pos.0 - hpos.0).length_squared() > r * r {
+                continue;
+            }
+            spawn_asteroid_explosion(&mut commands, &assets, pos.0, 10.0);
+            dead.push(e);
+            armour.0 -= p.damage.max(1);
+            if armour.0 <= 0 {
+                dead.push(he);
+                break;
+            }
+        }
+    }
+    for e in dead {
+        if let Ok(mut ec) = commands.get_entity(e) {
+            ec.sim_despawn();
+        }
+    }
+}
+
 fn tick_projectile_lifetime(
     mut commands: Commands,
     time: Res<Time<Physics>>,
@@ -8080,6 +8145,7 @@ fn tick_meltr_charge(
     assets: Res<AssetServer>,
     time: Res<Time<Physics>>,
     mut projectiles: Query<(
+        Entity,
         &mut Projectile,
         &mut Position,
         &mut LinearVelocity,
@@ -8098,6 +8164,7 @@ fn tick_meltr_charge(
         ),
         Without<Projectile>,
     >,
+    slots: Query<&Ship, Without<Projectile>>,
 ) {
     let dt = time.delta_secs();
     // Canon: 5 charge_frames × 10 sprite_frames × 50 ms = 2.5 s per
@@ -8112,7 +8179,9 @@ fn tick_meltr_charge(
     let base_range_world: f32 = 21.0 * SC2_RANGE_SCALE;
     let max_extra_range: f32 = 3.0 * 3.0 * SC2_RANGE_SCALE;
     let speed: f32 = 112.0 * SC2_VEL_SCALE;
-    let muzzle_local = Vec2::new(0.0, 60.0); // clear of ship hull, like Chebr crystal
+    // Canon: ship.pos + ½·size along the facing (shpmeltr.cpp:208);
+    // the Trader sprite is 80 units.
+    let muzzle_local = Vec2::new(0.0, 40.0);
     // At full charge the shot is 6× its base size — substantially
     // "really big" per the user's request. Combined with the
     // colour shift + sprite-frame cycling this makes the peak
@@ -8122,7 +8191,15 @@ fn tick_meltr_charge(
 
     for (entity, ship, ship_pos, ship_rot, ship_vel, mut state, mut batt) in &mut ships {
         let input = slot_inputs.held[ship.player_slot.min(3)];
-        let fire_held = input.pressed(input::INPUT_FIRE);
+        let fire_raw = input.pressed(input::INPUT_FIRE);
+        // Debounce the release while a shot is charging (see up_ticks).
+        let fire_held = if state.active.is_some() && !fire_raw {
+            state.up_ticks = state.up_ticks.saturating_add(1);
+            state.up_ticks < 2
+        } else {
+            state.up_ticks = 0;
+            fire_raw
+        };
         let was_held = state.last_fire_held;
         state.last_fire_held = fire_held;
         let just_pressed = fire_held && !was_held;
@@ -8248,7 +8325,7 @@ fn tick_meltr_charge(
                 }
                 let scale = scale_base * flash_scale_mul;
 
-                if let Ok((mut proj, mut pos, mut vel, mut xf, mut sprite)) =
+                if let Ok((_, mut proj, mut pos, mut vel, mut xf, mut sprite)) =
                     projectiles.get_mut(shot_entity)
                 {
                     proj.damage = new_damage;
@@ -8258,13 +8335,36 @@ fn tick_meltr_charge(
                     sprite.image = assets.load(sprite_path);
                     sprite.color = Color::srgb(r, g, b);
                 }
+                // Shield: canon MelnormeShot can't be worn down while
+                // charging (handle_damage restores its armour) and deals
+                // its damage to whatever touches it, so enemy shots that
+                // hit the held ball die. Sweep them here.
+                let radius = 5.0 * scale + 4.0;
+                let mut blocked: Vec<(Entity, Vec2)> = Vec::new();
+                for (e, p, pp, _, _, _) in projectiles.iter() {
+                    if e == shot_entity || p.owner == entity {
+                        continue;
+                    }
+                    if slots.get(p.owner).is_ok_and(|s| s.player_slot == ship.player_slot) {
+                        continue;
+                    }
+                    if crate::physics::min_image(pp.0 - muzzle).length() <= radius {
+                        blocked.push((e, pp.0));
+                    }
+                }
+                for (e, at) in blocked {
+                    spawn_asteroid_explosion(&mut commands, &assets, at, 10.0);
+                    if let Ok(mut ec) = commands.get_entity(e) {
+                        ec.sim_despawn();
+                    }
+                }
             }
 
             if just_released {
                 let charge_fraction = (state.sub_charge_s / max_charge_s).min(1.0);
                 let final_range = base_range_world + max_extra_range * charge_fraction;
                 let final_lifetime = final_range / speed;
-                if let Ok((mut proj, _, mut vel, _, _)) = projectiles.get_mut(shot_entity) {
+                if let Ok((_, mut proj, _, mut vel, _, _)) = projectiles.get_mut(shot_entity) {
                     vel.0 = ship_vel.0 + world_forward * speed;
                     proj.lifetime = final_lifetime;
                     // Demote from Sensor to a real Dynamic projectile
@@ -15333,6 +15433,7 @@ pub(crate) fn register_rollback(app: &mut App) {
         .rollback_component::<TractorBeam>()
         .rollback_component::<Invisible>()
         .rollback_component::<DamageToBattery>()
+        .rollback_component::<ShotArmour>()
         .rollback_component::<Beam>()
         .rollback_component::<ShipModes>()
         .rollback_component::<ModeToggleRequest>()

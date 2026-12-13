@@ -43,6 +43,8 @@ export const SCENARIOS = {
     { opt: 'd=150', expect: { fire: ['batt'], special: ['batt', 'dmg'] }, note: 'point-defense laser fries the target in range (200)' },
     { opt: 'd=320,skip=fire+both', expect: { special: [] }, note: 'nothing in range: no laser, no battery spent' },
   ],
+  umgdr: { opt: 'd=90', expect: { fire: ['dmg'] }, note: 'antimatter cone reaches ~120 off the nose' },
+  meltr: { opt: 'd=200,pulse', expect: { fire: ['batt'], any: ['dmg'] }, note: 'charge on hold, shot leaves on release' },
   qlore: { opt: 'd=150', expect: { fire: ['batt', 'dmg'], special: ['batt'] }, note: 'point lasers 200 range' },
   conca: { opt: 'd=90', expect: { fire: ['dmg'] } },
   dragr: { opt: 'd=150,dx=30', expect: { fire: ['dmg'] }, note: 'wing missiles 30 off the centreline' },
