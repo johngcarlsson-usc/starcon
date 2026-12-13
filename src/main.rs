@@ -35,6 +35,7 @@ mod splash;
 mod ship_select;
 mod ultimate;
 mod vfx;
+mod bladefx;
 
 use bevy::prelude::*;
 
@@ -123,6 +124,7 @@ fn main() {
         .add_plugins(hdart::HdArtPlugin)
         .add_plugins(tour::TourPlugin)
         .add_plugins(vfx::VfxPlugin)
+        .add_plugins(bladefx::BladeFxPlugin)
         .add_plugins((
             ship::ShipPlugin,
             ability::AbilityPlugin,

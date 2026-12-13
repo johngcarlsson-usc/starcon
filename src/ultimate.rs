@@ -947,7 +947,6 @@ const PHASE_UNLEASH_S: f32 = 1.6;
 /// dramatic close-up (was 0.45; 0.18 fills the screen with the
 /// ship).
 const HYPER_CAM_SCALE: f32 = 0.20;
-const HYPER_SPIN_RAD_PER_S: f32 = 14.0;
 const HYPER_BEAM_LEN: f32 = 380.0;
 /// Per-second crew damage applied to anything the blade is currently
 /// touching. Scaled by `dt` each tick. ~600 dmg/sec — even high-
@@ -1364,8 +1363,11 @@ fn hyper_trigger(
     // somehow two slots tap simultaneously, slot 0 wins. The
     // ult bit travels through SlotInputs so remote players
     // trigger their own slot's ult via the network.
+    // The FX panel's "Test combo" button fires slot 0's ultimate.
+    let forced = crate::bladefx::take_test_request();
     let Some((entity, ship, class, ship_xf)) = ships.iter().find(|(_, s, _, _)| {
         slot_inputs.just_pressed(s.player_slot, crate::input::INPUT_ULTIMATE)
+            || (forced && s.player_slot == 0)
     })
     else {
         return;
@@ -1723,7 +1725,7 @@ fn tick_ultimate_phases(
             UltimatePhase::ArilouUnleashing => {
                 let p = (state.phase_timer_s / PHASE_UNLEASH_S).clamp(0.0, 1.0);
                 let portrait_p = (p / 0.6).clamp(0.0, 1.0);
-                (PHASE_UNLEASH_S, 1.0 - portrait_p, true, HYPER_SPIN_RAD_PER_S, false)
+                (PHASE_UNLEASH_S, 1.0 - portrait_p, true, crate::bladefx::spin(), false)
             }
             UltimatePhase::EarthlingCharging => {
                 // Portrait holds full alpha through the charge.
@@ -2470,12 +2472,14 @@ fn tick_ultimate_beams(
     }
 
     // Asteroids and other ships' shots in the blade's sweep arc are
-    // destroyed. The blade spins fast (HYPER_SPIN_RAD_PER_S ≈ 14
+    // destroyed. The blade spins fast (default 14
     // rad/s ≈ 0.23 rad/frame at 60 fps); a ±0.18 rad window catches
     // everything the sweep passes through without false positives
     // behind the ship.
     let blade_angle = world_dir.y.atan2(world_dir.x);
-    const ARILOU_SWEEP_ARC: f32 = 0.18;
+    // Widen the window if the FX panel spins the blade faster than the
+    // default 14 rad/s, so a 64 Hz tick can't step over a target.
+    let arilou_sweep_arc: f32 = (crate::bladefx::spin() / 64.0 * 0.75).max(0.18);
     let in_sweep = |p: Vec2| -> bool {
         let v = crate::physics::min_image(p - owner_pos);
         let d2 = v.length_squared();
@@ -2492,7 +2496,7 @@ fn tick_ultimate_beams(
         // Widen the window near the hilt so small shots hugging the
         // ship are still cut (the arc is narrow in world units there).
         let slack = (14.0 / d2.sqrt()).min(0.6);
-        delta.abs() <= ARILOU_SWEEP_ARC + slack
+        delta.abs() <= arilou_sweep_arc + slack
     };
     for (ast_e, ast_pos) in &asteroids {
         if !in_sweep(ast_pos.0) {
@@ -2539,7 +2543,7 @@ fn tick_ultimate_beams(
     // set per layer), each at a sub-frame interpolated angle. Result:
     // at 60 fps + 42 rad/s the blade moves ~12° per frame; we emit
     // 6 copies across that arc, so the trail looks smoothly swept.
-    if state.phase != UltimatePhase::ArilouUnleashing {
+    if state.phase != UltimatePhase::ArilouUnleashing || !crate::bladefx::classic_trail() {
         // Always record the latest angle even on phases that don't
         // emit, so the next-Unleashing frame doesn't see a stale gap.
         state.last_blade_angle = Some(angle);
