@@ -31,5 +31,8 @@
   "holes": true,
   "route": "2d",
   "grow": 4
+ },
+ "andgu@shot_c": {
+  "route": "2d"
  }
 }
