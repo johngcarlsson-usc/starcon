@@ -761,6 +761,7 @@ impl Plugin for UltimatePlugin {
             Material2dPlugin::<SoftBladeMaterial>::default(),
         ))
         .init_resource::<UltimateState>()
+        .init_resource::<ChmmrSwarm>()
         .init_resource::<UltimateMeshes>()
         .add_systems(Startup, build_ultimate_meshes)
         // Cinematic teardown: when the match resets (rematch
@@ -1118,43 +1119,10 @@ const THRADDASH_FLAME_RADIUS: f32 = 38.0;
 /// Interval between flame puff emissions.
 const THRADDASH_FLAME_INTERVAL_S: f32 = 0.04;
 
-// -- Chmmr "bump-set-spike-laser" --
-const CHMMR_CHARGE_S: f32 = 0.6;
-const CHMMR_VOLLEY_S: f32 = 4.0;
-/// How fast a satellite zips to its volley position during
-/// ChmmrCharging (wu/s).
-const CHMMR_SAT_ZIP_SPEED: f32 = 2400.0;
-/// Distance offset from Chmmr to satellites 1 (setter, 5 o'clock
-/// behind Chmmr in its local frame) and 2 (spiker, dead ahead).
-const CHMMR_SETTER_DIST: f32 = 240.0;
-const CHMMR_SPIKER_DIST: f32 = 380.0;
-/// Initial pause inside ChmmrVolley before the bump fires (so
-/// the satellites visibly settle in place for a beat).
-const CHMMR_BUMP_DELAY_S: f32 = 0.20;
-/// How close the opponent has to get to the next sat before the
-/// next stage triggers. Wide enough that the impulse arrival
-/// window doesn't depend on hitting one specific frame at high
-/// pinball speeds.
-const CHMMR_HIT_PROXIMITY: f32 = 140.0;
-/// Speed the opponent's velocity is overwritten to on each
-/// volley contact. Pinball-fast, and mass-independent — we
-/// write `vel.0` directly, so a tiny Druuge and a huge Chmmr
-/// both fly at exactly this speed when slapped.
-//
-// TEMP (debug): lowered from 2400 so the spiked opponent drifts slowly
-// after the zapsat hits and the bump-set-spike is easy to eyeball.
-// Bump back up to ~2400 for the real "flung uncontrollably" feel.
-const CHMMR_IMPULSE_SPEED: f32 = 600.0;
-/// Crew damage per volley contact (× 3 hits + sustained laser).
-const CHMMR_HIT_DAMAGE: i32 = 2;
-/// Per-stage timeout so the volley can't stall forever if the
-/// opponent fails to reach the next sat (e.g. they got blocked
-/// by an asteroid).
-const CHMMR_STAGE_TIMEOUT_S: f32 = 0.9;
-/// Full-screen white flash lifetime on each contact.
+// -- Chmmr satellite swarm (see tick_chmmr_ultimate) --
+const CHMMR_CHARGE_S: f32 = 1.3;
+const CHMMR_VOLLEY_S: f32 = 3.4;
 const CHMMR_FLASH_S: f32 = 0.28;
-/// Sustained laser duration during stage 3.
-const CHMMR_LASER_S: f32 = 1.0;
 
 // -- Alary "double in size" --
 const ALARY_GROW_S: f32 = 0.8;
@@ -1806,10 +1774,8 @@ fn tick_ultimate_phases(
                 (THRADDASH_BURN_S, 1.0 - p, false, 0.0, false)
             }
             UltimatePhase::ChmmrCharging => (CHMMR_CHARGE_S, 1.0, false, 0.0, true),
-            UltimatePhase::ChmmrVolley => {
-                let p = (state.phase_timer_s / CHMMR_VOLLEY_S).clamp(0.0, 1.0);
-                (CHMMR_VOLLEY_S, 1.0 - p, false, 0.0, false)
-            }
+            // Time stays frozen while the swarm's lasers fire.
+            UltimatePhase::ChmmrVolley => (CHMMR_VOLLEY_S, 1.0, false, 0.0, true),
             UltimatePhase::AlaryGrowing => (ALARY_GROW_S, 1.0, false, 0.0, true),
             UltimatePhase::GenericFlourish => {
                 // Time has resumed; portrait already faded out by
@@ -5082,333 +5048,390 @@ pub struct ChmmrFlash {
     pub total_s: f32,
 }
 
-/// On entry to ChmmrCharging: pick the opponent, snapshot the
-/// three satellite volley positions. During Charging: lerp each
-/// satellite from its current world pose toward its target
-/// volley position. During Volley: run the bump-set-spike-laser
-/// sub-stage machine.
-///
-/// Lives in Update (not GgrsSchedule) because ChmmrCharging is
-/// PAUSED — same pause-survival pattern as `tick_ultimate_phases`.
+// The Chmmr hyper combo: a satellite swarm wired into spanning trees.
+//
+// Charging (time frozen): 26 extra satellites burst out of the Chmmr and
+// settle into a golden-angle "sunflower" spread covering the enemy.
+// Volley (still frozen): the swarm plus the Chmmr form a Gabriel graph
+// (a connected subgraph of the Delaunay triangulation); four spanning
+// trees rooted at the Chmmr (breadth-first, minimum, depth-first and
+// a random-weight one) light up one after another as a laser pulse
+// races out along each. A tree whose pulse crosses the enemy hits it
+// hard, once per tree.
+
+const SWARM_N: usize = 26;
+const SWARM_PULSE_SPEED: f32 = 2300.0;
+/// Each tree's pulse finishes within this, however long its paths.
+const SWARM_TREE_MAX_S: f32 = 1.0;
+const SWARM_TREE_STAGGER_S: f32 = 0.6;
+const SWARM_FADE_S: f32 = 0.5;
+const SWARM_HIT_DAMAGE: i32 = 5;
+/// An edge this close to the enemy's centre counts as crossing it.
+const SWARM_HIT_RADIUS: f32 = 42.0;
+const SWARM_COLORS: [[f32; 3]; 4] = [
+    [0.35, 0.9, 1.0],
+    [1.0, 0.35, 0.85],
+    [1.0, 0.85, 0.3],
+    [0.5, 1.0, 0.45],
+];
+
+struct SwarmEdge {
+    a: usize,
+    b: usize,
+    t0: f32,
+    t1: f32,
+    hit_checked: bool,
+    glow: Entity,
+    core: Entity,
+    head: Entity,
+}
+
+#[derive(Resource, Default)]
+pub struct ChmmrSwarm {
+    active: bool,
+    /// Render-space positions; node 0 is the Chmmr.
+    origin: Vec2,
+    enemy: Option<(Entity, Vec2)>,
+    targets: Vec<Vec2>,
+    sats: Vec<Entity>,
+    trees: Vec<Vec<SwarmEdge>>,
+    tree_hit: [bool; 4],
+    built: bool,
+    t: f32,
+}
+
+fn sunflower(center: Vec2, radius: f32, n: usize, phase: f32) -> Vec<Vec2> {
+    let golden = std::f32::consts::PI * (3.0 - 5.0_f32.sqrt());
+    (1..=n)
+        .map(|i| {
+            let r = radius * ((i as f32 - 0.5) / n as f32).sqrt();
+            let a = i as f32 * golden + phase;
+            center + Vec2::new(a.cos(), a.sin()) * r
+        })
+        .collect()
+}
+
+/// Gabriel graph: i-j is an edge if no other point lies inside the
+/// circle with diameter i-j.
+fn gabriel_graph(p: &[Vec2]) -> Vec<Vec<usize>> {
+    let n = p.len();
+    let mut adj = vec![Vec::new(); n];
+    for i in 0..n {
+        for j in i + 1..n {
+            let m = (p[i] + p[j]) * 0.5;
+            let r2 = p[i].distance_squared(p[j]) * 0.25;
+            if (0..n).all(|k| k == i || k == j || p[k].distance_squared(m) >= r2) {
+                adj[i].push(j);
+                adj[j].push(i);
+            }
+        }
+    }
+    adj
+}
+
+/// Parent array of a spanning tree rooted at 0 (`usize::MAX` = root).
+fn tree_bfs(adj: &[Vec<usize>]) -> Vec<usize> {
+    let mut parent = vec![usize::MAX; adj.len()];
+    let mut seen = vec![false; adj.len()];
+    let mut q = std::collections::VecDeque::from([0usize]);
+    seen[0] = true;
+    while let Some(u) = q.pop_front() {
+        for &v in &adj[u] {
+            if !seen[v] {
+                seen[v] = true;
+                parent[v] = u;
+                q.push_back(v);
+            }
+        }
+    }
+    parent
+}
+
+fn tree_dfs(adj: &[Vec<usize>], p: &[Vec2]) -> Vec<usize> {
+    let mut parent = vec![usize::MAX; adj.len()];
+    let mut seen = vec![false; adj.len()];
+    let mut stack = vec![(0usize, usize::MAX)];
+    while let Some((u, from)) = stack.pop() {
+        if seen[u] {
+            continue;
+        }
+        seen[u] = true;
+        parent[u] = from;
+        // Push far neighbours first so the nearest is explored next:
+        // long snaking paths.
+        let mut nb: Vec<usize> = adj[u].iter().copied().filter(|v| !seen[*v]).collect();
+        nb.sort_by(|a, b| p[*b].distance_squared(p[u]).total_cmp(&p[*a].distance_squared(p[u])));
+        for v in nb {
+            stack.push((v, u));
+        }
+    }
+    parent
+}
+
+/// Prim's algorithm over the graph with edge weights `w`.
+fn tree_prim(adj: &[Vec<usize>], w: impl Fn(usize, usize) -> f32) -> Vec<usize> {
+    let n = adj.len();
+    let mut parent = vec![usize::MAX; n];
+    let mut best = vec![f32::INFINITY; n];
+    let mut done = vec![false; n];
+    best[0] = 0.0;
+    for _ in 0..n {
+        let Some(u) = (0..n).filter(|i| !done[*i] && best[*i].is_finite()).min_by(|a, b| best[*a].total_cmp(&best[*b])) else {
+            break;
+        };
+        done[u] = true;
+        for &v in &adj[u] {
+            let c = w(u, v);
+            if !done[v] && c < best[v] {
+                best[v] = c;
+                parent[v] = u;
+            }
+        }
+    }
+    parent
+}
+
+/// Pulse timing along a tree: edges (parent, child, t0, t1).
+fn tree_edges(parent: &[usize], p: &[Vec2]) -> Vec<(usize, usize, f32, f32)> {
+    let n = parent.len();
+    let mut dist = vec![f32::NAN; n];
+    dist[0] = 0.0;
+    fn depth(i: usize, parent: &[usize], p: &[Vec2], dist: &mut [f32]) -> f32 {
+        if !dist[i].is_nan() {
+            return dist[i];
+        }
+        let par = parent[i];
+        let d = if par == usize::MAX { 0.0 } else { depth(par, parent, p, dist) + p[i].distance(p[par]) };
+        dist[i] = d;
+        d
+    }
+    for i in 0..n {
+        depth(i, parent, p, &mut dist);
+    }
+    let far = dist.iter().copied().fold(1.0f32, f32::max);
+    let speed = SWARM_PULSE_SPEED.max(far / SWARM_TREE_MAX_S);
+    (1..n)
+        .filter(|&i| parent[i] != usize::MAX)
+        .map(|i| (parent[i], i, dist[parent[i]] / speed, dist[i] / speed))
+        .collect()
+}
+
+fn seg_dist(p: Vec2, a: Vec2, b: Vec2) -> (f32, Vec2) {
+    let ab = b - a;
+    let t = ((p - a).dot(ab) / ab.length_squared().max(1e-6)).clamp(0.0, 1.0);
+    let q = a + ab * t;
+    (p.distance(q), q)
+}
+
+/// Drives the swarm through ChmmrCharging / ChmmrVolley. Lives in
+/// Update on real time because both phases run with game time frozen.
+#[allow(clippy::too_many_arguments)]
 pub fn tick_chmmr_ultimate(
     time: Res<Time<Real>>,
     mut commands: Commands,
     mut state: ResMut<UltimateState>,
+    mut swarm: ResMut<ChmmrSwarm>,
     assets: Res<AssetServer>,
     ships: Query<(Entity, &crate::ship::Ship, &Position)>,
-    chmmr_rot: Query<&Rotation, With<crate::ship::Ship>>,
-    mut sats: Query<(&crate::ship::ChmmrSatellite, &mut Transform, &mut Position), Without<crate::ship::Ship>>,
-    mut vels: Query<&mut LinearVelocity>,
+    camera: Query<&Transform, (With<crate::starfield::PrimaryCamera>, Without<ChmmrSwarmFx>)>,
+    mut fx: Query<(&mut Transform, &mut Sprite), With<ChmmrSwarmFx>>,
     shields: Query<&crate::ship::ShieldActive>,
     mut crews: Query<&mut crate::ship::Crew>,
 ) {
-    if state.variant != UltimateVariant::Chmmr {
-        return;
-    }
-    if !matches!(
-        state.phase,
-        UltimatePhase::ChmmrCharging | UltimatePhase::ChmmrVolley
-    ) {
+    let running = state.variant == UltimateVariant::Chmmr
+        && matches!(state.phase, UltimatePhase::ChmmrCharging | UltimatePhase::ChmmrVolley);
+    if !running {
+        if swarm.active {
+            for e in swarm.sats.drain(..) {
+                commands.entity(e).try_despawn();
+            }
+            for tree in swarm.trees.drain(..) {
+                for e in tree {
+                    for x in [e.glow, e.core, e.head] {
+                        commands.entity(x).try_despawn();
+                    }
+                }
+            }
+            *swarm = ChmmrSwarm::default();
+        }
         return;
     }
     let Some(p1) = state.player_entity else { return };
-    let Ok((_, _, chmmr_pos)) = ships.get(p1) else { return };
-    let chmmr_world = chmmr_pos.0;
-    let Ok(chmmr_rotation) = chmmr_rot.get(p1) else { return };
-    let forward = Vec2::new(-chmmr_rotation.sin, chmmr_rotation.cos);
-    let right = Vec2::new(chmmr_rotation.cos, chmmr_rotation.sin);
-
-    // On first tick: pick opponent + compute target positions.
-    // Snapshotted opponent stays fixed — bumper sat goes to the
-    // opponent's CURRENT position so it can intercept even a
-    // moving target by the time it arrives.
-    if state.chmmr_opponent.is_none() {
-        let firer_slot = ships
-            .get(p1)
-            .map(|(_, s, _)| s.player_slot)
-            .unwrap_or(0);
-        let mut best: Option<(Entity, Vec2, f32)> = None;
-        for (e, s, p) in &ships {
-            if e == p1 || s.player_slot == firer_slot {
-                continue;
-            }
-            let d2 = (p.0 - chmmr_world).length_squared();
-            if best.map_or(true, |(_, _, b)| d2 < b) {
-                best = Some((e, p.0, d2));
-            }
-        }
-        let Some((opp_entity, opp_pos, _)) = best else {
-            // No enemy — bail out cleanly; tick_ultimate_phases
-            // will advance us out shortly.
-            return;
-        };
-        state.chmmr_opponent = Some(opp_entity);
-        state.chmmr_stage = 0;
-        state.chmmr_stage_timer_s = 0.0;
-        // Lock the opponent out of cap_velocity / their own
-        // input so the volley impulses survive past the next
-        // physics tick. Without this, cap_velocity clamps the
-        // opponent's velocity back down to their speed_max
-        // every FixedUpdate and the slap evaporates instantly.
-        // Removed in `exit_cinematic` alongside the Chmmr's own.
-        if let Ok(mut ec) = commands.get_entity(opp_entity) {
-            ec.try_insert(HyperActive {
-                forced_ang_vel: 0.0,
-                // 1.0 (not 0.0) — `beam_width_mult` scales the
-                // firer's own beam visuals in `tick_beams`. We
-                // don't want the opponent's beams to go invisible
-                // mid-volley; we just want their cap_velocity +
-                // input lock.
-                beam_width_mult: 1.0,
-            });
-        }
-        // Sat 0 (bumper) → at opponent. Sat 1 (setter) → 5 o'clock
-        // in Chmmr's local frame. Sat 2 (spiker) → forward + far.
-        //
-        // 5 o'clock unit vector in local frame (x = right,
-        // y = forward): angle 150° clockwise from forward
-        // ≈ (sin 150°, cos 150°) = (0.5, -0.866).
-        let setter_local = right * 0.5 - forward * 0.866;
-        state.chmmr_sat_targets[0] = opp_pos;
-        state.chmmr_sat_targets[1] = chmmr_world + setter_local * CHMMR_SETTER_DIST;
-        state.chmmr_sat_targets[2] = chmmr_world + forward * CHMMR_SPIKER_DIST;
-    }
-
+    let Ok((_, chmmr_ship, chmmr_pos)) = ships.get(p1) else { return };
     let dt = time.delta_secs();
 
-    // ---- Phase: Charging — lerp satellites to their targets. ----
-    if state.phase == UltimatePhase::ChmmrCharging {
-        for (sat, mut sat_xf, mut sat_pos) in &mut sats {
-            // Only puppeteer the Chmmr's own satellites.
-            if sat.owner != p1 {
-                continue;
+    // ---- Start: pick the enemy, lay out the swarm. ----
+    if !swarm.active {
+        let focus = camera.single().map_or(chmmr_pos.0, |t| t.translation.truncate());
+        let origin = crate::physics::nearest_image(chmmr_pos.0, focus);
+        let enemy = ships
+            .iter()
+            .filter(|(e, s, _)| *e != p1 && s.player_slot != chmmr_ship.player_slot)
+            .map(|(e, _, p)| (e, origin + crate::physics::min_image(p.0 - chmmr_pos.0)))
+            .min_by(|a, b| a.1.distance_squared(origin).total_cmp(&b.1.distance_squared(origin)));
+        state.chmmr_opponent = enemy.map(|(e, _)| e);
+        let (center, radius) = match enemy {
+            Some((_, ep)) => {
+                let d = ep.distance(origin);
+                (origin + (ep - origin) * 0.6, (d * 0.6 + 220.0).max(420.0))
             }
-            // Pick which sat this is by reading its angle_offset's
-            // bucket — sat 0/1/2 spawn at angles 0, 2π/3, 4π/3.
-            // We treat the i'th sat in iteration order as i'th
-            // target. The tick_chmmr_satellites orbit code has
-            // already mutated angle_offset, so use the spawn-
-            // grouping bucket instead:
-            //   sat 0 if angle_offset ≈ 0
-            //   sat 1 if angle_offset ≈ 2π/3
-            //   sat 2 if angle_offset ≈ 4π/3
-            //
-            // But the orbit has moved them — instead of fragile
-            // angle-bucketing, just pick the CLOSEST volley target
-            // to each sat. With three sats and three distinct
-            // targets, the assignment converges.
-            let cur = sat_pos.0;
-            let mut best: Option<(usize, f32)> = None;
-            for (i, tgt) in state.chmmr_sat_targets.iter().enumerate() {
-                let d2 = (cur - *tgt).length_squared();
-                if best.map_or(true, |(_, b)| d2 < b) {
-                    best = Some((i, d2));
-                }
-            }
-            let Some((target_idx, _)) = best else { continue };
-            let target = state.chmmr_sat_targets[target_idx];
-            let delta = target - cur;
-            let dist = delta.length();
-            let step = (CHMMR_SAT_ZIP_SPEED * dt).min(dist);
-            let new_pos = if dist > 1e-3 {
-                cur + delta / dist * step
-            } else {
-                target
-            };
-            sat_xf.translation.x = new_pos.x;
-            sat_xf.translation.y = new_pos.y;
-            sat_pos.0 = new_pos;
+            None => (origin, 420.0),
+        };
+        let phase = (origin.x * 0.013 + origin.y * 0.007).fract() * std::f32::consts::TAU;
+        let targets = sunflower(center, radius, SWARM_N, phase);
+        let image: Handle<Image> = assets.load("ships/chmav/sprites/shot_b01.png");
+        let sats = targets
+            .iter()
+            .map(|_| {
+                commands
+                    .spawn((
+                        ChmmrSwarmFx,
+                        Sprite { image: image.clone(), custom_size: Some(Vec2::splat(24.0)), ..default() },
+                        Transform::from_translation(origin.extend(0.31)),
+                    ))
+                    .id()
+            })
+            .collect();
+        *swarm = ChmmrSwarm { active: true, origin, enemy, targets, sats, ..default() };
+        commands.spawn((
+            AudioPlayer::<AudioSource>(assets.load("ships/chmav/sounds/wave_b01.wav")),
+            PlaybackSettings::DESPAWN,
+        ));
+    }
+    swarm.t += dt;
+
+    // ---- Satellites fly out (staggered ease-out) and hold. ----
+    let deploy_t = if state.phase == UltimatePhase::ChmmrCharging { state.phase_timer_s } else { 99.0 };
+    for (i, (&e, &tgt)) in swarm.sats.iter().zip(swarm.targets.iter()).enumerate() {
+        let start = i as f32 / SWARM_N as f32 * (CHMMR_CHARGE_S * 0.45);
+        let k = ((deploy_t - start) / (CHMMR_CHARGE_S * 0.5)).clamp(0.0, 1.0);
+        let k = 1.0 - (1.0 - k).powi(3);
+        if let Ok((mut xf, _)) = fx.get_mut(e) {
+            let p = swarm.origin.lerp(tgt, k);
+            xf.translation = p.extend(0.31);
+            xf.rotation = Quat::from_rotation_z(swarm.t * 3.0 + i as f32);
         }
+    }
+    if state.phase != UltimatePhase::ChmmrVolley {
         return;
     }
 
-    // ---- Phase: Volley — bump/set/spike/laser sub-stages. ----
-    state.chmmr_stage_timer_s += dt;
-    // Keep satellites pinned to their assigned volley targets so
-    // they don't drift (orbit code is in GgrsSchedule and may
-    // try to update them too).
-    for (sat, mut sat_xf, mut sat_pos) in &mut sats {
-        if sat.owner != p1 {
+    // ---- Volley start: graph + trees + laser sprites. ----
+    if !swarm.built {
+        swarm.built = true;
+        let mut pts = vec![swarm.origin];
+        pts.extend(swarm.targets.iter().copied());
+        let adj = gabriel_graph(&pts);
+        let h = |a: usize, b: usize| {
+            let (a, b) = (a.min(b) as u64, a.max(b) as u64);
+            (crate::rng::mix64(a * 1009 + b * 7919 + 13) % 10_000) as f32
+        };
+        let parents = [
+            tree_bfs(&adj),
+            tree_prim(&adj, |a, b| pts[a].distance(pts[b])),
+            tree_dfs(&adj, &pts),
+            tree_prim(&adj, h),
+        ];
+        let mut trees = Vec::new();
+        for (k, par) in parents.iter().enumerate() {
+            let c = SWARM_COLORS[k];
+            let start = k as f32 * SWARM_TREE_STAGGER_S;
+            let mut edges = Vec::new();
+            for (a, b, t0, t1) in tree_edges(par, &pts) {
+                let mut sp = |w: f32, col: Color, z: f32| {
+                    commands
+                        .spawn((
+                            ChmmrSwarmFx,
+                            Sprite::from_color(col, Vec2::new(w, 0.0)),
+                            Transform::from_translation(pts[a].extend(z)),
+                            Visibility::Hidden,
+                        ))
+                        .id()
+                };
+                let glow = sp(12.0, Color::srgba(c[0], c[1], c[2], 0.35), 0.32);
+                let core = sp(3.0, Color::srgb(0.6 + c[0] * 0.4, 0.6 + c[1] * 0.4, 0.6 + c[2] * 0.4), 0.33);
+                let head = sp(16.0, Color::WHITE, 0.34);
+                edges.push(SwarmEdge { a, b, t0: start + t0, t1: start + t1, hit_checked: false, glow, core, head });
+            }
+            trees.push(edges);
+        }
+        swarm.trees = trees;
+        swarm.t = 0.0;
+    }
+
+    // ---- Pulses race along the trees. ----
+    let t = swarm.t;
+    let mut pts = vec![swarm.origin];
+    pts.extend(swarm.targets.iter().copied());
+    let enemy = swarm.enemy;
+    let mut hits: Vec<(usize, Vec2)> = Vec::new();
+    for (k, tree) in swarm.trees.iter_mut().enumerate() {
+        for e in tree.iter_mut() {
+            let (a, b) = (pts[e.a], pts[e.b]);
+            let span = (e.t1 - e.t0).max(1e-3);
+            let prog = ((t - e.t0) / span).clamp(0.0, 1.0);
+            let fade = if t > e.t1 { (1.0 - (t - e.t1) / SWARM_FADE_S).max(0.0) } else { 1.0 };
+            let visible = t >= e.t0 && fade > 0.0;
+            let tip = a.lerp(b, prog);
+            let dir = b - a;
+            let ang = dir.y.atan2(dir.x) - std::f32::consts::FRAC_PI_2;
+            for (ent, w) in [(e.glow, 12.0), (e.core, 3.0)] {
+                if let Ok((mut xf, mut sp)) = fx.get_mut(ent) {
+                    xf.translation = ((a + tip) * 0.5).extend(xf.translation.z);
+                    xf.rotation = Quat::from_rotation_z(ang);
+                    sp.custom_size = Some(Vec2::new(w * (0.6 + 0.4 * fade), a.distance(tip)));
+                    sp.color.set_alpha(if w > 5.0 { 0.35 * fade } else { fade });
+                    commands.entity(ent).insert(if visible { Visibility::Visible } else { Visibility::Hidden });
+                }
+            }
+            if let Ok((mut xf, mut sp)) = fx.get_mut(e.head) {
+                xf.translation = tip.extend(0.34);
+                sp.custom_size = Some(Vec2::splat(16.0));
+                let live = t >= e.t0 && t <= e.t1;
+                commands.entity(e.head).insert(if live { Visibility::Visible } else { Visibility::Hidden });
+            }
+            // Damage as the pulse passes the enemy.
+            if !e.hit_checked && t >= e.t1 {
+                e.hit_checked = true;
+                if let Some((_, ep)) = enemy {
+                    let (d, q) = seg_dist(ep, a, b);
+                    if d <= SWARM_HIT_RADIUS {
+                        hits.push((k, q));
+                    }
+                }
+            }
+        }
+    }
+    for (k, q) in hits {
+        if swarm.tree_hit[k] {
             continue;
         }
-        let cur = sat_pos.0;
-        let mut best: Option<(usize, f32)> = None;
-        for (i, tgt) in state.chmmr_sat_targets.iter().enumerate() {
-            let d2 = (cur - *tgt).length_squared();
-            if best.map_or(true, |(_, b)| d2 < b) {
-                best = Some((i, d2));
-            }
-        }
-        if let Some((idx, _)) = best {
-            let target = state.chmmr_sat_targets[idx];
-            sat_xf.translation.x = target.x;
-            sat_xf.translation.y = target.y;
-            sat_pos.0 = target;
-        }
-    }
-
-    let Some(opp) = state.chmmr_opponent else { return };
-    let Ok((_, _, opp_pos)) = ships.get(opp) else {
-        // Opponent gone — let tick_ultimate_phases time us out.
-        return;
-    };
-    let opp_world = opp_pos.0;
-
-    // Helper closures — done as fn calls below since closures
-    // borrow `state` and we need to mutate other things too.
-    let stage = state.chmmr_stage;
-    let timer = state.chmmr_stage_timer_s;
-    match stage {
-        0 => {
-            // BUMP: wait a beat for the satellites to settle,
-            // then sat 0 (positioned at opponent) slams the
-            // opponent toward sat 1 (the setter).
-            if timer >= CHMMR_BUMP_DELAY_S {
-                let from = state.chmmr_sat_targets[0];
-                let to = state.chmmr_sat_targets[1];
-                fire_chmmr_hit(
-                    &mut commands,
-                    &assets,
-                    opp,
-                    opp_world,
-                    from,
-                    to,
-                    &mut vels,
-                    &shields,
-                    &mut crews,
-                );
-                state.chmmr_stage = 1;
-                state.chmmr_stage_timer_s = 0.0;
-            }
-        }
-        1 => {
-            // SET: wait until opponent is near sat 1, or
-            // timeout, then slam toward sat 2.
-            let near_sat1 =
-                (opp_world - state.chmmr_sat_targets[1]).length() < CHMMR_HIT_PROXIMITY;
-            if near_sat1 || timer >= CHMMR_STAGE_TIMEOUT_S {
-                let from = state.chmmr_sat_targets[1];
-                let to = state.chmmr_sat_targets[2];
-                fire_chmmr_hit(
-                    &mut commands,
-                    &assets,
-                    opp,
-                    opp_world,
-                    from,
-                    to,
-                    &mut vels,
-                    &shields,
-                    &mut crews,
-                );
-                state.chmmr_stage = 2;
-                state.chmmr_stage_timer_s = 0.0;
-            }
-        }
-        2 => {
-            // SPIKE: wait until opponent reaches sat 2, slam
-            // them toward the Chmmr.
-            let near_sat2 =
-                (opp_world - state.chmmr_sat_targets[2]).length() < CHMMR_HIT_PROXIMITY;
-            if near_sat2 || timer >= CHMMR_STAGE_TIMEOUT_S {
-                let from = state.chmmr_sat_targets[2];
-                let to = chmmr_world;
-                fire_chmmr_hit(
-                    &mut commands,
-                    &assets,
-                    opp,
-                    opp_world,
-                    from,
-                    to,
-                    &mut vels,
-                    &shields,
-                    &mut crews,
-                );
-                state.chmmr_stage = 3;
-                state.chmmr_stage_timer_s = 0.0;
-            }
-        }
-        3 => {
-            // LASER: opponent is now flying at Chmmr's face. Apply
-            // continuous damage. Optional visual: a wider zap
-            // line from chmmr to opponent each tick.
-            // Dial damage by dt so it's frame-rate-independent.
-            let dmg_per_tick = (8.0 * dt).round() as i32;
-            if dmg_per_tick > 0 {
-                if let Ok(mut crew) = crews.get_mut(opp) {
-                    crew.current = (crew.current - dmg_per_tick).max(0);
-                }
-            }
-            // Persistent thick beam: just spawn a thin ZapFlash
-            // each tick from chmmr to opponent for the visual.
-            let delta = opp_world - chmmr_world;
-            let len = delta.length().max(1.0);
-            let mid = (chmmr_world + opp_world) * 0.5;
-            let angle = delta.y.atan2(delta.x) - std::f32::consts::FRAC_PI_2;
-            let color = Color::srgba(1.0, 1.0, 1.0, 1.0);
-            commands.spawn((
-                crate::ship::ZapFlash {
-                    remaining_s: 0.05,
-                    total_s: 0.05,
-                },
-                Sprite::from_color(color, Vec2::new(8.0, len)),
-                Transform {
-                    translation: mid.extend(0.32),
-                    rotation: Quat::from_rotation_z(angle),
-                    scale: Vec3::ONE,
-                },
-            ));
-            // Phase ends naturally when phase_timer_s ≥ CHMMR_VOLLEY_S
-            // (tick_ultimate_phases advances + calls exit_cinematic).
-        }
-        _ => {}
-    }
-}
-
-/// Slam the opponent's velocity to `IMPULSE_SPEED` aimed at
-/// `to_pos`, deal damage, and spawn the screen-filling flash.
-#[allow(clippy::too_many_arguments)]
-fn fire_chmmr_hit(
-    commands: &mut Commands,
-    assets: &AssetServer,
-    opp: Entity,
-    opp_pos: Vec2,
-    _from_pos: Vec2,
-    to_pos: Vec2,
-    vels: &mut Query<&mut LinearVelocity>,
-    shields: &Query<&crate::ship::ShieldActive>,
-    crews: &mut Query<&mut crate::ship::Crew>,
-) {
-    let _ = assets;
-    let dir = (to_pos - opp_pos).normalize_or_zero();
-    if let Ok(mut vel) = vels.get_mut(opp) {
-        vel.0 = dir * CHMMR_IMPULSE_SPEED;
-    }
-    // Damage (shield-multiplied).
-    let factor = shields.get(opp).map(|s| s.damage_factor).unwrap_or(1.0);
-    let dmg = ((CHMMR_HIT_DAMAGE as f32 * factor).round() as i32).max(0);
-    if dmg > 0 {
-        if let Ok(mut crew) = crews.get_mut(opp) {
+        swarm.tree_hit[k] = true;
+        let Some((enemy_e, _)) = enemy else { continue };
+        let factor = shields.get(enemy_e).map_or(1.0, |s| s.damage_factor);
+        let dmg = ((SWARM_HIT_DAMAGE as f32 * factor).round() as i32).max(0);
+        if let Ok(mut crew) = crews.get_mut(enemy_e) {
             crew.current = (crew.current - dmg).max(0);
         }
+        crate::ship::spawn_asteroid_explosion(&mut commands, &assets, q, 30.0);
+        commands.spawn((
+            ChmmrFlash { remaining_s: CHMMR_FLASH_S, total_s: CHMMR_FLASH_S },
+            Node {
+                position_type: PositionType::Absolute,
+                top: Val::Px(0.0),
+                left: Val::Px(0.0),
+                width: Val::Percent(100.0),
+                height: Val::Percent(100.0),
+                ..default()
+            },
+            BackgroundColor(Color::srgba(1.0, 1.0, 1.0, 0.6)),
+        ));
     }
-    // White flash overlay — UI Node so it covers the whole
-    // viewport regardless of camera scale.
-    commands.spawn((
-        ChmmrFlash {
-            remaining_s: CHMMR_FLASH_S,
-            total_s: CHMMR_FLASH_S,
-        },
-        Node {
-            position_type: PositionType::Absolute,
-            top: Val::Px(0.0),
-            left: Val::Px(0.0),
-            width: Val::Percent(100.0),
-            height: Val::Percent(100.0),
-            ..default()
-        },
-        BackgroundColor(Color::srgba(1.0, 1.0, 1.0, 1.0)),
-    ));
 }
+
+/// Render-only pieces of the Chmmr swarm (satellites, lasers, pulse heads).
+#[derive(Component)]
+pub struct ChmmrSwarmFx;
 
 /// Fade ChmmrFlash UI overlays toward alpha 0 over their
 /// lifetime, then despawn.
@@ -5534,4 +5557,30 @@ pub(crate) fn register_rollback(app: &mut App) {
         .rollback_component::<GuestCinematicFade>()
         .rollback_component::<MmrxfNeedsRestore>()
         .rollback_component::<ChmmrFlash>();
+}
+
+#[cfg(test)]
+mod swarm_tests {
+    use super::*;
+
+    #[test]
+    fn gabriel_trees_span_the_swarm() {
+        let mut pts = vec![Vec2::new(-300.0, 40.0)];
+        pts.extend(sunflower(Vec2::new(200.0, 0.0), 520.0, SWARM_N, 1.3));
+        let adj = gabriel_graph(&pts);
+        let h = |a: usize, b: usize| (crate::rng::mix64((a.min(b) * 1009 + a.max(b) * 7919) as u64) % 10_000) as f32;
+        for par in [
+            tree_bfs(&adj),
+            tree_prim(&adj, |a, b| pts[a].distance(pts[b])),
+            tree_dfs(&adj, &pts),
+            tree_prim(&adj, h),
+        ] {
+            let edges = tree_edges(&par, &pts);
+            assert_eq!(edges.len(), pts.len() - 1, "tree must reach every node");
+            for (a, b, t0, t1) in edges {
+                assert!(adj[a].contains(&b), "tree edge must be a graph edge");
+                assert!(t1 > t0 && t1 <= SWARM_TREE_MAX_S + 1e-3);
+            }
+        }
+    }
 }
