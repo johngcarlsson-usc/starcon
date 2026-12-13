@@ -948,7 +948,7 @@ const PHASE_UNLEASH_S: f32 = 1.6;
 /// ship).
 const HYPER_CAM_SCALE: f32 = 0.20;
 const HYPER_SPIN_RAD_PER_S: f32 = 14.0;
-pub const HYPER_BEAM_LEN: f32 = 380.0;
+const HYPER_BEAM_LEN: f32 = 380.0;
 /// Per-second crew damage applied to anything the blade is currently
 /// touching. Scaled by `dt` each tick. ~600 dmg/sec — even high-
 /// crew ships die in a couple frames of contact, and since the
@@ -2659,10 +2659,9 @@ fn tick_ultimate_beams(
 fn beam_layer_pose(layer: u8, phase_alpha: f32) -> (f32, Color, f32) {
     let pa = phase_alpha.clamp(0.0, 1.0);
     match layer {
-        // Flame tones: white-hot core, orange body, deep-red halo.
-        0 => (12.0, Color::srgba(1.0, 0.97, 0.8, pa), 0.35),
-        1 => (32.0, Color::srgba(1.0, 0.6, 0.15, 0.85 * pa), 0.32),
-        _ => (68.0, Color::srgba(0.95, 0.2, 0.04, 0.45 * pa), 0.30),
+        0 => (12.0, Color::srgba(1.0, 1.0, 1.0, pa), 0.35),
+        1 => (32.0, Color::srgba(0.6, 0.95, 1.0, 0.85 * pa), 0.32),
+        _ => (68.0, Color::srgba(0.25, 0.55, 1.0, 0.45 * pa), 0.30),
     }
 }
 

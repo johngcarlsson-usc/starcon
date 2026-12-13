@@ -8,10 +8,7 @@
 //! the spawner, so it culls whole effects whenever the spawner isn't
 //! at the world origin.
 //!
-//! - Chmmr tractor: wispy steam drawn from the gripped ship toward the
-//!   Chmmr.
-//! - Arilou hyper blade: roaring flame along the spinning blade that
-//!   leaves a burning sweep behind it.
+//! Currently: a fireball / sparks / smoke burst on every explosion.
 
 use bevy::camera::visibility::NoFrustumCulling;
 use bevy::prelude::*;
@@ -19,8 +16,6 @@ use bevy::render::render_resource::AsBindGroup;
 use bevy::shader::ShaderRef;
 use bevy_enoki::prelude::*;
 
-use crate::ship::{Ship, TractorBeam};
-use crate::ultimate::{UltimatePhase, UltimateState, UltimateVariant};
 
 pub struct VfxPlugin;
 
@@ -32,12 +27,10 @@ impl Plugin for VfxPlugin {
             Particle2dMaterialPlugin::<SteamParticleMaterial>::default(),
         ))
         .add_systems(Startup, setup_vfx)
-        // After the toroidal render offset, so the ship Transforms we
-        // read are the imaged positions actually drawn this frame.
         .init_resource::<RecentBooms>()
         .add_systems(
             PostUpdate,
-            (tractor_steam, arilou_flame, explosion_bursts)
+            explosion_bursts
                 .after(crate::starfield::apply_toroidal_render_offset)
                 .before(bevy::transform::TransformSystems::Propagate),
         );
@@ -74,81 +67,9 @@ impl Particle2dMaterial for SteamParticleMaterial {
 struct VfxAssets {
     fire_mat: Handle<FireParticleMaterial>,
     steam_mat: Handle<SteamParticleMaterial>,
-    fire_fx: Handle<Particle2dEffect>,
-    steam_fx: Handle<Particle2dEffect>,
     /// Explosion bursts per size tier (small, medium, large):
     /// (fireball, sparks, smoke).
     boom_fx: [[Handle<Particle2dEffect>; 3]; 3],
-}
-
-const STEAM_LIFE_S: f32 = 0.8;
-
-fn steam_effect() -> Particle2dEffect {
-    let pale = |a: f32| LinearRgba::new(0.62, 0.78, 1.0, a);
-    Particle2dEffect {
-        spawn_rate: 0.01,
-        spawn_amount: 3,
-        emission_shape: EmissionShape::Circle(22.0),
-        lifetime: Rval(STEAM_LIFE_S, 0.25),
-        linear_speed: Some(Rval(200.0, 0.25)),
-        linear_acceleration: None,
-        direction: Some(Rval(Vec2::X, 0.05)),
-        angular_speed: Some(Rval(2.5, 1.0)),
-        angular_acceleration: None,
-        scale: Some(Rval(16.0, 0.3)),
-        color: None,
-        gravity_direction: None,
-        gravity_speed: None,
-        linear_damp: None,
-        angular_damp: None,
-        scale_curve: Some(
-            MultiCurve::new()
-                .with_point(14.0, 0.0, None)
-                .with_point(44.0, 0.5, Some(EaseFunction::QuadraticOut))
-                .with_point(62.0, 1.0, None),
-        ),
-        color_curve: Some(
-            MultiCurve::new()
-                .with_point(pale(0.0), 0.0, None)
-                .with_point(pale(0.55), 0.15, None)
-                .with_point(pale(0.32), 0.6, None)
-                .with_point(pale(0.0), 1.0, None),
-        ),
-        attractors: None,
-        // Wisps ride along with the gripped ship, which is usually
-        // being dragged fast; left in world space they'd trail off-screen.
-        relative_positioning: Some(true),
-    }
-}
-
-fn fire_effect() -> Particle2dEffect {
-    Particle2dEffect {
-        spawn_rate: 0.005,
-        spawn_amount: 3,
-        emission_shape: EmissionShape::Circle(16.0),
-        lifetime: Rval(0.45, 0.45),
-        linear_speed: Some(Rval(55.0, 0.8)),
-        linear_acceleration: None,
-        direction: Some(Rval(Vec2::X, 1.0)),
-        angular_speed: Some(Rval(3.0, 1.0)),
-        angular_acceleration: None,
-        scale: Some(Rval(30.0, 0.3)),
-        // Alpha carries "heat" into the shader.
-        color: Some(LinearRgba::new(1.0, 1.0, 1.0, 1.0)),
-        gravity_direction: None,
-        gravity_speed: None,
-        linear_damp: Some(Rval(2.0, 0.3)),
-        angular_damp: None,
-        scale_curve: Some(
-            MultiCurve::new()
-                .with_point(26.0, 0.0, None)
-                .with_point(46.0, 0.35, Some(EaseFunction::QuadraticOut))
-                .with_point(18.0, 1.0, None),
-        ),
-        color_curve: None,
-        attractors: None,
-        relative_positioning: None,
-    }
 }
 
 fn setup_vfx(
@@ -164,8 +85,6 @@ fn setup_vfx(
         steam_mat: steam.add(SteamParticleMaterial {
             tint: LinearRgba::WHITE,
         }),
-        fire_fx: effects.add(fire_effect()),
-        steam_fx: effects.add(steam_effect()),
         boom_fx: BOOM_TIERS.map(|r| {
             [
                 effects.add(boom_fireball(r)),
@@ -174,188 +93,6 @@ fn setup_vfx(
             ]
         }),
     });
-}
-
-// ----------------------------------------------------------------
-// Chmmr tractor steam
-// ----------------------------------------------------------------
-
-#[derive(Component)]
-struct TractorSteam {
-    owner: Entity,
-    target: Entity,
-    idle_s: f32,
-}
-
-/// One steam emitter per tractor owner, sitting on the gripped ship and
-/// blowing wisps toward the owner. Lingers briefly after release so the
-/// last wisps finish.
-fn tractor_steam(
-    mut commands: Commands,
-    time: Res<Time>,
-    vfx: Option<Res<VfxAssets>>,
-    tractors: Query<&TractorBeam>,
-    ships: Query<&Transform, (With<Ship>, Without<TractorSteam>)>,
-    mut emitters: Query<(
-        Entity,
-        &mut TractorSteam,
-        &mut Transform,
-        &mut ParticleSpawnerState,
-        &mut ParticleEffectInstance,
-    )>,
-) {
-    let Some(vfx) = vfx else { return };
-    let dt = time.delta_secs();
-    let mut grips: Vec<(Entity, Entity)> = Vec::new();
-    for tr in &tractors {
-        if let Some(t) = tr.target {
-            if !grips.iter().any(|(o, _)| *o == tr.owner) {
-                grips.push((tr.owner, t));
-            }
-        }
-    }
-    let mut have: Vec<Entity> = Vec::new();
-    for (e, mut st, mut xf, mut state, mut inst) in &mut emitters {
-        if let Some((_, t)) = grips.iter().find(|(o, _)| *o == st.owner) {
-            st.target = *t;
-            st.idle_s = 0.0;
-        } else {
-            st.idle_s += dt;
-        }
-        if st.idle_s > STEAM_LIFE_S * 1.6 {
-            commands.entity(e).despawn();
-            continue;
-        }
-        have.push(st.owner);
-        state.active = st.idle_s == 0.0;
-        let (Ok(txf), Ok(oxf)) = (ships.get(st.target), ships.get(st.owner)) else {
-            state.active = false;
-            continue;
-        };
-        let from = txf.translation.truncate();
-        let delta = crate::physics::min_image(oxf.translation.truncate() - from);
-        let dist = delta.length();
-        xf.translation = from.extend(0.44);
-        xf.rotation = Quat::from_rotation_z(delta.y.atan2(delta.x));
-        if let Some(fx) = inst.0.as_mut() {
-            // Arrive at the Chmmr right as each wisp fades.
-            fx.linear_speed = Some(Rval(dist / STEAM_LIFE_S * 0.95, 0.25));
-        }
-    }
-    for (owner, target) in grips {
-        if have.contains(&owner) {
-            continue;
-        }
-        let at = ships
-            .get(target)
-            .map(|x| x.translation.truncate())
-            .unwrap_or_default();
-        commands.spawn((
-            TractorSteam {
-                owner,
-                target,
-                idle_s: 0.0,
-            },
-            ParticleSpawner(vfx.steam_mat.clone()),
-            NoAutoAabb,
-            NoFrustumCulling,
-            ParticleEffectHandle(vfx.steam_fx.clone()),
-            Transform::from_translation(at.extend(0.44)),
-        ));
-    }
-}
-
-// ----------------------------------------------------------------
-// Arilou hyper blade flame
-// ----------------------------------------------------------------
-
-/// Emitter riding the blade at `frac` of its length.
-#[derive(Component)]
-struct BladeFlame {
-    frac: f32,
-    idle_s: f32,
-}
-
-/// Fractions along the blade where flame emitters sit. Denser toward
-/// the tip, where the sweep covers the most ground per frame.
-const FLAME_FRACS: [f32; 12] = [
-    0.08, 0.17, 0.27, 0.37, 0.46, 0.55, 0.63, 0.71, 0.79, 0.86, 0.93, 1.0,
-];
-
-fn arilou_flame(
-    mut commands: Commands,
-    time: Res<Time>,
-    vfx: Option<Res<VfxAssets>>,
-    state: Res<UltimateState>,
-    ships: Query<(&Transform, &avian2d::prelude::Rotation), (With<Ship>, Without<BladeFlame>)>,
-    mut flames: Query<(
-        Entity,
-        &mut BladeFlame,
-        &mut Transform,
-        &mut ParticleSpawnerState,
-        &mut ParticleEffectInstance,
-        &ParticleStore,
-    )>,
-) {
-    let Some(vfx) = vfx else { return };
-    let live =
-        state.phase == UltimatePhase::ArilouUnleashing && state.variant == UltimateVariant::Arilou;
-    let owner = state.player_entity.and_then(|p| ships.get(p).ok());
-    // Same blade direction as `tick_ultimate_beams`: the sim Rotation
-    // (the render Transform's rotation isn't spun with it).
-    let blade = owner.map(|(xf, rot)| {
-        let dir = Vec2::new(-rot.sin, rot.cos);
-        (xf.translation.truncate(), dir)
-    });
-    let dt = time.delta_secs();
-
-    if flames.is_empty() {
-        if live {
-            for &frac in &FLAME_FRACS {
-                commands.spawn((
-                    BladeFlame { frac, idle_s: 0.0 },
-                    ParticleSpawner(vfx.fire_mat.clone()),
-                    NoAutoAabb,
-                    NoFrustumCulling,
-                    ParticleEffectHandle(vfx.fire_fx.clone()),
-                    Transform::from_translation(Vec3::new(0.0, 0.0, 0.33)),
-                ));
-            }
-        }
-        return;
-    }
-
-    for (e, mut fl, mut xf, mut sp, mut inst, store) in &mut flames {
-        let on = live && blade.is_some();
-        if on {
-            fl.idle_s = 0.0;
-        } else {
-            fl.idle_s += dt;
-        }
-        sp.active = on;
-        if !on && (store.particles.is_empty() || fl.idle_s > 3.0) {
-            commands.entity(e).despawn();
-            continue;
-        }
-        let Some((origin, dir)) = blade else { continue };
-        let d = crate::ultimate::HYPER_BEAM_LEN * fl.frac;
-        xf.translation = (origin + dir * d).extend(0.33);
-        xf.rotation = Quat::from_rotation_z(dir.y.atan2(dir.x));
-        if let Some(fx) = inst.0.as_mut() {
-            // Wider, more numerous puffs further out so the fast tip
-            // still paints a continuous arc; hotter near the hilt.
-            let f = fl.frac;
-            fx.emission_shape = EmissionShape::Circle(10.0 + 34.0 * f);
-            fx.spawn_amount = 2 + (5.0 * f) as u32;
-            fx.color = Some(LinearRgba::new(1.0, 1.0, 1.0, 1.0 - 0.3 * f));
-            fx.scale_curve = Some(
-                MultiCurve::new()
-                    .with_point(22.0 + 14.0 * f, 0.0, None)
-                    .with_point(40.0 + 30.0 * f, 0.35, Some(EaseFunction::QuadraticOut))
-                    .with_point(16.0, 1.0, None),
-            );
-        }
-    }
 }
 
 // ----------------------------------------------------------------
