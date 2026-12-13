@@ -137,6 +137,14 @@ def ship_info(code: str) -> dict:
     }
 
 
+# Ships whose staged sprite in assets/ships is wrong. iceco's ship_base.png
+# is a 55x30 captain-panel picture (SHIP_P01); the real hull is SHIP_S01 in
+# assets/legacy-dat/timewarp-2006/ships/shpiceco.dat, extracted with
+# artgen/tools/read_dat.py into artgen/sources/.
+ARTGEN_DIR = Path(__file__).resolve().parent.parent
+SOURCE_OVERRIDE = {"iceco": "sources/iceco/ship_base.png"}
+
+
 def rotation_frames(code: str) -> list[Path]:
     """Original frames, index 0 = north, then clockwise on screen (as the game indexes them). A single-sprite
     ship returns one frame."""
@@ -146,6 +154,8 @@ def rotation_frames(code: str) -> list[Path]:
         if first is None:
             return [sprites / pat]
         return [sprites / pat.format(first + i) for i in range(64)]
+    if code in SOURCE_OVERRIDE:
+        return [ARTGEN_DIR / SOURCE_OVERRIDE[code]]
     if code in SINGLE_SPRITE:
         return [sprites / "ship_base.png"]
     if code in SINGLE_SPRITE_FILE:
