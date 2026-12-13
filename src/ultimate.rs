@@ -2968,6 +2968,7 @@ fn tick_chenjesu_tempest(
     time: Res<Time>,
     mut state: ResMut<UltimateState>,
     mut commands: Commands,
+    assets: Res<AssetServer>,
     mut rng: ResMut<crate::rng::GameRng>,
     ships: Query<&Position, With<Ship>>,
 ) {
@@ -3005,8 +3006,9 @@ fn tick_chenjesu_tempest(
         }
         // Colour draws stay on the seeded RNG too so the
         // stream advances the same number of slots per shard.
-        let cr = 0.7 + rng.f32() * 0.3;
-        let cg = 0.8 + rng.f32() * 0.2;
+        // (The tint draws are now unused: the shards show canon art.)
+        let _cr = 0.7 + rng.f32() * 0.3;
+        let _cg = 0.8 + rng.f32() * 0.2;
         let ang_v = rng.signed_unit() * 6.0;
         commands.spawn((
             crate::ship::Projectile {
@@ -3014,11 +3016,13 @@ fn tick_chenjesu_tempest(
                 damage: 2,
                 lifetime: 2.4,
             },
-            Sprite {
-                color: Color::srgb(cr, cg, 1.0),
-                custom_size: Some(Vec2::splat(10.0)),
-                ..default()
-            },
+            // Canon Chenjesu crystal shard art (chebr spriteExtra,
+            // shot_e: 64 rotation frames).
+            crate::ship::rot_shot_from(
+                (0..64)
+                    .map(|i| assets.load(format!("ships/chebr/sprites/shot_e_{i:02}_tga.png")))
+                    .collect(),
+            ),
             Transform::from_translation((world + dir * 24.0).extend(0.5)),
             RigidBody::Dynamic,
             Collider::triangle(verts[0], verts[1], verts[2]),
@@ -3046,6 +3050,7 @@ fn tick_chenjesu_tempest(
 fn tick_shofixti_nova(
     mut state: ResMut<UltimateState>,
     mut commands: Commands,
+    assets: Res<AssetServer>,
     mut crews: Query<&mut crate::ship::Crew>,
     ships: Query<&Position, With<Ship>>,
 ) {
@@ -3074,8 +3079,20 @@ fn tick_shofixti_nova(
         SHOSC_NOVA_RADIUS,
         2000.0,
         SHOSC_NOVA_S,
-        Color::srgba(1.0, 0.95, 0.6, 0.55),
+        // The zone itself is invisible; the canon Glory Device blast
+        // (shosc spriteSpecial, 30 frames × 50 ms) is drawn over it.
+        Color::NONE,
         None,
+    );
+    crate::ship::spawn_anim_fx(
+        &mut commands,
+        &assets,
+        "ships/shosc/sprites/shot_b",
+        1,
+        30,
+        0.05,
+        world,
+        SHOSC_NOVA_RADIUS * 2.0,
     );
 
     // The Scout sacrifices itself in canon — set crew to 0 so the
@@ -5044,8 +5061,10 @@ fn tick_thraddash_burn(
         THRADDASH_FLAME_RADIUS,
         THRADDASH_FLAME_DPS,
         THRADDASH_FLAME_LIFE_S,
-        Color::srgba(1.0, 0.8, 0.5, 0.95),
-        Some(assets.load("ui/fireball.png")),
+        // Canon Thraddash afterburner flame (thrto spriteSpecial);
+        // `attach_shot_anims` plays its frames 02..40 at 0.1 s, once.
+        Color::WHITE,
+        Some(assets.load("ships/thrto/sprites/shot_b02.png")),
     );
 }
 

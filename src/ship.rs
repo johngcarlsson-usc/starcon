@@ -3265,7 +3265,7 @@ pub fn spawn_anim_fx(
 fn attach_shot_anims(
     mut commands: Commands,
     assets: Res<AssetServer>,
-    new: Query<(Entity, &Sprite), (Added<Projectile>, Without<ShotAnim>)>,
+    new: Query<(Entity, &Sprite), (Or<(Added<Projectile>, Added<DamageZone>)>, Without<ShotAnim>)>,
 ) {
     for (e, sprite) in &new {
         let Some(path) = assets.get_path(sprite.image.id()) else { continue };
@@ -3305,6 +3305,79 @@ fn animate_shots(
                 sprite.image = h.clone();
             }
         }
+    }
+}
+
+/// Pre-rotated shot art (TW `SpaceSprite` rotation frames): frame 0 has
+/// the nose up and the index runs clockwise, the same convention as
+/// [`ShipFrames`]. `swap_shot_rotation_frames` picks the frame from the
+/// shot's heading. A single frame is simply rotated. Render-only: never
+/// registered for rollback.
+#[derive(Component, Clone)]
+pub struct ShotRotFrames(pub Vec<Handle<Image>>);
+
+/// Canon art drawn without rotation (TW sprites without `r` rotations,
+/// e.g. animated rings / clouds): keep the sprite upright. Render-only.
+#[derive(Component, Clone, Copy)]
+pub struct ShotUpright;
+
+/// Native-size sprite for shot art at `path`.
+pub fn shot_sprite(assets: &AssetServer, path: &str) -> Sprite {
+    Sprite { image: assets.load(path.to_string()), ..default() }
+}
+
+/// Native-size sprite plus its rotation frames `<stem><NN>.png`.
+pub fn rot_shot(assets: &AssetServer, stem: &str, first: u32, count: u32) -> (Sprite, ShotRotFrames) {
+    rot_shot_from(anim_frames(assets, stem, first, count))
+}
+
+/// Native-size sprite (first frame) plus rotation frames.
+pub fn rot_shot_from(frames: Vec<Handle<Image>>) -> (Sprite, ShotRotFrames) {
+    (Sprite { image: frames[0].clone(), ..default() }, ShotRotFrames(frames))
+}
+
+/// Native-size sprite (first frame) plus a frame animation.
+pub fn anim_shot(assets: &AssetServer, stem: &str, first: u32, count: u32, frame_s: f32, once: bool) -> (Sprite, ShotAnim) {
+    let frames = anim_frames(assets, stem, first, count);
+    (
+        Sprite { image: frames[0].clone(), ..default() },
+        ShotAnim { frames, frame_s, once, age: 0.0 },
+    )
+}
+
+/// Show the rotation frame matching each shot's heading, with the
+/// sub-step residual as the transform rotation (see
+/// `swap_rotation_frame`). Heading comes from `Rotation`, except for
+/// sub-entities (fighters), which never update theirs: those face their
+/// velocity.
+fn swap_shot_rotation_frames(
+    mut q: Query<(&ShotRotFrames, Option<&LinearVelocity>, Option<&Rotation>, Has<SubEntity>, &mut Sprite, &mut Transform)>,
+) {
+    use std::f32::consts::{PI, TAU};
+    for (frames, vel, rot, is_sub, mut sprite, mut transform) in &mut q {
+        let n = frames.0.len();
+        if n == 0 {
+            continue;
+        }
+        let angle = match (vel, rot) {
+            (Some(v), _) if is_sub && v.0.length_squared() > 1.0 => v.0.y.atan2(v.0.x) - PI / 2.0,
+            (_, Some(r)) => r.sin.atan2(r.cos),
+            _ => continue,
+        };
+        let nf = n as f32;
+        let idx = (((-angle) / TAU * nf).rem_euclid(nf).round() as usize) % n;
+        let mut residual = angle + idx as f32 * TAU / nf;
+        residual = (residual + PI).rem_euclid(TAU) - PI;
+        if sprite.image != frames.0[idx] {
+            sprite.image = frames.0[idx].clone();
+        }
+        transform.rotation = Quat::from_rotation_z(residual);
+    }
+}
+
+fn keep_shots_upright(mut q: Query<&mut Transform, With<ShotUpright>>) {
+    for mut t in &mut q {
+        t.rotation = Quat::IDENTITY;
     }
 }
 
@@ -4144,6 +4217,8 @@ impl Plugin for ShipPlugin {
                 draw_zone_sprites,
                 attach_shot_anims,
                 animate_shots,
+                swap_shot_rotation_frames,
+                keep_shots_upright,
                 ensure_shield_frames,
                 draw_gravity_field,
                 // Both peers: deterministic time-based boss drift so the
@@ -7862,7 +7937,7 @@ pub(crate) fn spawn_sub_entity(
     hp: i32,
     lifetime_s: f32,
     ai: SubEntityAi,
-) {
+) -> Entity {
     let world_pos_offset = Vec2::new(
         local_offset.x * owner_rot.cos - local_offset.y * owner_rot.sin,
         local_offset.x * owner_rot.sin + local_offset.y * owner_rot.cos,
@@ -7907,7 +7982,7 @@ pub(crate) fn spawn_sub_entity(
         LinearDamping(0.0),
         AngularDamping(0.0),
         CollisionEventsEnabled,
-    ));
+    )).id()
 }
 
 // SC2 unit conversion helpers (mirror mhelpers.cpp).
@@ -9141,6 +9216,7 @@ fn tick_taugl_primary(
 fn tick_tauem_primary(
     mut commands: Commands,
     time: Res<Time<Physics>>,
+    assets: Res<AssetServer>,
     slot_inputs: Res<input::SlotInputs>,
     mut ships: Query<(
         Entity,
@@ -9188,9 +9264,8 @@ fn tick_tauem_primary(
 
         commands.spawn((
             Projectile { owner: entity, damage, lifetime },
-            // Pale electric-blue bolt; the exact sprite render is a later
-            // visual pass.
-            Sprite::from_color(Color::srgb(0.55, 0.70, 1.0), Vec2::new(3.0, 12.0)),
+            // Canon spriteWeapon (shptauem.cpp:114): 64 rotation frames.
+            rot_shot(&assets, "ships/tauem/sprites/shot_a_", 0, 64),
             Transform::from_translation(muzzle.extend(0.5)),
             RigidBody::Dynamic,
             Collider::circle(3.0),
@@ -9349,7 +9424,7 @@ fn tick_emp_wave_visual(
 fn tick_taule_primary(
     mut commands: Commands,
     time: Res<Time<Physics>>,
-    slot_inputs: Res<input::SlotInputs>,
+    assets: Res<AssetServer>, slot_inputs: Res<input::SlotInputs>,
     rand: crate::rng::SimRand,
     mut ships: Query<(
         Entity,
@@ -9407,8 +9482,9 @@ fn tick_taule_primary(
         commands.spawn((
             Projectile { owner: entity, damage, lifetime },
             SlimeBall { owner: entity },
-            // Sickly green glob.
-            Sprite::from_color(Color::srgb(0.55, 0.85, 0.25), Vec2::new(11.0, 11.0)),
+            // Canon spriteWeapon (shptaule.cpp:230): AnimatedShot, 10
+            // frames × 70 ms, drawn unrotated.
+            (anim_shot(&assets, "ships/taule/sprites/shot_a_", 0, 10, 0.07, false), ShotUpright),
             Transform::from_translation(muzzle.extend(0.45)),
             RigidBody::Dynamic,
             Collider::circle(6.0),
@@ -9433,7 +9509,7 @@ fn tick_taule_primary(
 fn tick_taule_special(
     mut commands: Commands,
     time: Res<Time<Physics>>,
-    slot_inputs: Res<input::SlotInputs>,
+    assets: Res<AssetServer>, slot_inputs: Res<input::SlotInputs>,
     mut ships: Query<(
         Entity,
         &Ship,
@@ -9478,8 +9554,8 @@ fn tick_taule_special(
             Projectile { owner: entity, damage, lifetime },
             Homing { target: None, turn_rate },
             LeviathanMissile,
-            // Biomechanical dart — purple.
-            Sprite::from_color(Color::srgb(0.7, 0.4, 0.9), Vec2::new(7.0, 17.0)),
+            // Canon spriteSpecial (shptaule.cpp:241): 64 rotation frames.
+            rot_shot(&assets, "ships/taule/sprites/shot_c_", 0, 64),
             Transform::from_translation(muzzle.extend(0.5)),
             (
                 RigidBody::Dynamic,
@@ -9632,7 +9708,7 @@ fn tick_leviathan_food(
 fn tick_taumc_primary(
     mut commands: Commands,
     time: Res<Time<Physics>>,
-    slot_inputs: Res<input::SlotInputs>,
+    assets: Res<AssetServer>, slot_inputs: Res<input::SlotInputs>,
     mut ships: Query<(
         Entity,
         &Ship,
@@ -9724,8 +9800,8 @@ fn tick_taumc_primary(
             Projectile { owner: entity, damage, lifetime },
             Homing { target: None, turn_rate },
             TauMcTorpedo { owner_slot: ship.player_slot, blast, blast_range },
-            // Fat blue torpedo.
-            Sprite::from_color(Color::srgb(0.45, 0.6, 1.0), Vec2::new(10.0, 22.0)),
+            // Canon spriteWeapon (shptaumc.cpp:152): 64 rotation frames.
+            rot_shot(&assets, "ships/taumc/sprites/shot_a", 0, 64),
             Transform::from_translation(muzzle.extend(0.5)),
             (
                 RigidBody::Dynamic,
@@ -9756,7 +9832,7 @@ fn tick_taumc_primary(
 fn tick_taumc_turret(
     mut commands: Commands,
     time: Res<Time<Physics>>,
-    slot_inputs: Res<input::SlotInputs>,
+    assets: Res<AssetServer>, slot_inputs: Res<input::SlotInputs>,
     mut ships: Query<(
         Entity,
         &Ship,
@@ -9840,7 +9916,9 @@ fn tick_taumc_turret(
                         Projectile { owner: entity, damage, lifetime },
                         Homing { target: None, turn_rate },
                         HomingCone(cone),
-                        Sprite::from_color(Color::srgb(0.6, 0.85, 1.0), Vec2::new(5.0, 13.0)),
+                        // Canon spriteSpecial (shptaumc.cpp:171/174): the
+                        // first 64-frame rotation set (shot_c).
+                        rot_shot(&assets, "ships/taumc/sprites/shot_c", 0, 64),
                         Transform::from_translation(muzzle.extend(0.48)),
                         (
                             RigidBody::Dynamic,
@@ -9941,13 +10019,16 @@ struct StormParams {
     kick: f32,
     kick_max: f32,
     drain: i32,
-    color: Color,
+    /// Rotation-frame stem of the canon sprite (`shot_a_` weapon,
+    /// `shot_c_` special; shptaust.cpp:112/130).
+    stem: &'static str,
 }
 
 /// Launch one T-Storm missile from the alternating muzzle + recoil the
 /// ship. Shared by the slow (primary) and fast (special) modes.
 fn fire_storm_missile(
     commands: &mut Commands,
+    assets: &AssetServer,
     slot: usize,
     pos: Vec2,
     forward: Vec2,
@@ -9977,7 +10058,7 @@ fn fire_storm_missile(
             shove_dir0: Vec2::Y,
             theta0: 0.0,
         },
-        Sprite::from_color(p.color, Vec2::new(5.0, 14.0)),
+        rot_shot(assets, p.stem, 0, 64),
         Transform::from_translation(muzzle.extend(0.48)),
         RigidBody::Kinematic,
         Collider::circle(5.0),
@@ -10002,7 +10083,7 @@ fn fire_storm_missile(
 fn tick_taust_primary(
     mut commands: Commands,
     time: Res<Time<Physics>>,
-    slot_inputs: Res<input::SlotInputs>,
+    assets: Res<AssetServer>, slot_inputs: Res<input::SlotInputs>,
     mut ships: Query<(
         &Ship,
         &Position,
@@ -10026,7 +10107,7 @@ fn tick_taust_primary(
         kick: 3.0 * SC2_VEL_SCALE,
         kick_max: 60.0 * SC2_VEL_SCALE,
         drain: 2,
-        color: Color::srgb(0.7, 0.9, 1.0),
+        stem: "ships/taust/sprites/shot_a_",
     };
     for (ship, pos, rot, mut vel, mut st, mut batt) in &mut ships {
         if st.weapon_cd_s > 0.0 {
@@ -10041,7 +10122,7 @@ fn tick_taust_primary(
         let forward = Vec2::new(-rot.sin, rot.cos);
         let right = Vec2::new(rot.cos, rot.sin);
         let mut sv = vel.0;
-        fire_storm_missile(&mut commands, ship.player_slot, pos.0, forward, right, &mut sv, st.slot, p);
+        fire_storm_missile(&mut commands, &assets, ship.player_slot, pos.0, forward, right, &mut sv, st.slot, p);
         vel.0 = sv;
         st.slot = (st.slot + 1) % 6;
     }
@@ -10052,7 +10133,7 @@ fn tick_taust_primary(
 /// 2 vs a 12 battery limits the burst).
 fn tick_taust_special(
     mut commands: Commands,
-    slot_inputs: Res<input::SlotInputs>,
+    assets: Res<AssetServer>, slot_inputs: Res<input::SlotInputs>,
     mut ships: Query<(
         &Ship,
         &Position,
@@ -10075,7 +10156,7 @@ fn tick_taust_special(
         kick: 6.0 * SC2_VEL_SCALE,
         kick_max: 80.0 * SC2_VEL_SCALE,
         drain: 2,
-        color: Color::srgb(1.0, 0.8, 0.5),
+        stem: "ships/taust/sprites/shot_c_",
     };
     for (ship, pos, rot, mut vel, mut st, mut batt) in &mut ships {
         let held = slot_inputs.pressed(ship.player_slot, input::INPUT_SPECIAL);
@@ -10087,7 +10168,7 @@ fn tick_taust_special(
         let forward = Vec2::new(-rot.sin, rot.cos);
         let right = Vec2::new(rot.cos, rot.sin);
         let mut sv = vel.0;
-        fire_storm_missile(&mut commands, ship.player_slot, pos.0, forward, right, &mut sv, st.slot, p);
+        fire_storm_missile(&mut commands, &assets, ship.player_slot, pos.0, forward, right, &mut sv, st.slot, p);
         vel.0 = sv;
         st.slot = (st.slot + 1) % 6;
     }
@@ -10258,7 +10339,7 @@ fn tick_storm_missiles(
 fn tick_neodr_primary(
     mut commands: Commands,
     time: Res<Time<Physics>>,
-    slot_inputs: Res<input::SlotInputs>,
+    assets: Res<AssetServer>, slot_inputs: Res<input::SlotInputs>,
     mut ships: Query<(
         Entity,
         &Ship,
@@ -10292,7 +10373,8 @@ fn tick_neodr_primary(
         let init_angle = forward.y.atan2(forward.x) - FRAC_PI_2;
         commands.spawn((
             Projectile { owner: entity, damage, lifetime },
-            Sprite::from_color(Color::srgb(0.7, 1.0, 0.6), Vec2::new(4.0, 11.0)),
+            // Canon spriteWeapon (shpneodr.cpp:64), rotated.
+            shot_sprite(&assets, "ships/neodr/sprites/shot_a01.png"),
             Transform::from_translation(muzzle.extend(0.5)),
             RigidBody::Dynamic,
             Collider::circle(3.0),
@@ -10369,7 +10451,7 @@ fn tick_neodr_special(
 fn tick_iceco_primary(
     mut commands: Commands,
     time: Res<Time<Physics>>,
-    slot_inputs: Res<input::SlotInputs>,
+    assets: Res<AssetServer>, slot_inputs: Res<input::SlotInputs>,
     mut ships: Query<(
         Entity,
         &Ship,
@@ -10403,7 +10485,8 @@ fn tick_iceco_primary(
         commands.spawn((
             Projectile { owner: entity, damage, lifetime },
             Homing { target: None, turn_rate },
-            Sprite::from_color(Color::srgb(0.6, 0.9, 1.0), Vec2::new(5.0, 9.0)),
+            // Canon spriteWeapon (shpiceco.cpp:110), rotated.
+            shot_sprite(&assets, "ships/iceco/sprites/shot_a01.png"),
             Transform::from_translation(muzzle.extend(0.5)),
             (
                 RigidBody::Dynamic,
@@ -10428,7 +10511,7 @@ fn tick_iceco_primary(
 fn tick_iceco_special(
     mut commands: Commands,
     time: Res<Time<Physics>>,
-    slot_inputs: Res<input::SlotInputs>,
+    assets: Res<AssetServer>, slot_inputs: Res<input::SlotInputs>,
     mut ships: Query<(
         Entity,
         &Ship,
@@ -10469,7 +10552,8 @@ fn tick_iceco_special(
                 Projectile { owner: entity, damage: 0, lifetime },
                 Homing { target: None, turn_rate },
                 ConfusionDart,
-                Sprite::from_color(Color::srgb(0.9, 0.6, 1.0), Vec2::new(5.0, 12.0)),
+                // Canon spriteSpecial (shpiceco.cpp:130), rotated.
+                shot_sprite(&assets, "ships/iceco/sprites/shot_s01.png"),
                 Transform::from_translation(muzzle.extend(0.5)),
                 (
                     RigidBody::Dynamic,
@@ -10568,7 +10652,7 @@ fn apply_control_scrambles(
 fn tick_leimu_primary(
     mut commands: Commands,
     time: Res<Time<Physics>>,
-    slot_inputs: Res<input::SlotInputs>,
+    assets: Res<AssetServer>, slot_inputs: Res<input::SlotInputs>,
     mut ships: Query<(
         Entity,
         &Ship,
@@ -10600,7 +10684,8 @@ fn tick_leimu_primary(
             spawn_leimu_shot(
                 &mut commands, entity, pos.0 + right * (sgn * 14.0) + forward * 12.0,
                 forward, sgn * spread, lvel.0, speed, damage, lifetime,
-                Color::srgb(1.0, 0.85, 0.3),
+                // Canon spriteWeapon (shpleimu.cpp:81), unrotated.
+                assets.load("ships/leimu/sprites/shot_a01.png"),
             );
         }
     }
@@ -10612,7 +10697,7 @@ fn tick_leimu_primary(
 fn tick_leimu_special(
     mut commands: Commands,
     time: Res<Time<Physics>>,
-    slot_inputs: Res<input::SlotInputs>,
+    assets: Res<AssetServer>, slot_inputs: Res<input::SlotInputs>,
     mut ships: Query<(
         Entity,
         &Ship,
@@ -10646,7 +10731,8 @@ fn tick_leimu_special(
             spawn_leimu_shot(
                 &mut commands, entity, pos.0 + right * (i * 12.0) - forward * 12.0,
                 back, -i * 0.5 * spread, lvel.0, speed, damage, lifetime,
-                Color::srgb(0.6, 0.9, 1.0),
+                // Canon spriteSpecial (shpleimu.cpp:120), unrotated.
+                assets.load("ships/leimu/sprites/shot_s01.png"),
             );
         }
     }
@@ -10665,7 +10751,7 @@ fn spawn_leimu_shot(
     speed: f32,
     damage: i32,
     lifetime: f32,
-    color: Color,
+    image: Handle<Image>,
 ) {
     use std::f32::consts::FRAC_PI_2;
     let (s, c) = offset.sin_cos();
@@ -10675,7 +10761,7 @@ fn spawn_leimu_shot(
     commands.spawn((
         Projectile { owner, damage, lifetime },
         BlockingShot,
-        Sprite::from_color(color, Vec2::new(4.0, 12.0)),
+        (Sprite { image, ..default() }, ShotUpright),
         Transform::from_translation(muzzle.extend(0.5)),
         RigidBody::Dynamic,
         Collider::circle(4.0),
@@ -10735,7 +10821,7 @@ fn handle_blocking_shots(
 fn tick_uxjba_primary(
     mut commands: Commands,
     time: Res<Time<Physics>>,
-    slot_inputs: Res<input::SlotInputs>,
+    assets: Res<AssetServer>, slot_inputs: Res<input::SlotInputs>,
     mut ships: Query<(Entity, &Ship, &Position, &Rotation, &LinearVelocity, &mut UxjbaState, &mut Battery)>,
 ) {
     use std::f32::consts::FRAC_PI_2;
@@ -10755,7 +10841,8 @@ fn tick_uxjba_primary(
         let init_angle = forward.y.atan2(forward.x) - FRAC_PI_2;
         commands.spawn((
             Projectile { owner: entity, damage: 1, lifetime },
-            Sprite::from_color(Color::srgb(1.0, 0.9, 0.5), Vec2::splat(5.0)),
+            // Canon spriteWeapon (shpuxjba.cpp:57), unrotated.
+            (shot_sprite(&assets, "ships/uxjba/sprites/shot_a01.png"), ShotUpright),
             Transform::from_translation(muzzle.extend(0.5)),
             RigidBody::Dynamic, Collider::circle(3.0), Sensor, Mass(0.2),
             Position(muzzle), Rotation::radians(init_angle),
@@ -10770,7 +10857,7 @@ fn tick_uxjba_primary(
 fn tick_uxjba_special(
     mut commands: Commands,
     time: Res<Time<Physics>>,
-    slot_inputs: Res<input::SlotInputs>,
+    assets: Res<AssetServer>, slot_inputs: Res<input::SlotInputs>,
     mut ships: Query<(Entity, &Ship, &Position, &Rotation, &LinearVelocity, &mut UxjbaState, &mut Battery)>,
 ) {
     use std::f32::consts::FRAC_PI_2;
@@ -10794,7 +10881,8 @@ fn tick_uxjba_special(
             commands.spawn((
                 Projectile { owner: entity, damage: 6, lifetime },
                 Homing { target: None, turn_rate },
-                Sprite::from_color(Color::srgb(1.0, 0.6, 0.3), Vec2::new(8.0, 16.0)),
+                // Canon spriteSpecial (shpuxjba.cpp:90), rotated.
+                shot_sprite(&assets, "ships/uxjba/sprites/shot_s01.png"),
                 Transform::from_translation(muzzle.extend(0.5)),
                 (
                     RigidBody::Dynamic, Collider::circle(6.0), Sensor, Mass(0.6),
@@ -10812,7 +10900,7 @@ fn tick_uxjba_special(
 fn tick_vioge_primary(
     mut commands: Commands,
     time: Res<Time<Physics>>,
-    slot_inputs: Res<input::SlotInputs>,
+    assets: Res<AssetServer>, slot_inputs: Res<input::SlotInputs>,
     mut ships: Query<(Entity, &Ship, &Position, &Rotation, &LinearVelocity, &mut ViogeState, &mut Battery)>,
 ) {
     use std::f32::consts::FRAC_PI_2;
@@ -10836,7 +10924,8 @@ fn tick_vioge_primary(
             commands.spawn((
                 Projectile { owner: entity, damage: 1, lifetime },
                 Homing { target: None, turn_rate },
-                Sprite::from_color(Color::srgb(0.7, 0.5, 1.0), Vec2::new(6.0, 15.0)),
+                // Canon spriteWeapon (shpvioge.cpp:82), rotated.
+                shot_sprite(&assets, "ships/vioge/sprites/shot_a01.png"),
                 Transform::from_translation(muzzle.extend(0.5)),
                 (
                     RigidBody::Dynamic, Collider::circle(5.0), Sensor, Mass(0.4),
@@ -10855,7 +10944,7 @@ fn tick_vioge_primary(
 fn tick_vioge_special(
     mut commands: Commands,
     time: Res<Time<Physics>>,
-    slot_inputs: Res<input::SlotInputs>,
+    assets: Res<AssetServer>, slot_inputs: Res<input::SlotInputs>,
     mut ships: Query<(Entity, &Ship, &Position, &Rotation, &LinearVelocity, &mut ViogeState, &mut Battery)>,
 ) {
     use std::f32::consts::FRAC_PI_2;
@@ -10876,7 +10965,9 @@ fn tick_vioge_special(
         commands.spawn((
             Projectile { owner: entity, damage: 2, lifetime },
             BlockingShot,
-            Sprite::from_color(Color::srgba(0.6, 1.0, 0.8, 0.8), Vec2::splat(22.0)),
+            // Canon spriteSpecial (shpvioge.cpp:123): ViogenPlasma shows
+            // frame armour-1 (armour 2 at launch), unrotated.
+            (shot_sprite(&assets, "ships/vioge/sprites/shot_b02.png"), ShotUpright),
             Transform::from_translation(muzzle.extend(0.45)),
             RigidBody::Dynamic, Collider::circle(12.0), Sensor, Mass(0.3),
             Position(muzzle), Rotation::radians(init_angle),
@@ -10892,7 +10983,7 @@ fn tick_vioge_special(
 fn tick_hubde_primary(
     mut commands: Commands,
     time: Res<Time<Physics>>,
-    slot_inputs: Res<input::SlotInputs>,
+    assets: Res<AssetServer>, slot_inputs: Res<input::SlotInputs>,
     mut ships: Query<(Entity, &Ship, &Position, &Rotation, &mut LinearVelocity, &mut HubdeState, &mut Battery)>,
 ) {
     use std::f32::consts::FRAC_PI_2;
@@ -10914,7 +11005,8 @@ fn tick_hubde_primary(
         lvel.0 *= 0.5; // firing slows you a lot
         commands.spawn((
             Projectile { owner: entity, damage: 10, lifetime },
-            Sprite::from_color(Color::srgb(1.0, 0.4, 1.0), Vec2::new(7.0, 20.0)),
+            // Canon spriteWeapon (shphubde.cpp:93), rotated.
+            shot_sprite(&assets, "ships/hubde/sprites/shot_a01.png"),
             Transform::from_translation(muzzle.extend(0.5)),
             RigidBody::Dynamic, Collider::circle(5.0), Sensor, Mass(0.5),
             Position(muzzle), Rotation::radians(init_angle),
@@ -10930,7 +11022,7 @@ fn tick_hubde_primary(
 fn tick_hubde_special(
     mut commands: Commands,
     time: Res<Time<Physics>>,
-    slot_inputs: Res<input::SlotInputs>,
+    assets: Res<AssetServer>, slot_inputs: Res<input::SlotInputs>,
     rand: crate::rng::SimRand,
     mut ships: Query<(Entity, &Ship, &Position, &mut HubdeState, &mut Battery)>,
 ) {
@@ -10954,7 +11046,10 @@ fn tick_hubde_special(
             // A stationary, brief blast that damages any enemy overlapping it.
             commands.spawn((
                 Projectile { owner: entity, damage: 1, lifetime: 0.4 },
-                Sprite::from_color(Color::srgba(1.0, 0.7, 0.3, 0.85), Vec2::splat(16.0)),
+                // Canon MortarFire (shphubde.cpp:125/210): the
+                // spriteSpecialExplosion frames spread over its lifetime.
+                anim_shot(&assets, "ships/hubde/sprites/shot_t", 1, 3, 0.4 / 3.0, true),
+                ShotUpright,
                 Transform::from_translation(p.extend(0.4)),
                 RigidBody::Dynamic, Collider::circle(9.0), Sensor, Mass(0.1),
                 Position(p), Rotation::radians(0.0),
@@ -10966,29 +11061,36 @@ fn tick_hubde_special(
 }
 
 /// Spawn one plain (unguided) bolt in direction `base` rotated by `off`.
+/// `image` is the canon shot art (drawn at native size and rotated with
+/// the shot); `None` keeps the plain `color` × `size` rectangle. `size`
+/// always sets the collider.
 #[allow(clippy::too_many_arguments)]
 fn spawn_bolt(
     commands: &mut Commands, owner: Entity, muzzle: Vec2, base: Vec2, off: f32,
     ship_vel: Vec2, speed: f32, damage: i32, lifetime: f32, size: Vec2, color: Color,
-) {
+    image: Option<Handle<Image>>,
+) -> Entity {
     use std::f32::consts::FRAC_PI_2;
     let (s, c) = off.sin_cos();
     let dir = Vec2::new(base.x * c - base.y * s, base.x * s + base.y * c);
     let init_angle = dir.y.atan2(dir.x) - FRAC_PI_2;
     commands.spawn((
         Projectile { owner, damage, lifetime },
-        Sprite::from_color(color, size),
+        match image {
+            Some(image) => Sprite { image, ..default() },
+            None => Sprite::from_color(color, size),
+        },
         Transform::from_translation(muzzle.extend(0.5)),
         RigidBody::Dynamic, Collider::circle(size.x.max(3.0) * 0.5), Sensor, Mass(0.3),
         Position(muzzle), Rotation::radians(init_angle),
         LinearVelocity(ship_vel + dir * speed),
         AngularVelocity::ZERO, LinearDamping(0.0), AngularDamping(0.0), CollisionEventsEnabled,
-    ));
+    )).id()
 }
 
 /// Nechanzi primary — twin forward missiles (Damage 2). WeaponRate 8.
 fn tick_neccr_primary(
-    mut commands: Commands, time: Res<Time<Physics>>, slot_inputs: Res<input::SlotInputs>,
+    mut commands: Commands, time: Res<Time<Physics>>, assets: Res<AssetServer>, slot_inputs: Res<input::SlotInputs>,
     mut ships: Query<(Entity, &Ship, &Position, &Rotation, &LinearVelocity, &mut NeccrState, &mut Battery)>,
 ) {
     let dt = time.delta_secs();
@@ -10999,7 +11101,7 @@ fn tick_neccr_primary(
         batt.current -= 4; st.weapon_cd_s = 8.0 / 20.0;
         let fwd = Vec2::new(-rot.sin, rot.cos); let right = Vec2::new(rot.cos, rot.sin);
         for sgn in [-1.0_f32, 1.0] {
-            spawn_bolt(&mut commands, e, pos.0 + right * (sgn * 16.0) + fwd * 12.0, fwd, 0.0, lvel.0, speed, 2, life, Vec2::new(5.0, 13.0), Color::srgb(0.7, 1.0, 0.8));
+            spawn_bolt(&mut commands, e, pos.0 + right * (sgn * 16.0) + fwd * 12.0, fwd, 0.0, lvel.0, speed, 2, life, Vec2::new(5.0, 13.0), Color::srgb(0.7, 1.0, 0.8), Some(assets.load("ships/neccr/sprites/shot_a01.png")));
         }
     }
 }
@@ -11007,7 +11109,7 @@ fn tick_neccr_primary(
 /// Nechanzi special — a phalanx of four unguided missiles in a forward
 /// spread. SpecialRate 10, SpecialDrain 10.
 fn tick_neccr_special(
-    mut commands: Commands, time: Res<Time<Physics>>, slot_inputs: Res<input::SlotInputs>,
+    mut commands: Commands, time: Res<Time<Physics>>, assets: Res<AssetServer>, slot_inputs: Res<input::SlotInputs>,
     mut ships: Query<(Entity, &Ship, &Position, &Rotation, &LinearVelocity, &mut NeccrState, &mut Battery)>,
 ) {
     let dt = time.delta_secs();
@@ -11020,14 +11122,14 @@ fn tick_neccr_special(
         batt.current -= 10; st.special_cd_s = 10.0 / 20.0;
         let fwd = Vec2::new(-rot.sin, rot.cos);
         for a in [-15.0_f32, -5.0, 5.0, 15.0] {
-            spawn_bolt(&mut commands, e, pos.0 + fwd * 18.0, fwd, a.to_radians(), lvel.0, speed, 2, life, Vec2::new(4.0, 12.0), Color::srgb(0.9, 0.95, 0.6));
+            spawn_bolt(&mut commands, e, pos.0 + fwd * 18.0, fwd, a.to_radians(), lvel.0, speed, 2, life, Vec2::new(4.0, 12.0), Color::srgb(0.9, 0.95, 0.6), Some(assets.load("ships/neccr/sprites/shot_c02.png")));
         }
     }
 }
 
 /// Yuryul primary — one powerful unguided missile (Damage 4). WeaponRate 2.75.
 fn tick_yurpa_primary(
-    mut commands: Commands, time: Res<Time<Physics>>, slot_inputs: Res<input::SlotInputs>,
+    mut commands: Commands, time: Res<Time<Physics>>, assets: Res<AssetServer>, slot_inputs: Res<input::SlotInputs>,
     mut ships: Query<(Entity, &Ship, &Position, &Rotation, &LinearVelocity, &mut YurpaState, &mut Battery)>,
 ) {
     let dt = time.delta_secs();
@@ -11037,7 +11139,7 @@ fn tick_yurpa_primary(
         if !slot_inputs.pressed(ship.player_slot, input::INPUT_FIRE) || st.weapon_cd_s > 0.0 || batt.current < 4 { continue; }
         batt.current -= 4; st.weapon_cd_s = 2.75 / 20.0;
         let fwd = Vec2::new(-rot.sin, rot.cos);
-        spawn_bolt(&mut commands, e, pos.0 + fwd * 18.0, fwd, 0.0, lvel.0, speed, 4, life, Vec2::new(7.0, 18.0), Color::srgb(1.0, 0.85, 0.4));
+        spawn_bolt(&mut commands, e, pos.0 + fwd * 18.0, fwd, 0.0, lvel.0, speed, 4, life, Vec2::new(7.0, 18.0), Color::srgb(1.0, 0.85, 0.4), Some(assets.load("ships/yurpa/sprites/shot_a01.png")));
     }
 }
 
@@ -11055,7 +11157,7 @@ fn tick_yurpa_special(
         let fwd = Vec2::new(-rot.sin, rot.cos); let right = Vec2::new(rot.cos, rot.sin);
         for cone in [-30.0_f32, 30.0] {
             for spread in [-6.0_f32, 0.0, 6.0] {
-                spawn_bolt(&mut commands, e, pos.0 + right * (cone.signum() * 14.0) + fwd * 8.0, fwd, (cone + spread).to_radians(), lvel.0, speed, 2, life, Vec2::splat(4.0), Color::srgb(0.5, 0.9, 1.0));
+                spawn_bolt(&mut commands, e, pos.0 + right * (cone.signum() * 14.0) + fwd * 8.0, fwd, (cone + spread).to_radians(), lvel.0, speed, 2, life, Vec2::splat(4.0), Color::srgb(0.5, 0.9, 1.0), None);
             }
         }
     }
@@ -11063,7 +11165,7 @@ fn tick_yurpa_special(
 
 /// Glavria primary — a five-torpedo forward spread (Damage 2). WeaponRate 10.
 fn tick_glacr_primary(
-    mut commands: Commands, time: Res<Time<Physics>>, slot_inputs: Res<input::SlotInputs>,
+    mut commands: Commands, time: Res<Time<Physics>>, assets: Res<AssetServer>, slot_inputs: Res<input::SlotInputs>,
     mut ships: Query<(Entity, &Ship, &Position, &Rotation, &LinearVelocity, &mut GlacrState, &mut Battery)>,
 ) {
     let dt = time.delta_secs();
@@ -11074,14 +11176,14 @@ fn tick_glacr_primary(
         batt.current -= 18; st.weapon_cd_s = 10.0 / 20.0;
         let fwd = Vec2::new(-rot.sin, rot.cos);
         for a in [-16.0_f32, -8.0, 0.0, 8.0, 16.0] {
-            spawn_bolt(&mut commands, e, pos.0 + fwd * 18.0, fwd, a.to_radians(), lvel.0, speed, 2, life, Vec2::new(6.0, 14.0), Color::srgb(0.6, 0.8, 1.0));
+            let b = spawn_bolt(&mut commands, e, pos.0 + fwd * 18.0, fwd, a.to_radians(), lvel.0, speed, 2, life, Vec2::new(6.0, 14.0), Color::srgb(0.6, 0.8, 1.0), None); commands.entity(b).try_insert(anim_shot(&assets, "ships/glacr/sprites/shot_a", 1, 16, 0.1, false));
         }
     }
 }
 
 /// Glavria special — a single backward torpedo. SpecialRate 1, SpecialDrain 4.
 fn tick_glacr_special(
-    mut commands: Commands, time: Res<Time<Physics>>, slot_inputs: Res<input::SlotInputs>,
+    mut commands: Commands, time: Res<Time<Physics>>, assets: Res<AssetServer>, slot_inputs: Res<input::SlotInputs>,
     mut ships: Query<(Entity, &Ship, &Position, &Rotation, &LinearVelocity, &mut GlacrState, &mut Battery)>,
 ) {
     let dt = time.delta_secs();
@@ -11091,13 +11193,13 @@ fn tick_glacr_special(
         if !slot_inputs.pressed(ship.player_slot, input::INPUT_SPECIAL) || st.special_cd_s > 0.0 || batt.current < 4 { continue; }
         batt.current -= 4; st.special_cd_s = 1.0 / 20.0;
         let fwd = Vec2::new(-rot.sin, rot.cos); let back = -fwd;
-        spawn_bolt(&mut commands, e, pos.0 + back * 18.0, back, 0.0, lvel.0, speed, 1, life, Vec2::new(6.0, 14.0), Color::srgb(0.5, 0.7, 1.0));
+        let b = spawn_bolt(&mut commands, e, pos.0 + back * 18.0, back, 0.0, lvel.0, speed, 1, life, Vec2::new(6.0, 14.0), Color::srgb(0.5, 0.7, 1.0), None); commands.entity(b).try_insert(anim_shot(&assets, "ships/glacr/sprites/shot_a", 1, 16, 1.024, false));
     }
 }
 
 /// Lyrmristu primary — a three-bolt spread (centre + ±4°). WeaponRate 12.
 fn tick_lyrwa_primary(
-    mut commands: Commands, time: Res<Time<Physics>>, slot_inputs: Res<input::SlotInputs>,
+    mut commands: Commands, time: Res<Time<Physics>>, assets: Res<AssetServer>, slot_inputs: Res<input::SlotInputs>,
     mut ships: Query<(Entity, &Ship, &Position, &Rotation, &LinearVelocity, &mut LyrwaState, &mut Battery)>,
 ) {
     let dt = time.delta_secs();
@@ -11108,7 +11210,7 @@ fn tick_lyrwa_primary(
         batt.current -= 3; st.weapon_cd_s = 12.0 / 20.0;
         let fwd = Vec2::new(-rot.sin, rot.cos);
         for a in [-4.0_f32, 0.0, 4.0] {
-            spawn_bolt(&mut commands, e, pos.0 + fwd * 16.0, fwd, a.to_radians(), lvel.0, speed, 1, life, Vec2::new(4.0, 12.0), Color::srgb(0.8, 1.0, 0.9));
+            spawn_bolt(&mut commands, e, pos.0 + fwd * 16.0, fwd, a.to_radians(), lvel.0, speed, 1, life, Vec2::new(4.0, 12.0), Color::srgb(0.8, 1.0, 0.9), Some(assets.load(if a == 0.0 { "ships/lyrwa/sprites/shot_a02.png" } else { "ships/lyrwa/sprites/shot_a01.png" })));
         }
     }
 }
@@ -11131,7 +11233,7 @@ fn tick_lyrwa_special(
 /// Vezlagari primary — two backward unguided missiles (the barge's tubes
 /// point aft). WeaponRate 6, Damage 2.
 fn tick_vezba_primary(
-    mut commands: Commands, time: Res<Time<Physics>>, slot_inputs: Res<input::SlotInputs>,
+    mut commands: Commands, time: Res<Time<Physics>>, assets: Res<AssetServer>, slot_inputs: Res<input::SlotInputs>,
     mut ships: Query<(Entity, &Ship, &Position, &Rotation, &LinearVelocity, &mut VezbaState, &mut Battery)>,
 ) {
     let dt = time.delta_secs();
@@ -11142,7 +11244,7 @@ fn tick_vezba_primary(
         batt.current -= 2; st.weapon_cd_s = 6.0 / 20.0;
         let fwd = Vec2::new(-rot.sin, rot.cos); let back = -fwd; let right = Vec2::new(rot.cos, rot.sin);
         for sgn in [-1.0_f32, 1.0] {
-            spawn_bolt(&mut commands, e, pos.0 + right * (sgn * 18.0) - fwd * 14.0, back, sgn * 3.0_f32.to_radians(), lvel.0, speed, 2, life, Vec2::new(5.0, 13.0), Color::srgb(1.0, 0.8, 0.6));
+            spawn_bolt(&mut commands, e, pos.0 + right * (sgn * 18.0) - fwd * 14.0, back, sgn * 3.0_f32.to_radians(), lvel.0, speed, 2, life, Vec2::new(5.0, 13.0), Color::srgb(1.0, 0.8, 0.6), Some(assets.load("ships/vezba/sprites/shot_a01.png")));
         }
     }
 }
@@ -11164,7 +11266,7 @@ fn tick_vezba_special(
 
 /// Koanua primary — a backward delayed-thrust missile (Damage 4). WeaponRate 3.
 fn tick_koapa_primary(
-    mut commands: Commands, time: Res<Time<Physics>>, slot_inputs: Res<input::SlotInputs>,
+    mut commands: Commands, time: Res<Time<Physics>>, assets: Res<AssetServer>, slot_inputs: Res<input::SlotInputs>,
     mut ships: Query<(Entity, &Ship, &Position, &Rotation, &LinearVelocity, &mut KoapaState, &mut Battery)>,
 ) {
     let dt = time.delta_secs();
@@ -11174,7 +11276,7 @@ fn tick_koapa_primary(
         if !slot_inputs.pressed(ship.player_slot, input::INPUT_FIRE) || st.weapon_cd_s > 0.0 || batt.current < 1 { continue; }
         batt.current -= 1; st.weapon_cd_s = 3.0 / 20.0;
         let fwd = Vec2::new(-rot.sin, rot.cos); let back = -fwd;
-        spawn_bolt(&mut commands, e, pos.0 + back * 16.0, back, 0.0, lvel.0, speed, 4, life, Vec2::new(5.0, 14.0), Color::srgb(0.7, 0.9, 1.0));
+        spawn_bolt(&mut commands, e, pos.0 + back * 16.0, back, 0.0, lvel.0, speed, 4, life, Vec2::new(5.0, 14.0), Color::srgb(0.7, 0.9, 1.0), Some(assets.load("ships/koapa/sprites/shot_a02.png")));
     }
 }
 
@@ -11197,7 +11299,7 @@ fn tick_koapa_special(
 
 /// Sclore primary — rapid twin short-range bolts from alternating points.
 fn tick_sclfr_primary(
-    mut commands: Commands, time: Res<Time<Physics>>, slot_inputs: Res<input::SlotInputs>,
+    mut commands: Commands, time: Res<Time<Physics>>, assets: Res<AssetServer>, slot_inputs: Res<input::SlotInputs>,
     rand: crate::rng::SimRand,
     mut ships: Query<(Entity, &Ship, &Position, &Rotation, &LinearVelocity, &mut SclfrState, &mut Battery)>,
 ) {
@@ -11211,7 +11313,7 @@ fn tick_sclfr_primary(
         if st.side == 0.0 { st.side = 1.0; }
         let fwd = Vec2::new(-rot.sin, rot.cos); let right = Vec2::new(rot.cos, rot.sin);
         let defl = rng.signed_unit() * 4.0_f32.to_radians();
-        spawn_bolt(&mut commands, e, pos.0 + right * (st.side * 14.0) + fwd * 12.0, fwd, defl, lvel.0, speed, 1, life, Vec2::new(3.0, 12.0), Color::srgb(1.0, 0.9, 0.7));
+        spawn_bolt(&mut commands, e, pos.0 + right * (st.side * 14.0) + fwd * 12.0, fwd, defl, lvel.0, speed, 1, life, Vec2::new(3.0, 12.0), Color::srgb(1.0, 0.9, 0.7), Some(assets.load("ships/sclfr/sprites/shot_a00.png")));
         st.side = -st.side;
     }
 }
@@ -11229,14 +11331,14 @@ fn tick_sclfr_special(
         batt.current -= 6; st.special_cd_s = 5.0 / 20.0;
         let back = -Vec2::new(-rot.sin, rot.cos);
         for a in [-8.0_f32, 0.0, 8.0] {
-            spawn_bolt(&mut commands, e, pos.0 + back * 16.0, back, a.to_radians(), lvel.0, speed, 2, life, Vec2::new(4.0, 12.0), Color::srgb(0.9, 0.5, 1.0));
+            spawn_bolt(&mut commands, e, pos.0 + back * 16.0, back, a.to_radians(), lvel.0, speed, 2, life, Vec2::new(4.0, 12.0), Color::srgb(0.9, 0.5, 1.0), None);
         }
     }
 }
 
 /// Ulzrak primary — a fast forward missile (Damage 1). WeaponRate 1.6.
 fn tick_ulzin_primary(
-    mut commands: Commands, time: Res<Time<Physics>>, slot_inputs: Res<input::SlotInputs>,
+    mut commands: Commands, time: Res<Time<Physics>>, assets: Res<AssetServer>, slot_inputs: Res<input::SlotInputs>,
     mut ships: Query<(Entity, &Ship, &Position, &Rotation, &LinearVelocity, &mut UlzinState, &mut Battery)>,
 ) {
     let dt = time.delta_secs();
@@ -11246,7 +11348,7 @@ fn tick_ulzin_primary(
         if !slot_inputs.pressed(ship.player_slot, input::INPUT_FIRE) || st.weapon_cd_s > 0.0 || batt.current < 1 { continue; }
         batt.current -= 1; st.weapon_cd_s = 1.6 / 20.0;
         let fwd = Vec2::new(-rot.sin, rot.cos);
-        spawn_bolt(&mut commands, e, pos.0 + fwd * 16.0, fwd, 0.0, lvel.0, speed, 1, life, Vec2::new(4.0, 12.0), Color::srgb(0.8, 1.0, 0.7));
+        spawn_bolt(&mut commands, e, pos.0 + fwd * 16.0, fwd, 0.0, lvel.0, speed, 1, life, Vec2::new(4.0, 12.0), Color::srgb(0.8, 1.0, 0.7), Some(assets.load("ships/ulzin/sprites/shot_a01.png")));
     }
 }
 
@@ -11269,7 +11371,7 @@ fn tick_ulzin_special(
 
 /// Alhordian primary — a long-range torpedo (Damage 3). WeaponRate 5.
 fn tick_alhdr_primary(
-    mut commands: Commands, time: Res<Time<Physics>>, slot_inputs: Res<input::SlotInputs>,
+    mut commands: Commands, time: Res<Time<Physics>>, assets: Res<AssetServer>, slot_inputs: Res<input::SlotInputs>,
     mut ships: Query<(Entity, &Ship, &Position, &Rotation, &LinearVelocity, &mut AlhdrState, &mut Battery)>,
 ) {
     let dt = time.delta_secs();
@@ -11279,7 +11381,7 @@ fn tick_alhdr_primary(
         if !slot_inputs.pressed(ship.player_slot, input::INPUT_FIRE) || st.weapon_cd_s > 0.0 || batt.current < 8 { continue; }
         batt.current -= 8; st.weapon_cd_s = 5.0 / 20.0;
         let fwd = Vec2::new(-rot.sin, rot.cos);
-        spawn_bolt(&mut commands, e, pos.0 + fwd * 22.0, fwd, 0.0, lvel.0, speed, 3, life, Vec2::new(7.0, 20.0), Color::srgb(0.7, 0.9, 1.0));
+        let b = spawn_bolt(&mut commands, e, pos.0 + fwd * 22.0, fwd, 0.0, lvel.0, speed, 3, life, Vec2::new(7.0, 20.0), Color::srgb(0.7, 0.9, 1.0), None); commands.entity(b).try_insert((anim_shot(&assets, "ships/alhdr/sprites/shot_a", 0, 16, life / 16.0, true), ShotUpright));
     }
 }
 
@@ -11296,8 +11398,8 @@ fn tick_alhdr_special(
         if !slot_inputs.pressed(ship.player_slot, input::INPUT_SPECIAL) || st.special_cd_s > 0.0 || batt.current < 1 { continue; }
         batt.current -= 1; st.special_cd_s = 2.0 / 20.0;
         let right = Vec2::new(rot.cos, rot.sin); let left = -right;
-        spawn_bolt(&mut commands, e, pos.0 + right * 18.0, right, 0.0, lvel.0, speed, 1, life, Vec2::new(3.0, 10.0), Color::srgb(1.0, 0.5, 0.4));
-        spawn_bolt(&mut commands, e, pos.0 + left * 18.0, left, 0.0, lvel.0, speed, 1, life, Vec2::new(3.0, 10.0), Color::srgb(1.0, 0.5, 0.4));
+        spawn_bolt(&mut commands, e, pos.0 + right * 18.0, right, 0.0, lvel.0, speed, 1, life, Vec2::new(3.0, 10.0), Color::srgb(1.0, 0.5, 0.4), None);
+        spawn_bolt(&mut commands, e, pos.0 + left * 18.0, left, 0.0, lvel.0, speed, 1, life, Vec2::new(3.0, 10.0), Color::srgb(1.0, 0.5, 0.4), None);
     }
 }
 
@@ -11305,7 +11407,7 @@ fn tick_alhdr_special(
 /// (0.2–2.0s); release to launch a plasma whose damage/range/speed scale
 /// with the charge (Damage 3→16). `shpgahmo.cpp` (charge in calculate()).
 fn tick_gahmo_primary(
-    mut commands: Commands, time: Res<Time<Physics>>, slot_inputs: Res<input::SlotInputs>,
+    mut commands: Commands, time: Res<Time<Physics>>, assets: Res<AssetServer>, slot_inputs: Res<input::SlotInputs>,
     mut ships: Query<(Entity, &Ship, &Position, &Rotation, &LinearVelocity, &mut GahmoState, &mut Battery)>,
 ) {
     let dt = time.delta_secs();
@@ -11330,7 +11432,9 @@ fn tick_gahmo_primary(
             commands.spawn((
                 Projectile { owner: e, damage, lifetime: life },
                 Homing { target: None, turn_rate: sc2_turning(2.0) },
-                Sprite::from_color(Color::srgb(0.6, 1.0, 0.7), Vec2::splat(sz)),
+                // Canon spriteWeapon (shpgahmo.cpp:456/697): 15 plasma
+                // sizes, frame = damage factor (0..14), rotated.
+                shot_sprite(&assets, &format!("ships/gahmo/sprites/shot_a{:02}.png", damage.clamp(0, 14) + 1)),
                 Transform::from_translation((pos.0 + fwd * 20.0).extend(0.5)),
                 (
                     RigidBody::Dynamic, Collider::circle(sz * 0.5), Sensor, Mass(0.4),
@@ -11346,7 +11450,7 @@ fn tick_gahmo_primary(
 
 /// Gahmur special — dump the current charge as a three-way plasma burst.
 fn tick_gahmo_special(
-    mut commands: Commands, time: Res<Time<Physics>>, slot_inputs: Res<input::SlotInputs>,
+    mut commands: Commands, time: Res<Time<Physics>>, assets: Res<AssetServer>, slot_inputs: Res<input::SlotInputs>,
     mut ships: Query<(Entity, &Ship, &Position, &Rotation, &LinearVelocity, &mut GahmoState, &mut Battery)>,
 ) {
     let dt = time.delta_secs();
@@ -11357,7 +11461,7 @@ fn tick_gahmo_special(
         batt.current -= 4; st.special_cd_s = 6.0 / 20.0; st.charge_s = 0.0;
         let fwd = Vec2::new(-rot.sin, rot.cos);
         for a in [-18.0_f32, 0.0, 18.0] {
-            spawn_bolt(&mut commands, e, pos.0 + fwd * 20.0, fwd, a.to_radians(), lvel.0, speed, 3, life, Vec2::splat(8.0), Color::srgb(0.5, 1.0, 0.6));
+            spawn_bolt(&mut commands, e, pos.0 + fwd * 20.0, fwd, a.to_radians(), lvel.0, speed, 3, life, Vec2::splat(8.0), Color::srgb(0.5, 1.0, 0.6), Some(assets.load("ships/gahmo/sprites/shot_a04.png")));
         }
     }
 }
@@ -11392,11 +11496,16 @@ fn tick_hydcr_special(
         st.special_cd_s = (st.special_cd_s - dt).max(0.0);
         if !slot_inputs.pressed(ship.player_slot, input::INPUT_SPECIAL) || st.special_cd_s > 0.0 || batt.current < 8 { continue; }
         batt.current -= 8; st.special_cd_s = 10.0 / 20.0;
-        spawn_sub_entity(
+        let f = spawn_sub_entity(
             &mut commands, &assets, e, pos.0, rot, Vec2::new(0.0, 22.0), 0.0, 35.0 * SC2_VEL_SCALE,
             None, 14.0, Color::srgb(0.6, 1.0, 0.9), 5, 14.0,
             SubEntityAi::KzerZaFighter { target: None, turn_rate: sc2_turning(4.0), speed: 35.0 * SC2_VEL_SCALE, laser_range: 160.0, laser_damage: 1, recharge_s: 0.5, laser_cooldown_s: 0.0, air_grace_s: 0.3 },
         );
+        // Canon fighter art: spriteSpecial (shphydcr.cpp:265), 64
+        // rotation frames, native size (the 14 above sizes the collider).
+        commands.entity(f).try_insert(rot_shot_from(
+            (0..64).map(|i| assets.load(format!("ships/hydcr/sprites/shot_c_{i:04}.png"))).collect(),
+        ));
     }
 }
 
@@ -11412,7 +11521,7 @@ fn tick_rogsq_primary(
         if !slot_inputs.pressed(ship.player_slot, input::INPUT_FIRE) || st.weapon_cd_s > 0.0 || batt.current < 4 { continue; }
         batt.current -= 4; st.weapon_cd_s = 5.0 / 20.0;
         let fwd = Vec2::new(-rot.sin, rot.cos);
-        spawn_bolt(&mut commands, e, pos.0 + fwd * 14.0, fwd, 0.0, lvel.0, speed, 1, life, Vec2::new(3.0, 14.0), Color::srgb(1.0, 0.4, 0.3));
+        spawn_bolt(&mut commands, e, pos.0 + fwd * 14.0, fwd, 0.0, lvel.0, speed, 1, life, Vec2::new(3.0, 14.0), Color::srgb(1.0, 0.4, 0.3), None);
     }
 }
 
@@ -11428,18 +11537,21 @@ fn tick_rogsq_special(
         if !slot_inputs.pressed(ship.player_slot, input::INPUT_SPECIAL) || st.special_cd_s > 0.0 || batt.current < 1 { continue; }
         batt.current -= 1; st.special_cd_s = 10.0 / 20.0;
         for sgn in [-1.0_f32, 1.0] {
-            spawn_sub_entity(
+            let f = spawn_sub_entity(
                 &mut commands, &assets, e, pos.0, rot, Vec2::new(sgn * 30.0, 0.0), 0.0, 40.0 * SC2_VEL_SCALE,
                 None, 12.0, Color::srgb(1.0, 0.7, 0.4), 4, 18.0,
                 SubEntityAi::KzerZaFighter { target: None, turn_rate: sc2_turning(4.0), speed: 40.0 * SC2_VEL_SCALE, laser_range: 150.0, laser_damage: 1, recharge_s: 0.6, laser_cooldown_s: 0.0, air_grace_s: 0.3 },
             );
+            // Canon RogueFighter art: spriteWeapon (shprogsq.cpp:219), one
+            // image rotated, native size (the 12 above sizes the collider).
+            commands.entity(f).try_insert(rot_shot_from(vec![assets.load("ships/rogsq/sprites/shot_a01.png")]));
         }
     }
 }
 
 /// Dajielka primary — a forward pulse blaster (Damage 1). WeaponRate 1.6.
 fn tick_dajem_primary(
-    mut commands: Commands, time: Res<Time<Physics>>, slot_inputs: Res<input::SlotInputs>,
+    mut commands: Commands, time: Res<Time<Physics>>, assets: Res<AssetServer>, slot_inputs: Res<input::SlotInputs>,
     mut ships: Query<(Entity, &Ship, &Position, &Rotation, &LinearVelocity, &mut DajemState, &mut Battery)>,
 ) {
     let dt = time.delta_secs();
@@ -11449,7 +11561,7 @@ fn tick_dajem_primary(
         if !slot_inputs.pressed(ship.player_slot, input::INPUT_FIRE) || st.weapon_cd_s > 0.0 || batt.current < 1 { continue; }
         batt.current -= 1; st.weapon_cd_s = 1.6 / 20.0;
         let fwd = Vec2::new(-rot.sin, rot.cos);
-        spawn_bolt(&mut commands, e, pos.0 + fwd * 16.0, fwd, 0.0, lvel.0, speed, 1, life, Vec2::new(4.0, 11.0), Color::srgb(0.8, 0.9, 1.0));
+        let b = spawn_bolt(&mut commands, e, pos.0 + fwd * 16.0, fwd, 0.0, lvel.0, speed, 1, life, Vec2::new(4.0, 11.0), Color::srgb(0.8, 0.9, 1.0), None); commands.entity(b).try_insert((anim_shot(&assets, "ships/dajem/sprites/shot_a", 1, 27, 0.015, false), ShotUpright));
     }
 }
 
@@ -11481,7 +11593,7 @@ fn tick_arkpi_primary(
         st.weapon_cd_s = 5.0 / 20.0;
         let fwd = Vec2::new(-rot.sin, rot.cos); let right = Vec2::new(rot.cos, rot.sin);
         for sgn in [-1.0_f32, 1.0] {
-            spawn_bolt(&mut commands, e, pos.0 + right * (sgn * 20.0) + fwd * 24.0, fwd, -sgn * 12.0_f32.to_radians(), lvel.0, speed, 8, life, Vec2::splat(10.0), Color::srgb(0.9, 0.9, 0.95));
+            spawn_bolt(&mut commands, e, pos.0 + right * (sgn * 20.0) + fwd * 24.0, fwd, -sgn * 12.0_f32.to_radians(), lvel.0, speed, 8, life, Vec2::splat(10.0), Color::srgb(0.9, 0.9, 0.95), None);
         }
     }
 }
@@ -11541,7 +11653,7 @@ fn tick_kolfl_special(
 fn tick_taugl_special(
     mut commands: Commands,
     time: Res<Time<Physics>>,
-    slot_inputs: Res<input::SlotInputs>,
+    assets: Res<AssetServer>, slot_inputs: Res<input::SlotInputs>,
     mut ships: Query<(
         Entity,
         &Ship,
@@ -11587,9 +11699,10 @@ fn tick_taugl_special(
             Projectile { owner: entity, damage, lifetime },
             Homing { target: None, turn_rate },
             HomingCone(cone),
-            // Placeholder missile sprite (orange dart); the exact special
-            // sprite is a later visual pass.
-            Sprite::from_color(Color::srgb(1.0, 0.7, 0.2), Vec2::new(6.0, 16.0)),
+            // Canon spriteSpecial (shptaugl.cpp:110): the 64 rotation
+            // frames extracted as 072_rle..135_rle (after the 64 hull
+            // frames 008..071).
+            rot_shot_from((72..136).map(|i| assets.load(format!("ships/taugl/sprites/{i:03}_rle.png"))).collect()),
             Transform::from_translation(muzzle.extend(0.5)),
             (
                 RigidBody::Dynamic,
@@ -11619,7 +11732,7 @@ fn tick_taugl_special(
 fn tick_tauar_primary(
     mut commands: Commands,
     time: Res<Time<Physics>>,
-    slot_inputs: Res<input::SlotInputs>,
+    assets: Res<AssetServer>, slot_inputs: Res<input::SlotInputs>,
     rand: crate::rng::SimRand,
     mut ships: Query<(
         Entity,
@@ -11701,15 +11814,17 @@ fn tick_tauar_primary(
         let shot_life = (eff_range * rmul) / shot_speed;
         let init_angle = dir.y.atan2(dir.x) - FRAC_PI_2;
         let damage = if is_sap { 0 } else { 1 };
-        let color = if is_sap {
-            Color::srgb(0.45, 0.8, 1.0) // icy sap pellet
-        } else {
-            Color::srgb(0.85, 0.92, 1.0) // pale damage pellet
-        };
 
+        // Canon spriteWeapon (shptauar.cpp:242, animate()): one of four
+        // 20-frame sets (index_base = random%4 × 20), frame advancing
+        // with d/range, drawn unrotated. The set is picked from the
+        // already-drawn muzzle jitter so no extra RNG is consumed; the
+        // glow_ copies carry the additive art's luminance as alpha.
+        let variant = (((rx + 12.0) * 7.0) as u32) % 4;
         let mut ec = commands.spawn((
             Projectile { owner: entity, damage, lifetime: shot_life },
-            Sprite::from_color(color, Vec2::new(3.0, 10.0)),
+            anim_shot(&assets, &format!("ships/tauar/sprites/glow_a{variant}_"), 0, 20, shot_life / 20.0, true),
+            ShotUpright,
             Transform::from_translation(muzzle.extend(0.5)),
             (
                 RigidBody::Dynamic,
