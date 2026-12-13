@@ -12670,7 +12670,9 @@ pub(crate) fn handle_projectile_hits(
             // projectile's last position (asteroid kaboom sprite,
             // smaller scale) before despawn.
             if let Ok(proj_pos) = proj_positions.get(proj_entity) {
-                spawn_asteroid_explosion(&mut commands, &assets, proj_pos.0, 14.0);
+                // Bigger hits, bigger booms (see vfx BOOM_TIERS).
+                let r = (5.0 + 4.0 * damage.max(0) as f32).clamp(7.0, 44.0);
+                spawn_asteroid_explosion(&mut commands, &assets, proj_pos.0, r);
             }
             if let Ok(mut ec) = commands.get_entity(proj_entity) {
                 ec.sim_despawn();
@@ -12770,6 +12772,7 @@ fn tick_shield(
 ///   - Decrement the timer; remove the component when expired.
 fn tick_point_defense(
     mut commands: Commands,
+    mut lasers: Option<ResMut<crate::vfx::LaserHits>>,
     time: Res<Time<Physics>>,
     assets: Res<AssetServer>,
     spatial: avian2d::prelude::SpatialQuery,
@@ -12840,6 +12843,9 @@ fn tick_point_defense(
                 // camera (target via min-image off the firer so it spans
                 // the short way across a seam).
                 let rel = crate::physics::min_image(target_pos - firer_pos.0);
+                if let Some(l) = lasers.as_deref_mut() {
+                    l.hit(firer_pos.0, target_pos, Color::srgb(0.4, 0.9, 1.0));
+                }
                 let target_img = firer_img + rel;
                 let len = rel.length().max(1.0);
                 let mid = (firer_img + target_img) * 0.5;
@@ -12994,7 +13000,7 @@ fn tick_attached_damage_zones(
 /// instantly stop on its own hull.
 fn tick_beams(
     mut commands: Commands,
-    time: Res<Time<Physics>>,
+    (time, mut lasers): (Res<Time<Physics>>, Option<ResMut<crate::vfx::LaserHits>>),
     spatial: avian2d::prelude::SpatialQuery,
     mut beams: Query<
         (Entity, &mut Beam, &mut Transform, &mut Sprite),
@@ -13092,6 +13098,9 @@ fn tick_beams(
             Some(ref h) => (h.distance, Some(h.entity)),
             None => (beam.range, None),
         };
+        if let (Some(l), Some(_)) = (lasers.as_deref_mut(), hit_target) {
+            l.hit(world_origin, world_origin + *dir * hit_t, beam.color);
+        }
 
         // Apply damage to the hit entity if it's a ship and not a
         // friendly. Damage is rate-limited to the canonical SC2
@@ -14175,6 +14184,7 @@ fn tick_zap_flashes(
 ///   - If the owner is gone, despawn.
 fn tick_chmmr_satellites(
     mut commands: Commands,
+    mut lasers: Option<ResMut<crate::vfx::LaserHits>>,
     time: Res<Time<Physics>>,
     ult: Res<crate::ultimate::UltimateState>,
     mut sats: Query<(Entity, &mut ChmmrSatellite, &mut Transform, &mut Position)>,
@@ -14307,6 +14317,9 @@ fn tick_chmmr_satellites(
         // Visual zap line from satellite to target. Sprite is a
         // thin rectangle aligned along the (target - sat) vector;
         // `tick_zap_flashes` fades it out and despawns it.
+        if let Some(l) = lasers.as_deref_mut() {
+            l.hit(world, target_pos, Color::srgb(0.7, 0.95, 1.0));
+        }
         let delta = target_pos - world;
         let len = delta.length().max(1.0);
         let mid = (world + target_pos) * 0.5;
@@ -15186,6 +15199,28 @@ pub fn spawn_asteroid_explosion(
     pos: Vec2,
     radius: f32,
 ) {
+    spawn_explosion_entity(commands, assets, pos, radius);
+    // Canon plays a size-indexed BOOM sample on a body's death
+    // (mcbodies.cpp: `play_sound(melee[MELEE_BOOM + i])`). Map the
+    // explosion radius to one of the four `boom_pl0N` clips and fire a
+    // throwaway audio entity. Runs wherever the explosion is spawned —
+    // host, solo, and the guest's `ExplosionSpawn` mirror path all call
+    // here — so the kaboom is heard on every screen.
+    let boom = ((radius / 8.0) as i32 - 1).clamp(0, 3) + 1;
+    commands.spawn((
+        AudioPlayer::<AudioSource>(assets.load(format!("sfx/boom_pl{boom:02}.wav"))),
+        PlaybackSettings::DESPAWN,
+    ));
+}
+
+/// The KABOOM sprite entity alone (no sound). The particle burst is
+/// added by `vfx::explosion_bursts`.
+pub fn spawn_explosion_entity(
+    commands: &mut Commands,
+    assets: &AssetServer,
+    pos: Vec2,
+    radius: f32,
+) -> Entity {
     let frames: Vec<Handle<Image>> = (0..20u32)
         .map(|i| {
             let path = format!("asteroids/explosion/kaboom_{:02}.png", i);
@@ -15206,18 +15241,8 @@ pub fn spawn_asteroid_explosion(
             ..default()
         },
         Transform::from_translation(pos.extend(0.15)),
-    ));
-    // Canon plays a size-indexed BOOM sample on a body's death
-    // (mcbodies.cpp: `play_sound(melee[MELEE_BOOM + i])`). Map the
-    // explosion radius to one of the four `boom_pl0N` clips and fire a
-    // throwaway audio entity. Runs wherever the explosion is spawned —
-    // host, solo, and the guest's `ExplosionSpawn` mirror path all call
-    // here — so the kaboom is heard on every screen.
-    let boom = ((radius / 8.0) as i32 - 1).clamp(0, 3) + 1;
-    commands.spawn((
-        AudioPlayer::<AudioSource>(assets.load(format!("sfx/boom_pl{boom:02}.wav"))),
-        PlaybackSettings::DESPAWN,
-    ));
+    ))
+    .id()
 }
 
 /// Ship-vs-asteroid collisions are deliberately NOT handled here:

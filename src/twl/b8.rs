@@ -2776,6 +2776,7 @@ fn pose_b8_hulls(
 #[allow(clippy::type_complexity)]
 fn draw_b8(
     mut gizmos: Gizmos,
+    mut lasers: ResMut<crate::vfx::LaserHits>,
     time: Res<Time>,
     states: Query<(&B8State, &ShipClass, &Position, &Rotation)>,
     trails: Query<(&Position, &LinearVelocity), With<VuvTrail>>,
@@ -2784,7 +2785,9 @@ fn draw_b8(
     for (st, class, pos, rot) in &states {
         for f in &st.fx {
             let b = f.a + md(f.a, f.b);
-            gizmos.line_2d(f.a, b, Color::srgb(f.color[0], f.color[1], f.color[2]));
+            let c = Color::srgb(f.color[0], f.color[1], f.color[2]);
+            lasers.line(f.a, b, c);
+            gizmos.line_2d(f.a, b, c);
         }
         match class {
             ShipClass::Uosli => {

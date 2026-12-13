@@ -2624,6 +2624,7 @@ fn tick_b6_upkeep(mut commands: Commands, time: Res<Time<Physics>>, mut states: 
 #[allow(clippy::type_complexity)]
 fn draw_b6(
     mut gizmos: Gizmos,
+    mut hits: ResMut<crate::vfx::LaserHits>,
     states: Query<(&B6State, &ShipClass)>,
     ship_pos: Query<&Position, With<Ship>>,
     bolts: Query<&QuawrBolt>,
@@ -2634,6 +2635,7 @@ fn draw_b6(
 ) {
     for (st, class) in &states {
         for f in &st.fx {
+            hits.line(f.a, f.a + md(f.a, f.b), rgb(f.color));
             gizmos.line_2d(f.a, f.a + md(f.a, f.b), rgb(f.color));
         }
         if *class == ShipClass::Strsc {
@@ -2651,6 +2653,7 @@ fn draw_b6(
         }
     }
     for l in &lasers {
+        hits.line(l.a, l.a + md(l.a, l.b), rgb(l.color));
         gizmos.line_2d(l.a, l.a + md(l.a, l.b), rgb(l.color));
     }
     let rope = [[0.33, 1.0, 1.0], [1.0, 0.33, 0.33], [1.0, 0.33, 1.0]];

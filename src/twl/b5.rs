@@ -2264,6 +2264,7 @@ fn pose_b5_hulls(
 #[allow(clippy::type_complexity)]
 fn draw_b5(
     mut gizmos: Gizmos,
+    mut lasers: ResMut<crate::vfx::LaserHits>,
     time: Res<Time>,
     states: Query<(&B5State, &ShipClass, &Position)>,
     habs: Query<&Habitat>,
@@ -2273,7 +2274,9 @@ fn draw_b5(
     for (st, class, pos) in &states {
         for f in &st.fx {
             let b = f.a + md(f.a, f.b);
-            gizmos.line_2d(f.a, b, Color::srgb(f.color[0], f.color[1], f.color[2]));
+            let c = Color::srgb(f.color[0], f.color[1], f.color[2]);
+            lasers.line(f.a, b, c);
+            gizmos.line_2d(f.a, b, c);
         }
         // Narool sparks after a contact (red fading to blue).
         if *class == ShipClass::Narlu && st.timer_a > 0.0 {
@@ -2292,7 +2295,9 @@ fn draw_b5(
     for h in &habs {
         for f in &h.fx {
             let b = f.a + md(f.a, f.b);
-            gizmos.line_2d(f.a, b, Color::srgb(f.color[0], f.color[1], f.color[2]));
+            let c = Color::srgb(f.color[0], f.color[1], f.color[2]);
+            lasers.line(f.a, b, c);
+            gizmos.line_2d(f.a, b, c);
         }
     }
     for p in &poisoned {

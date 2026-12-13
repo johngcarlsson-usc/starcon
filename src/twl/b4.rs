@@ -2205,17 +2205,21 @@ fn draw_lines(
     ships: Query<(&Transform, &Rotation, &ShipClass, Option<&Battery>), With<Ship>>,
     lazels: Query<&LazelLaser>,
     cuts: Query<&CutLaser>,
+    mut lasers: ResMut<crate::vfx::LaserHits>,
 ) {
     for l in &lazels {
         let Ok((t, rot, ..)) = ships.get(l.owner) else { continue };
         let (off, _) = crystal(l.crystal as usize);
         let a = local(t.translation.truncate(), rot, off);
         let c = l.tint as f32 / 255.0;
-        gizmos.line_2d(a, a + Vec2::from_angle(l.angle) * l.len, Color::srgb(160.0 / 255.0 + c, 120.0 / 255.0 + c, (175.0 / 255.0 + c).min(1.0)));
+        let col = Color::srgb(160.0 / 255.0 + c, 120.0 / 255.0 + c, (175.0 / 255.0 + c).min(1.0));
+        lasers.line(a, a + Vec2::from_angle(l.angle) * l.len, col);
+        gizmos.line_2d(a, a + Vec2::from_angle(l.angle) * l.len, col);
     }
     for l in &cuts {
         let Ok((t, rot, ..)) = ships.get(l.owner) else { continue };
         let a = local(t.translation.truncate(), rot, l.off);
+        lasers.line(a, a + fwd(rot) * l.len, Color::srgb(0.0, 0.67, 0.0));
         gizmos.line_2d(a, a + fwd(rot) * l.len, Color::srgb(0.0, 0.67, 0.0));
     }
     for (t, rot, class, batt) in &ships {

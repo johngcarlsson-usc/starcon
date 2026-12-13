@@ -2658,9 +2658,11 @@ fn draw_lasers(
     mut a: Query<(&B1Laser, &mut Transform, &mut Sprite), (Without<AlcLaser>, Without<ChmbLaser>)>,
     mut b: Query<(&AlcLaser, &mut Transform, &mut Sprite), (Without<B1Laser>, Without<ChmbLaser>)>,
     mut c: Query<(&ChmbLaser, &mut Transform, &mut Sprite), (Without<B1Laser>, Without<AlcLaser>)>,
+    mut lasers: ResMut<crate::vfx::LaserHits>,
 ) {
     for (l, mut t, mut s) in &mut a {
         line_xf(l.from, l.dir, l.len, 2.0, &mut t, &mut s);
+        lasers.line(l.from, l.from + l.dir * l.len, s.color);
     }
     for (l, mut t, mut s) in &mut b {
         line_xf(l.pos, l.dir, l.len, 3.0, &mut t, &mut s);
@@ -2668,6 +2670,7 @@ fn draw_lasers(
     }
     for (l, mut t, mut s) in &mut c {
         line_xf(l.from, Vec2::from_angle(l.angle), l.len, 2.0, &mut t, &mut s);
+        lasers.line(l.from, l.from + Vec2::from_angle(l.angle) * l.len, s.color);
     }
 }
 
