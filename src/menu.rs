@@ -51,6 +51,10 @@ enum MenuAction {
     /// Boss test: a single INVINCIBLE Chmmr (can't die / infinite battery)
     /// for verifying the fight is winnable.
     BossTest,
+    /// Co-op heist: raid the Starbase Vault (2 local players).
+    HeistLocal,
+    /// Heist, one player.
+    HeistSolo,
     SoloVsOneAi,
     SoloVsThreeAi,
     Online,
@@ -159,11 +163,13 @@ fn spawn_menu(mut commands: Commands, windows: Query<&Window>, fonts: Res<UiFont
                     (MenuAction::LocalFour, "Hotseat  4P", "Four-way free-for-all"),
                     (MenuAction::MeleeLocal, "Fleet Melee", "Build fleets, fight ship by ship"),
                     (MenuAction::BossLocal, "Boss Co-op", "Team up against the capital ship"),
+                    (MenuAction::HeistLocal, "Heist Co-op", "Raid the Starbase Vault together"),
                 ]);
                 mode_card(cards, &fonts, "VERSUS AI", ui_theme::AMBER, s, c, &[
                     (MenuAction::SoloVsOneAi, "Duel", "You against one AI captain"),
                     (MenuAction::SoloVsThreeAi, "Free-for-all", "You against three AI captains"),
                     (MenuAction::BossTest, "Boss Test", "Invincible Chmmr vs the boss"),
+                    (MenuAction::HeistSolo, "Heist Solo", "Sneak into the Starbase Vault alone"),
                 ]);
                 mode_card(cards, &fonts, "ONLINE", ui_theme::player_color(2), s, c, &[
                     (MenuAction::Online, "Quick Match", "2-4 players, rollback netcode"),
@@ -344,12 +350,17 @@ fn handle_menu_buttons(
                 | MenuAction::LocalFour
                 | MenuAction::SoloVsOneAi
                 | MenuAction::SoloVsThreeAi
+                | MenuAction::HeistLocal
+                | MenuAction::HeistSolo
         ) {
             commands.insert_resource(crate::netcode::NetRole::Solo);
             commands.insert_resource(crate::netcode::LocalHandle(0));
             commands.remove_resource::<crate::netcode::NetSocket>();
             commands.remove_resource::<crate::rollnet::OnlineMatch>();
         }
+        // Only the heist actions turn the heist on; every other mode
+        // starts from a non-heist config.
+        config.heist = false;
         match action {
             MenuAction::LocalTwo => {
                 *config = MatchConfig::local_two(ShipClass::Earcr, ShipClass::Spael);
@@ -403,6 +414,20 @@ fn handle_menu_buttons(
                 config.boss = true;
                 config.invuln = true;
                 next.set(AppState::InMatch);
+            }
+            MenuAction::HeistLocal | MenuAction::HeistSolo => {
+                // Any ships: picking the right crew for the job is the
+                // strategy layer (docs/coop-missions.md).
+                config.slots = if *action == MenuAction::HeistSolo {
+                    vec![SlotConfig::human(ShipClass::Arisk)]
+                } else {
+                    vec![SlotConfig::human(ShipClass::Arisk), SlotConfig::human(ShipClass::Earcr)]
+                };
+                config.melee = false;
+                config.boss = false;
+                config.invuln = false;
+                config.heist = true;
+                next.set(AppState::ShipSelect);
             }
             MenuAction::SoloVsOneAi => {
                 // Straight 1v1 — player vs a single AI opponent.

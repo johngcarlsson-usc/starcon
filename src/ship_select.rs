@@ -846,6 +846,8 @@ fn spawn_select_ui(
                     t.spawn((Text::new("SELECT YOUR SHIP"), fonts.display(28.0 * s), TextColor(ui_theme::TEXT)));
                     let mode = if st.online.is_some() {
                         "Online match"
+                    } else if config.heist {
+                        "Co-op heist"
                     } else if config.boss {
                         "Boss co-op"
                     } else if st.human[..st.slots].iter().filter(|h| **h).count() == 1 {

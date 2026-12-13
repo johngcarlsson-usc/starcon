@@ -5,6 +5,7 @@ mod collider;
 mod detcheck;
 mod rollback;
 mod rollnet;
+mod heist;
 mod hud;
 mod lobby;
 mod netcode;
@@ -115,6 +116,7 @@ fn main() {
         ))
         .add_plugins(sc3::Sc3Plugin)
         .add_plugins(twl::TwlPlugin)
+        .add_plugins(heist::HeistPlugin)
         .add_plugins((
             ship::ShipPlugin,
             ability::AbilityPlugin,

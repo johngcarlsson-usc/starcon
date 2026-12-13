@@ -1,6 +1,23 @@
 # Co-op heist missions: design notes
 
-Status: idea, not started. Prototype after the TW-Light ports land.
+Status: first prototype playable ("Starbase Vault", `src/heist.rs`). Play it from the main menu (Heist Co-op / Heist Solo) or go straight in with `?heist=<ship>,<ship>` on the game URL, e.g. `?heist=arisk,earcr`.
+
+### What the prototype has
+- **Station:** three bays, each holding a data core.
+  - The west and east bays are open but watched by sweeping sentries. A relay outside each bay switches its sentry off for 22 s once you hold it for 3.5 s.
+  - The centre bay is reached through a dog-leg tripwire tunnel (red walls). Its relay is outside the north wall, so one player holds it while another threads the tunnel.
+- **Sight:** sentries see along cones that walls block, and the drawn cone is cut off at walls the same way.
+- **Alarm:** being spotted, touching a tripwire, or shooting a sentry raises it. Sentries then fire at anything in sight, and interceptor drones launch from the station corners every 9 s.
+- **Win and lose:** win with 3/3 cores and every surviving ship in the jump gate. Lose if every ship dies. The post-match line says "Clean job" if you were never detected.
+- **Local play only** (solo or couch co-op), built on the boss mode's parts.
+- **Test autopilot:** `?heist=arisk&heisttest=1` (clean run) and `heisttest=2` (get spotted) check the logic end to end from the log.
+
+### Next steps
+- Walls should block shots.
+- The alarm should calm down after a while without a sighting ("searching").
+- Damaged ships should be revivable or towable.
+- Online co-op on rollback.
+- More missions; tune numbers from playtests.
 
 ## Inspiration
 

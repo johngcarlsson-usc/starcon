@@ -468,7 +468,7 @@ fn confirm_player(
             SlotConfig::fleet_human(fleet)
         })
         .collect();
-    *config = MatchConfig { slots, melee: true, boss: false, invuln: false };
+    *config = MatchConfig { slots, melee: true, boss: false, invuln: false, heist: false };
     tb.active = false;
     info!("melee: starting match with {} fleets", config.slots.len());
     next.set(AppState::InMatch);

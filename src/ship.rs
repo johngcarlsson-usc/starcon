@@ -582,6 +582,10 @@ pub struct MatchConfig {
     /// battery topped up every tick). Used by the "invincible" boss test
     /// option to verify the fight is winnable. Only honoured in boss mode.
     pub invuln: bool,
+    /// Co-op heist mission (`crate::heist`): the human slots raid a walled
+    /// station. Like `boss`, it replaces the player-vs-player winner logic
+    /// and clears the planet and asteroid field.
+    pub heist: bool,
 }
 
 impl MatchConfig {
@@ -593,6 +597,7 @@ impl MatchConfig {
             melee: false,
             boss: false,
             invuln: false,
+            heist: false,
         }
     }
     pub fn slot_count(&self) -> usize {
@@ -3900,7 +3905,9 @@ pub fn spawn_match(
     // the wrap framing. (700 also sits right at the planet's gravity_range, so
     // ships feel no initial pull.)
     use std::f32::consts::{FRAC_PI_2, PI};
-    let spawn_table: [(Vec2, f32); 4] = if config.boss {
+    let spawn_table: [(Vec2, f32); 4] = if config.heist {
+        crate::heist::SPAWNS
+    } else if config.boss {
         // Boss co-op: the capital ship owns the centre/north of the
         // arena (its hull base sits at y≈-700). Muster the whole
         // player fleet to the south in a loose line, all facing north
@@ -3944,8 +3951,9 @@ pub fn spawn_match(
     }
 
     // Boss co-op keeps the arena clear so the capital ship is the
-    // centrepiece — no planet gravity well, no asteroid field.
-    if !config.boss {
+    // centrepiece — no planet gravity well, no asteroid field. Same for
+    // the heist station.
+    if !config.boss && !config.heist {
         spawn_planet(&mut commands, &assets, &mut rng);
         spawn_asteroids(
             &mut commands,
@@ -14357,8 +14365,9 @@ fn replenish_asteroids(
     if role.is_guest() {
         return;
     }
-    // Boss co-op clears the arena of drifting rocks; don't refill it.
-    if config.boss {
+    // Boss co-op and the heist clear the arena of drifting rocks; don't
+    // refill it.
+    if config.boss || config.heist {
         return;
     }
     use std::f32::consts::TAU;

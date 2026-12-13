@@ -745,7 +745,15 @@ fn follow_ships_with_camera(
     // tight fighter-only fit sat a touch too close for the boss arena,
     // so we hold the framing back to a minimum span — enough to read
     // the incoming turret fire and the hull looming north.
-    let span_floor = if config.boss { 1700.0 } else { 200.0 };
+    // The heist wants a wide view too: you need to see sentry cones
+    // sweeping before you fly into them.
+    let span_floor = if config.boss {
+        1700.0
+    } else if config.heist {
+        1300.0
+    } else {
+        200.0
+    };
     let span = (max - min).max(Vec2::splat(span_floor));
 
     // (`win` was computed above, before the sticky-fit check.)
