@@ -217,6 +217,13 @@ def apply_tweaks(mesh, tweaks):
                 v[:, 2] = zm + (v[:, 2] - zm) * (1 + (t["s"] - 1) * f)
             else:
                 v[:, 2] = zm + (v[:, 2] - zm) * t["s"]
+        elif t["op"] == "cutbelow":
+            # delete geometry more than h (fraction of width) below the top
+            # of the hull: Hunyuan sometimes hangs an extruded block under a
+            # flat ship (harra). Only seen from below once removed.
+            ztop = float(np.percentile(v[:, 2], 99.5))
+            keep = v[:, 2] >= ztop - t["h"] * wx
+            faces = faces[keep[faces].all(axis=1)]
         elif t["op"] == "clipz":
             # delete geometry far above/below the hull's main plane (e.g. a
             # second ring Hunyuan crossed through a flat ring): keep faces
