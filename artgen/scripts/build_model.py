@@ -92,6 +92,59 @@ def strip_rim(rgba, frac=0.012):
     return out
 
 
+NO_SEAMS = set()  # ships that should stay one smooth piece (organic hulls)
+
+
+def part_seams(rgba, k=7, min_frac=0.004):
+    """Split the concept's hull into colour parts and return
+    (labels HxW int, groove HxW float 0..1): groove is 1 on the border
+    between two parts and falls to 0 a few px away. Used to cut seams and
+    height steps into the model so it reads as separate pieces fastened
+    together, not one carved block."""
+    a = rgba[:, :, 3] > 127
+    H, W = a.shape
+    small = cv2.resize(rgba[:, :, :3], (W // 2, H // 2), interpolation=cv2.INTER_AREA)
+    small = cv2.bilateralFilter(small, 9, 40, 9)
+    lab = cv2.cvtColor(small, cv2.COLOR_RGB2LAB).astype(np.float32)
+    lab[:, :, 0] *= 0.5  # shading matters less than hue
+    am = cv2.resize(a.astype(np.uint8), (W // 2, H // 2), interpolation=cv2.INTER_NEAREST) > 0
+    pts = lab[am]
+    if len(pts) < 100:
+        return np.zeros((H, W), int), np.zeros((H, W), np.float32)
+    cv2.setRNGSeed(1)
+    _, lbl, _ = cv2.kmeans(pts, k, None, (cv2.TERM_CRITERIA_EPS + cv2.TERM_CRITERIA_MAX_ITER, 30, 0.5),
+                           3, cv2.KMEANS_PP_CENTERS)
+    cl = np.full(am.shape, -1, np.int32)
+    cl[am] = lbl.ravel()
+    # connected regions per colour cluster; small ones merge into neighbours
+    parts = np.zeros(am.shape, np.int32)
+    n = 0
+    for c in range(k):
+        m = cv2.morphologyEx((cl == c).astype(np.uint8), cv2.MORPH_OPEN, np.ones((5, 5), np.uint8))
+        cnt, cc, st, _ = cv2.connectedComponentsWithStats(m)
+        for i in range(1, cnt):
+            if st[i, 4] >= min_frac * am.sum():
+                n += 1
+                parts[cc == i] = n
+    if n < 2:
+        return np.zeros((H, W), int), np.zeros((H, W), np.float32)
+    # grow parts over the unassigned hull pixels (nearest part)
+    _, near = cv2.distanceTransformWithLabels((parts == 0).astype(np.uint8), cv2.DIST_L2, 5,
+                                              labelType=cv2.DIST_LABEL_PIXEL)
+    ys, xs = np.nonzero(parts)
+    idx = np.zeros(near.max() + 1, np.int64)
+    idx[near[ys, xs]] = np.arange(len(ys))
+    parts = np.where(am, parts[ys[idx[near]], xs[idx[near]]], 0)
+    parts = cv2.resize(parts.astype(np.float32), (W, H), interpolation=cv2.INTER_NEAREST).astype(int)
+    parts[~a] = 0
+    edge = np.zeros((H, W), np.uint8)
+    edge[:, 1:] |= (parts[:, 1:] != parts[:, :-1]) & (parts[:, 1:] > 0) & (parts[:, :-1] > 0)
+    edge[1:, :] |= (parts[1:, :] != parts[:-1, :]) & (parts[1:, :] > 0) & (parts[:-1, :] > 0)
+    d = cv2.distanceTransform(1 - edge, cv2.DIST_L2, 5)
+    wpx = 0.004 * max(H, W)
+    return parts, np.exp(-(d / wpx) ** 2).astype(np.float32)
+
+
 def fill_background(rgba):
     a = rgba[:, :, 3] > 127
     _, lab = cv2.distanceTransformWithLabels((~a).astype(np.uint8), cv2.DIST_L2, 5,
@@ -213,6 +266,10 @@ def main():
     ap.add_argument("code")
     ap.add_argument("--faces", type=int, default=60000)
     ap.add_argument("--tex", type=int, default=1024)
+    ap.add_argument("--seams", action="store_true",
+                    help="experimental: cut seams and height steps between colour parts "
+                         "(tested 2026-12-12 on kzedr and conca: ragged, crumpled look; off by default)")
+    ap.add_argument("--step", type=float, default=0.012, help="part height step, fraction of width")
     a = ap.parse_args()
 
     raw = trimesh.load(WORK / "models" / f"{a.code}_raw.glb", force="mesh")
@@ -242,6 +299,18 @@ def main():
     # Hunyuan models in most detail; keep +Z, but flip if the mesh is mirrored
     # relative to the concept (checked by IoU above). Recompute mesh.
     mesh = trimesh.Trimesh(v0 @ m.T, raw.faces, process=True)
+    # Hunyuan sometimes extrudes a top-down outline into a tall column (vuxin
+    # came out 2.6x taller than long). A ship taller than 0.6x its larger
+    # top-down dimension is squashed to 0.45x, unless ship_build.json says
+    # {"keep_height": true}.
+    ex = mesh.extents
+    bopt = json.loads((ARTGEN / "ship_build.json").read_text()).get(a.code, {}) if (ARTGEN / "ship_build.json").exists() else {}
+    if ex[2] > 0.6 * max(ex[0], ex[1]) and not bopt.get("keep_height"):
+        f = 0.45 * max(ex[0], ex[1]) / ex[2]
+        vz = mesh.vertices.copy()
+        vz[:, 2] *= f
+        mesh = trimesh.Trimesh(vz, mesh.faces, process=False)
+        print(f"{a.code}: too tall ({ex[2] / max(ex[0], ex[1]):.1f}x its length); height scaled by {f:.2f}")
     tweaks = json.loads(TWEAKS.read_text()).get(a.code, []) if TWEAKS.exists() else []
     base_bounds = mesh.bounds.copy()  # texture registration uses the untweaked bbox
     if tweaks:
@@ -255,6 +324,26 @@ def main():
     H, W = rgba.shape[:2]
     u = (bx0 + (mesh.vertices[:, 0] - lo[0]) / (hi[0] - lo[0]) * (bx1 - bx0)) / W
     py = by0 + (hi[1] - mesh.vertices[:, 1]) / (hi[1] - lo[1]) * (by1 - by0)
+    seams = a.seams and a.code not in NO_SEAMS
+    if seams:
+        parts, groove = part_seams(rgba)
+        seams = parts.max() >= 2
+    if seams:
+        # Each colour part is raised or lowered a little (its thickness grows
+        # or shrinks about the mid-plane), so neighbouring parts meet at a
+        # step like separate plates; the groove pinches the surface in.
+        rng = np.random.default_rng(7)
+        offs = np.r_[0.0, rng.uniform(-1, 1, parts.max())]
+        offmap = cv2.GaussianBlur(offs[parts].astype(np.float32), (0, 0), 1.5)
+        ixs = np.clip((u * W).astype(int), 0, W - 1)
+        iys = np.clip(py.astype(int), 0, H - 1)
+        zmid = float(np.median(mesh.vertices[:, 2]))
+        sign = np.sign(mesh.vertices[:, 2] - zmid)
+        wgt = np.abs(mesh.vertex_normals[:, 2])  # walls stay put
+        step = a.step * (hi[0] - lo[0])
+        vz = mesh.vertices.copy()
+        vz[:, 2] += sign * wgt * (step * offmap[iys, ixs] - 1.2 * step * groove[iys, ixs])
+        mesh = trimesh.Trimesh(vz, mesh.faces, process=False)
     # Steep faces (walls, dome rims) would sample the concept's outline and
     # highlight pixels and smear them down the wall. Pull their texture
     # lookup inward (along the gradient of the inside-distance field) by up to
@@ -299,8 +388,20 @@ def main():
         py = np.where(wall, spot_y, py)
     u = px / W
     v = 1.0 - py / H
-    tex = Image.fromarray(fill_background(strip_rim(rgba))).resize((a.tex, a.tex), Image.LANCZOS)
-    mat = trimesh.visual.material.PBRMaterial(baseColorTexture=tex, metallicFactor=0.35,
+    base = strip_rim(rgba)
+    normal_tex = None
+    if seams:
+        # dark seam line in the colour + a groove in the normal map
+        g = cv2.GaussianBlur(groove, (0, 0), 1.0)
+        base = base.copy()
+        base[:, :, :3] = (base[:, :, :3] * (1 - 0.6 * g[:, :, None])).astype(np.uint8)
+        hgt = -g * 6.0  # groove depth in px
+        gy_, gx_ = np.gradient(cv2.GaussianBlur(hgt, (0, 0), 1.2))
+        nrm = np.dstack([-gx_, gy_, np.ones_like(gx_)])  # image y is down, v is up
+        nrm /= np.linalg.norm(nrm, axis=2, keepdims=True)
+        normal_tex = Image.fromarray(((nrm * 0.5 + 0.5) * 255).astype(np.uint8)).resize((a.tex, a.tex), Image.LANCZOS)
+    tex = Image.fromarray(fill_background(base)).resize((a.tex, a.tex), Image.LANCZOS)
+    mat = trimesh.visual.material.PBRMaterial(baseColorTexture=tex, normalTexture=normal_tex, metallicFactor=0.35,
                                               roughnessFactor=0.55, doubleSided=True)
     mesh.visual = trimesh.visual.TextureVisuals(uv=np.c_[u, v], material=mat)
     out = WORK / "models" / f"{a.code}.glb"

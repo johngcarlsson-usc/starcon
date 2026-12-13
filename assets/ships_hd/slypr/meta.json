@@ -1,0 +1,12 @@
+{
+  "code": "slypr",
+  "frames": 64,
+  "scale": 2,
+  "orig_w": 100,
+  "orig_h": 100,
+  "hd_w": 200,
+  "hd_h": 200,
+  "source": "concept: Qwen-Image-Edit Rapid AIO v23 (s1c); 2D route: concept rotated, no 3D model",
+  "notes": "2D route: the hull is a lacy lattice a mesh cannot represent; lighting rotates with the ship",
+  "palette": 96
+}
