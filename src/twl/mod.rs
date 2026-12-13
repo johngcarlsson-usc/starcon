@@ -162,9 +162,11 @@ impl Plugin for TwlPlugin {
         app.init_resource::<LaserWorld>();
         app.add_systems(
             FixedUpdate,
-            gather_laser_world
+            (twl_hittable_contacts, gather_laser_world)
+                .chain()
                 .after(crate::input::SlotInputProducerSet)
                 .before(TwlSimSet)
+                .before(crate::ship::handle_projectile_hits)
                 .run_if(crate::netcode::role_is_authoritative),
         );
         app.add_plugins(b1::BatchPlugin);
@@ -179,6 +181,10 @@ impl Plugin for TwlPlugin {
 }
 
 pub(crate) fn register_rollback(app: &mut App) {
+    {
+        use crate::rollback::RollbackAppExt;
+        app.rollback_component::<TwlHittable>().rollback_component::<TwlDestroyed>();
+    }
     b1::register_rollback(app);
     b2::register_rollback(app);
     b3::register_rollback(app);
@@ -204,6 +210,9 @@ pub enum LaserHitKind {
     Asteroid,
     /// A planet: blocks the beam, takes no damage.
     Planet,
+    /// A non-`Projectile` batch object carrying `TwlHittable`: the beam's
+    /// damage comes off its armour.
+    Object,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -223,6 +232,7 @@ struct Obstacle {
     kind: LaserHitKind,
     armour: i32,
     alive: bool,
+    hit: Option<TwlHittable>,
 }
 
 /// Snapshot of every non-ship object a laser can stop on, gathered once
@@ -262,7 +272,7 @@ impl LaserWorld {
         let side = side_of_slot(slot);
         let mut best: Option<LaserHit> = None;
         for ob in &self.obs {
-            if !ob.alive || (ob.kind == LaserHitKind::Shot && ob.side == side) {
+            if !ob.alive || (matches!(ob.kind, LaserHitKind::Shot | LaserHitKind::Object) && ob.side == side) {
                 continue;
             }
             if let Some(t) = ray_circle_wrapped(o, d, len, ob.pos, ob.r) {
@@ -289,6 +299,17 @@ impl LaserWorld {
                 ob.alive = false;
                 crate::ship::spawn_asteroid_explosion(commands, assets, ob.pos, 24.0);
                 commands.entity(ob.e).sim_despawn();
+            }
+            LaserHitKind::Object => {
+                let Some(mut h) = ob.hit else { return };
+                h.armour = h.armour.saturating_sub(dmg);
+                ob.hit = Some(h);
+                if h.armour <= 0 {
+                    ob.alive = false;
+                    destroy_hittable(commands, assets, ob.e, &h, ob.pos);
+                } else {
+                    commands.entity(ob.e).try_insert(h);
+                }
             }
             LaserHitKind::Shot => {
                 let left = ob.armour - dmg;
@@ -346,8 +367,21 @@ fn gather_laser_world(
     planets: Query<(Entity, &crate::ship::Planet, &avian2d::prelude::Position)>,
     ships: Query<&crate::ship::Ship>,
     torpedoes: Query<(), With<crate::ship::AlaryTorpedo>>,
+    objects: Query<(Entity, &TwlHittable, &avian2d::prelude::Position), Without<TwlDestroyed>>,
 ) {
     lw.obs.clear();
+    for (e, h, pos) in &objects {
+        lw.obs.push(Obstacle {
+            e,
+            side: side_of_slot(h.slot),
+            pos: pos.0,
+            r: h.radius,
+            kind: LaserHitKind::Object,
+            armour: h.armour,
+            alive: true,
+            hit: Some(*h),
+        });
+    }
     for (e, p, pos, aabb, armour) in &shots {
         if torpedoes.get(e).is_ok() {
             continue;
@@ -363,13 +397,177 @@ fn gather_laser_world(
             kind: LaserHitKind::Shot,
             armour: armour.map_or(crate::ship::DEFAULT_SHOT_ARMOUR, |a| a.0),
             alive: true,
+            hit: None,
         });
     }
     for (e, a, pos) in &rocks {
-        lw.obs.push(Obstacle { e, side: u64::MAX, pos: pos.0, r: a.radius, kind: LaserHitKind::Asteroid, armour: 1, alive: true });
+        lw.obs.push(Obstacle { e, side: u64::MAX, pos: pos.0, r: a.radius, kind: LaserHitKind::Asteroid, armour: 1, alive: true, hit: None });
     }
     for (e, p, pos) in &planets {
-        lw.obs.push(Obstacle { e, side: u64::MAX, pos: pos.0, r: p.radius, kind: LaserHitKind::Planet, armour: i32::MAX, alive: true });
+        lw.obs.push(Obstacle { e, side: u64::MAX, pos: pos.0, r: p.radius, kind: LaserHitKind::Planet, armour: i32::MAX, alive: true, hit: None });
     }
     lw.obs.sort_by_key(|o| o.e.to_bits());
+}
+
+// ---------------------------------------------------------------------
+// Hittable batch objects (shots / deployables that aren't `Projectile`s)
+// ---------------------------------------------------------------------
+
+/// A TW-Light shot or deployable that is not a `crate::ship::Projectile`
+/// (so the engine's shot-vs-shot pass ignores it) but that canon puts in
+/// an object layer: enemy shots and lasers hit it, and (mass 0) planets
+/// destroy it. `twl_hittable_contacts` resolves enemy-shot and planet
+/// contacts; `LaserWorld` resolves laser hits. Same-slot shots and lasers
+/// pass through (`collide_flag_sameship = 0`).
+#[derive(Component, Debug, Clone, Copy)]
+pub struct TwlHittable {
+    pub slot: usize,
+    /// Contact / laser radius (world units).
+    pub radius: f32,
+    /// Remaining armour; at 0 the object is destroyed.
+    pub armour: i32,
+    /// Damage it deals back to an enemy shot touching it (canon
+    /// `damage_factor`); 0 for inert objects.
+    pub damage: i32,
+    /// Canon `isblockingweapons`: an enemy shot touching it always dies
+    /// (true for plain `SpaceObject`s, false for `Shot`s).
+    pub blocks: bool,
+    /// Whether `twl_hittable_contacts` resolves enemy-shot contacts (false
+    /// when the batch handles them itself).
+    pub shots: bool,
+    /// Canon mass-0 body: a planet destroys it on contact.
+    pub planet: bool,
+    /// At armour 0: true → explosion of `boom` radius + despawn; false →
+    /// tag it `TwlDestroyed` and let the batch finish it (e.g. detonate).
+    pub despawn: bool,
+    /// Explosion radius on destruction (0 = none).
+    pub boom: f32,
+}
+
+impl TwlHittable {
+    /// A canon `Shot` with `armour`, dealing `damage` to enemy shots it
+    /// touches, killed by planets, removed with a small spark.
+    pub fn shot(slot: usize, radius: f32, armour: i32, damage: i32) -> Self {
+        Self { slot, radius, armour, damage, blocks: false, shots: true, planet: true, despawn: true, boom: 7.0 }
+    }
+}
+
+/// Set on a `TwlHittable` whose armour ran out when `despawn` is false; the
+/// owning batch reacts (detonates it) and despawns it.
+#[derive(Component, Debug, Clone, Copy)]
+pub struct TwlDestroyed;
+
+fn destroy_hittable(commands: &mut Commands, assets: &AssetServer, e: Entity, h: &TwlHittable, pos: Vec2) {
+    use crate::rollback::SimDespawnExt;
+    if h.despawn {
+        if h.boom > 0.0 {
+            crate::ship::spawn_asteroid_explosion(commands, assets, pos, h.boom);
+        }
+        commands.entity(e).sim_despawn();
+    } else {
+        commands.entity(e).try_insert((*h, TwlDestroyed));
+    }
+}
+
+/// Enemy shots and planets touching `TwlHittable` objects (canon
+/// `SpaceObject::collide` → both `inflict_damage`). Objects and shots are
+/// visited in entity order, so the result is deterministic.
+#[allow(clippy::type_complexity)]
+fn twl_hittable_contacts(
+    mut commands: Commands,
+    assets: Res<AssetServer>,
+    mut objects: Query<(Entity, &mut TwlHittable, &avian2d::prelude::Position), Without<TwlDestroyed>>,
+    mut shots: Query<(
+        Entity,
+        &crate::ship::Projectile,
+        &avian2d::prelude::Position,
+        Option<&avian2d::prelude::ColliderAabb>,
+        Option<&mut crate::ship::ShotArmour>,
+    )>,
+    planets: Query<(&crate::ship::Planet, &avian2d::prelude::Position)>,
+    ships: Query<&crate::ship::Ship>,
+    torpedoes: Query<(), With<crate::ship::AlaryTorpedo>>,
+) {
+    use crate::rollback::SimDespawnExt;
+    if objects.is_empty() {
+        return;
+    }
+    struct S {
+        e: Entity,
+        side: u64,
+        pos: Vec2,
+        r: f32,
+        damage: i32,
+        armour: i32,
+        alive: bool,
+        touched: bool,
+    }
+    let mut list: Vec<S> = shots
+        .iter()
+        .filter(|(e, ..)| torpedoes.get(*e).is_err())
+        .map(|(e, p, pos, aabb, armour)| S {
+            e,
+            side: ships.get(p.owner).map_or(p.owner.to_bits() | (1 << 63), |s| side_of_slot(s.player_slot)),
+            pos: pos.0,
+            r: aabb.map_or(5.0, |a| {
+                let h = a.size() * 0.5;
+                ((h.x + h.y) * 0.5).max(2.0)
+            }),
+            damage: p.damage.max(0),
+            armour: armour.map_or(crate::ship::DEFAULT_SHOT_ARMOUR, |a| a.0),
+            alive: true,
+            touched: false,
+        })
+        .collect();
+    list.sort_by_key(|s| s.e.to_bits());
+    let mut planet_list: Vec<(Vec2, f32)> = planets.iter().map(|(p, pos)| (pos.0, p.radius)).collect();
+    planet_list.sort_by_key(|p| crate::rng::pos_key(p.0));
+    let mut order: Vec<Entity> = objects.iter().map(|(e, ..)| e).collect();
+    order.sort_by_key(|e| e.to_bits());
+    for oe in order {
+        let Ok((_, mut h, pos)) = objects.get_mut(oe) else { continue };
+        let at = pos.0;
+        if h.planet && planet_list.iter().any(|(pp, pr)| crate::physics::min_image(*pp - at).length() < pr + h.radius) {
+            let hh = *h;
+            destroy_hittable(&mut commands, &assets, oe, &hh, at);
+            continue;
+        }
+        if !h.shots {
+            continue;
+        }
+        let side = side_of_slot(h.slot);
+        let mut dead = false;
+        for s in list.iter_mut() {
+            if !s.alive || s.side == side {
+                continue;
+            }
+            let r = h.radius + s.r;
+            if crate::physics::min_image(s.pos - at).length_squared() > r * r {
+                continue;
+            }
+            h.armour = h.armour.saturating_sub(s.damage);
+            s.armour -= h.damage.max(0);
+            s.touched = true;
+            if h.blocks || s.armour <= 0 {
+                s.alive = false;
+                crate::ship::spawn_asteroid_explosion(&mut commands, &assets, s.pos, 7.0);
+                commands.entity(s.e).sim_despawn();
+            }
+            if h.armour <= 0 {
+                dead = true;
+                break;
+            }
+        }
+        if dead {
+            let hh = *h;
+            destroy_hittable(&mut commands, &assets, oe, &hh, at);
+        }
+    }
+    for s in list.iter().filter(|s| s.alive && s.touched) {
+        if let Ok((.., Some(mut a))) = shots.get_mut(s.e) {
+            a.0 = s.armour;
+        } else {
+            commands.entity(s.e).try_insert(crate::ship::ShotArmour(s.armour));
+        }
+    }
 }

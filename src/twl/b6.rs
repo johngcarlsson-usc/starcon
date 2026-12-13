@@ -2416,6 +2416,10 @@ fn tick_taubo(
                 spin: 0.0,
                 armour: 3.0,
             });
+            // `TauBomberBomb` is a Missile (armour 3, no contact damage):
+            // enemy shots pass through wearing it down, lasers too; when it
+            // dies it detonates if armed (`animateExplosion`), else pops.
+            commands.entity(b).insert(super::TwlHittable { despawn: false, ..super::TwlHittable::shot(slot, 8.0, 3, 0) });
             st.flag = false;
             batt.current -= s.weapon_drain;
             st.weapon_cd += frames_s(s.weapon_rate as f32);
@@ -2458,7 +2462,7 @@ fn tick_taubo_objects(
     owners: Query<&Ship>,
     all_shots: ShotQuery,
     rocks: RockQuery,
-    mut bombs: Query<(Entity, &mut TauBomb, &Position, &LinearVelocity), Without<Ship>>,
+    mut bombs: Query<(Entity, &mut TauBomb, &Position, &LinearVelocity, Option<&super::TwlHittable>, Has<super::TwlDestroyed>), Without<Ship>>,
 ) {
     let dt = time.delta_secs();
     if bombs.is_empty() {
@@ -2467,14 +2471,14 @@ fn tick_taubo_objects(
     let ships = gather(&info);
     let shots = shot_list(&all_shots, &owners);
     let rock_v = rock_list(&rocks);
-    let mut order: Vec<(Entity, (u32, u32))> = bombs.iter().map(|(e, _, p, _)| (e, bits(p.0))).collect();
+    let mut order: Vec<(Entity, (u32, u32))> = bombs.iter().map(|(e, _, p, ..)| (e, bits(p.0))).collect();
     order.sort_by_key(|o| o.1);
     let mut used: Vec<Entity> = Vec::new();
     let mut blasts: Vec<(Entity, Vec2)> = Vec::new();
     let mut popped: Vec<Entity> = Vec::new();
     for (be, _) in &order {
         let be = *be;
-        let Ok((_, mut b, bp, bv)) = bombs.get_mut(be) else { continue };
+        let Ok((_, mut b, bp, bv, _, shot_down)) = bombs.get_mut(be) else { continue };
         let bp = bp.0;
         if let Some(o) = b.owner {
             if !b.active {
@@ -2518,21 +2522,9 @@ fn tick_taubo_objects(
         // Contact.
         let touch = ships.iter().any(|t| t.slot != b.slot && md(bp, t.pos).length() < t.radius + 8.0)
             || rock_v.iter().any(|(_, rp, rr)| md(bp, *rp).length() < rr + 8.0);
-        let mut dead = touch;
-        if !dead {
-            for (se, sl, spos, dmg) in &shots {
-                if *sl == b.slot || used.contains(se) || md(bp, *spos).length() >= 12.0 {
-                    continue;
-                }
-                used.push(*se);
-                commands.entity(*se).sim_despawn();
-                b.armour -= (*dmg).max(1) as f32;
-                if b.armour <= 0.0 {
-                    dead = true;
-                    break;
-                }
-            }
-        }
+        // Enemy shots / lasers wearing the armour down are resolved by
+        // `twl::twl_hittable_contacts` / `LaserWorld` (`TwlDestroyed`).
+        let dead = touch || shot_down;
         if dead {
             if b.active {
                 blasts.push((be, bp));
@@ -2588,13 +2580,13 @@ fn tick_taubo_objects(
             if gone.contains(oe) || blasts.iter().any(|b| b.0 == *oe) {
                 continue;
             }
-            let Ok((_, ob, op, _)) = bombs.get(*oe) else { continue };
+            let Ok((_, ob, op, _, hit, _)) = bombs.get(*oe) else { continue };
             let d = md(bp, op.0).length();
             if d > blast_r {
                 continue;
             }
             let dmg = (12.0 * (blast_r - d) / blast_r).ceil();
-            if dmg >= ob.armour {
+            if dmg >= hit.map_or(ob.armour, |h| h.armour as f32) {
                 if ob.active {
                     blasts.push((*oe, op.0));
                 } else {

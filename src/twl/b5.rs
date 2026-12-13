@@ -869,6 +869,10 @@ fn tick_moisp(
                 next_release: 5.0,
                 n: 10,
             });
+            // `SpeedMissile` is a HomingMissile ([Special] Armour 2, damage
+            // 0): hittable by enemy shots / lasers and killed by planets
+            // until it latches (then all its collide flags are cleared).
+            commands.entity(m).insert(super::TwlHittable::shot(slot, 12.0, 2, 0));
             batt.current -= s.special_drain;
             st.special_cd += frames_s(s.special_rate as f32);
         }
@@ -948,6 +952,7 @@ fn tick_moisp_missiles(
         if let Some(h) = hit {
             m.releaser = Some(h);
             vel.0 = Vec2::ZERO;
+            commands.entity(me).try_remove::<super::TwlHittable>();
         }
     }
 }

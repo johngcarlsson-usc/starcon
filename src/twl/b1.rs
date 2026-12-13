@@ -201,6 +201,8 @@ pub struct B1Object {
     pub owner: Entity,
     pub slot: usize,
     pub kind: ObjKind,
+    /// Spawn armour (live armour is on its `twl::TwlHittable`).
+    #[allow(dead_code)]
     pub armour: i32,
     pub radius: f32,
     pub age: f32,
@@ -615,6 +617,7 @@ struct ShotInfo {
     e: Entity,
     slot: usize,
     pos: Vec2,
+    #[allow(dead_code)]
     damage: i32,
 }
 
@@ -743,6 +746,9 @@ fn tick_aktgu(
             }
             commands.spawn((
                 B1Object { owner: e, slot, kind: ObjKind::ComSat, armour: 10, radius: 14.0, age: 0.0, timer: 0.0, flag: false },
+                // `AktunComSat`: a SpaceObject (blocks shots) in the special
+                // layer with [Extra] Armour 10; ignores planets.
+                super::TwlHittable { slot, radius: 14.0, armour: 10, damage: 0, blocks: true, shots: true, planet: false, despawn: true, boom: 20.0 },
                 Position(pos.0),
                 Rotation::IDENTITY,
                 Sprite {
@@ -766,7 +772,6 @@ fn tick_aktgu(
 fn tick_objects(
     mut commands: Commands,
     time: Res<Time<Physics>>,
-    assets: Res<AssetServer>,
     info: ShipInfoQuery,
     shots_q: Query<(Entity, &Projectile, &Position)>,
     owners: Query<&Ship>,
@@ -864,40 +869,29 @@ fn tick_objects(
     }
     apply_damage(&mut crews, &dmg);
 
-    // Enemy shots hitting deployables. Resolved in shot-position order.
+    // Enemy shots touching gas clouds (ComSats and buzzsaw mines are
+    // `TwlHittable`: `twl::twl_hittable_contacts` resolves their armour).
+    // Clouds don't block: they just vanish. A missile lured onto this
+    // cloud dies with it. Resolved in shot-position order.
     let mut gone: Vec<Entity> = killed_shots;
-    let mut contacts: Vec<(u64, Entity, Entity, i32)> = Vec::new();
-    for (oe, o, opos, _) in objs.iter() {
+    let mut contacts: Vec<(u64, Entity, Entity)> = Vec::new();
+    for (oe, o, opos, _) in objs.iter().filter(|(_, o, ..)| o.kind == ObjKind::Cloud) {
         for s in shots.iter().filter(|s| s.slot != o.slot) {
             if md(opos.0, s.pos).length() < o.radius + 6.0 {
-                contacts.push((crate::rng::pos_key(s.pos), s.e, oe, s.damage));
+                contacts.push((crate::rng::pos_key(s.pos), s.e, oe));
             }
         }
     }
     contacts.sort_by_key(|c| c.0);
-    for (_, se, oe, d) in contacts {
+    for (_, se, oe) in contacts {
         if gone.contains(&se) || gone.contains(&oe) {
             continue;
         }
-        let Ok((_, mut o, opos, _)) = objs.get_mut(oe) else { continue };
-        if o.kind == ObjKind::Cloud {
-            // Clouds don't block: they just vanish. A missile lured onto
-            // this cloud dies with it.
-            gone.push(oe);
-            commands.entity(oe).sim_despawn();
-            if decoys.get(se).is_ok_and(|d| d.cloud == oe) {
-                gone.push(se);
-                commands.entity(se).sim_despawn();
-            }
-            continue;
-        }
-        gone.push(se);
-        commands.entity(se).sim_despawn();
-        o.armour -= d.max(1);
-        if o.armour <= 0 {
-            gone.push(oe);
-            crate::ship::spawn_asteroid_explosion(&mut commands, &assets, opos.0, 20.0);
-            commands.entity(oe).sim_despawn();
+        gone.push(oe);
+        commands.entity(oe).sim_despawn();
+        if decoys.get(se).is_ok_and(|d| d.cloud == oe) {
+            gone.push(se);
+            commands.entity(se).sim_despawn();
         }
     }
 }
@@ -1596,6 +1590,9 @@ fn tick_bahbu(
         if count < 2 && gate(inputs.pressed(slot, input::INPUT_SPECIAL), st.special_cd, &batt, 4) {
             commands.spawn((
                 B1Object { owner: e, slot, kind: ObjKind::BuzzMine, armour: 10, radius: 15.0, age: 0.0, timer: 0.0, flag: false },
+                // `BahaoidBabyBuzzsaw`: an AnimatedShot (damage 0, [Special]
+                // Armour 10) — enemy shots pass through it, wearing it down.
+                super::TwlHittable { boom: 20.0, ..super::TwlHittable::shot(slot, 15.0, 10, 0) },
                 Position(pos.0),
                 *rot,
                 Sprite {
@@ -1672,6 +1669,9 @@ fn tick_batde(
             let cloud = commands
                 .spawn((
                     B1Object { owner: e, slot, kind: ObjKind::Cloud, armour: 1, radius: 14.0, age: 0.0, timer: 0.0, flag: false },
+                    // `BathaCloud::handle_damage`: any laser hit pops it
+                    // (enemy-shot contacts stay in `tick_objects`).
+                    super::TwlHittable { slot, radius: 14.0, armour: 1, damage: 0, blocks: false, shots: false, planet: true, despawn: true, boom: 0.0 },
                     Position(at),
                     *rot,
                     Sprite {

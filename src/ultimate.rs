@@ -5096,6 +5096,8 @@ pub struct ChmmrSwarm {
     sats: Vec<Entity>,
     trees: Vec<Vec<SwarmEdge>>,
     tree_hit: [bool; 4],
+    /// Hit bursts: (entity, start time, colour index).
+    bursts: Vec<(Entity, f32)>,
     built: bool,
     t: f32,
 }
@@ -5245,6 +5247,9 @@ pub fn tick_chmmr_ultimate(
             for e in swarm.sats.drain(..) {
                 commands.entity(e).try_despawn();
             }
+            for (e, _) in swarm.bursts.drain(..) {
+                commands.entity(e).try_despawn();
+            }
             for tree in swarm.trees.drain(..) {
                 for e in tree {
                     for x in [e.glow, e.core, e.head] {
@@ -5273,9 +5278,9 @@ pub fn tick_chmmr_ultimate(
         let (center, radius) = match enemy {
             Some((_, ep)) => {
                 let d = ep.distance(origin);
-                (origin + (ep - origin) * 0.6, (d * 0.6 + 220.0).max(420.0))
+                (origin + (ep - origin) * 0.55, (d * 0.5 + 150.0).max(330.0))
             }
-            None => (origin, 420.0),
+            None => (origin, 330.0),
         };
         let phase = (origin.x * 0.013 + origin.y * 0.007).fract() * std::f32::consts::TAU;
         let targets = sunflower(center, radius, SWARM_N, phase);
@@ -5350,7 +5355,19 @@ pub fn tick_chmmr_ultimate(
                 };
                 let glow = sp(12.0, Color::srgba(c[0], c[1], c[2], 0.35), 0.32);
                 let core = sp(3.0, Color::srgb(0.6 + c[0] * 0.4, 0.6 + c[1] * 0.4, 0.6 + c[2] * 0.4), 0.33);
-                let head = sp(16.0, Color::WHITE, 0.34);
+                let head = commands
+                    .spawn((
+                        ChmmrSwarmFx,
+                        Sprite {
+                            image: assets.load("ui/glow_dot.png"),
+                            color: Color::srgb(0.75 + c[0] * 0.25, 0.75 + c[1] * 0.25, 0.75 + c[2] * 0.25),
+                            custom_size: Some(Vec2::splat(30.0)),
+                            ..default()
+                        },
+                        Transform::from_translation(pts[a].extend(0.34)),
+                        Visibility::Hidden,
+                    ))
+                    .id();
                 edges.push(SwarmEdge { a, b, t0: start + t0, t1: start + t1, hit_checked: false, glow, core, head });
             }
             trees.push(edges);
@@ -5386,7 +5403,7 @@ pub fn tick_chmmr_ultimate(
             }
             if let Ok((mut xf, mut sp)) = fx.get_mut(e.head) {
                 xf.translation = tip.extend(0.34);
-                sp.custom_size = Some(Vec2::splat(16.0));
+                sp.custom_size = Some(Vec2::splat(30.0));
                 let live = t >= e.t0 && t <= e.t1;
                 commands.entity(e.head).insert(if live { Visibility::Visible } else { Visibility::Hidden });
             }
@@ -5402,6 +5419,14 @@ pub fn tick_chmmr_ultimate(
             }
         }
     }
+    for &(e, t0) in &swarm.bursts {
+        let k = ((t - t0) / 0.45).clamp(0.0, 1.0);
+        if let Ok((mut xf, mut sp)) = fx.get_mut(e) {
+            sp.custom_size = Some(Vec2::splat(40.0 + 200.0 * (1.0 - (1.0 - k).powi(2))));
+            sp.color.set_alpha((1.0 - k).powf(1.5));
+            xf.rotation = Quat::IDENTITY;
+        }
+    }
     for (k, q) in hits {
         if swarm.tree_hit[k] {
             continue;
@@ -5413,7 +5438,27 @@ pub fn tick_chmmr_ultimate(
         if let Ok(mut crew) = crews.get_mut(enemy_e) {
             crew.current = (crew.current - dmg).max(0);
         }
-        crate::ship::spawn_asteroid_explosion(&mut commands, &assets, q, 30.0);
+        info!("chmmr swarm: tree {k} pulse hits for {dmg}");
+        // Game time is frozen, so the burst runs on the swarm's clock
+        // (a KABOOM sprite would sit on its first frame).
+        let c = SWARM_COLORS[k];
+        let burst = commands
+            .spawn((
+                ChmmrSwarmFx,
+                Sprite {
+                    image: assets.load("ui/glow_dot.png"),
+                    color: Color::srgb(0.7 + c[0] * 0.3, 0.7 + c[1] * 0.3, 0.7 + c[2] * 0.3),
+                    custom_size: Some(Vec2::splat(40.0)),
+                    ..default()
+                },
+                Transform::from_translation(q.extend(0.35)),
+            ))
+            .id();
+        swarm.bursts.push((burst, t));
+        commands.spawn((
+            AudioPlayer::<AudioSource>(assets.load("sfx/boom_pl03.wav")),
+            PlaybackSettings::DESPAWN,
+        ));
         commands.spawn((
             ChmmrFlash { remaining_s: CHMMR_FLASH_S, total_s: CHMMR_FLASH_S },
             Node {
@@ -5424,7 +5469,7 @@ pub fn tick_chmmr_ultimate(
                 height: Val::Percent(100.0),
                 ..default()
             },
-            BackgroundColor(Color::srgba(1.0, 1.0, 1.0, 0.6)),
+            BackgroundColor(Color::srgba(1.0, 1.0, 1.0, 0.14)),
         ));
     }
 }

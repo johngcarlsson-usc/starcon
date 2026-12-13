@@ -1919,6 +1919,10 @@ fn tick_deees(
             let target = pick_target(&ships, ship, pos.0).map(|t| t.e);
             commands.spawn((
                 Warrior { owner: e, slot, target, traveled: 0.0, heading: atan(dir), drain: 0.0, age: 0.0 },
+                // `DeepSpaceWarrior` is a HomingMissile (damage 0, [Weapon]
+                // Armour 2): enemy shots and lasers wear it down, planets
+                // destroy it (mass 0).
+                super::TwlHittable::shot(slot, 12.0, 2, 0),
                 Sprite { image: assets.load(sprite_path("deees", "shot_a01")), custom_size: Some(Vec2::splat(30.0)), ..default() },
                 Transform::from_translation(at.extend(0.5)),
                 RigidBody::Kinematic,

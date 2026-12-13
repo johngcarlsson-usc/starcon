@@ -1329,7 +1329,9 @@ fn tick_fweav(
         if gate(inputs.pressed(slot, input::INPUT_FIRE), st.weapon_cd, batt.current, s.weapon_drain) {
             let at = local(pos.0, rot, Vec2::new(0.0, 65.0 / 1.5));
             let c = body(&mut commands, assets.load(sp("fweav", "shot_a01.png")), 20.0, at, *rot, fwd(rot) * 80.0 * VEL);
-            commands.entity(c).insert((FwCrystal { owner: e, slot, life: 2.0 }, B3Face));
+            // `FweiksCrystal` is a TimedShot (damage 1, armour 1): enemy
+            // shots / lasers destroy it; a planet's 1 direct damage too.
+            commands.entity(c).insert((FwCrystal { owner: e, slot, life: 2.0 }, B3Face, super::TwlHittable::shot(slot, 8.0, 1, 1)));
             batt.current -= s.weapon_drain;
             st.weapon_cd += frames_s(s.weapon_rate as f32);
         }
@@ -1465,6 +1467,21 @@ fn tick_garty(
             commands.entity(g).insert(GarShot {
                 owner: e, slot, timer: 0.0, step: 0.0, frame: 0, charge_frame: 0, phase: 0, damage: 8,
                 range: 54.0 * RANGE, traveled: 0.0, released: false, ship_hit: false, start: at,
+            });
+            // `GarashShot`: its `handle_damage` refunds all damage (never
+            // dies to shots, lasers or planets), and `inflict_damage` kills
+            // any non-ship object it touches — enemy shots included. Lasers
+            // stop at it.
+            commands.entity(g).insert(super::TwlHittable {
+                slot,
+                radius: 30.0,
+                armour: i32::MAX / 2,
+                damage: 1_000_000,
+                blocks: true,
+                shots: true,
+                planet: false,
+                despawn: false,
+                boom: 0.0,
             });
             st.linked = Some(g);
             batt.current -= s.weapon_drain;
@@ -2039,7 +2056,9 @@ fn tick_geror(
         if st.linked.is_none() && gate(inputs.pressed(slot, input::INPUT_SPECIAL), st.special_cd, batt.current, s.special_drain) {
             let at = local(pos.0, rot, Vec2::new(0.0, -40.0));
             let b = body(&mut commands, assets.load(sp("geror", "shot_c0_00_bmp.png")), 32.0, at, rotation_for(-fwd(rot)), vel.0 - fwd(rot) * 20.0 * VEL);
-            commands.entity(b).insert(JadBomb { owner: e, slot });
+            // `JadWarhead` is a Missile ([Special] Armour 3, no contact
+            // damage); killing it detonates it (`animateExplosion`).
+            commands.entity(b).insert((JadBomb { owner: e, slot }, super::TwlHittable { planet: false, despawn: false, ..super::TwlHittable::shot(slot, 10.0, 3, 0) }));
             st.linked = Some(b);
             batt.current -= s.special_drain;
             st.special_cd += frames_s(s.special_rate as f32);
@@ -2094,7 +2113,7 @@ fn tick_jad_bombs(
     mut commands: Commands,
     assets: Res<AssetServer>,
     inputs: Res<input::SlotInputs>,
-    bombs: Query<(Entity, &JadBomb, &Position), Without<Ship>>,
+    bombs: Query<(Entity, &JadBomb, &Position, Has<super::TwlDestroyed>), Without<Ship>>,
     shots: Query<(Entity, &Projectile, &Position), Without<Ship>>,
     owners: Query<&Ship>,
     asteroids: Query<(Entity, &Position, &Asteroid), Without<Ship>>,
@@ -2103,9 +2122,9 @@ fn tick_jad_bombs(
 ) {
     let ships = gather(&set.p0());
     let mut blasts: Vec<((u32, u32), Entity, usize, Vec2)> = Vec::new();
-    for (be, b, bp) in &bombs {
+    for (be, b, bp, shot_down) in &bombs {
         let owner = ships.iter().find(|s| s.e == b.owner);
-        let release = match owner {
+        let release = shot_down || match owner {
             None => true,
             Some(o) => md(bp.0, o.pos).length() > 2.0 * RANGE && !inputs.pressed(o.slot, input::INPUT_SPECIAL),
         };
