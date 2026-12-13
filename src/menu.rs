@@ -562,7 +562,7 @@ fn update_menu_setting_labels(
             MenuAction::OpenKeys => "Key bindings".to_string(),
             MenuAction::ToggleArt => format!("Ship art: {}", if art.hd { "HD" } else { "Classic" }),
             MenuAction::ToggleArena => {
-                format!("Arena: {}", if arena.canon { "Canon" } else { "Classic" })
+                format!("Arena: {}", if arena.canon { "Original" } else { "Large" })
             }
             _ => continue,
         };

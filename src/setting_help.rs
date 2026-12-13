@@ -60,9 +60,9 @@ pub fn ship_art_help(hd: bool) -> &'static str {
 
 pub fn arena_help(canon: bool) -> &'static str {
     if canon {
-        "Arena Canon: the original TW-Light layout. A smaller map with the planet in the middle, 4 asteroids, and ships starting at random spots. Online, you only meet players with the same setting."
+        "Arena Original (default): the TW-Light layout. A smaller map with the planet in the middle, 4 asteroids, and ships starting at random spots. Online, you only meet players with the same setting."
     } else {
-        "Arena Classic: a roomier map with the planet off to one side, 8 asteroids, and ships starting facing each other. Online, you only meet players with the same setting."
+        "Arena Large: a roomier map with the planet off to one side, 8 asteroids, and ships starting facing each other. Online, you only meet players with the same setting."
     }
 }
 

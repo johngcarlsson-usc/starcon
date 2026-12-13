@@ -12,7 +12,7 @@ use avian2d::prelude::*;
 use bevy::prelude::*;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
-/// Classic (default) arena: wraps at ±this value on each axis.
+/// Roomy (non-default) arena: wraps at ±this value on each axis.
 ///
 /// Sized at twice the original 1500 so the torus wraps over a longer
 /// distance — duels (and the lumbering capital-ship boss) get room to
@@ -29,11 +29,11 @@ pub const CANON_ARENA_HALF: f32 = 1920.0;
 /// start (`ship::spawn_match`) from the Arena setting and constant for the
 /// whole match, so rollback never needs to restore it; every peer picks
 /// the same value because the setting is part of the signaling room key.
-static ARENA_HALF_BITS: AtomicU32 = AtomicU32::new(0x453B_8000); // 3000.0
-static ARENA_CANON: AtomicBool = AtomicBool::new(false);
+static ARENA_HALF_BITS: AtomicU32 = AtomicU32::new(0x44F0_0000); // 1920.0
+static ARENA_CANON: AtomicBool = AtomicBool::new(true);
 /// Mirror of `ArenaSetting.canon` for code without resource access
 /// (the signaling room key).
-static ARENA_PREF_CANON: AtomicBool = AtomicBool::new(false);
+static ARENA_PREF_CANON: AtomicBool = AtomicBool::new(true);
 
 /// The player's Arena preference (not the live match's layout).
 pub fn arena_pref_canon() -> bool {
@@ -64,7 +64,8 @@ pub fn set_arena(canon: bool) {
 }
 
 /// The player's Arena preference (menu setting, saved locally).
-/// `canon = false` is the default roomier arena.
+/// `canon = true` (the original TW-Light map) is the default; `false` is
+/// the roomier ±3000 arena.
 #[derive(Resource, Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ArenaSetting {
     pub canon: bool,
@@ -72,18 +73,22 @@ pub struct ArenaSetting {
 
 impl Default for ArenaSetting {
     fn default() -> Self {
-        Self { canon: load_arena_pref().unwrap_or(false) }
+        Self { canon: load_arena_pref().unwrap_or(true) }
     }
 }
 
 fn sync_arena_pref(setting: Res<ArenaSetting>) {
-    if setting.is_changed() && !setting.is_added() {
+    if setting.is_changed() {
         ARENA_PREF_CANON.store(setting.canon, Ordering::Relaxed);
-        save_arena_pref(setting.canon);
+        if !setting.is_added() {
+            save_arena_pref(setting.canon);
+        }
     }
 }
 
-const ARENA_PREF_KEY: &str = "starcon.arena";
+// v2: the default flipped to the canon map; old saved "classic" values
+// (mostly just the old default) are ignored.
+const ARENA_PREF_KEY: &str = "starcon.arena2";
 
 /// A query parameter from the page URL (wasm) or `STARCON_<KEY>` (native).
 #[cfg(target_arch = "wasm32")]
