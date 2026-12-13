@@ -45,9 +45,8 @@
   "keep_height": true
  },
  "slypr": {
-  "holes": true,
-  "route": "2d",
-  "grow": 4
+  "route": "custom",
+  "comment": "render_slypr.py (Blender spheres, rod, small balls spinning about the rod) + slypr_lightning.py (per-frame lightning); model from build_primitives.py"
  },
  "andgu@shot_c": {
   "route": "2d"

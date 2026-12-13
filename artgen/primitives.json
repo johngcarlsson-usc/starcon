@@ -208,5 +208,104 @@
     "comment": "red"
    }
   ]
+ },
+ "slypr": {
+  "size": [
+   100,
+   100
+  ],
+  "comment": "frame-0 pose of the custom render (scripts/render_slypr.py): small balls spin about the rod and lightning is drawn per frame, neither is in this static model",
+  "parts": [
+   {
+    "type": "sphere",
+    "c": [
+     72.44510218338606,
+     32.46632303618439,
+     0
+    ],
+    "r": 9.6,
+    "color": [
+     200,
+     12,
+     10
+    ],
+    "metal": 0.1,
+    "rough": 0.22,
+    "comment": "big ball"
+   },
+   {
+    "type": "sphere",
+    "c": [
+     27.554897816613945,
+     70.1336769638156,
+     0
+    ],
+    "r": 9.6,
+    "color": [
+     200,
+     12,
+     10
+    ],
+    "metal": 0.1,
+    "rough": 0.22,
+    "comment": "big ball"
+   },
+   {
+    "type": "rod",
+    "a": [
+     72.44510218338606,
+     32.46632303618439,
+     0
+    ],
+    "b": [
+     27.554897816613945,
+     70.1336769638156,
+     0
+    ],
+    "r": 0.9,
+    "color": [
+     235,
+     235,
+     240
+    ],
+    "metal": 0.4,
+    "rough": 0.3,
+    "comment": "joint rod"
+   },
+   {
+    "type": "sphere",
+    "c": [
+     42.093712400855566,
+     41.87765334963657,
+     0
+    ],
+    "r": 3.9,
+    "color": [
+     200,
+     12,
+     10
+    ],
+    "metal": 0.1,
+    "rough": 0.22,
+    "comment": "orbiting ball (frame 0 phase)"
+   },
+   {
+    "type": "sphere",
+    "c": [
+     57.906287599144434,
+     60.72234665036343,
+     0
+    ],
+    "r": 3.9,
+    "color": [
+     200,
+     12,
+     10
+    ],
+    "metal": 0.1,
+    "rough": 0.22,
+    "comment": "orbiting ball (frame 0 phase)"
+   }
+  ]
  }
 }
