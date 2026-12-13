@@ -6,8 +6,8 @@
   "orig_h": 110,
   "hd_w": 252,
   "hd_h": 252,
-  "source": "concept: Qwen-Image-Edit Rapid AIO v23 (s21); mesh: Hunyuan3D-2.1 shape; texture: top-down projection of the concept; render: Blender 4.5 EEVEE",
+  "source": "concept: Qwen-Image-Edit Rapid AIO v23 (s21c); mesh: Hunyuan3D-2.1 shape; texture: top-down projection of the concept; render: Blender 4.5 EEVEE",
   "model": "artgen/models/venke.glb",
   "notes": "Mode B (reinterpreted from placeholder art; silhouette, colours and features kept)",
-  "palette": 128
+  "palette": 192
 }
