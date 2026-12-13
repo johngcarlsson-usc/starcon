@@ -56,6 +56,9 @@ enum MenuAction {
     /// Heist, one player.
     HeistSolo,
     SoloVsOneAi,
+    /// Endless duels: step through every ship in roster order against
+    /// random AI opponents (`tour`).
+    ShipTour,
     SoloVsThreeAi,
     Online,
     /// Online fleet melee: connect, then build teams and exchange them.
@@ -173,6 +176,7 @@ fn spawn_menu(mut commands: Commands, windows: Query<&Window>, fonts: Res<UiFont
                 ]);
                 mode_card(cards, &fonts, "VERSUS AI", ui_theme::AMBER, s, c, &[
                     (MenuAction::SoloVsOneAi, "Duel", "You against one AI captain"),
+                    (MenuAction::ShipTour, "Ship Tour", "Every ship in order, endless duels vs random AI"),
                     (MenuAction::SoloVsThreeAi, "Free-for-all", "You against three AI captains"),
                     (MenuAction::BossTest, "Boss Test", "Invincible Chmmr vs the boss"),
                     (MenuAction::HeistSolo, "Heist Solo", "Sneak into the Starbase Vault alone"),
@@ -342,6 +346,7 @@ fn handle_menu_buttons(
     mut team_builder: ResMut<crate::melee::TeamBuilder>,
     mut art: ResMut<crate::hdart::ShipArt>,
     mut arena: ResMut<crate::physics::ArenaSetting>,
+    mut tour: ResMut<crate::tour::ShipTour>,
     interactions: Query<(&Interaction, &MenuAction), Changed<Interaction>>,
 ) {
     for (interaction, action) in &interactions {
@@ -360,6 +365,7 @@ fn handle_menu_buttons(
                 | MenuAction::LocalThree
                 | MenuAction::LocalFour
                 | MenuAction::SoloVsOneAi
+                | MenuAction::ShipTour
                 | MenuAction::SoloVsThreeAi
                 | MenuAction::HeistLocal
                 | MenuAction::HeistSolo
@@ -451,6 +457,20 @@ fn handle_menu_buttons(
                 ];
                 config.melee = false;
                 config.boss = false;
+                next.set(AppState::ShipSelect);
+            }
+            MenuAction::ShipTour => {
+                // Pick your starting ship; the AI gets a random one, and
+                // every duel after moves you on to the next ship.
+                config.slots = vec![
+                    SlotConfig::human(ShipClass::Earcr),
+                    SlotConfig::ai(ShipClass::Spael),
+                ];
+                config.melee = false;
+                config.boss = false;
+                config.invuln = false;
+                config.heist = false;
+                tour.active = true;
                 next.set(AppState::ShipSelect);
             }
             MenuAction::SoloVsThreeAi => {

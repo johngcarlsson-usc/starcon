@@ -14,6 +14,7 @@ mod indicator;
 mod input;
 mod keyconfig;
 mod melee;
+mod tour;
 mod menu;
 mod minimap;
 mod netplay;
@@ -119,6 +120,7 @@ fn main() {
         .add_plugins(twl::TwlPlugin)
         .add_plugins(heist::HeistPlugin)
         .add_plugins(hdart::HdArtPlugin)
+        .add_plugins(tour::TourPlugin)
         .add_plugins((
             ship::ShipPlugin,
             ability::AbilityPlugin,
@@ -209,8 +211,13 @@ fn request_rematch(
     virt: Res<input::VirtualInput>,
     phase: Res<hud::MatchPhase>,
     session: Option<Res<crate::rollnet::OnlineMatch>>,
+    tour: Res<tour::ShipTour>,
     mut next: ResMut<NextState<AppState>>,
 ) {
+    // The Ship Tour moves on to the next ship instead (`tour`).
+    if tour.active {
+        return;
+    }
     // Solo / local-hotseat instant rematch on the FLAG_REMATCH vote.
     // In netplay the `lobby` plugin owns the post-match flow (class
     // pick + Ready toggle) so the instant-R path must NOT fire — R

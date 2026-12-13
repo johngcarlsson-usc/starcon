@@ -261,3 +261,11 @@ steering (earcr/spael, kzedr/mmrxf).
 - Mass-0 ships (batde deees neodr vezba) should pass through other bodies; currently mass 1.
 - Shot-vs-shot collisions and projectile armour (Phase 2).
 - Relativity in the sc3/twl ports is still per-call (Phase 3, per ship).
+
+### Per-ship fixes (Phase 3, in progress)
+- thrto: afterburner flame is now the canon stationary puff — 2 damage on contact, vanishes when
+  touched, 3.9 s life (was a 1 dps zone that a passing ship shrugged off after the zone-damage fix).
+  The Thraddash ultimate's inferno trail keeps its old 64 dps per puff.
+- slypr: lightning is the canon `SlylandroLaserNew` — one bolt at a time, 1.2 s, re-rolled 16 times,
+  up to 8 jagged 40–55 px segments steering at the nearest enemy, 1 damage per strike and +0.48 s age
+  per hit; strikes ships, asteroids and shots.

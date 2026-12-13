@@ -3207,6 +3207,19 @@ pub struct OrzMarineBoarded {
 #[derive(Component, Debug, Default, Clone)]
 pub struct SlylandroDrift {
     pub last_thrust_held: bool,
+    /// Primary cooldown (canon `weapon_recharge` accumulator).
+    pub weapon_cd: f32,
+    /// The live lightning bolt (`SlylandroLaserNew`), if any: age in
+    /// seconds. Only one bolt exists at a time.
+    pub bolt_life: Option<f32>,
+    /// Last of the 16 re-roll frames computed for this bolt.
+    pub bolt_frame: i32,
+    /// Target picked when the bolt was cast (nearest enemy).
+    pub bolt_target: Option<Entity>,
+    /// Segments, relative to the probe's position.
+    pub bolt_segs: Vec<(Vec2, Vec2)>,
+    /// Canon colour value 0..255: below 250 blue, else white.
+    pub bolt_col: u8,
 }
 
 /// Per-ship state for Melnorme charge-and-release primary. Continuous
@@ -3659,7 +3672,7 @@ impl Plugin for ShipPlugin {
         // this tick's thrust/turn command (FixedUpdate), before the next
         // physics step.
         app.add_systems(FixedPostUpdate, (sync_rotation_lock, apply_ship_motion).chain());
-        app.add_systems(Update, sync_steering_key);
+        app.add_systems(Update, (sync_steering_key, draw_slypr_lightning));
         app.add_systems(
             FixedPostUpdate,
             (
@@ -3766,6 +3779,7 @@ impl Plugin for ShipPlugin {
                 tick_orz_turret.after(apply_player_input),
                 tick_taumc_turret.after(apply_player_input),
                 tick_slylandro_drift.after(apply_player_input),
+                tick_slypr_lightning.after(apply_player_input),
                 tick_orz_marines_boarded,
             )
                 .run_if(crate::netcode::role_is_authoritative),
@@ -5432,22 +5446,23 @@ fn abilities_for(class: ShipClass) -> Option<crate::ability::ShipAbilities> {
                         local_dir: forward,
                         impulse: 8.0 * SC2_VEL_SCALE * 7.0, // mass≈7
                     },
-                    // Canon ThraddashFlame: 2 damage per CONTACT, armour=2,
-                    // 3.9 s lifetime — the flame puff is consumed on the
-                    // first ship hit. Our `SpawnDamageZone` is dps-based,
-                    // so we approximate "2 dmg per touch" with a low dps
-                    // for the short duration. Previous 8 dps × 3.9 s = ~31
-                    // damage per puff while ramming = obliterating —
-                    // user reported this was way too powerful.
-                    AbilityKind::SpawnDamageZone {
-                        offset: Vec2::new(0.0, -24.0),
-                        radius: 22.0,
-                        damage_per_sec: 1.0,
-                        duration_s: 2.0,
-                        source_self: true,
+                    // Canon ThraddashFlame (shpthrto.cpp): a stationary
+                    // puff left at -size.x/2.5 (45/2.5 = 18) behind the
+                    // ship, lasting 39 frames x 100 ms = 3.9 s. It deals
+                    // [Special] Damage = 2 on contact and vanishes when any
+                    // massed object touches it — exactly a zero-speed shot.
+                    AbilityKind::SpawnProjectiles { volleys: vec![VolleySpec {
+                        barrels: single_barrel(backward, 18.0),
+                        random_spread_rad: 0.0,
+                        speed: 0.0,
+                        lifetime: 3.9,
                         color: Color::srgba(1.0, 0.8, 0.5, 0.85),
-                        sprite_path: Some("ui/fireball.png"),
-                    },
+                        sprite_size: 30.0,
+                        sprite_path: Some("ui/fireball.png".into()),
+                        homing_turn_rate: 0.0,
+                        is_limpet: false,
+                        recoil_impulse: 0.0,
+                    }]},
                 ]),
                 cooldown_s: 1.0 / 20.0,
             },
@@ -5818,33 +5833,15 @@ fn abilities_for(class: ShipClass) -> Option<crate::ability::ShipAbilities> {
 
         // Slylandro Probe. Canon `shpslypr.cpp`:
         //   - Primary (`activate_weapon`): one persistent
-        //     `SlylandroLaserNew` per cast (existtime 1.2 s) snaking
-        //     toward the nearest target, dealing 1 damage every
-        //     ~0.5-1.0 s while alive. WeaponRate=5 → cooldown 0.25 s.
-        //     We approximate it with a short auto-aim beam pulse per
-        //     fire — 0.18 s flash, 1 damage, range 200 wu. The 0.25 s
-        //     cooldown means ~4 fires/sec, which averages out to
-        //     comparable canon DPS without the persistent-beam plumbing.
+        //     `SlylandroLaserNew` at a time — see `tick_slypr_lightning`.
         //   - Special: `calculate` lines 224-235 walks every asteroid
         //     within 100 canon-px and refills the battery to max on
         //     contact. SpecialDrain=0 — completely free.
         ShipClass::Slypr => Some(ShipAbilities {
+            // Lightning bolt: `tick_slypr_lightning`.
             primary: AbilitySpec {
-                kind: AbilityKind::SpawnBeams {
-                    beams: vec![crate::ability::BeamSpec {
-                        local_origin: Vec2::ZERO,
-                        local_dir: forward,
-                        range: 5.0 * SC2_RANGE_SCALE,
-                        damage_per_tick: 1,
-                        // Bright electric blue/white — reads as
-                        // lightning even without a jagged sprite.
-                        color: Color::srgba(0.6, 0.85, 1.0, 0.95),
-                        auto_aim: true,
-                        duration_s: 0.18,
-                        width: 2.0,
-                    }],
-                },
-                cooldown_s: 5.0 / 20.0,
+                kind: AbilityKind::ManagedExternally { ident: "slypr-lightning" },
+                cooldown_s: 0.0,
             },
             special: AbilitySpec {
                 // Canon scans within 100 canon-px. In our wu (≈ 80 wu
@@ -8503,6 +8500,169 @@ fn tick_slylandro_drift(
         // Always thrust forward, regardless of input — the probe drifts
         // continuously, and the player only chooses *which way*.
         thrust.0 = Vec2::new(0.0, derived.thrust_force);
+    }
+}
+
+/// Slylandro Probe lightning — canon `SlylandroLaserNew`
+/// (`shpslypr.cpp`). One bolt at a time, alive 1.2 s. Sixteen times over
+/// its life the whole bolt is re-rolled from the probe: up to 8 segments
+/// of 40–55 px (count swells and fades as `1 + 8·sin(πt)`), each turning
+/// toward the target picked at cast time (the nearest enemy, any range)
+/// with random noise. A segment that touches something is cut there and
+/// deals 1 damage, and the bolt ages an extra 0.48 s per hit.
+#[allow(clippy::too_many_arguments)]
+fn tick_slypr_lightning(
+    mut commands: Commands,
+    time: Res<Time<Physics>>,
+    slot_inputs: Res<input::SlotInputs>,
+    rand: crate::rng::SimRand,
+    assets: Res<AssetServer>,
+    spatial: avian2d::prelude::SpatialQuery,
+    mut probes: Query<(Entity, &Ship, &ShipClass, &Position, &mut SlylandroDrift, &mut Battery, &mut RechargeTimer)>,
+    others: Query<(Entity, &Ship, &Position, Has<Invisible>)>,
+    rocks: Query<&Position, With<Asteroid>>,
+    projectiles: Query<&Projectile>,
+    mut crews: Query<(&mut Crew, Option<&ShieldActive>)>,
+) {
+    use std::f32::consts::{PI, TAU};
+    const EXIST_S: f32 = 1.2;
+    let dt = time.delta_secs();
+    for (e, ship, class, pos, mut st, mut batt, mut recharge) in &mut probes {
+        if *class != ShipClass::Slypr {
+            continue;
+        }
+        if st.weapon_cd > 0.0 {
+            st.weapon_cd -= dt;
+        }
+        let slot = ship.player_slot;
+        let enemies: Vec<(Entity, Vec2)> = others
+            .iter()
+            .filter(|(_, s, _, invisible)| s.player_slot != slot && !invisible)
+            .map(|(oe, _, p, _)| (oe, p.0))
+            .collect();
+        // Fire: a new bolt only when none is alive (canon returns FALSE
+        // otherwise, so nothing is spent).
+        if slot_inputs.pressed(slot, input::INPUT_FIRE)
+            && st.weapon_cd <= 0.0
+            && batt.current >= ship.stats.weapon_drain
+            && st.bolt_life.is_none()
+        {
+            st.bolt_target = enemies
+                .iter()
+                .min_by(|a, b| {
+                    let da = crate::physics::min_image(a.1 - pos.0).length_squared();
+                    let db = crate::physics::min_image(b.1 - pos.0).length_squared();
+                    da.partial_cmp(&db).unwrap_or(std::cmp::Ordering::Equal)
+                })
+                .map(|t| t.0);
+            st.bolt_life = Some(0.0);
+            st.bolt_frame = -1;
+            st.bolt_segs.clear();
+            batt.current -= ship.stats.weapon_drain;
+            st.weapon_cd += frames_s(ship.stats.weapon_rate);
+            restart_recharge_on_fire(&ship.stats, &mut recharge);
+        }
+        let Some(mut life) = st.bolt_life else { continue };
+        life += dt;
+        if life > EXIST_S {
+            st.bolt_life = None;
+            st.bolt_segs.clear();
+            continue;
+        }
+        let rel = life / EXIST_S;
+        let frame = (0.5 + rel * 16.0) as i32;
+        if frame == st.bolt_frame {
+            st.bolt_life = Some(life);
+            continue;
+        }
+        st.bolt_frame = frame;
+        let nseg = ((1.0 + 8.0 * ((rel * PI).sin() - 0.00001)).round() as usize).min(8);
+        let col = (255.0 * (0.8 + 0.2 * (24.0 * rel * PI).sin())) as i32;
+        st.bolt_col = col.clamp(0, 255) as u8;
+        let target_pos = st
+            .bolt_target
+            .and_then(|t| enemies.iter().find(|(oe, _)| *oe == t))
+            .map(|t| t.1);
+        // Never strike yourself or a teammate.
+        let mut excluded: Vec<Entity> = vec![e];
+        excluded.extend(others.iter().filter(|(_, s, ..)| s.player_slot == slot).map(|(oe, ..)| oe));
+        let filter = avian2d::prelude::SpatialQueryFilter::default().with_excluded_entities(excluded);
+        let mut rng = rand.keyed(crate::rng::salt("tick_slypr_lightning"), crate::rng::ship_key(slot, pos.0));
+        let mut segs: Vec<(Vec2, Vec2)> = Vec::with_capacity(nseg);
+        let mut p1 = Vec2::ZERO;
+        let mut abeams = 0.0f32;
+        for i in 0..nseg {
+            let adirect = target_pos.map_or(0.0, |t| {
+                let d = crate::physics::min_image(t - (pos.0 + p1));
+                d.y.atan2(d.x)
+            });
+            if i == 0 {
+                abeams = adirect;
+            }
+            let mut da = adirect - abeams;
+            if da > PI {
+                da -= TAU;
+            }
+            if da < -PI {
+                da += TAU;
+            }
+            let danoise = 0.25 * PI + i as f32 * 0.05 * PI;
+            da = da.clamp(-danoise, danoise);
+            let (damin, damax) = (-0.5 * da, da);
+            let damid = 0.5 * (damin + damax);
+            let mut darange = (damax - damin).abs().max(danoise);
+            if target_pos.is_none() {
+                darange = TAU;
+            }
+            abeams += damid + (rng.f32() * darange - 0.5 * darange);
+            let len = 40.0 + rng.f32() * 15.0;
+            let dir = Vec2::new(abeams.cos(), abeams.sin());
+            let mut p2 = p1 + dir * len;
+            let hit = bevy::math::Dir2::new(dir)
+                .ok()
+                .and_then(|d| spatial.cast_ray(pos.0 + p1, d, len, true, &filter));
+            if let Some(h) = hit {
+                p2 = p1 + dir * h.distance;
+                let at = pos.0 + p2;
+                if let Ok((mut crew, shield)) = crews.get_mut(h.entity) {
+                    let f = shield.map_or(1.0, |s| s.damage_factor);
+                    let d = (f.round() as i32).max(0);
+                    crew.current = (crew.current - d).max(0);
+                } else if rocks.get(h.entity).is_ok() {
+                    spawn_asteroid_explosion(&mut commands, &assets, at, 24.0);
+                    commands.entity(h.entity).sim_despawn();
+                } else if projectiles.get(h.entity).is_ok() {
+                    commands.entity(h.entity).sim_despawn();
+                }
+                spawn_asteroid_explosion(&mut commands, &assets, at, 10.0);
+                life += 0.4 * EXIST_S;
+                segs.push((p1, p2));
+                break;
+            }
+            segs.push((p1, p2));
+            p1 = p2;
+        }
+        st.bolt_segs = segs;
+        st.bolt_life = Some(life);
+    }
+}
+
+/// Draw each live Slylandro bolt at the probe's rendered position (its
+/// `Transform` already sits in the camera's wrapped frame).
+fn draw_slypr_lightning(mut gizmos: Gizmos, q: Query<(&Transform, &SlylandroDrift)>) {
+    for (xf, st) in &q {
+        if st.bolt_life.is_none() {
+            continue;
+        }
+        let c = st.bolt_col as f32 / 255.0;
+        let color = if st.bolt_col < 250 { Color::srgb(0.0, 0.0, c) } else { Color::srgb(c, c, c) };
+        // Canon blue is pure (0,0,col); lift it a little so it reads on
+        // the black background.
+        let color = color.mix(&Color::srgb(0.5, 0.6, 1.0), 0.35);
+        let o = xf.translation.truncate();
+        for (a, b) in &st.bolt_segs {
+            gizmos.line_2d(o + *a, o + *b, color);
+        }
     }
 }
 

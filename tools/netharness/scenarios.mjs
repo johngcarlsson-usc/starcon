@@ -65,6 +65,10 @@ export const SCENARIOS = {
   xchex: { opt: 'dx=20', expect: { fire: ['dmg'] }, note: 'twin guns 20 off the centreline' },
   yehte: { opt: 'dx=24', expect: { fire: ['dmg'] }, note: 'wingtip guns 24 off the centreline' },
   neccr: { opt: 'dx=16', expect: { fire: ['dmg'] }, note: 'twin bolts 16 off the centreline' },
+  thrto: [
+    { opt: '', expect: { fire: ['active'], any: ['dmg'] } },
+    { opt: 'ang=180,d=60,skip=fire+both', target: 'kzedr', expect: { special: ['dmg'] }, note: 'afterburner flames drop onto a target parked astern' },
+  ],
   ayrbs: { opt: 'dx=73', target: 'kzedr', expect: { fire: ['dmg'] }, note: 'twin wing lasers 73 off the centreline' },
   ktesa: { target: 'kzedr', expect: { fire: ['dmg'] } },
   staba: { target: 'kzedr', expect: { fire: ['dmg'] } },

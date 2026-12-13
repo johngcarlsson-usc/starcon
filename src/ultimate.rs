@@ -1107,8 +1107,10 @@ const THRADDASH_IGNITE_S: f32 = 0.40;
 const THRADDASH_BURN_S: f32 = 4.5;
 /// Speed-cap multiplier while burning.
 const THRADDASH_SPEED_MULT: f32 = 5.0;
-/// Damage per second dealt by a Thraddash flame puff in contact.
-const THRADDASH_FLAME_DPS: f32 = 18.0;
+/// Damage per second dealt by a Thraddash flame puff in contact. Damage
+/// zones used to round every tick up to at least 1 (64 dps at 64 Hz); 64
+/// keeps the inferno trail as deadly as it was tuned to be.
+const THRADDASH_FLAME_DPS: f32 = 64.0;
 /// Lifetime of each emitted flame puff.
 const THRADDASH_FLAME_LIFE_S: f32 = 0.9;
 /// Radius of each flame puff's damage zone.

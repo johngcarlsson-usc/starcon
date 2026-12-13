@@ -955,6 +955,9 @@ pub(crate) fn canon_relativity(code: &str, volley: &VolleySpec) -> f32 {
         // VUX limpet: velocity overwritten on spawn (shpvuxin.cpp:104).
         _ if volley.is_limpet => 0.0,
         _ if volley.homing_turn_rate > 0.0 => 0.0,
+        // Stationary drops (Thraddash flame) are Animations in canon: no
+        // inherited velocity.
+        _ if volley.speed == 0.0 => 0.0,
         _ => crate::ship::SHOT_RELATIVITY,
     }
 }

@@ -565,6 +565,8 @@ fn update_status_banner(
     config: Res<crate::ship::MatchConfig>,
     slot_inputs: Res<crate::input::SlotInputs>,
     session: Option<Res<crate::rollnet::OnlineMatch>>,
+    tour: Res<crate::tour::ShipTour>,
+    catalog: Option<Res<crate::ship::ShipCatalog>>,
     mut q: Query<&mut Text, With<StatusBanner>>,
 ) {
     let n = config.slot_count().min(4);
@@ -618,6 +620,16 @@ fn update_status_banner(
                     format!(
                         "{head}{lines}\n[Tab] change ship   [R] toggle ready"
                     )
+                } else if tour.active {
+                    let next = match (catalog.as_ref(), config.first(0)) {
+                        (Some(c), Some(cur)) => {
+                            let nx = crate::tour::next_ship(c, cur);
+                            c.stats_of(nx).map(|s| s.name.clone()).unwrap_or_else(|| format!("{nx:?}"))
+                        }
+                        _ => String::new(),
+                    };
+                    let left = (crate::tour::TOUR_PAUSE_S - tour.waited_s).ceil().max(0.0);
+                    format!("{head}\nShip Tour — next: {next} in {left:.0}\n[R] go now")
                 } else {
                     format!("{head}\n[R] rematch")
                 }
