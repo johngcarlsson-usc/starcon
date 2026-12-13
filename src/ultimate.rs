@@ -5065,7 +5065,8 @@ fn tick_thraddash_restore(
 pub struct ChmmrFlash {
     pub remaining_s: f32,
     pub total_s: f32,
-    /// Starting alpha; the fade scales down from here.
+    /// Starting alpha; the fade scales down from here. Blending is in
+    /// linear light, so a small alpha already reads as a bright flash.
     pub peak: f32,
 }
 
@@ -5546,7 +5547,7 @@ pub fn tick_chmmr_ultimate(
             PlaybackSettings::DESPAWN,
         ));
         commands.spawn((
-            ChmmrFlash { remaining_s: CHMMR_FLASH_S, total_s: CHMMR_FLASH_S, peak: 0.12 },
+            ChmmrFlash { remaining_s: CHMMR_FLASH_S, total_s: CHMMR_FLASH_S, peak: 0.02 },
             Node {
                 position_type: PositionType::Absolute,
                 top: Val::Px(0.0),
@@ -5555,7 +5556,7 @@ pub fn tick_chmmr_ultimate(
                 height: Val::Percent(100.0),
                 ..default()
             },
-            BackgroundColor(Color::srgba(1.0, 1.0, 1.0, 0.14)),
+            BackgroundColor(Color::srgba(1.0, 1.0, 1.0, 0.02)),
         ));
     }
 }
