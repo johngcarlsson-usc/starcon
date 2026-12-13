@@ -1,22 +1,46 @@
 # Co-op heist missions: design notes
 
-Status: first prototype playable ("Starbase Vault", `src/heist.rs`). Play it from the main menu (Heist Co-op / Heist Solo) or go straight in with `?heist=<ship>,<ship>` on the game URL, e.g. `?heist=arisk,earcr`.
+Status: playable prototype, "Starbase Vault" (`src/heist.rs`), local and online.
+- **Local:** main menu, Heist Co-op (couch) or Heist Solo, or go straight in with `?heist=<ship>,<ship>` on the game URL, e.g. `?heist=yehte,earcr`.
+- **Online:** main menu, Online, Heist Co-op. It runs on the same rollback netcode as versus. Invite link: `?mission=heist&room=CODE&join=1&humans=2`.
 
-### What the prototype has
-- **Station:** three bays, each holding a data core.
-  - The west and east bays are open but watched by sweeping sentries. A relay outside each bay switches its sentry off for 22 s once you hold it for 3.5 s.
-  - The centre bay is reached through a dog-leg tripwire tunnel (red walls). Its relay is outside the north wall, so one player holds it while another threads the tunnel.
-- **Sight:** sentries see along cones that walls block, and the drawn cone is cut off at walls the same way.
-- **Alarm:** being spotted, touching a tripwire, or shooting a sentry raises it. Sentries then fire at anything in sight, and interceptor drones launch from the station corners every 9 s.
-- **Win and lose:** win with 3/3 cores and every surviving ship in the jump gate. Lose if every ship dies. The post-match line says "Clean job" if you were never detected.
-- **Local play only** (solo or couch co-op), built on the boss mode's parts.
-- **Test autopilot:** `?heist=arisk&heisttest=1` (clean run) and `heisttest=2` (get spotted) check the logic end to end from the log.
+### The job: three different tasks, each unlocking the next
+Version 1 had three bays that were all the same task (hold a relay, grab a core). Version 2 splits the heist into three jobs that each need a different skill:
+
+1. **Slice (precision flying).**
+   - The vault's power runs through a sealed junction room. The only way in is a narrow dog-leg conduit whose walls are tripwires.
+   - Thread it without touching a wall, then hold the junction for 3 s.
+   - That opens the vault door, plus a hatch out of the junction room.
+2. **Crack the Warden (decoy and gunner).**
+   - A heavy turret guards the vault. Its armoured front stops every shot; only hits on the reactor on its back count.
+   - It turns slowly towards the *closest* ship it can see and fires when lined up.
+   - So one player stays close to hold its attention while another shoots it in the back from further out.
+   - A fast ship can do it solo by circling quicker than it turns.
+3. **Haul (escort).**
+   - With the Warden down, fly over the payload to take it in tow.
+   - Lifting it always raises the alarm. The carrier is capped at a low speed, and every interceptor goes for it.
+   - Escorts clear the way to the jump gate. If the carrier dies, the payload drops and anyone can pick it up.
+
+Around all three, **quiet until loud**:
+- Two sentries in the wings sweep the courtyard; cover pillars cast shadows in their cones.
+- Being seen, touching a tripwire or shooting a sentry raises the alarm early. Sentries then shoot what they can see and interceptor drones launch every few seconds while you're still working.
+- **Win** by getting the payload into the jump gate. **Lose** if every ship dies.
+
+**Walls** block ships, sight lines and shots (player fire and station fire alike). Drones slide along walls instead of flying through them.
+
+**Ship choice stays free.** Nimble ships suit the conduit, tough ships suit decoying the Warden, and fast ships suit escort or soloing the Warden. Teleporters can skip the conduit.
+
+### Tests
+- `?heist=yehte&heisttest=1` flies the whole job on autopilot: slice, circle and kill the Warden, tow the payload out.
+- `heisttest=2` gets spotted.
+- `heisttest=3` fires at the Warden's front and checks the armour stops it.
+- `tools/netharness/detcheck.mjs --detheist=1 --heisttest=1 --detrollback=8` runs the mission under SyncTest.
+- `tools/netharness/run.mjs --heist=1 --heisttest=1` plays it online between two browsers.
 
 ### Next steps
-- Walls should block shots.
 - The alarm should calm down after a while without a sighting ("searching").
-- Damaged ships should be revivable or towable.
-- Online co-op on rollback.
+- Damaged ships should be revivable.
+- Hitscan beams (a few ships' lasers) still ignore walls; only projectiles are blocked.
 - More missions; tune numbers from playtests.
 
 ## Inspiration
@@ -65,7 +89,7 @@ Inspired by the NES Teenage Mutant Ninja Turtles dam level: timed bomb defusal t
 - Co-op angle: one player runs the tunnel while another waits outside to deal with what comes out, or holds a relay that turns a section's tripwires off for a few seconds.
 - Optional pressure: a countdown, like the dam's bomb timer.
 
-## First prototype: "Starbase Vault, Data Cores 3/3"
+## Version 1 (superseded): "Starbase Vault, Data Cores 3/3"
 
 - Three sectors, each with a relay and a core. The station's defenses target whoever is most threatening (an aggro rule).
 - Intended to work with any 2–3 ships. A few of the routes players might find:

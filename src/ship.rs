@@ -11639,11 +11639,12 @@ pub(crate) fn handle_projectile_hits(
         Option<&CoreAperture>,
         Option<&CoreShield>,
     )>,
-    assets: Res<AssetServer>,
+    (assets, heist, wardens): (Res<AssetServer>, Option<Res<crate::heist::HeistState>>, Query<(), With<crate::heist::Warden>>),
 ) {
-    // Boss co-op turns OFF friendly fire between the player fighters —
-    // they're a co-op team. Detected by the presence of any boss part.
-    let coop_mode = !boss_health.is_empty();
+    // Boss co-op and the heist turn OFF friendly fire between the player
+    // fighters — they're a co-op team. Boss mode is detected by the
+    // presence of any boss part.
+    let coop_mode = !boss_health.is_empty() || heist.is_some();
     // Entities already despawned during THIS event pass. A fast-firing
     // ship (Ilwrath) can land two shots on the same target in one frame,
     // producing two CollisionStart events for the same entities; without
@@ -11676,6 +11677,12 @@ pub(crate) fn handle_projectile_hits(
         }
 
         if proj.owner == other_entity {
+            continue;
+        }
+
+        // The heist Warden's armour and rear reactor are resolved by
+        // `heist::block_shots` (front hits bounce, rear hits count).
+        if wardens.get(other_entity).is_ok() {
             continue;
         }
 

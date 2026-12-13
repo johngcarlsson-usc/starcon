@@ -60,6 +60,8 @@ enum MenuAction {
     Online,
     /// Online fleet melee: connect, then build teams and exchange them.
     MeleeOnline,
+    /// Online co-op heist (rollback, humans only).
+    HeistOnline,
     /// Cycle the global Classic/Inertial/Default steering override.
     CycleSteering,
     /// Cycle Easy/Medium/Hard AI difficulty.
@@ -174,6 +176,7 @@ fn spawn_menu(mut commands: Commands, windows: Query<&Window>, fonts: Res<UiFont
                 mode_card(cards, &fonts, "ONLINE", ui_theme::player_color(2), s, c, &[
                     (MenuAction::Online, "Quick Match", "2-4 players, rollback netcode"),
                     (MenuAction::MeleeOnline, "Fleet Melee", "Build your fleet, fight online"),
+                    (MenuAction::HeistOnline, "Heist Co-op", "Team up online against the station"),
                 ]);
             });
 
@@ -456,11 +459,19 @@ fn handle_menu_buttons(
             MenuAction::Online => {
                 lobby_req.requested = true;
                 lobby_req.melee = false;
+                lobby_req.heist = false;
                 next.set(AppState::LobbyOnline);
             }
             MenuAction::MeleeOnline => {
                 lobby_req.requested = true;
                 lobby_req.melee = true;
+                lobby_req.heist = false;
+                next.set(AppState::LobbyOnline);
+            }
+            MenuAction::HeistOnline => {
+                lobby_req.requested = true;
+                lobby_req.melee = false;
+                lobby_req.heist = true;
                 next.set(AppState::LobbyOnline);
             }
             MenuAction::CycleSteering => {

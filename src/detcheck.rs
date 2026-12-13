@@ -48,6 +48,8 @@ pub struct DetCheck {
     pub shiptest: bool,
     /// Per-ship scenario tweaks for the ship test (`stopt=` param).
     pub st: ShipTestOpts,
+    /// `detheist=1`: run the co-op heist mission instead of a duel.
+    pub heist: bool,
     started: bool,
     done: bool,
     tick_start: Option<Instant>,
@@ -83,6 +85,7 @@ impl DetCheck {
                 }
             }
             "stopt" => self.st = ShipTestOpts::parse(val),
+            "detheist" => self.heist = val == "1",
             "shiptest" => {
                 let mut it = val.split(',').filter_map(class_from_code);
                 if let Some(a) = it.next() {
@@ -258,6 +261,7 @@ fn start_match(
     det.started = true;
     let (a, b) = det.ships.unwrap_or((ShipClass::Earcr, ShipClass::Spael));
     *config = crate::ship::MatchConfig::local_two(a, b);
+    config.heist = det.heist;
     seed.0 = det.seed;
     commands.insert_resource(crate::netcode::NetRole::Solo);
     commands.insert_resource(crate::netcode::LocalHandle(0));
@@ -438,7 +442,7 @@ fn shiptest_report(
     );
 }
 
-fn scripted_inputs(det: Res<DetCheck>, tick: Res<SimTick>, mut inputs: ResMut<SlotInputs>) {
+pub(crate) fn scripted_inputs(det: Res<DetCheck>, tick: Res<SimTick>, mut inputs: ResMut<SlotInputs>) {
     if !det.active() {
         return;
     }

@@ -57,6 +57,10 @@ const GOD = args.god ?? '1';
 const KILLAT = args.killat ?? '';
 // --melee=1: online fleet melee (each peer builds a 3-ship fleet first).
 const MELEE = args.melee === '1';
+// --heist=1: online co-op heist (`?mission=heist`). --heisttest=N also
+// runs the in-sim test autopilot on slot 0 (same on every peer).
+const HEIST = args.heist === '1';
+const HEISTTEST = args.heisttest ?? '';
 // --ai=N: AI-controlled slots alongside the humans.
 const AI = args.ai ?? '';
 const SHIPS = args.ships ?? '';
@@ -143,6 +147,7 @@ async function openPeer(name) {
       const [fps, ticks, rollbacks, resim, maxrb, stalls, rbms, ping, ahead] = rs.slice(1).map(Number);
       stats.rollstat.push({ fps, ticks, rollbacks, resim, maxrb, stalls, rbms, ping, ahead });
     }
+    if (/heist: /.test(t)) (stats.heist ??= []).push(t.replace(/%c/g, '').replace(/^.*heist: /, '').replace(/\s*color:.*$/, '').slice(0, 120));
     if (/DESYNC/.test(t)) { stats.desyncs++; (stats.desyncByMatch ??= {})[stats.sessions] = ((stats.desyncByMatch ?? {})[stats.sessions] ?? 0) + 1; }
     // A rollback can re-run the winning tick and log it again: count
     // one end per session.
@@ -178,6 +183,8 @@ async function openPeer(name) {
   if (GOD === '1') q.set('god', '1');
   if (KILLAT) q.set('killat', KILLAT);
   if (MELEE) q.set('melee', '1');
+  if (HEIST) q.set('mission', 'heist');
+  if (HEISTTEST) q.set('heisttest', HEISTTEST);
   if (AI) q.set('ai', AI);
   if (SHIPS) q.set('ships', SHIPS);
   await page.goto(`http://127.0.0.1:${HTTP_PORT}/?${q}`);
@@ -329,6 +336,12 @@ fs.writeFileSync(path.join(OUT, 'summary.json'), JSON.stringify(summary, null, 2
 log('summary', JSON.stringify(summary.peers.map((p) => ({ name: p.name, role: p.role, up: p.sessionUpAt, errors: p.errors, panics: p.panics, mode: p.mode, desyncs: p.desyncs, failedUrls: p.failedUrls.length, snap: p.snapshotBytes, feel: p.feel, roll: p.roll }))));
 // Scenario verdicts.
 const verdict = {};
+if (HEIST) {
+  // Rollback re-simulation can log an event twice; compare each peer's
+  // distinct mission events in first-seen order.
+  const hp = peers.map((p) => ({ name: p.name, events: [...new Set((p.stats.heist ?? []).filter((e) => !/reactor hit|autotest step|netsim/.test(e)))] }));
+  verdict.heist = { peers: hp, agree: hp.every((x) => JSON.stringify(x.events) === JSON.stringify(hp[0].events)) };
+}
 if (REMATCH || KILLAT) {
   const ships = (p) => {
     const by = {};

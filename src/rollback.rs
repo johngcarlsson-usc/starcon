@@ -345,6 +345,7 @@ impl Plugin for RollbackPlugin {
         crate::hud::register_rollback(app);
         crate::netcode::register_rollback(app);
         crate::melee::register_rollback(app);
+        crate::heist::register_rollback(app);
     }
 }
 
@@ -414,12 +415,12 @@ fn tag_sim_entity(add: On<Add, Transform>, scope: Res<SimSpawnScope>, mut comman
     }
 }
 
-fn scope_on(mut scope: ResMut<SimSpawnScope>, mut tick: ResMut<SimTick>) {
+pub(crate) fn scope_on(mut scope: ResMut<SimSpawnScope>, mut tick: ResMut<SimTick>) {
     scope.0 = true;
     tick.0 = 0;
 }
 
-fn scope_off(mut scope: ResMut<SimSpawnScope>) {
+pub(crate) fn scope_off(mut scope: ResMut<SimSpawnScope>) {
     scope.0 = false;
 }
 

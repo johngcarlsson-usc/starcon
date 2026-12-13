@@ -102,6 +102,8 @@ pub struct LobbyRequest {
     /// The match should be a fleet melee — route through TeamSelect +
     /// roster exchange after connecting instead of straight to InMatch.
     pub melee: bool,
+    /// The match is the co-op heist mission (humans only, no AI slots).
+    pub heist: bool,
 }
 
 /// Optional override for the matchbox signaling server URL.
@@ -148,6 +150,8 @@ pub struct NetLaunchParams {
     pub humans: Option<usize>,
     pub ai: Option<usize>,
     pub melee: bool,
+    /// `?mission=heist`: auto-join the co-op heist instead of versus.
+    pub heist: bool,
     pub netsim: crate::netcode::NetSimConfig,
     /// Netcode mode: rollback (default) or the older host-authoritative
     /// snapshot path (`net=host`).
@@ -187,6 +191,7 @@ impl NetLaunchParams {
             "humans" => self.humans = val.parse().ok().map(|n: usize| n.clamp(1, MAX_PLAYERS)),
             "ai" => self.ai = val.parse().ok().map(|n: usize| n.min(MAX_PLAYERS - 1)),
             "melee" => self.melee = matches!(val, "1" | "true" | "yes"),
+            "mission" => self.heist = val.eq_ignore_ascii_case("heist"),
             "netsim" => self.netsim = crate::netcode::NetSimConfig::parse(val),
             "god" => self.god = val == "1",
             "killat" => self.kill_at = val.parse().ok(),
@@ -207,10 +212,12 @@ impl NetLaunchParams {
 
 /// Signaling room path for a lobby. Private rooms are namespaced by
 /// their code; the public bucket is keyed by the humans/AI mix only.
-pub fn room_path(room: Option<&str>, humans: usize, ai: usize) -> String {
+pub fn room_path(room: Option<&str>, humans: usize, ai: usize, heist: bool) -> String {
+    // Heist players only ever meet other heist players.
+    let mode = if heist { "-heist" } else { "" };
     match room {
-        Some(code) => format!("starcon-r{code}-h{humans}-a{ai}"),
-        None => format!("starcon-h{humans}-a{ai}"),
+        Some(code) => format!("starcon-r{code}-h{humans}-a{ai}{mode}"),
+        None => format!("starcon-h{humans}-a{ai}{mode}"),
     }
 }
 
@@ -669,7 +676,13 @@ fn spawn_lobby_ui(mut commands: Commands, state: Res<LobbyState>, fonts: Res<cra
                 TextShadow { offset: Vec2::new(0.0, 3.0), color: Color::srgba(0.0, 0.35, 0.6, 0.8) },
             ));
             root.spawn((
-                Text::new(if lobby_req.melee { "FLEET MELEE" } else { "QUICK MATCH  -  ROLLBACK NETCODE" }),
+                Text::new(if lobby_req.heist {
+                    "CO-OP HEIST  -  EVERYONE VS THE STATION"
+                } else if lobby_req.melee {
+                    "FLEET MELEE"
+                } else {
+                    "QUICK MATCH  -  ROLLBACK NETCODE"
+                }),
                 fonts.display_light(12.0),
                 TextColor(th::player_color(2)),
             ));
@@ -849,6 +862,7 @@ fn handle_setup_buttons(
     signal_override: Res<SignalingOverride>,
     ice_override: Res<IceOverride>,
     launch: Res<NetLaunchParams>,
+    lobby_req: Res<LobbyRequest>,
     interactions: Query<(&Interaction, &SetupAction), Changed<Interaction>>,
 ) {
     for (interaction, action) in &interactions {
@@ -874,12 +888,13 @@ fn handle_setup_buttons(
                 }
             }
             SetupAction::AiInc => {
-                if state.target_humans + state.target_ai < MAX_PLAYERS {
+                // The heist is humans against the station: no AI slots.
+                if !lobby_req.heist && state.target_humans + state.target_ai < MAX_PLAYERS {
                     state.target_ai += 1;
                 }
             }
             SetupAction::FindMatch => {
-                open_socket(&mut commands, &mut state, &signal_override, &ice_override, &launch);
+                open_socket(&mut commands, &mut state, &signal_override, &ice_override, &launch, lobby_req.heist);
             }
         }
     }
@@ -902,12 +917,16 @@ fn open_socket(
     signal_override: &SignalingOverride,
     ice_override: &IceOverride,
     launch: &NetLaunchParams,
+    heist: bool,
 ) {
+    if heist {
+        state.target_ai = 0;
+    }
     let base = pick_signaling_url(signal_override);
     let url = format!(
         "{}/{}?next={}",
         base,
-        room_path(launch.room.as_deref(), state.target_humans, state.target_ai),
+        room_path(launch.room.as_deref(), state.target_humans, state.target_ai, heist),
         state.target_humans
     );
     info!("netplay: opening matchbox socket → {}", url);
@@ -938,6 +957,7 @@ fn auto_join_from_menu(
     }
     req.requested = true;
     req.melee = launch.melee;
+    req.heist = launch.heist;
     next.set(AppState::LobbyOnline);
 }
 
@@ -950,6 +970,7 @@ fn auto_find_match(
     mut launch: ResMut<NetLaunchParams>,
     signal_override: Res<SignalingOverride>,
     ice_override: Res<IceOverride>,
+    lobby_req: Res<LobbyRequest>,
 ) {
     if !launch.join {
         return;
@@ -961,7 +982,7 @@ fn auto_find_match(
     if let Some(a) = launch.ai {
         state.target_ai = a.min(MAX_PLAYERS.saturating_sub(state.target_humans));
     }
-    open_socket(&mut commands, &mut state, &signal_override, &ice_override, &launch);
+    open_socket(&mut commands, &mut state, &signal_override, &ice_override, &launch, lobby_req.heist);
 }
 
 /// Show / hide the setup picker panel based on lobby status.
@@ -1161,7 +1182,12 @@ fn update_lobby(
     // lowest indices (so peer 0..humans map to slots 0..humans),
     // then AI slots fill the rest.
     use crate::ship::{PlayerKind, ShipClass, SlotConfig};
-    let ai_count = state.target_ai.min(MAX_PLAYERS.saturating_sub(humans));
+    let ai_count = if lobby_req.heist { 0 } else { state.target_ai.min(MAX_PLAYERS.saturating_sub(humans)) };
+    config.heist = lobby_req.heist;
+    if lobby_req.heist {
+        config.boss = false;
+        config.invuln = false;
+    }
     let class_palette = [
         ShipClass::Earcr,
         ShipClass::Spael,
