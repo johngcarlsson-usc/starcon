@@ -1516,5 +1516,234 @@
     "comment": "nose spike"
    }
   ]
+ },
+ "rogsq": {
+  "size": [
+   32,
+   32
+  ],
+  "comment": "red arrow: cone head, shaft, crossbar, three tail prongs (the sprite is a flat red arrow)",
+  "parts": [
+   {
+    "type": "cone",
+    "base": [
+     15.0,
+     11.0,
+     0
+    ],
+    "tip": [
+     15.0,
+     3.0,
+     0
+    ],
+    "r": 5.2,
+    "color": [
+     190,
+     12,
+     10
+    ],
+    "metal": 0.35,
+    "rough": 0.3,
+    "comment": "arrowhead"
+   },
+   {
+    "type": "sphere",
+    "c": [
+     15.0,
+     11.0,
+     0
+    ],
+    "r": 5.2,
+    "scale": [
+     1,
+     0.25,
+     0.6
+    ],
+    "color": [
+     190,
+     12,
+     10
+    ],
+    "metal": 0.35,
+    "rough": 0.3,
+    "comment": "arrowhead base cap"
+   },
+   {
+    "type": "rod",
+    "a": [
+     15.0,
+     10.5,
+     0
+    ],
+    "b": [
+     15.0,
+     22.5,
+     0
+    ],
+    "r": 2.0,
+    "color": [
+     190,
+     12,
+     10
+    ],
+    "metal": 0.35,
+    "rough": 0.3,
+    "comment": "shaft"
+   },
+   {
+    "type": "rod",
+    "a": [
+     11.6,
+     22.6,
+     0
+    ],
+    "b": [
+     18.4,
+     22.6,
+     0
+    ],
+    "r": 0.9,
+    "color": [
+     190,
+     12,
+     10
+    ],
+    "metal": 0.35,
+    "rough": 0.3,
+    "comment": "tail crossbar"
+   },
+   {
+    "type": "rod",
+    "a": [
+     12.0,
+     22.6,
+     0
+    ],
+    "b": [
+     12.0,
+     27.2,
+     0
+    ],
+    "r": 0.95,
+    "color": [
+     190,
+     12,
+     10
+    ],
+    "metal": 0.35,
+    "rough": 0.3,
+    "comment": "tail prong"
+   },
+   {
+    "type": "cone",
+    "base": [
+     12.0,
+     27.0,
+     0
+    ],
+    "tip": [
+     12.0,
+     28.2,
+     0
+    ],
+    "r": 0.95,
+    "color": [
+     70,
+     70,
+     78
+    ],
+    "metal": 0.6,
+    "rough": 0.35,
+    "comment": "prong nozzle"
+   },
+   {
+    "type": "rod",
+    "a": [
+     15.0,
+     22.6,
+     0
+    ],
+    "b": [
+     15.0,
+     27.2,
+     0
+    ],
+    "r": 0.95,
+    "color": [
+     190,
+     12,
+     10
+    ],
+    "metal": 0.35,
+    "rough": 0.3,
+    "comment": "tail prong"
+   },
+   {
+    "type": "cone",
+    "base": [
+     15.0,
+     27.0,
+     0
+    ],
+    "tip": [
+     15.0,
+     28.2,
+     0
+    ],
+    "r": 0.95,
+    "color": [
+     70,
+     70,
+     78
+    ],
+    "metal": 0.6,
+    "rough": 0.35,
+    "comment": "prong nozzle"
+   },
+   {
+    "type": "rod",
+    "a": [
+     18.0,
+     22.6,
+     0
+    ],
+    "b": [
+     18.0,
+     27.2,
+     0
+    ],
+    "r": 0.95,
+    "color": [
+     190,
+     12,
+     10
+    ],
+    "metal": 0.35,
+    "rough": 0.3,
+    "comment": "tail prong"
+   },
+   {
+    "type": "cone",
+    "base": [
+     18.0,
+     27.0,
+     0
+    ],
+    "tip": [
+     18.0,
+     28.2,
+     0
+    ],
+    "r": 0.95,
+    "color": [
+     70,
+     70,
+     78
+    ],
+    "metal": 0.6,
+    "rough": 0.35,
+    "comment": "prong nozzle"
+   }
+  ]
  }
 }

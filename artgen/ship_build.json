@@ -63,5 +63,8 @@
  },
  "leimu": {
   "clamp": 6
+ },
+ "rogsq": {
+  "route": "primitives"
  }
 }
