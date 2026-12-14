@@ -56,6 +56,8 @@ enum MenuAction {
     /// Heist, one player.
     HeistSolo,
     SoloVsOneAi,
+    /// Fleet melee: your fleet vs a random AI fleet.
+    MeleeVsAi,
     /// Endless duels: step through every ship in roster order against
     /// random AI opponents (`tour`).
     ShipTour,
@@ -176,6 +178,7 @@ fn spawn_menu(mut commands: Commands, windows: Query<&Window>, fonts: Res<UiFont
                 ]);
                 mode_card(cards, &fonts, "VERSUS AI", ui_theme::AMBER, s, c, &[
                     (MenuAction::SoloVsOneAi, "Duel", "You against one AI captain"),
+                    (MenuAction::MeleeVsAi, "Fleet Melee", "Your fleet vs an AI fleet of equal points"),
                     (MenuAction::ShipTour, "Ship Tour", "Every ship in order, endless duels vs random AI"),
                     (MenuAction::SoloVsThreeAi, "Free-for-all", "You against three AI captains"),
                     (MenuAction::BossTest, "Boss Test", "Invincible Chmmr vs the boss"),
@@ -365,6 +368,7 @@ fn handle_menu_buttons(
                 | MenuAction::LocalThree
                 | MenuAction::LocalFour
                 | MenuAction::SoloVsOneAi
+                | MenuAction::MeleeVsAi
                 | MenuAction::ShipTour
                 | MenuAction::SoloVsThreeAi
                 | MenuAction::HeistLocal
@@ -403,6 +407,11 @@ fn handle_menu_buttons(
                 config.melee = false;
                 config.boss = false;
                 next.set(AppState::ShipSelect);
+            }
+            MenuAction::MeleeVsAi => {
+                team_builder.begin(1, false);
+                team_builder.vs_ai = true;
+                next.set(AppState::TeamSelect);
             }
             MenuAction::MeleeLocal => {
                 // Build two local fleets, then play them as a melee.

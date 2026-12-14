@@ -106,6 +106,9 @@ pub struct TeamBuilder {
     pub local_slot: usize,
     /// Online: the local fleet is locked in and being exchanged.
     pub submitted: bool,
+    /// Solo fleet melee: one human fleet vs a random AI fleet of about
+    /// the same point total.
+    pub vs_ai: bool,
 }
 
 impl TeamBuilder {
@@ -119,6 +122,7 @@ impl TeamBuilder {
         self.cursor = 0;
         self.local_slot = 0;
         self.submitted = false;
+        self.vs_ai = false;
     }
     /// Begin an online build: just the local peer's one fleet, destined
     /// for match slot `local_slot`. Roster exchange fills the rest.
@@ -350,6 +354,7 @@ fn tb_handle_buttons(
     chips: Query<(&Interaction, &TbFleetChip), Changed<Interaction>>,
     picks: Query<(&Interaction, &PickShip), Changed<Interaction>>,
     actions: Query<(&Interaction, &TbAction), Changed<Interaction>>,
+    catalog: Res<ShipCatalog>,
     mut tb: ResMut<TeamBuilder>,
     mut config: ResMut<MatchConfig>,
     mut next: ResMut<NextState<AppState>>,
@@ -394,7 +399,7 @@ fn tb_handle_buttons(
                     f.clear();
                 }
             }
-            TbAction::Done => confirm_player(&mut tb, &mut config, &mut next),
+            TbAction::Done => confirm_player(&mut tb, &mut config, &mut next, &catalog),
         }
     }
 }
@@ -443,7 +448,7 @@ fn tb_handle_keyboard(
         }
     }
     if keys.just_pressed(KeyCode::Enter) || keys.just_pressed(KeyCode::NumpadEnter) {
-        confirm_player(&mut tb, &mut config, &mut next);
+        confirm_player(&mut tb, &mut config, &mut next, &catalog);
     }
 }
 
@@ -461,6 +466,7 @@ fn confirm_player(
     tb: &mut TeamBuilder,
     config: &mut MatchConfig,
     next: &mut NextState<AppState>,
+    catalog: &ShipCatalog,
 ) {
     if tb.fleets.get(tb.current).map(|f| f.is_empty()).unwrap_or(true) {
         return;
@@ -490,10 +496,44 @@ fn confirm_player(
             SlotConfig::fleet_human(fleet)
         })
         .collect();
+    let mut slots = slots;
+    if tb.vs_ai {
+        slots.push(SlotConfig::fleet_ai(random_fleet_like(&slots[0].fleet, catalog)));
+    }
     *config = MatchConfig { slots, melee: true, boss: false, invuln: false, heist: false };
     tb.active = false;
     info!("melee: starting match with {} fleets", config.slots.len());
     next.set(AppState::InMatch);
+}
+
+/// A random fleet for the AI: the same number of ships as `like`, with
+/// a point total close to it (best of a few random draws). Menu-time
+/// only, so it uses a wall-clock seed, not the sim RNG.
+fn random_fleet_like(like: &[ShipClass], catalog: &ShipCatalog) -> Vec<ShipClass> {
+    #[cfg(target_arch = "wasm32")]
+    let seed = (js_sys::Math::random() * u64::MAX as f64) as u64 ^ js_sys::Date::now() as u64;
+    #[cfg(not(target_arch = "wasm32"))]
+    let seed = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos() as u64)
+        .unwrap_or(7);
+    let mut h = seed;
+    let mut next = || {
+        h = crate::rng::mix64(h.wrapping_add(0x9e37_79b9_7f4a_7c15));
+        h
+    };
+    let n = like.len().max(1);
+    let target: i32 = like.iter().map(|c| catalog.cost_of(*c)).sum();
+    let mut best: Option<(i32, Vec<ShipClass>)> = None;
+    for _ in 0..200 {
+        let fleet: Vec<ShipClass> =
+            (0..n).map(|_| ALL_CLASSES[(next() % ALL_CLASSES.len() as u64) as usize]).collect();
+        let off = (fleet.iter().map(|c| catalog.cost_of(*c)).sum::<i32>() - target).abs();
+        if best.as_ref().is_none_or(|(b, _)| off < *b) {
+            best = Some((off, fleet));
+        }
+    }
+    best.map(|b| b.1).unwrap_or_else(|| vec![ShipClass::Spael])
 }
 
 /// Online-melee roster handshake (runs in TeamSelect). Once the local
@@ -704,7 +744,11 @@ fn tb_update_ui(
         .unwrap_or(0);
     let color = th::player_color(if tb.online { tb.local_slot } else { tb.current });
 
-    let title = format!("PLAYER {}  -  BUILD YOUR FLEET", (if tb.online { tb.local_slot } else { tb.current }) + 1);
+    let title = if tb.vs_ai {
+        "BUILD YOUR FLEET  -  VS AI".to_string()
+    } else {
+        format!("PLAYER {}  -  BUILD YOUR FLEET", (if tb.online { tb.local_slot } else { tb.current }) + 1)
+    };
     if let Ok(mut t) = titles.single_mut() {
         if t.0 != title {
             t.0 = title;
