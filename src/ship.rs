@@ -3770,16 +3770,6 @@ pub struct HubdeState {
 #[derive(Component, Debug, Default, Clone)]
 pub struct NeccrState { pub weapon_cd_s: f32, pub special_cd_s: f32, pub last_special_held: bool }
 #[derive(Component, Debug, Default, Clone)]
-pub struct YurpaState { pub weapon_cd_s: f32, pub special_cd_s: f32 }
-#[derive(Component, Debug, Default, Clone)]
-pub struct GlacrState { pub weapon_cd_s: f32, pub special_cd_s: f32 }
-#[derive(Component, Debug, Default, Clone)]
-pub struct LyrwaState { pub weapon_cd_s: f32, pub special_cd_s: f32 }
-#[derive(Component, Debug, Default, Clone)]
-pub struct VezbaState { pub weapon_cd_s: f32, pub special_cd_s: f32 }
-#[derive(Component, Debug, Default, Clone)]
-pub struct KoapaState { pub weapon_cd_s: f32, pub special_cd_s: f32 }
-#[derive(Component, Debug, Default, Clone)]
 pub struct SclfrState { pub weapon_cd_s: f32, pub special_cd_s: f32, pub side: f32 }
 #[derive(Component, Debug, Default, Clone)]
 pub struct UlzinState { pub weapon_cd_s: f32, pub special_cd_s: f32 }
@@ -4105,17 +4095,6 @@ impl Plugin for ShipPlugin {
             (
                 tick_neccr_primary,
                 tick_neccr_special,
-                tick_yurpa_primary,
-                tick_yurpa_special,
-                tick_glacr_primary,
-                tick_glacr_special,
-                tick_lyrwa_primary,
-                tick_lyrwa_special,
-                tick_vezba_primary,
-                tick_vezba_missiles,
-                tick_vezba_special,
-                tick_koapa_primary,
-                tick_koapa_special,
                 tick_sclfr_primary,
                 tick_sclfr_special,
                 tick_ulzin_primary,
@@ -4909,21 +4888,6 @@ fn spawn_ship(
     }
     if matches!(class, ShipClass::Neccr) {
         entity.insert(NeccrState::default());
-    }
-    if matches!(class, ShipClass::Yurpa) {
-        entity.insert(YurpaState::default());
-    }
-    if matches!(class, ShipClass::Glacr) {
-        entity.insert(GlacrState::default());
-    }
-    if matches!(class, ShipClass::Lyrwa) {
-        entity.insert(LyrwaState::default());
-    }
-    if matches!(class, ShipClass::Vezba) {
-        entity.insert(VezbaState::default());
-    }
-    if matches!(class, ShipClass::Koapa) {
-        entity.insert(KoapaState::default());
     }
     if matches!(class, ShipClass::Sclfr) {
         entity.insert(SclfrState::default());
@@ -6375,26 +6339,8 @@ fn abilities_for(class: ShipClass) -> Option<crate::ability::ShipAbilities> {
             primary: AbilitySpec { kind: AbilityKind::ManagedExternally { ident: "neccr-twin" }, cooldown_s: 0.0 },
             special: AbilitySpec { kind: AbilityKind::ManagedExternally { ident: "neccr-phalanx" }, cooldown_s: 0.0 },
         }),
-        ShipClass::Yurpa => Some(ShipAbilities {
-            primary: AbilitySpec { kind: AbilityKind::ManagedExternally { ident: "yurpa-missile" }, cooldown_s: 0.0 },
-            special: AbilitySpec { kind: AbilityKind::ManagedExternally { ident: "yurpa-cones" }, cooldown_s: 0.0 },
-        }),
-        ShipClass::Glacr => Some(ShipAbilities {
-            primary: AbilitySpec { kind: AbilityKind::ManagedExternally { ident: "glacr-spread" }, cooldown_s: 0.0 },
-            special: AbilitySpec { kind: AbilityKind::ManagedExternally { ident: "glacr-back" }, cooldown_s: 0.0 },
-        }),
-        ShipClass::Lyrwa => Some(ShipAbilities {
-            primary: AbilitySpec { kind: AbilityKind::ManagedExternally { ident: "lyrwa-bolts" }, cooldown_s: 0.0 },
-            special: AbilitySpec { kind: AbilityKind::ManagedExternally { ident: "lyrwa-sphere" }, cooldown_s: 0.0 },
-        }),
-        ShipClass::Vezba => Some(ShipAbilities {
-            primary: AbilitySpec { kind: AbilityKind::ManagedExternally { ident: "vezba-missiles" }, cooldown_s: 0.0 },
-            special: AbilitySpec { kind: AbilityKind::ManagedExternally { ident: "vezba-armor" }, cooldown_s: 0.0 },
-        }),
-        ShipClass::Koapa => Some(ShipAbilities {
-            primary: AbilitySpec { kind: AbilityKind::ManagedExternally { ident: "koapa-missile" }, cooldown_s: 0.0 },
-            special: AbilitySpec { kind: AbilityKind::ManagedExternally { ident: "koapa-turbo" }, cooldown_s: 0.0 },
-        }),
+        // Ported in `crate::twl::b10` (its systems read input directly).
+        ShipClass::Yurpa | ShipClass::Glacr | ShipClass::Lyrwa | ShipClass::Vezba | ShipClass::Koapa => crate::twl::abilities_for(class),
         ShipClass::Sclfr => Some(ShipAbilities {
             primary: AbilitySpec { kind: AbilityKind::ManagedExternally { ident: "sclfr-twin" }, cooldown_s: 0.0 },
             special: AbilitySpec { kind: AbilityKind::ManagedExternally { ident: "sclfr-rear" }, cooldown_s: 0.0 },
@@ -11129,241 +11075,6 @@ fn tick_neccr_special(
     }
 }
 
-/// Yuryul primary — one powerful unguided missile (Damage 4). WeaponRate 2.75.
-fn tick_yurpa_primary(
-    mut commands: Commands, time: Res<Time<Physics>>, assets: Res<AssetServer>, slot_inputs: Res<input::SlotInputs>,
-    mut ships: Query<(Entity, &Ship, &Position, &Rotation, &LinearVelocity, &mut YurpaState, &mut Battery)>,
-) {
-    let dt = time.delta_secs();
-    let speed = 140.0 * SC2_VEL_SCALE; let life = (24.0 * SC2_RANGE_SCALE) / speed;
-    for (e, ship, pos, rot, lvel, mut st, mut batt) in &mut ships {
-        st.weapon_cd_s = (st.weapon_cd_s - dt).max(0.0);
-        if !slot_inputs.pressed(ship.player_slot, input::INPUT_FIRE) || st.weapon_cd_s > 0.0 || batt.current < 4 { continue; }
-        batt.current -= 4; st.weapon_cd_s = 2.75 / 20.0;
-        let fwd = Vec2::new(-rot.sin, rot.cos);
-        spawn_bolt(&mut commands, e, pos.0 + fwd * 18.0, fwd, 0.0, lvel.0, speed, 4, life, Vec2::new(7.0, 18.0), Color::srgb(1.0, 0.85, 0.4), Some(assets.load("ships/yurpa/sprites/shot_a01.png")));
-    }
-}
-
-/// Yuryul special — two ion-stream cones from the flanks (±30°). SpecialRate 18.
-fn tick_yurpa_special(
-    mut commands: Commands, time: Res<Time<Physics>>, slot_inputs: Res<input::SlotInputs>,
-    mut ships: Query<(Entity, &Ship, &Position, &Rotation, &LinearVelocity, &mut YurpaState, &mut Battery)>,
-) {
-    let dt = time.delta_secs();
-    let speed = 200.0 * SC2_VEL_SCALE; let life = (10.0 * SC2_RANGE_SCALE) / speed;
-    for (e, ship, pos, rot, lvel, mut st, mut batt) in &mut ships {
-        st.special_cd_s = (st.special_cd_s - dt).max(0.0);
-        if !slot_inputs.pressed(ship.player_slot, input::INPUT_SPECIAL) || st.special_cd_s > 0.0 || batt.current < 12 { continue; }
-        batt.current -= 12; st.special_cd_s = 18.0 / 20.0;
-        let fwd = Vec2::new(-rot.sin, rot.cos); let right = Vec2::new(rot.cos, rot.sin);
-        for cone in [-30.0_f32, 30.0] {
-            for spread in [-6.0_f32, 0.0, 6.0] {
-                spawn_bolt(&mut commands, e, pos.0 + right * (cone.signum() * 14.0) + fwd * 8.0, fwd, (cone + spread).to_radians(), lvel.0, speed, 2, life, Vec2::splat(4.0), Color::srgb(0.5, 0.9, 1.0), None);
-            }
-        }
-    }
-}
-
-/// Glavria primary — a five-torpedo forward spread (Damage 2). WeaponRate 10.
-fn tick_glacr_primary(
-    mut commands: Commands, time: Res<Time<Physics>>, assets: Res<AssetServer>, slot_inputs: Res<input::SlotInputs>,
-    mut ships: Query<(Entity, &Ship, &Position, &Rotation, &LinearVelocity, &mut GlacrState, &mut Battery)>,
-) {
-    let dt = time.delta_secs();
-    let speed = 50.0 * SC2_VEL_SCALE; let life = (60.0 * SC2_RANGE_SCALE) / speed;
-    for (e, ship, pos, rot, lvel, mut st, mut batt) in &mut ships {
-        st.weapon_cd_s = (st.weapon_cd_s - dt).max(0.0);
-        if !slot_inputs.pressed(ship.player_slot, input::INPUT_FIRE) || st.weapon_cd_s > 0.0 || batt.current < 18 { continue; }
-        batt.current -= 18; st.weapon_cd_s = 10.0 / 20.0;
-        let fwd = Vec2::new(-rot.sin, rot.cos);
-        for a in [-16.0_f32, -8.0, 0.0, 8.0, 16.0] {
-            let b = spawn_bolt(&mut commands, e, pos.0 + fwd * 18.0, fwd, a.to_radians(), lvel.0, speed, 2, life, Vec2::new(6.0, 14.0), Color::srgb(0.6, 0.8, 1.0), None); commands.entity(b).try_insert(anim_shot(&assets, "ships/glacr/sprites/shot_a", 1, 16, 0.1, false));
-        }
-    }
-}
-
-/// Glavria special — a single backward torpedo. SpecialRate 1, SpecialDrain 4.
-fn tick_glacr_special(
-    mut commands: Commands, time: Res<Time<Physics>>, assets: Res<AssetServer>, slot_inputs: Res<input::SlotInputs>,
-    mut ships: Query<(Entity, &Ship, &Position, &Rotation, &LinearVelocity, &mut GlacrState, &mut Battery)>,
-) {
-    let dt = time.delta_secs();
-    let speed = 60.0 * SC2_VEL_SCALE; let life = (40.0 * SC2_RANGE_SCALE) / speed;
-    for (e, ship, pos, rot, lvel, mut st, mut batt) in &mut ships {
-        st.special_cd_s = (st.special_cd_s - dt).max(0.0);
-        if !slot_inputs.pressed(ship.player_slot, input::INPUT_SPECIAL) || st.special_cd_s > 0.0 || batt.current < 4 { continue; }
-        batt.current -= 4; st.special_cd_s = 1.0 / 20.0;
-        let fwd = Vec2::new(-rot.sin, rot.cos); let back = -fwd;
-        let b = spawn_bolt(&mut commands, e, pos.0 + back * 18.0, back, 0.0, lvel.0, speed, 1, life, Vec2::new(6.0, 14.0), Color::srgb(0.5, 0.7, 1.0), None); commands.entity(b).try_insert(anim_shot(&assets, "ships/glacr/sprites/shot_a", 1, 16, 1.024, false));
-    }
-}
-
-/// Lyrmristu primary — a three-bolt spread (centre + ±4°). WeaponRate 12.
-fn tick_lyrwa_primary(
-    mut commands: Commands, time: Res<Time<Physics>>, assets: Res<AssetServer>, slot_inputs: Res<input::SlotInputs>,
-    mut ships: Query<(Entity, &Ship, &Position, &Rotation, &LinearVelocity, &mut LyrwaState, &mut Battery)>,
-) {
-    let dt = time.delta_secs();
-    let speed = 105.0 * SC2_VEL_SCALE; let life = (28.0 * SC2_RANGE_SCALE) / speed;
-    for (e, ship, pos, rot, lvel, mut st, mut batt) in &mut ships {
-        st.weapon_cd_s = (st.weapon_cd_s - dt).max(0.0);
-        if !slot_inputs.pressed(ship.player_slot, input::INPUT_FIRE) || st.weapon_cd_s > 0.0 || batt.current < 3 { continue; }
-        batt.current -= 3; st.weapon_cd_s = 12.0 / 20.0;
-        let fwd = Vec2::new(-rot.sin, rot.cos);
-        for a in [-4.0_f32, 0.0, 4.0] {
-            spawn_bolt(&mut commands, e, pos.0 + fwd * 16.0, fwd, a.to_radians(), lvel.0, speed, 1, life, Vec2::new(4.0, 12.0), Color::srgb(0.8, 1.0, 0.9), Some(assets.load(if a == 0.0 { "ships/lyrwa/sprites/shot_a02.png" } else { "ships/lyrwa/sprites/shot_a01.png" })));
-        }
-    }
-}
-
-/// Lyrmristu special — a force sphere: a few seconds of strong damage-soak
-/// shield. SpecialRate 20, SpecialDrain 8.
-fn tick_lyrwa_special(
-    mut commands: Commands, time: Res<Time<Physics>>, slot_inputs: Res<input::SlotInputs>,
-    mut ships: Query<(Entity, &Ship, &mut LyrwaState, &mut Battery)>,
-) {
-    let dt = time.delta_secs();
-    for (e, ship, mut st, mut batt) in &mut ships {
-        st.special_cd_s = (st.special_cd_s - dt).max(0.0);
-        if !slot_inputs.pressed(ship.player_slot, input::INPUT_SPECIAL) || st.special_cd_s > 0.0 || batt.current < 8 { continue; }
-        batt.current -= 8; st.special_cd_s = 20.0 / 20.0;
-        commands.entity(e).try_insert(ShieldActive { remaining: 4.0, damage_factor: 0.3 });
-    }
-}
-
-/// Vezlagari primary — two backward unguided missiles (the barge's tubes
-/// point aft). WeaponRate 6, Damage 2.
-fn tick_vezba_primary(
-    mut commands: Commands, time: Res<Time<Physics>>, assets: Res<AssetServer>, slot_inputs: Res<input::SlotInputs>,
-    rand: crate::rng::SimRand,
-    mut ships: Query<(Entity, &Ship, &Position, &Rotation, &LinearVelocity, &mut VezbaState, &mut Battery)>,
-) {
-    let dt = time.delta_secs();
-    let speed = 80.0 * SC2_VEL_SCALE; let life = (32.5 * SC2_RANGE_SCALE) / speed;
-    for (e, ship, pos, rot, lvel, mut st, mut batt) in &mut ships {
-        st.weapon_cd_s = (st.weapon_cd_s - dt).max(0.0);
-        if !slot_inputs.pressed(ship.player_slot, input::INPUT_FIRE) || st.weapon_cd_s > 0.0 || batt.current < 2 { continue; }
-        batt.current -= 2; st.weapon_cd_s = 6.0 / 20.0;
-        let fwd = Vec2::new(-rot.sin, rot.cos); let back = -fwd; let right = Vec2::new(rot.cos, rot.sin);
-        // Canon (shpvezba.cpp `MissileCourse`): each missile launches
-        // astern from a rear corner and swings 180 - SpreadAngle(-3) =
-        // 183 degrees INWARD over the first SpreadDistance (5%) of its
-        // range, so the pair cross behind the barge and fly forward
-        // angled 3 degrees in, converging ahead. `ScrambleCourse` then
-        // jitters every leg (Randomness = 2 passes).
-        let launch = rot.as_radians() + std::f32::consts::PI;
-        let mut rng = rand.keyed(crate::rng::salt("vezba"), crate::rng::ship_key(ship.player_slot, pos.0));
-        for sgn in [-1.0_f32, 1.0] {
-            // Muzzles at (±0.32 w, -0.4 h) of the 96 px sprite.
-            let b = spawn_bolt(&mut commands, e, pos.0 + right * (sgn * 0.32 * 96.0) - fwd * (0.4 * 96.0), back, 0.0, lvel.0, speed, 2, life, Vec2::new(5.0, 13.0), Color::srgb(1.0, 0.8, 0.6), Some(assets.load("ships/vezba/sprites/shot_a01.png")));
-            let mut turn = [-sgn * 183.0_f32.to_radians(), 0.0, 0.0, 0.0];
-            let mut legs = [0.05_f32, 0.25, 0.35, 0.37];
-            for _ in 0..2 {
-                let mut r = || rng.f32() * 2.0 - 1.0;
-                turn[0] += r() / 30.0;
-                turn[1] += r() / 10.0;
-                turn[2] += r() / 5.0;
-                turn[3] += r() / 2.0;
-                legs[0] += r() / 500.0;
-                legs[1] += r() / 8.0;
-                legs[2] += r() / 8.0;
-                legs[3] += r() / 8.0;
-            }
-            commands.entity(b).insert(VezbaMissile { launch, turn, legs, travelled: 0.0, range: speed * life, speed });
-        }
-    }
-}
-
-/// A Vezlagari missile's scripted course (canon `MissileCourse`).
-#[derive(Component, Clone, Debug)]
-pub struct VezbaMissile {
-    /// Rotation (radians) at launch: the ship's heading + 180 degrees.
-    pub launch: f32,
-    /// Turn (radians) spread over each of the four legs.
-    pub turn: [f32; 4],
-    /// Length of each leg as a fraction of the range.
-    pub legs: [f32; 4],
-    pub travelled: f32,
-    pub range: f32,
-    pub speed: f32,
-}
-
-/// Steer Vezlagari missiles along their course (canon
-/// `GetCurrentFacing`). Like canon `changeDirection`, the velocity is the
-/// missile's own speed along the new facing (the ship's launch momentum
-/// is dropped).
-fn tick_vezba_missiles(
-    time: Res<Time<Physics>>,
-    mut q: Query<(&mut VezbaMissile, &mut LinearVelocity, &mut Rotation)>,
-) {
-    let dt = time.delta_secs();
-    for (mut m, mut v, mut r) in &mut q {
-        m.travelled += m.speed * dt;
-        let mut frac = m.travelled / m.range.max(1.0);
-        let mut a = m.launch;
-        for i in 0..4 {
-            let leg = m.legs[i];
-            if frac < leg && leg > 0.0 {
-                a += m.turn[i] * (frac / leg);
-                break;
-            }
-            a += m.turn[i];
-            frac -= leg;
-        }
-        *r = Rotation::radians(a);
-        v.0 = Vec2::new(-a.sin(), a.cos()) * m.speed;
-    }
-}
-
-/// Vezlagari special — reinforce the armour plate: a few seconds of
-/// damage-soak. SpecialRate 12, SpecialDrain 12.
-fn tick_vezba_special(
-    mut commands: Commands, time: Res<Time<Physics>>, slot_inputs: Res<input::SlotInputs>,
-    mut ships: Query<(Entity, &Ship, &mut VezbaState, &mut Battery)>,
-) {
-    let dt = time.delta_secs();
-    for (e, ship, mut st, mut batt) in &mut ships {
-        st.special_cd_s = (st.special_cd_s - dt).max(0.0);
-        if !slot_inputs.pressed(ship.player_slot, input::INPUT_SPECIAL) || st.special_cd_s > 0.0 || batt.current < 12 { continue; }
-        batt.current -= 12; st.special_cd_s = 12.0 / 20.0;
-        commands.entity(e).try_insert(ShieldActive { remaining: 5.0, damage_factor: 0.4 });
-    }
-}
-
-/// Koanua primary — a backward delayed-thrust missile (Damage 4). WeaponRate 3.
-fn tick_koapa_primary(
-    mut commands: Commands, time: Res<Time<Physics>>, assets: Res<AssetServer>, slot_inputs: Res<input::SlotInputs>,
-    mut ships: Query<(Entity, &Ship, &Position, &Rotation, &LinearVelocity, &mut KoapaState, &mut Battery)>,
-) {
-    let dt = time.delta_secs();
-    let speed = 60.0 * SC2_VEL_SCALE; let life = (30.0 * SC2_RANGE_SCALE) / speed;
-    for (e, ship, pos, rot, lvel, mut st, mut batt) in &mut ships {
-        st.weapon_cd_s = (st.weapon_cd_s - dt).max(0.0);
-        if !slot_inputs.pressed(ship.player_slot, input::INPUT_FIRE) || st.weapon_cd_s > 0.0 || batt.current < 1 { continue; }
-        batt.current -= 1; st.weapon_cd_s = 3.0 / 20.0;
-        let fwd = Vec2::new(-rot.sin, rot.cos); let back = -fwd;
-        spawn_bolt(&mut commands, e, pos.0 + back * 16.0, back, 0.0, lvel.0, speed, 4, life, Vec2::new(5.0, 14.0), Color::srgb(0.7, 0.9, 1.0), Some(assets.load("ships/koapa/sprites/shot_a02.png")));
-    }
-}
-
-/// Koanua special — ionic turbocharger: a speed burst (reuses the nitrous
-/// cap-lift) that costs most of the battery. SpecialRate 240.
-fn tick_koapa_special(
-    mut commands: Commands, time: Res<Time<Physics>>, slot_inputs: Res<input::SlotInputs>,
-    mut ships: Query<(Entity, &Ship, &Rotation, &mut LinearVelocity, &mut KoapaState, &mut Battery, &ShipPhysicsDerived)>,
-) {
-    let dt = time.delta_secs();
-    for (e, ship, rot, mut vel, mut st, mut batt, derived) in &mut ships {
-        st.special_cd_s = (st.special_cd_s - dt).max(0.0);
-        if !slot_inputs.pressed(ship.player_slot, input::INPUT_SPECIAL) || st.special_cd_s > 0.0 || batt.current < 4 { continue; }
-        batt.current = 1; st.special_cd_s = 240.0 / 20.0;
-        commands.entity(e).try_insert(NitrousActive { remaining: 2.5 });
-        let fwd = Vec2::new(-rot.sin, rot.cos);
-        vel.0 = fwd * (derived.speed_max.max(120.0) * NITROUS_CAP_MULT);
-    }
-}
-
 /// Sclore primary — rapid twin short-range bolts from alternating points.
 fn tick_sclfr_primary(
     mut commands: Commands, time: Res<Time<Physics>>, assets: Res<AssetServer>, slot_inputs: Res<input::SlotInputs>,
@@ -15865,12 +15576,6 @@ pub(crate) fn register_rollback(app: &mut App) {
         .rollback_component::<ViogeState>()
         .rollback_component::<HubdeState>()
         .rollback_component::<NeccrState>()
-        .rollback_component::<YurpaState>()
-        .rollback_component::<GlacrState>()
-        .rollback_component::<LyrwaState>()
-        .rollback_component::<VezbaState>()
-        .rollback_component::<VezbaMissile>()
-        .rollback_component::<KoapaState>()
         .rollback_component::<SclfrState>()
         .rollback_component::<UlzinState>()
         .rollback_component::<AlhdrState>()
