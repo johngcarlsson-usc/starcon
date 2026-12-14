@@ -75,5 +75,8 @@
  },
  "yurpa": {
   "route": "primitives"
+ },
+ "alabc": {
+  "clamp": 6
  }
 }
