@@ -1194,8 +1194,17 @@ fn light_sprites(
     lights: Query<&FxLight>,
     targets: Query<(Entity, &Sprite, &Transform, Option<&FxLitBy>), (LitTarget, Without<FxOverlay>)>,
     mut overlays: Query<(&mut Transform, &mut Visibility), With<FxOverlay>>,
+    all_overlays: Query<Entity, With<FxOverlay>>,
 ) {
     let Some(kit) = kit else { return };
+    // A lit copy whose sprite is gone (a ship that died is disabled or
+    // despawned) must go too, or the dead ship stays on screen.
+    let owned: std::collections::HashSet<Entity> = targets.iter().filter_map(|t| t.3.map(|l| l.overlay)).collect();
+    for o in &all_overlays {
+        if !owned.contains(&o) {
+            commands.entity(o).despawn();
+        }
+    }
     for (e, sprite, tf, lit) in &targets {
         let pos = tf.translation.truncate();
         let mut sum = Vec3::ZERO;
@@ -1225,7 +1234,12 @@ fn light_sprites(
             }
             continue;
         };
-        let Ok((mut otf, mut vis)) = overlays.get_mut(lit.overlay) else { continue };
+        let Ok((mut otf, mut vis)) = overlays.get_mut(lit.overlay) else {
+            // Its copy was cleared (e.g. the ship died and a rollback
+            // revived it): make a fresh one next frame.
+            commands.entity(e).remove::<FxLitBy>();
+            continue;
+        };
         if strength < 0.005 {
             *vis = Visibility::Hidden;
             continue;
