@@ -81,5 +81,8 @@
  },
  "fopsl": {
   "route": "primitives"
+ },
+ "gahmo": {
+  "route": "primitives"
  }
 }

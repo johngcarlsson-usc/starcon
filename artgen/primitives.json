@@ -1,5 +1,5 @@
 {
- "_doc": "Ships built from exact primitives by build_primitives.py instead of Hunyuan. Coordinates in pixels of the original north frame (x right, y down, z up). Types: sphere (c, r, optional scale [sx,sy,sz]), rod (a, b, r), torus (c, R, r), cone (base, tip, r), box (c, size), hull (points: convex hull of [x,y,z]).",
+ "_doc": "Ships built from exact primitives by build_primitives.py instead of Hunyuan. Coordinates in pixels of the original north frame (x right, y down, z up). Types: sphere (c, r, optional scale [sx,sy,sz]), rod (a, b, r), torus (c, R, r), cone (base, tip, r), box (c, size), hull (points: convex hull of [x,y,z]). Any part may set glow 0..1 (emissive in its own colour).",
  "spael": {
   "size": [
    72,
@@ -3807,6 +3807,698 @@
     "metal": 0.2,
     "rough": 0.35,
     "comment": "V joint"
+   }
+  ]
+ },
+ "gahmo": {
+  "size": [
+   130,
+   130
+  ],
+  "comment": "four glowing orbs in dark housings on an open lattice truss, two engine blocks at the rear (Hunyuan turned the truss into blobs and the orbs into stacked discs)",
+  "parts": [
+   {
+    "type": "rod",
+    "a": [
+     56.0,
+     28.0,
+     0
+    ],
+    "b": [
+     54.666666666666664,
+     36.666666666666664,
+     0
+    ],
+    "r": 1.0,
+    "color": [
+     80,
+     115,
+     85
+    ],
+    "metal": 0.6,
+    "rough": 0.35,
+    "comment": "front truss"
+   },
+   {
+    "type": "rod",
+    "a": [
+     75.0,
+     28.0,
+     0
+    ],
+    "b": [
+     76.0,
+     36.666666666666664,
+     0
+    ],
+    "r": 1.0,
+    "color": [
+     80,
+     115,
+     85
+    ],
+    "metal": 0.6,
+    "rough": 0.35,
+    "comment": "front truss"
+   },
+   {
+    "type": "rod",
+    "a": [
+     56.0,
+     28.0,
+     0
+    ],
+    "b": [
+     76.0,
+     36.666666666666664,
+     0
+    ],
+    "r": 0.7,
+    "color": [
+     80,
+     115,
+     85
+    ],
+    "metal": 0.6,
+    "rough": 0.35,
+    "comment": "front truss brace"
+   },
+   {
+    "type": "rod",
+    "a": [
+     75.0,
+     28.0,
+     0
+    ],
+    "b": [
+     54.666666666666664,
+     36.666666666666664,
+     0
+    ],
+    "r": 0.7,
+    "color": [
+     80,
+     115,
+     85
+    ],
+    "metal": 0.6,
+    "rough": 0.35,
+    "comment": "front truss brace"
+   },
+   {
+    "type": "rod",
+    "a": [
+     54.666666666666664,
+     36.666666666666664,
+     0
+    ],
+    "b": [
+     53.333333333333336,
+     45.33333333333333,
+     0
+    ],
+    "r": 1.0,
+    "color": [
+     80,
+     115,
+     85
+    ],
+    "metal": 0.6,
+    "rough": 0.35,
+    "comment": "front truss"
+   },
+   {
+    "type": "rod",
+    "a": [
+     76.0,
+     36.666666666666664,
+     0
+    ],
+    "b": [
+     77.0,
+     45.33333333333333,
+     0
+    ],
+    "r": 1.0,
+    "color": [
+     80,
+     115,
+     85
+    ],
+    "metal": 0.6,
+    "rough": 0.35,
+    "comment": "front truss"
+   },
+   {
+    "type": "rod",
+    "a": [
+     54.666666666666664,
+     36.666666666666664,
+     0
+    ],
+    "b": [
+     77.0,
+     45.33333333333333,
+     0
+    ],
+    "r": 0.7,
+    "color": [
+     80,
+     115,
+     85
+    ],
+    "metal": 0.6,
+    "rough": 0.35,
+    "comment": "front truss brace"
+   },
+   {
+    "type": "rod",
+    "a": [
+     76.0,
+     36.666666666666664,
+     0
+    ],
+    "b": [
+     53.333333333333336,
+     45.33333333333333,
+     0
+    ],
+    "r": 0.7,
+    "color": [
+     80,
+     115,
+     85
+    ],
+    "metal": 0.6,
+    "rough": 0.35,
+    "comment": "front truss brace"
+   },
+   {
+    "type": "rod",
+    "a": [
+     53.333333333333336,
+     45.33333333333333,
+     0
+    ],
+    "b": [
+     52.0,
+     54.0,
+     0
+    ],
+    "r": 1.0,
+    "color": [
+     80,
+     115,
+     85
+    ],
+    "metal": 0.6,
+    "rough": 0.35,
+    "comment": "front truss"
+   },
+   {
+    "type": "rod",
+    "a": [
+     77.0,
+     45.33333333333333,
+     0
+    ],
+    "b": [
+     78.0,
+     54.0,
+     0
+    ],
+    "r": 1.0,
+    "color": [
+     80,
+     115,
+     85
+    ],
+    "metal": 0.6,
+    "rough": 0.35,
+    "comment": "front truss"
+   },
+   {
+    "type": "rod",
+    "a": [
+     53.333333333333336,
+     45.33333333333333,
+     0
+    ],
+    "b": [
+     78.0,
+     54.0,
+     0
+    ],
+    "r": 0.7,
+    "color": [
+     80,
+     115,
+     85
+    ],
+    "metal": 0.6,
+    "rough": 0.35,
+    "comment": "front truss brace"
+   },
+   {
+    "type": "rod",
+    "a": [
+     77.0,
+     45.33333333333333,
+     0
+    ],
+    "b": [
+     52.0,
+     54.0,
+     0
+    ],
+    "r": 0.7,
+    "color": [
+     80,
+     115,
+     85
+    ],
+    "metal": 0.6,
+    "rough": 0.35,
+    "comment": "front truss brace"
+   },
+   {
+    "type": "rod",
+    "a": [
+     53.0,
+     86.0,
+     0
+    ],
+    "b": [
+     53.0,
+     92.5,
+     0
+    ],
+    "r": 1.0,
+    "color": [
+     80,
+     115,
+     85
+    ],
+    "metal": 0.6,
+    "rough": 0.35,
+    "comment": "rear truss"
+   },
+   {
+    "type": "rod",
+    "a": [
+     80.0,
+     86.0,
+     0
+    ],
+    "b": [
+     79.5,
+     92.5,
+     0
+    ],
+    "r": 1.0,
+    "color": [
+     80,
+     115,
+     85
+    ],
+    "metal": 0.6,
+    "rough": 0.35,
+    "comment": "rear truss"
+   },
+   {
+    "type": "rod",
+    "a": [
+     53.0,
+     86.0,
+     0
+    ],
+    "b": [
+     79.5,
+     92.5,
+     0
+    ],
+    "r": 0.7,
+    "color": [
+     80,
+     115,
+     85
+    ],
+    "metal": 0.6,
+    "rough": 0.35,
+    "comment": "rear truss brace"
+   },
+   {
+    "type": "rod",
+    "a": [
+     80.0,
+     86.0,
+     0
+    ],
+    "b": [
+     53.0,
+     92.5,
+     0
+    ],
+    "r": 0.7,
+    "color": [
+     80,
+     115,
+     85
+    ],
+    "metal": 0.6,
+    "rough": 0.35,
+    "comment": "rear truss brace"
+   },
+   {
+    "type": "rod",
+    "a": [
+     53.0,
+     92.5,
+     0
+    ],
+    "b": [
+     53.0,
+     99.0,
+     0
+    ],
+    "r": 1.0,
+    "color": [
+     80,
+     115,
+     85
+    ],
+    "metal": 0.6,
+    "rough": 0.35,
+    "comment": "rear truss"
+   },
+   {
+    "type": "rod",
+    "a": [
+     79.5,
+     92.5,
+     0
+    ],
+    "b": [
+     79.0,
+     99.0,
+     0
+    ],
+    "r": 1.0,
+    "color": [
+     80,
+     115,
+     85
+    ],
+    "metal": 0.6,
+    "rough": 0.35,
+    "comment": "rear truss"
+   },
+   {
+    "type": "rod",
+    "a": [
+     53.0,
+     92.5,
+     0
+    ],
+    "b": [
+     79.0,
+     99.0,
+     0
+    ],
+    "r": 0.7,
+    "color": [
+     80,
+     115,
+     85
+    ],
+    "metal": 0.6,
+    "rough": 0.35,
+    "comment": "rear truss brace"
+   },
+   {
+    "type": "rod",
+    "a": [
+     79.5,
+     92.5,
+     0
+    ],
+    "b": [
+     53.0,
+     99.0,
+     0
+    ],
+    "r": 0.7,
+    "color": [
+     80,
+     115,
+     85
+    ],
+    "metal": 0.6,
+    "rough": 0.35,
+    "comment": "rear truss brace"
+   },
+   {
+    "type": "box",
+    "c": [
+     51,
+     112,
+     0
+    ],
+    "size": [
+     12,
+     28,
+     9
+    ],
+    "color": [
+     60,
+     95,
+     65
+    ],
+    "metal": 0.5,
+    "rough": 0.4,
+    "comment": "left engine"
+   },
+   {
+    "type": "box",
+    "c": [
+     79.5,
+     110,
+     0
+    ],
+    "size": [
+     14,
+     24,
+     9
+    ],
+    "color": [
+     60,
+     95,
+     65
+    ],
+    "metal": 0.5,
+    "rough": 0.4,
+    "comment": "right engine"
+   },
+   {
+    "type": "sphere",
+    "c": [
+     65.5,
+     15,
+     -1.5
+    ],
+    "r": 18,
+    "scale": [
+     1.0,
+     0.8333333333333334,
+     0.4
+    ],
+    "color": [
+     45,
+     75,
+     50
+    ],
+    "metal": 0.5,
+    "rough": 0.4,
+    "comment": "front orb housing"
+   },
+   {
+    "type": "sphere",
+    "c": [
+     65.5,
+     15,
+     0
+    ],
+    "r": 15.7,
+    "scale": [
+     1.0,
+     0.8089171974522293,
+     0.7
+    ],
+    "color": [
+     232,
+     232,
+     105
+    ],
+    "metal": 0.0,
+    "rough": 0.3,
+    "glow": 0.6,
+    "comment": "front orb"
+   },
+   {
+    "type": "sphere",
+    "c": [
+     33.5,
+     69,
+     -1.5
+    ],
+    "r": 17,
+    "scale": [
+     0.8529411764705882,
+     1.0,
+     0.4
+    ],
+    "color": [
+     45,
+     75,
+     50
+    ],
+    "metal": 0.5,
+    "rough": 0.4,
+    "comment": "left orb housing"
+   },
+   {
+    "type": "sphere",
+    "c": [
+     33.5,
+     69,
+     0
+    ],
+    "r": 14.7,
+    "scale": [
+     0.8299319727891157,
+     1.0,
+     0.7
+    ],
+    "color": [
+     232,
+     232,
+     105
+    ],
+    "metal": 0.0,
+    "rough": 0.3,
+    "glow": 0.6,
+    "comment": "left orb"
+   },
+   {
+    "type": "sphere",
+    "c": [
+     66.5,
+     70,
+     -1.5
+    ],
+    "r": 18.5,
+    "scale": [
+     1.0,
+     0.918918918918919,
+     0.4
+    ],
+    "color": [
+     45,
+     75,
+     50
+    ],
+    "metal": 0.5,
+    "rough": 0.4,
+    "comment": "centre orb housing"
+   },
+   {
+    "type": "sphere",
+    "c": [
+     66.5,
+     70,
+     0
+    ],
+    "r": 16.2,
+    "scale": [
+     1.0,
+     0.9074074074074074,
+     0.7
+    ],
+    "color": [
+     232,
+     232,
+     105
+    ],
+    "metal": 0.0,
+    "rough": 0.3,
+    "glow": 0.6,
+    "comment": "centre orb"
+   },
+   {
+    "type": "sphere",
+    "c": [
+     98.5,
+     70,
+     -1.5
+    ],
+    "r": 16.5,
+    "scale": [
+     0.7878787878787878,
+     1.0,
+     0.4
+    ],
+    "color": [
+     45,
+     75,
+     50
+    ],
+    "metal": 0.5,
+    "rough": 0.4,
+    "comment": "right orb housing"
+   },
+   {
+    "type": "sphere",
+    "c": [
+     98.5,
+     70,
+     0
+    ],
+    "r": 14.2,
+    "scale": [
+     0.7535211267605634,
+     1.0,
+     0.7
+    ],
+    "color": [
+     232,
+     232,
+     105
+    ],
+    "metal": 0.0,
+    "rough": 0.3,
+    "glow": 0.6,
+    "comment": "right orb"
+   },
+   {
+    "type": "box",
+    "c": [
+     65,
+     111,
+     0
+    ],
+    "size": [
+     16,
+     26,
+     6
+    ],
+    "color": [
+     45,
+     75,
+     50
+    ],
+    "metal": 0.5,
+    "rough": 0.4,
+    "comment": "engine bridge"
    }
   ]
  }

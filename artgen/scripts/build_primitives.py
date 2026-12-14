@@ -22,10 +22,13 @@ ARTGEN = Path(__file__).resolve().parent.parent
 WORK = ARTGEN / "work"
 
 
-def material(col, metal=0.35, rough=0.45):
+def material(col, metal=0.35, rough=0.45, glow=0.0):
+    """glow 0..1: emissive strength in the part's own colour (lit orbs, lamps)."""
     c = [x / 255 for x in col[:3]] + [1.0]
+    e = [glow * x for x in c[:3]] if glow else None
     return trimesh.visual.material.PBRMaterial(baseColorFactor=c, metallicFactor=metal,
-                                               roughnessFactor=rough, doubleSided=True)
+                                               roughnessFactor=rough, doubleSided=True,
+                                               emissiveFactor=e)
 
 
 def rod(p0, p1, r):
@@ -68,7 +71,7 @@ def main():
         else:
             raise SystemExit(f"unknown primitive {t}")
         m.visual = trimesh.visual.TextureVisuals(material=material(
-            s["color"], s.get("metal", 0.35), s.get("rough", 0.45)))
+            s["color"], s.get("metal", 0.35), s.get("rough", 0.45), s.get("glow", 0.0)))
         # glTF Y-up: Blender (x, y, z) == glTF (x, z, -y)
         m.vertices = np.c_[m.vertices[:, 0], m.vertices[:, 2], -m.vertices[:, 1]]
         scene.add_geometry(m, node_name=f"{t}{i}")
