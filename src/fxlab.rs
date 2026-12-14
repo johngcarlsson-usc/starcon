@@ -511,10 +511,10 @@ impl Fx<'_, '_, '_> {
 
     fn flash(&mut self, color: Vec3, mut env: Env) {
         // Only blasts near full size white out the screen.
-        if self.scale < 0.7 {
+        if self.scale < 0.85 {
             return;
         }
-        env.peak *= self.scale;
+        env.peak *= self.scale * 0.6;
         self.commands.spawn((
             Node {
                 position_type: PositionType::Absolute,
@@ -1304,14 +1304,17 @@ pub fn spawn_show(commands: &mut Commands, style: usize, at: Vec2, scale: f32) {
 pub fn death_style(class: crate::ship::ShipClass) -> usize {
     match class.code() {
         "chmav" | "kzedr" | "kohma" => SUPERNOVA,
-        "chebr" | "slypr" | "mmrxf" => IMPLOSION,
+        // The implosion is the biggest show: only the huge Chenjesu
+        // (see also the mass gate in `death_shows`).
+        "chebr" => IMPLOSION,
+        "slypr" | "mmrxf" => CHAIN,
         "arisk" | "orzne" => VOID,
         "mycpo" | "umgdr" | "zfpst" | "supbl" => SPLATTER,
         "shosc" | "druma" | "thrto" | "earcr" => CHAIN,
         "pkufu" | "spael" | "syrpe" | "yehte" | "ilwav" | "vuxin" | "utwju" | "meltr" | "andgu" => SHRAPNEL,
         other => {
             let h = other.bytes().fold(7u32, |a, b| a.wrapping_mul(31).wrapping_add(b as u32));
-            [SHRAPNEL, CHAIN, IMPLOSION, SHRAPNEL][(h % 4) as usize]
+            [SHRAPNEL, CHAIN, SHRAPNEL, CHAIN][(h % 4) as usize]
         }
     }
 }
@@ -1322,7 +1325,8 @@ pub fn death_style(class: crate::ship::ShipClass) -> usize {
 pub fn death_scale(mass: f32, kill_damage: f32) -> f32 {
     let hull = (0.3 + mass * 0.036).clamp(0.36, 1.1);
     let hit = (0.66 + kill_damage * 0.06).clamp(0.7, 1.2);
-    hull * hit
+    // Toned down: the full show only for the biggest hulls.
+    hull * hit * 0.82
 }
 
 /// Screen shake for a ship's death, from its blast size: small ships
@@ -1337,8 +1341,9 @@ pub fn impact_style(class: crate::ship::ShipClass) -> usize {
     match class.code() {
         // Fusion blasts and nukes: a miniature nova.
         "kzedr" | "earcr" | "meltr" => SUPERNOVA,
-        // Crystal and energy shot bursts.
-        "chebr" | "utwju" => IMPLOSION,
+        // Crystal and energy shot bursts (never an implosion: that's
+        // for huge hulls dying).
+        "chebr" | "utwju" => SHRAPNEL,
         // Howitzer rounds from *outside*.
         "orzne" => VOID,
         // Plasmoids, acid, limpets, spit.
@@ -1356,7 +1361,7 @@ pub fn impact_style(class: crate::ship::ShipClass) -> usize {
 /// bolt a proper fireball, the heaviest hits near half a ship death.
 pub fn impact_scale(boom_radius: f32) -> f32 {
     let dmg = ((boom_radius - 5.0) / 4.0).max(0.5);
-    (0.045 * dmg.powf(1.15)).clamp(0.02, 0.7)
+    (0.032 * dmg.powf(1.15)).clamp(0.015, 0.5)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1499,7 +1504,11 @@ pub fn death_shows(
         w.recent.push((at, now));
         let scale = death_scale(mass, w.killing_damage(at));
         shake.add(death_trauma(scale));
-        let style = death_style(class);
+        // Implosions only for huge hulls, whatever the class says.
+        let style = match death_style(class) {
+            IMPLOSION if mass < 18.0 => SHRAPNEL,
+            s => s,
+        };
         let shown = focus.map_or(at, |f| crate::physics::nearest_image(at, f));
         spawn_show(&mut commands, style, shown, scale);
     }
