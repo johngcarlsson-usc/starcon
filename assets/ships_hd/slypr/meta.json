@@ -9,5 +9,6 @@
   "source": "custom: Blender spheres and rod (scripts/render_slypr.py, small balls spin about the rod as in the original frames) + per-frame procedural lightning traced from the original sprite (scripts/slypr_lightning.py)",
   "notes": "2D route: the hull is a lacy lattice a mesh cannot represent; lighting rotates with the ship Animated like the original: the orbit and lightning change frame to frame.",
   "palette": 96,
-  "model": "artgen/models/slypr.glb"
+  "model": "artgen/models/slypr.glb",
+  "check": "pass"
 }

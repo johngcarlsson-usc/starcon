@@ -28,5 +28,6 @@ p.write_text(json.dumps(m, indent=2) + "\n")
 PY
 .venv/bin/python scripts/optimize_frames.py "$code"
 .venv/bin/python scripts/contact_sheet.py "$code" >/dev/null
+status=0; .venv/bin/python scripts/check_frames.py "$code" || status=$?
 .venv/bin/python scripts/build_index.py >/dev/null
-.venv/bin/python scripts/check_frames.py "$code"
+exit $status

@@ -8,6 +8,7 @@ not some other rotation), and silhouette IoU vs the original frames
 (downscaled), with mean and minimum >= 0.70. Exit code 1 on any failure.
 """
 
+import json
 import sys
 
 import numpy as np
@@ -75,6 +76,11 @@ def check(code: str) -> bool:
     for pr in problems:
         print(f"  - {pr}")
     print(f"{code}: {'PASS' if not problems else 'FAIL'}")
+    # Record the verdict in meta.json: build_index.py lists only passing sets,
+    # so a failed build left on disk never reaches index.json.
+    if meta is not None:
+        meta["check"] = "pass" if not problems else "fail"
+        (d / "meta.json").write_text(json.dumps(meta, indent=2) + "\n")
     return not problems
 
 
