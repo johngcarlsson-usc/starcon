@@ -1,38 +1,66 @@
-//! "Ultimate" cinematic — press Space and the game pauses, the
-//! camera dollies onto P1, a soft-edged captain portrait fades in,
-//! a vocal sample fires, and the Arilou spins furiously while a
-//! thick lightsaber-style beam sweeps around it with a luminescent
-//! smoke trail. Heavy per-frame damage to anything in the blade's path.
+//! "Ultimate" (hyper combo) cinematics — hold the ultimate chord and the
+//! world freezes, the camera dollies onto the ship, a soft-edged captain
+//! portrait fades in, a vocal sample fires, then the ship's signature
+//! move plays out (Arilou's spinning lightsaber, Earthling's light-speed
+//! ram, Chmmr's satellite swarm, ...).
 //!
-//! Architecture
-//! ------------
-//! While the cinematic is active we pause `Time<Virtual>`, which
-//! halts FixedUpdate (so every other ship/projectile system freezes).
-//! Everything in this module uses `Time<Real>` so it keeps running.
-//! The Arilou's `Rotation` is advanced manually each Update frame
-//! because Avian integration is paused along with FixedUpdate.
+//! Architecture (rollback-safe, identical offline and online)
+//! ----------------------------------------------------------
+//! Everything that affects gameplay is simulation state, advanced per
+//! sim tick and registered for rollback:
 //!
-//! The beam isn't routed through the regular `Beam` / `tick_beams`
-//! systems (those are frozen with the rest of FixedUpdate). Instead
-//! we maintain a small set of layered beam-sprite entities
-//! (`UltimateBeam`) and refresh their pose + colour each frame, plus
-//! spawn `BeamTrail` ghost copies for the luminescent smear.
+//! - [`hyper_trigger`] (FixedUpdate) reads `INPUT_ULTIMATE` from
+//!   `SlotInputs` — the bit rides the input channel, so every peer sees
+//!   the same press on the same tick — and starts the cinematic.
+//! - [`UltimateState`] holds the phase machine; phase timers count sim
+//!   ticks (`phase_ticks`, [`SIM_DT`] each), never wall-clock time.
+//! - The **time freeze** no longer pauses `Time<Virtual>` (that would
+//!   stop the rollback session driver and the other peer would keep
+//!   going). Instead the fixed schedule order becomes
+//!   `FixedFirst → UltimateSim → [gate] → FixedLast`, where the gate runs
+//!   `FixedPreUpdate`/`FixedUpdate`/`FixedPostUpdate` (physics + every
+//!   gameplay system) only while [`UltimateState::freezes_sim`] is false.
+//!   During a freeze ticks still run — `SimTick` advances, the session
+//!   keeps exchanging inputs — but ships, projectiles, cooldowns and
+//!   physics hold still, while [`UltimateSim`] counts the cinematic's
+//!   paused phases down and runs their (deterministic) effects.
+//! - Sim entities are spawned inside the sim schedules (so they get
+//!   `SimEntity`) and removed with `sim_despawn`. Randomness uses
+//!   `SimRand::keyed` with ship keys; damage uses fixed per-tick amounts.
+//!
+//! Everything purely visual — camera dolly, portrait, blade layers, glow
+//! halos, auras, lightning, the Chmmr laser web, screen flashes, sounds —
+//! lives in `Update`, reads the sim state, and keeps its own entities and
+//! bookkeeping in [`UltimateFx`] (not rolled back). One-shot effects are
+//! keyed by the cinematic's `(ship, start tick)` (or `(entity, tick)` for
+//! per-tick events) so a rollback re-simulation never fires them twice.
+//! The camera is driven locally on each peer.
 //!
 //! Portrait edges are softened by a custom `PortraitMaterial`
 //! (assets/shaders/portrait_fade.wgsl) — a radial alpha falloff so
 //! the rectangular sprite doesn't show its corners.
 
 use avian2d::prelude::*;
+use bevy::app::FixedMainScheduleOrder;
 use bevy::asset::uuid_handle;
+use bevy::ecs::schedule::ScheduleLabel;
 use bevy::math::Dir2;
 use bevy::prelude::*;
 use bevy::render::render_resource::AsBindGroup;
 use bevy::shader::ShaderRef;
 use bevy::sprite_render::{AlphaMode2d, Material2d, Material2dPlugin};
 
-use crate::rollback::SimDespawnExt;
+use crate::rollback::{SimDespawnExt, SimTick};
 use crate::ship::{Crew, Ship, ShipClass};
 use crate::starfield::ZoomState;
+
+/// One sim tick in seconds (`crate::rollback::SIM_DT`, 1/64 s).
+const DT: f32 = 1.0 / 64.0;
+
+/// A duration in seconds as a whole number of sim ticks (at least 1).
+fn secs_to_ticks(s: f32) -> u32 {
+    ((s / DT).round() as u32).max(1)
+}
 
 // ----------------------------------------------------------------
 // Custom material — radial alpha fade portrait.
@@ -102,91 +130,68 @@ impl Material2d for SoftBladeMaterial {
 // Sequencer state + components.
 // ----------------------------------------------------------------
 
+/// The cinematic's simulation state. Rolled back with the sim, so it
+/// must hold only deterministic data (no asset handles, no render-only
+/// entities — those live in [`UltimateFx`]).
 #[derive(Resource, Debug, Default, Clone)]
 pub struct UltimateState {
     pub phase: UltimatePhase,
+    /// Sim ticks spent in the current phase (0 on the tick it began).
+    pub phase_ticks: u32,
+    /// `phase_ticks` in seconds — always derived from it, kept as a
+    /// field for the progress curves (and the render code) that read it.
     pub phase_timer_s: f32,
     pub variant: UltimateVariant,
     pub player_entity: Option<Entity>,
-    pub orig_cam_pos: Vec3,
-    pub orig_cam_scale: f32,
-    pub portrait_entity: Option<Entity>,
-    pub portrait_material: Option<Handle<PortraitMaterial>>,
-    /// Animated 0..1 zip-in fraction for the portrait sprite. 1.0
-    /// = fully in (anchored to the screen-left, aligned with the
-    /// player's status panel). 0.0 = fully off-screen left.
-    /// Eased toward 1.0 during DramaticZoomIn and toward 0.0
-    /// during every other phase, so the portrait "zips" in when
-    /// time freezes and "zips" back out when time resumes.
-    pub portrait_in_t: f32,
-    pub was_paused: bool,
-    /// Blade world-angle on the previous Update tick. We interpolate
-    /// between this and the current angle when emitting trails, so
-    /// the smear is continuous instead of stepped at 60 fps.
-    pub last_blade_angle: Option<f32>,
-    /// Per-layer `ColorMaterial` handles — [core, mid, halo]. We
-    /// update each material's alpha each frame in `tick_ultimate_beams`
-    /// so the layered blade fades in/out cleanly. Cleared on exit.
-    pub beam_materials: Vec<Handle<SoftBladeMaterial>>,
-    /// Spawned beam-entity ids — despawned on exit so repeated
-    /// triggers don't leak entities.
-    pub beam_entities: Vec<Entity>,
-    // -- Earthling lightspeed jump --
-    pub glow_entity: Option<Entity>,
-    pub glow_material: Option<Handle<GlowMaterial>>,
+    /// Sim tick the cinematic was triggered on. With `player_entity`
+    /// it identifies this cinematic for render-side dedupe.
+    pub start_tick: u64,
     /// Ship's original Transform.scale, captured at the start of the
     /// Earthling cinematic so we can restore it after stretching.
     pub orig_ship_scale: Option<Vec3>,
     /// Forward world direction captured at the start of the blast —
     /// the ship can't steer mid-jump, so we lock the direction.
     pub blast_dir: Option<Vec2>,
-    // -- Yehat --
-    pub yehat_fighters: Vec<Entity>,
-    // -- Chenjesu --
-    pub chebr_ring_timer_s: f32,
     // -- Pkunk --
     pub pkunk_clones: Vec<Entity>,
-    /// Width/height of the loaded portrait image. Detected lazily
-    /// once the texture is decoded; zeroed on exit. Used by the
-    /// camera follow / portrait positioning to scale the on-screen
-    /// portrait without stretching it.
-    pub portrait_aspect: f32,
     // -- Mmrnmhrm transform --
-    pub mmrxf_overlay_entity: Option<Entity>,
-    pub mmrxf_orig_scale: Option<Vec3>,
     pub mmrxf_laser_cooldown_s: f32,
     pub mmrxf_missile_cooldown_s: f32,
     /// Number of supershots fired so far in the current Druuge
     /// barrage. Used by `tick_druuge_barrage` to gate the
-    /// per-shot interval. Reset on exit.
+    /// per-shot interval.
     pub druuge_shots_fired: usize,
     /// Snapshot of the Thraddash ship's pre-ultimate `speed_max`
     /// in `ShipPhysicsDerived`. Restored on cinematic exit.
     pub thraddash_orig_speed_max: Option<f32>,
     /// Time accumulator for emitting Thraddash flame puffs.
     pub thraddash_flame_timer_s: f32,
-    /// Mycon orb entities spawned during MyconGathering — needed
-    /// so MyconHurricane can convert each to a homing seeker
-    /// without re-querying by marker (orbs may get despawned by
-    /// the player ramming them, etc.).
+    /// Mycon orb entities spawned during MyconGathering.
     pub mycon_orbs: Vec<Entity>,
-    /// Mycon orb spawn-time snapshot (paused-time elapsed) for
-    /// the swirl-in animation.
-    pub mycon_orb_t0: f32,
-    /// Chmmr volley sub-stage: 0 = Bump, 1 = Set, 2 = Spike,
-    /// 3 = Laser. Driven by `tick_chmmr_ultimate` in Update.
-    pub chmmr_stage: u8,
-    /// World positions each of the three Chmmr satellites zips
-    /// to during `ChmmrCharging`. Index 0 = bumper (next to
-    /// opponent), 1 = setter (5-o'clock behind Chmmr), 2 =
-    /// spiker (directly in front of Chmmr, far out).
-    pub chmmr_sat_targets: [Vec2; 3],
-    /// Opponent ship snapshotted at cinematic entry — kept so
-    /// every volley stage knows which ship to impulse.
+    /// Opponent targeted by the Chmmr swarm.
     pub chmmr_opponent: Option<Entity>,
-    /// Time accumulator within the current Chmmr volley sub-stage
-    /// (resets to 0 each time `chmmr_stage` advances).
-    pub chmmr_stage_timer_s: f32,
+}
+
+impl UltimateState {
+    pub fn active(&self) -> bool {
+        self.phase != UltimatePhase::Idle
+    }
+    /// True while the current phase holds the rest of the world still.
+    pub fn freezes_sim(&self) -> bool {
+        phase_freezes(self.phase)
+    }
+    /// Identity of the running cinematic: (ship, trigger tick).
+    pub fn key(&self) -> Option<(Entity, u64)> {
+        if !self.active() {
+            return None;
+        }
+        self.player_entity.map(|e| (e, self.start_tick))
+    }
+    fn set_phase(&mut self, phase: UltimatePhase) {
+        self.phase = phase;
+        self.phase_ticks = 0;
+        self.phase_timer_s = 0.0;
+    }
 }
 
 /// Marker stamped on an Alary battle cruiser once its ultimate
@@ -246,16 +251,13 @@ pub struct MmrxfLaserSegment {
 /// seconds before the clone fades out and despawns.
 ///
 /// `reveal_at_pan_t` is the PkunkPan timer fraction (0..1) at
-/// which this clone should start warping into view. We hide the
-/// clone (alpha = 0) until the camera reaches its position; once
-/// the threshold is crossed, `warp_in_t` ramps from 0 → 1 over
-/// ~0.15 s for a snap-in pop.
+/// which this clone should start warping into view; the render code
+/// derives the warp-in from the phase timer (see `clone_warp`).
 #[derive(Component, Debug, Clone)]
 pub struct PkunkClone {
     pub remaining_s: f32,
     pub total_s: f32,
     pub reveal_at_pan_t: f32,
-    pub warp_in_t: f32,
     /// Position offset relative to the leader's local frame at
     /// spawn. The aggressive-AI tick uses the SIGN of `.x` to bias
     /// which way the clone whirls (left clone spins left, right
@@ -353,6 +355,8 @@ pub struct MyconOrbit {
     pub owner: Entity,
     pub theta: f32,
     pub omega: f32,
+    /// Current orbit position (sim; the release launches from here).
+    pub pos: Vec2,
 }
 
 /// A spinning F.R.I.E.D. blade spawned by the Kohr-Ah ultimate.
@@ -753,8 +757,43 @@ pub struct ArilouStinger {
 
 pub struct UltimatePlugin;
 
+/// Simulation schedule run every sim tick right after `FixedFirst` —
+/// frozen or not — that drives the cinematic: phase timers and
+/// transitions plus the effects of the paused phases. See the module
+/// docs.
+#[derive(ScheduleLabel, Debug, Clone, PartialEq, Eq, Hash)]
+pub struct UltimateSim;
+
+/// Wraps `FixedPreUpdate` / `FixedUpdate` / `FixedPostUpdate` (physics
+/// and all gameplay) so a cinematic can freeze them per tick.
+#[derive(ScheduleLabel, Debug, Clone, PartialEq, Eq, Hash)]
+struct GatedGameplay;
+
+/// Runs the gameplay schedules unless a cinematic phase is freezing the
+/// world. The freeze flag comes from rolled-back state, so every peer
+/// (and every re-simulation) makes the same call on the same tick.
+fn run_gated_gameplay(world: &mut World) {
+    if world.get_resource::<UltimateState>().is_some_and(|s| s.freezes_sim()) {
+        return;
+    }
+    for label in [FixedPreUpdate.intern(), FixedUpdate.intern(), FixedPostUpdate.intern()] {
+        let _ = world.try_run_schedule(label);
+    }
+}
+
+fn install_time_freeze(app: &mut App) {
+    let gated = [FixedPreUpdate.intern(), FixedUpdate.intern(), FixedPostUpdate.intern()];
+    let mut order = app.world_mut().resource_mut::<FixedMainScheduleOrder>();
+    order.labels.retain(|l| !gated.contains(l));
+    order.insert_after(FixedFirst, UltimateSim);
+    order.insert_after(UltimateSim, GatedGameplay);
+    app.init_schedule(UltimateSim)
+        .add_systems(GatedGameplay, run_gated_gameplay);
+}
+
 impl Plugin for UltimatePlugin {
     fn build(&self, app: &mut App) {
+        install_time_freeze(app);
         app.add_plugins((
             Material2dPlugin::<PortraitMaterial>::default(),
             Material2dPlugin::<GlowMaterial>::default(),
@@ -763,25 +802,46 @@ impl Plugin for UltimatePlugin {
         .init_resource::<UltimateState>()
         .init_resource::<ChmmrSwarm>()
         .init_resource::<UltimateMeshes>()
-        .add_systems(Startup, build_ultimate_meshes)
-        // Cinematic teardown: when the match resets (rematch
-        // or class-cycle hotkey), the ship gets despawned but
-        // the cinematic UI entities (portrait, beams, glow,
-        // etc.) and `UltimateState.player_entity` are NOT
-        // cleared by `ship::teardown_match`. Without an explicit
-        // abort, subsequent cinematic ticks try to write to
-        // `commands.entity(despawned_ship).try_insert(HyperActive)`
-        // which panics, freezing the frame.
-        .add_systems(OnEnter(crate::AppState::Resetting), abort_cinematic_on_reset)
+        .init_resource::<UltimateFx>()
+        .init_resource::<UltRenderClock>()
+        .init_resource::<MmrxfBolts>()
         .init_resource::<MmrxfUnleashedSprite>()
-        // ---- GgrsSchedule: gameplay-affecting cinematic systems ----
-        //
-        // Anything that mutates game state DURING unpaused
-        // phases must run in GgrsSchedule so rollback can
-        // re-simulate it deterministically. We can't put
-        // *paused-phase* systems here, because FixedUpdate (and
-        // thus GgrsSchedule) halts when `Time<Virtual>` is
-        // paused — those go in Update.
+        .add_systems(Startup, build_ultimate_meshes)
+        // A cinematic never carries over into another match: the
+        // sim entities it references are swept between matches.
+        .add_systems(OnEnter(crate::AppState::Resetting), reset_ultimate)
+        .add_systems(
+            OnEnter(crate::AppState::InMatch),
+            reset_ultimate.before(crate::ship::spawn_match),
+        )
+        .add_systems(OnExit(crate::AppState::InMatch), reset_ultimate)
+        // ---- Simulation: the cinematic phase machine. Runs every
+        // tick, including frozen ones (see `UltimateSim`). ----
+        .add_systems(
+            UltimateSim,
+            (
+                advance_ultimate,
+                (
+                    tick_earthling_charge,
+                    tick_yehat_summon,
+                    tick_slylandro_storm,
+                    tick_mycon_gather,
+                    tick_chmmr_swarm,
+                    tick_alary_grow,
+                ),
+            )
+                .chain()
+                .run_if(in_state(crate::AppState::InMatch)),
+        )
+        // ---- Simulation: effects of the unfrozen (action) phases,
+        // with the rest of gameplay in FixedUpdate. ----
+        .add_systems(
+            FixedUpdate,
+            hyper_trigger
+                .after(crate::input::SlotInputProducerSet)
+                .after(crate::detcheck::scripted_inputs)
+                .run_if(in_state(crate::AppState::InMatch)),
+        )
         .add_systems(
             FixedUpdate,
             (
@@ -792,17 +852,13 @@ impl Plugin for UltimatePlugin {
                 tick_shofixti_nova,
                 tick_pkunk_clones,
                 handle_slylandro_asteroid_hits,
+                tick_slylandro_launched,
                 tick_mycon_release,
-                tick_thraddash_restore,
                 tick_druuge_barrage,
                 tick_kohrah_spawn,
                 tick_kohrah_blades,
+                tick_yehat_orb,
             )
-                // Host authority: ultimate gameplay runs only on the
-                // authoritative peer. The guest's ship is driven into
-                // the ultimate by the host (which reads the guest's
-                // forwarded INPUT_ULTIMATE) and sees the results via
-                // snapshots, rather than re-simulating the ability.
                 .run_if(crate::netcode::role_is_authoritative),
         )
         .add_systems(
@@ -815,114 +871,123 @@ impl Plugin for UltimatePlugin {
             )
                 .run_if(crate::netcode::role_is_authoritative),
         )
-        // ---- Update: cinematic systems that MUST tick during
-        // Time<Virtual> pause ----
-        //
-        // - tick_ultimate_phases drives phase transitions and
-        //   has to advance the timer during the DramaticZoomIn
-        //   pause (and other paused first-phases) so the
-        //   cinematic actually progresses. If it lived in
-        //   GgrsSchedule it'd freeze on pause.
-        // - hyper_trigger reads INPUT_ULTIMATE and starts the
-        //   cinematic; pre-cinematic the game is unpaused, but
-        //   keeping it in Update avoids ordering oddities.
-        // - abort_cinematic_if_ship_gone cleans up if the ship
-        //   gets despawned mid-cinematic; must run during pause.
-        // - tick_mycon_gather / tick_mycon_orbit animate the
-        //   plasma orbs during the PAUSED MyconGathering beat.
+        // ---- Render-only (Update): reads sim state, never writes it.
+        // `sync_ultimate_fx` spawns / tears down the cinematic's
+        // visuals as the sim starts / ends (or a rollback rewrites)
+        // a cinematic; the rest animate them on real time. ----
         .add_systems(
             Update,
             (
-                tick_ultimate_phases,
-                hyper_trigger,
-                abort_cinematic_if_ship_gone,
-                tick_mycon_gather,
-                tick_mycon_orbit,
-                // tick_slylandro_storm has a fire-once arming
-                // pass during the PAUSED SlylandroCharging
-                // phase (it freezes every asteroid + adds the
-                // SlylandroLaunched marker). The launch-
-                // impulse pass during the UNPAUSED Storm phase
-                // could live in GgrsSchedule, but keeping both
-                // halves of the system in one schedule is
-                // simpler. Wall-clock-driven timing for the
-                // armed flight is acceptable since the asteroids
-                // are rolled-back entities and their post-
-                // impulse trajectories simulate in physics.
-                tick_slylandro_storm,
-                // tick_yehat_battle_fleet spawns the three
-                // orbiting fighters on entry to the PAUSED
-                // YehatSummoning phase. Same pause-survival
-                // bug as above: needs to live in Update or
-                // the fighters never spawn.
-                tick_yehat_battle_fleet,
-                // Persistent orb mover/lifetime — runs in normal play
-                // too, so the orb outlives the cinematic for its ~20 s.
-                tick_yehat_orb,
-                // Chmmr bump-set-spike: positions satellites in
-                // ChmmrCharging (paused) + drives the volley
-                // sub-stages in ChmmrVolley.
-                tick_chmmr_ultimate,
-                tick_chmmr_flashes,
-                // Alary: lerp the cruiser to 2× during the
-                // paused AlaryGrowing phase (permanent).
-                tick_alary_grow,
+                tick_render_clock,
+                sync_ultimate_fx,
+                (
+                    detect_portrait_aspect,
+                    drive_camera_during_ultimate,
+                    drive_portrait_and_beams,
+                    tick_beam_trails,
+                    tick_lightspeed_glow,
+                    tick_blast_trails,
+                    tick_pkunk_clone_visual,
+                    tick_pkunk_auras,
+                    tick_slylandro_glow,
+                    tick_asteroid_ghosts,
+                    spawn_arilou_stinger_on_unleash,
+                    tick_arilou_stinger,
+                ),
             )
-                // These mutate game state (spawn fighters, freeze
-                // asteroids, trigger the cinematic). Host-authoritative
-                // only; the guest doesn't start ultimates locally.
-                .run_if(crate::netcode::role_is_authoritative),
-        )
-        // ---- Update: visual-only systems ----
-        //
-        // Cinematic eye-candy that just animates sprites /
-        // cameras / materials. These read `Time<Real>` so they
-        // tick smoothly at render-frame rate (even while
-        // gameplay is paused via Time<Virtual>); their effects
-        // don't feed back into game state, so peers showing
-        // slightly different visuals don't desync.
-        .add_systems(
-            Update,
-            (
-                detect_portrait_aspect,
-                drive_camera_during_ultimate,
-                drive_ship_rotation_during_ultimate,
-                tick_beam_trails,
-                tick_lightspeed_glow,
-                tick_blast_trails,
-                tick_pkunk_clone_visual,
-                tick_pkunk_auras,
-                tick_slylandro_glow,
-                tick_asteroid_ghosts,
-                spawn_arilou_stinger_on_unleash,
-                tick_arilou_stinger,
-            ),
+                .chain(),
         )
         .add_systems(
             Update,
             (
                 tick_mmrxf_transform,
+                draw_mmrxf_bolts,
                 tick_mmrxf_laser_segments,
-                tick_mmrxf_needs_restore,
                 strip_white_background_once,
-            ),
+                drive_chmmr_fx,
+                tick_chmmr_flashes,
+            )
+                .after(sync_ultimate_fx),
         )
         // Guest-side fade ticker for fire-and-forget cinematic
-        // mirrors. Runs unconditionally — entities only exist when
-        // the snapshot drainer spawned them, and that drainer is
-        // itself NetSocket-gated, so solo / host plays never see
-        // this system do anything.
+        // mirrors (host-authoritative netcode only).
         .add_systems(Update, tick_guest_cinematic_fades)
-        // Host-only: enqueue the per-frame cinematic visual
-        // spawns into the snapshot stream so the guest can
-        // mirror them. Same Update timing as the spawn systems
-        // themselves so the `Added<>` filters catch the freshly
-        // spawned entities before next snapshot send.
         .add_systems(
             Update,
             enqueue_cinematic_spawns
                 .run_if(crate::netcode::role_is_authoritative),
         );
+    }
+}
+
+/// Render-only cinematic bookkeeping: the visual entities and camera
+/// framing of the cinematic being shown. Not rolled back — it follows
+/// the sim's [`UltimateState`] (`sync_ultimate_fx`).
+#[derive(Resource, Default)]
+pub struct UltimateFx {
+    /// The cinematic these visuals belong to (see `UltimateState::key`).
+    pub key: Option<(Entity, u64)>,
+    pub variant: UltimateVariant,
+    pub orig_cam_pos: Vec3,
+    pub orig_cam_scale: f32,
+    pub portrait_entity: Option<Entity>,
+    pub portrait_material: Option<Handle<PortraitMaterial>>,
+    /// Animated 0..1 zip-in fraction for the portrait sprite. 1.0
+    /// = fully in (anchored to the screen-left, aligned with the
+    /// player's status panel). 0.0 = fully off-screen left.
+    pub portrait_in_t: f32,
+    /// Width/height of the loaded portrait image (0 until decoded).
+    pub portrait_aspect: f32,
+    /// Per-layer blade materials — [core, mid, halo].
+    pub beam_materials: Vec<Handle<SoftBladeMaterial>>,
+    pub beam_entities: Vec<Entity>,
+    // -- Earthling lightspeed jump --
+    pub glow_entity: Option<Entity>,
+    pub glow_material: Option<Handle<GlowMaterial>>,
+    // -- Mmrnmhrm --
+    pub mmrxf_overlay_entity: Option<Entity>,
+    /// Cinematics whose one-shot sounds already played.
+    played: std::collections::VecDeque<(Entity, u64)>,
+}
+
+/// Sub-tick render clock: real seconds since the sim tick last
+/// advanced (capped at one tick), so cinematic tweens driven by tick
+/// counters move smoothly between 64 Hz ticks.
+#[derive(Resource, Default)]
+pub struct UltRenderClock {
+    last_tick: u64,
+    since: f32,
+}
+
+impl UltRenderClock {
+    pub fn frac(&self) -> f32 {
+        self.since.min(DT)
+    }
+}
+
+fn tick_render_clock(time: Res<Time<Real>>, tick: Res<SimTick>, mut clock: ResMut<UltRenderClock>) {
+    if tick.0 != clock.last_tick {
+        clock.last_tick = tick.0;
+        clock.since = 0.0;
+    } else {
+        clock.since += time.delta_secs();
+    }
+}
+
+/// Smooth time into the current phase, for render tweens.
+fn render_phase_t(state: &UltimateState, clock: &UltRenderClock) -> f32 {
+    if !state.active() {
+        return 0.0;
+    }
+    (state.phase_timer_s + clock.frac()).min(phase_total_s(state.phase))
+}
+
+/// Where to draw a sim position: its periodic image nearest the camera
+/// (the same imaging `apply_toroidal_render_offset` uses for bodies).
+fn render_pos(p: Vec2, focus: Option<Vec2>) -> Vec2 {
+    match focus {
+        Some(f) => crate::physics::nearest_image(p, f),
+        None => p,
     }
 }
 
@@ -1291,863 +1356,600 @@ const BLADE_MESH_HANDLE: Handle<Mesh> = uuid_handle!("ec3a8f1e-7e8b-4f1b-9b3c-43
 // Trigger.
 // ----------------------------------------------------------------
 
-fn hyper_trigger(
+// ----------------------------------------------------------------
+// Phase table.
+// ----------------------------------------------------------------
+
+/// Phases that hold the rest of the world still (see `run_gated_gameplay`).
+pub fn phase_freezes(phase: UltimatePhase) -> bool {
+    use UltimatePhase::*;
+    matches!(
+        phase,
+        DramaticZoomIn
+            | DramaticZoomOut
+            | EarthlingCharging
+            | EarthlingStretching
+            | YehatSummoning
+            | SpathiLockOn
+            | ChenjesuCharging
+            | ShofixtiCharging
+            | PkunkSummoning
+            | PkunkPan
+            | SlylandroCharging
+            | SlylandroPullback
+            | MmrxfTransform
+            | DruugeCharging
+            | KohrAhSharpening
+            | MyconGathering
+            | ThraddashIgniting
+            | ChmmrCharging
+            // Time stays frozen while the swarm's lasers fire.
+            | ChmmrVolley
+            | AlaryGrowing
+    )
+}
+
+/// Length of a phase in seconds (rounded to whole ticks when run).
+fn phase_total_s(phase: UltimatePhase) -> f32 {
+    use UltimatePhase::*;
+    match phase {
+        Idle => 0.0,
+        DramaticZoomIn => PHASE_ZOOM_IN_S,
+        DramaticZoomOut => PHASE_ZOOM_OUT_S,
+        ArilouUnleashing => PHASE_UNLEASH_S,
+        EarthlingCharging => EARTH_CHARGE_S,
+        EarthlingStretching => EARTH_STRETCH_S,
+        EarthlingBlasting => EARTH_BLAST_S,
+        YehatSummoning => YEHAT_SUMMON_S,
+        YehatBattle => YEHAT_BATTLE_S,
+        SpathiLockOn => SPATHI_LOCKON_S,
+        SpathiBarrage => SPATHI_BARRAGE_S,
+        ChenjesuCharging => CHEBR_CHARGE_S,
+        ChenjesuTempest => CHEBR_TEMPEST_S,
+        ShofixtiCharging => SHOSC_CHARGE_S,
+        ShofixtiNova => SHOSC_NOVA_S,
+        PkunkSummoning => PKUNK_SUMMON_S,
+        PkunkPan => PKUNK_PAN_S,
+        PkunkFormation => PKUNK_FORMATION_S,
+        SlylandroCharging => SLYP_CHARGE_S,
+        SlylandroPullback => SLYP_PULLBACK_S,
+        SlylandroStorm => SLYP_STORM_S,
+        MmrxfTransform => MMRXF_TRANSFORM_S,
+        MmrxfUnleashing => MMRXF_UNLEASH_S,
+        DruugeCharging => DRUUGE_CHARGE_S,
+        DruugeBarrage => DRUUGE_BARRAGE_S,
+        KohrAhSharpening => KOHRAH_SHARPEN_S,
+        KohrAhSlaughter => KOHRAH_SLAUGHTER_S,
+        MyconGathering => MYCON_GATHER_S,
+        MyconHurricane => MYCON_HURRICANE_S,
+        ThraddashIgniting => THRADDASH_IGNITE_S,
+        ThraddashBurning => THRADDASH_BURN_S,
+        ChmmrCharging => CHMMR_CHARGE_S,
+        ChmmrVolley => CHMMR_VOLLEY_S,
+        AlaryGrowing => ALARY_GROW_S,
+        GenericFlourish => GENERIC_FLOURISH_S,
+    }
+}
+
+fn phase_total_ticks(phase: UltimatePhase) -> u32 {
+    secs_to_ticks(phase_total_s(phase))
+}
+
+/// What follows `phase` for `variant`; `None` ends the cinematic.
+fn next_phase(phase: UltimatePhase, variant: UltimateVariant) -> Option<UltimatePhase> {
+    use UltimatePhase as P;
+    use UltimateVariant as V;
+    Some(match (phase, variant) {
+        // Pkunk runs its own paused, zoomed-in reveal pan straight
+        // after the zoom-in (no generic zoom-out here — the pan ends
+        // by pulling back to normal itself).
+        (P::DramaticZoomIn, V::Pkunk) => P::PkunkSummoning,
+        // Everyone else: zoom-in hands off to the (still-frozen)
+        // zoom-out; only after THAT does the variant's first phase
+        // begin, so time stays frozen until the camera is back to
+        // normal.
+        (P::DramaticZoomIn, _) => P::DramaticZoomOut,
+        (P::DramaticZoomOut, V::Arilou) => P::ArilouUnleashing,
+        (P::DramaticZoomOut, V::Earthling) => P::EarthlingCharging,
+        (P::DramaticZoomOut, V::Yehat) => P::YehatSummoning,
+        (P::DramaticZoomOut, V::Spathi) => P::SpathiLockOn,
+        (P::DramaticZoomOut, V::Chenjesu) => P::ChenjesuCharging,
+        (P::DramaticZoomOut, V::Shofixti) => P::ShofixtiCharging,
+        (P::DramaticZoomOut, V::Slylandro) => P::SlylandroCharging,
+        (P::DramaticZoomOut, V::Mmrnmhrm) => P::MmrxfTransform,
+        (P::DramaticZoomOut, V::Druuge) => P::DruugeCharging,
+        (P::DramaticZoomOut, V::KohrAh) => P::KohrAhSharpening,
+        (P::DramaticZoomOut, V::Mycon) => P::MyconGathering,
+        (P::DramaticZoomOut, V::Thraddash) => P::ThraddashIgniting,
+        (P::DramaticZoomOut, V::Chmmr) => P::ChmmrCharging,
+        (P::DramaticZoomOut, V::Alary) => P::AlaryGrowing,
+        // Placeholder variants: hand off to the shared
+        // cinematic-only finale.
+        (
+            P::DramaticZoomOut,
+            V::KzerZa
+            | V::Ilwrath
+            | V::Vux
+            | V::Supox
+            | V::Syreen
+            | V::Androsynth
+            | V::Utwig
+            | V::ZoqFotPik
+            | V::Orz
+            | V::Umgah
+            | V::Melnorme,
+        ) => P::GenericFlourish,
+        (P::EarthlingCharging, _) => P::EarthlingStretching,
+        (P::EarthlingStretching, _) => P::EarthlingBlasting,
+        (P::YehatSummoning, _) => P::YehatBattle,
+        (P::SpathiLockOn, _) => P::SpathiBarrage,
+        (P::ChenjesuCharging, _) => P::ChenjesuTempest,
+        (P::ShofixtiCharging, _) => P::ShofixtiNova,
+        (P::PkunkSummoning, _) => P::PkunkPan,
+        (P::PkunkPan, _) => P::PkunkFormation,
+        (P::SlylandroCharging, _) => P::SlylandroPullback,
+        (P::SlylandroPullback, _) => P::SlylandroStorm,
+        (P::MmrxfTransform, _) => P::MmrxfUnleashing,
+        (P::DruugeCharging, _) => P::DruugeBarrage,
+        (P::KohrAhSharpening, _) => P::KohrAhSlaughter,
+        (P::MyconGathering, _) => P::MyconHurricane,
+        (P::ThraddashIgniting, _) => P::ThraddashBurning,
+        (P::ChmmrCharging, _) => P::ChmmrVolley,
+        // Final phases (and anything unexpected): exit.
+        _ => return None,
+    })
+}
+
+/// Variants whose pilot keeps normal control during the cinematic:
+///   - Pkunk: player flies a three-ship formation.
+///   - Slylandro: the asteroids do the work; the ship dodges.
+///   - Mmrnmhrm: the transformed ship fights with its new weapons.
+///   - Thraddash: flying around painting kill streaks IS the move.
+/// Everyone else is locked (HyperActive + a forced turn rate).
+fn needs_lock(variant: UltimateVariant) -> bool {
+    !matches!(
+        variant,
+        UltimateVariant::Pkunk
+            | UltimateVariant::Slylandro
+            | UltimateVariant::Mmrnmhrm
+            | UltimateVariant::Thraddash
+    )
+}
+
+/// Default Arilou blade spin (rad/s).
+const ARILOU_SPIN: f32 = 14.0;
+
+/// Arilou blade spin (rad/s). Offline it's the FX panel's choice; online
+/// it's gameplay every peer must agree on, so always the default.
+fn arilou_spin(online: bool) -> f32 {
+    if online {
+        ARILOU_SPIN
+    } else {
+        crate::bladefx::spin()
+    }
+}
+
+// ----------------------------------------------------------------
+// Trigger (sim).
+// ----------------------------------------------------------------
+
+/// Start a cinematic for the ship whose slot pressed the ultimate this
+/// tick. Runs in FixedUpdate after the per-slot inputs are gathered;
+/// the bit rides `SlotInputs`, so a remote player's press starts the
+/// same cinematic on the same tick on every peer.
+#[allow(clippy::too_many_arguments)]
+pub fn hyper_trigger(
     slot_inputs: Res<crate::input::SlotInputs>,
     mut state: ResMut<UltimateState>,
-    mut cameras: Query<(&mut Transform, &Projection), With<crate::starfield::PrimaryCamera>>,
+    tick: Res<SimTick>,
     ships: Query<
-        (Entity, &Ship, &ShipClass, &Transform),
-        (Without<Camera2d>, Without<crate::starfield::PrimaryCamera>),
+        (Entity, &Ship, &ShipClass, &Position, &Rotation, &Transform),
+        Without<PkunkClone>,
     >,
-    ship_pose: Query<(&Position, &Rotation), With<Ship>>,
     catalog: Res<crate::ship::ShipCatalog>,
     ship_colliders: Res<crate::collider::ShipColliders>,
-    ultimate_meshes: Res<UltimateMeshes>,
+    assets: Res<AssetServer>,
     mut commands: Commands,
+    online: Option<Res<crate::rollnet::OnlineMatch>>,
+    rollback_net: Option<Res<crate::rollnet::RollChannel>>,
+) {
+    // Host-authoritative (snapshot) netplay can't run cinematics — the
+    // guest doesn't simulate. Rollback netplay simulates everything on
+    // every peer, so it can.
+    if online.is_some() && rollback_net.is_none() {
+        return;
+    }
+    if state.active() {
+        return;
+    }
+    // The FX panel's "Test combo" button fires slot 0's ultimate. It's a
+    // local button, not an input, so offline only.
+    let forced = online.is_none() && crate::bladefx::take_test_request();
+    // Lowest slot wins a same-tick tie (never query order).
+    let Some((entity, ship, class, pos, rot, xf)) = ships
+        .iter()
+        .filter(|(_, s, ..)| {
+            slot_inputs.just_pressed(s.player_slot, crate::input::INPUT_ULTIMATE)
+                || (forced && s.player_slot == 0)
+        })
+        .min_by_key(|(_, s, _, p, ..)| (s.player_slot, crate::rng::ship_key(s.player_slot, p.0)))
+    else {
+        return;
+    };
+    let variant = variant_for_class(*class);
+    *state = UltimateState {
+        phase: UltimatePhase::DramaticZoomIn,
+        variant,
+        player_entity: Some(entity),
+        start_tick: tick.0,
+        ..default()
+    };
+    match variant {
+        UltimateVariant::Earthling => state.orig_ship_scale = Some(xf.scale),
+        UltimateVariant::Pkunk => {
+            // Spawn the two clones now, at the trailing vertices of an
+            // equilateral triangle whose front vertex is the player
+            // ship. All three share the same `player_slot`, so
+            // apply_player_input / dispatch_primary / dispatch_special
+            // drive all three. Index 0 is revealed by the first pan
+            // beat, index 1 by the second (`drive_camera_during_ultimate`).
+            let side = PKUNK_FORMATION_SIDE;
+            let local_offsets = [
+                (Vec2::new(-side * 0.5, -side * 0.5 * 1.732_050_8), 0.20_f32),
+                (Vec2::new(side * 0.5, -side * 0.5 * 1.732_050_8), 0.45_f32),
+            ];
+            let rot_angle = rot.sin.atan2(rot.cos);
+            for (offset, reveal_at) in local_offsets {
+                let world_offset = Vec2::new(
+                    offset.x * rot.cos - offset.y * rot.sin,
+                    offset.x * rot.sin + offset.y * rot.cos,
+                );
+                let Some(clone_entity) = crate::ship::spawn_class(
+                    &mut commands,
+                    &catalog,
+                    &assets,
+                    *class,
+                    pos.0 + world_offset,
+                    rot_angle,
+                    ship.player_slot, // SAME slot — shares input
+                    &ship_colliders,
+                ) else {
+                    continue;
+                };
+                // Half-HP clones — aggressive but fragile.
+                let half = catalog
+                    .ships
+                    .get(class.code())
+                    .map(|s| (s.crew_max / 2).max(1))
+                    .unwrap_or(5);
+                commands.entity(clone_entity).try_insert((
+                    PkunkClone {
+                        remaining_s: PKUNK_FORMATION_S,
+                        total_s: PKUNK_FORMATION_S,
+                        reveal_at_pan_t: reveal_at,
+                        formation_offset_local: offset,
+                        retreating: false,
+                    },
+                    Crew { current: half, max: half },
+                ));
+                state.pkunk_clones.push(clone_entity);
+            }
+        }
+        UltimateVariant::Mmrnmhrm => {
+            // The normal dispatch path skips the ship's primary +
+            // special while this is on; the ultimate's weapons replace them.
+            commands.entity(entity).try_insert(MmrxfActive);
+        }
+        _ => {}
+    }
+    info!("ULTIMATE: P{} {} tick={}", ship.player_slot + 1, class.code(), tick.0);
+}
+
+// ----------------------------------------------------------------
+// Phase machine (sim, every tick).
+// ----------------------------------------------------------------
+
+/// Advance the phase timer one tick, transition when a phase runs out,
+/// and hold the pilot's ship in the cinematic's grip. Runs first in
+/// `UltimateSim`, before the gate decides whether this tick is frozen.
+fn advance_ultimate(
+    mut state: ResMut<UltimateState>,
+    mut commands: Commands,
+    online: Option<Res<crate::rollnet::OnlineMatch>>,
+    alive: Query<(), With<Ship>>,
+    mut ships: Query<(&mut AngularVelocity, Option<&mut HyperActive>, &mut Visibility), With<Ship>>,
+) {
+    if !state.active() {
+        return;
+    }
+    // The pilot's ship died / was despawned mid-cinematic: tear down.
+    let Some(p1) = state.player_entity.filter(|e| alive.get(*e).is_ok()) else {
+        exit_cinematic(&mut state, &mut commands);
+        return;
+    };
+    state.phase_ticks += 1;
+    if state.phase_ticks >= phase_total_ticks(state.phase) {
+        match next_phase(state.phase, state.variant) {
+            Some(next) => {
+                debug!("ultimate: {:?} → {:?} ({:?})", state.phase, next, state.variant);
+                state.set_phase(next);
+            }
+            None => {
+                exit_cinematic(&mut state, &mut commands);
+                return;
+            }
+        }
+    }
+    state.phase_timer_s = state.phase_ticks as f32 * DT;
+
+    let unleashing = state.phase == UltimatePhase::ArilouUnleashing;
+    let spin = if unleashing { arilou_spin(online.is_some()) } else { 0.0 };
+    let Ok((mut av, hyper, mut vis)) = ships.get_mut(p1) else { return };
+    if needs_lock(state.variant) {
+        // Arilou spins; everyone else is pinned (Earthling locks its
+        // heading so the blast goes straight).
+        av.0 = if state.variant == UltimateVariant::Arilou { spin } else { 0.0 };
+        let want = HyperActive {
+            forced_ang_vel: spin,
+            beam_width_mult: if unleashing { 1.0 } else { 0.0 },
+        };
+        match hyper {
+            Some(mut h) => {
+                if h.forced_ang_vel != want.forced_ang_vel || h.beam_width_mult != want.beam_width_mult {
+                    *h = want;
+                }
+            }
+            None => {
+                commands.entity(p1).try_insert(want);
+            }
+        }
+    }
+    // Mmrnmhrm: the unified "unleashed" overlay (render) replaces the
+    // ship sprite while transformed. Visibility is rolled back, so the
+    // sim owns it.
+    if state.variant == UltimateVariant::Mmrnmhrm
+        && matches!(state.phase, UltimatePhase::MmrxfTransform | UltimatePhase::MmrxfUnleashing)
+        && *vis != Visibility::Hidden
+    {
+        *vis = Visibility::Hidden;
+    }
+}
+
+/// End the cinematic: release the pilot's ship, undo temporary
+/// changes, remove the cinematic's sim entities, back to Idle.
+fn exit_cinematic(state: &mut UltimateState, commands: &mut Commands) {
+    debug!("ultimate: exit variant={:?} phase={:?}", state.variant, state.phase);
+    let variant = state.variant;
+    if let Some(p1) = state.player_entity {
+        if let Ok(mut e) = commands.get_entity(p1) {
+            e.try_remove::<HyperActive>();
+            match variant {
+                // Earthling keeps its blast velocity after the
+                // cinematic; PostUltimateCoasting lets cap_velocity
+                // and apply_player_input know not to snap it back.
+                UltimateVariant::Earthling => {
+                    e.try_insert(PostUltimateCoasting);
+                }
+                UltimateVariant::Mmrnmhrm => {
+                    e.try_remove::<MmrxfActive>();
+                }
+                _ => {}
+            }
+        }
+        let scale = state.orig_ship_scale;
+        let speed = state.thraddash_orig_speed_max;
+        let unhide = variant == UltimateVariant::Mmrnmhrm;
+        commands.queue(move |w: &mut World| {
+            let Ok(mut em) = w.get_entity_mut(p1) else { return };
+            if let (Some(s), Some(mut xf)) = (scale, em.get_mut::<Transform>()) {
+                xf.scale = s;
+            }
+            if let (Some(v), Some(mut d)) = (speed, em.get_mut::<crate::ship::ShipPhysicsDerived>()) {
+                d.speed_max = v;
+            }
+            if let (true, Some(mut vis)) = (unhide, em.get_mut::<Visibility>()) {
+                *vis = Visibility::Inherited;
+            }
+        });
+    }
+    for e in state.pkunk_clones.drain(..).chain(state.mycon_orbs.drain(..)) {
+        if let Ok(mut ec) = commands.get_entity(e) {
+            ec.sim_despawn();
+        }
+    }
+    if let Some(opp) = state.chmmr_opponent {
+        if let Ok(mut e) = commands.get_entity(opp) {
+            e.try_remove::<HyperActive>();
+        }
+    }
+    *state = UltimateState::default();
+}
+
+/// Drop any cinematic between matches (its entities are swept).
+fn reset_ultimate(mut state: ResMut<UltimateState>, mut swarm: ResMut<ChmmrSwarm>) {
+    *state = UltimateState::default();
+    *swarm = ChmmrSwarm::default();
+}
+
+// ----------------------------------------------------------------
+// Render: cinematic visuals follow the sim.
+// ----------------------------------------------------------------
+
+/// Spawn the cinematic's visuals (portrait, blade layers, glow halo,
+/// Mmrnmhrm overlay) and play its stingers when the sim starts one;
+/// tear them down when it ends — or when a rollback rewrites it.
+#[allow(clippy::too_many_arguments)]
+fn sync_ultimate_fx(
+    state: Res<UltimateState>,
+    mut fx: ResMut<UltimateFx>,
+    mut commands: Commands,
+    mut cameras: Query<(&mut Transform, &Projection), With<crate::starfield::PrimaryCamera>>,
+    ships: Query<&Position, With<Ship>>,
+    ultimate_meshes: Res<UltimateMeshes>,
     mut materials: ResMut<Assets<PortraitMaterial>>,
     mut glow_materials: ResMut<Assets<GlowMaterial>>,
     mut color_mats: ResMut<Assets<SoftBladeMaterial>>,
     assets: Res<AssetServer>,
-    mut virt: ResMut<Time<Virtual>>,
-    session: Option<Res<crate::rollnet::OnlineMatch>>,
+    mut zoom_state: ResMut<ZoomState>,
 ) {
-    // Ultimates are disabled in netplay: the cinematic phase machine
-    // (`tick_ultimate_phases`) runs in `Update` and drives state
-    // transitions + spawns via `Time<Real>`, which diverges across
-    // peers and can't be rolled back. The pause via `Time<Virtual>`
-    // freezes `GgrsSchedule`, so the proper gameplay-effect systems
-    // also stop running. Disabling the trigger keeps the rest of
-    // netplay clean while a future refactor splits the cinematic into
-    // a rollback-tracked phase machine + visual-only animation
-    // systems.
-    if session.is_some() {
+    let key = state.key();
+    if fx.key == key {
         return;
     }
-    if state.phase != UltimatePhase::Idle {
-        return;
+    let fx = &mut *fx;
+    if fx.key.is_some() {
+        let ents = fx
+            .portrait_entity
+            .take()
+            .into_iter()
+            .chain(fx.beam_entities.drain(..))
+            .chain(fx.glow_entity.take())
+            .chain(fx.mmrxf_overlay_entity.take());
+        for e in ents {
+            commands.entity(e).try_despawn();
+        }
+        if fx.orig_cam_scale > 0.0 {
+            zoom_state.target_scale = fx.orig_cam_scale;
+        }
     }
-    // Pick the first ship whose slot pressed the ult button
-    // this frame. Order is canonical (slot 0 first), so if
-    // somehow two slots tap simultaneously, slot 0 wins. The
-    // ult bit travels through SlotInputs so remote players
-    // trigger their own slot's ult via the network.
-    // The FX panel's "Test combo" button fires slot 0's ultimate.
-    let forced = crate::bladefx::take_test_request();
-    let Some((entity, ship, class, ship_xf)) = ships.iter().find(|(_, s, _, _)| {
-        slot_inputs.just_pressed(s.player_slot, crate::input::INPUT_ULTIMATE)
-            || (forced && s.player_slot == 0)
-    })
-    else {
-        return;
-    };
-    let Ok((mut cam_xf, projection)) = cameras.single_mut() else {
-        return;
-    };
+    let played = std::mem::take(&mut fx.played);
+    *fx = UltimateFx { played, ..default() };
+    let Some((entity, start)) = key else { return };
+    fx.key = key;
+    fx.variant = state.variant;
+    let ship_p = ships.get(entity).ok().map(|p| p.0);
 
-    // Rebase the camera into the acting ship's canonical arena cell.
-    // The auto-follow camera lives in a CONTINUOUS frame that may have
-    // drifted whole arenas away as the ships lapped the torus; the
-    // cinematic, however, frames the ship and spawns its effects in raw
-    // arena coordinates. Snapping the camera to the ship's nearest
-    // image brings both into the same cell (a no-op when there's no
-    // drift) and preserves the on-screen position, so the dramatic
-    // zoom-in lands on the ship instead of on empty space a few arenas
-    // over. The PostUpdate render offset then keeps every body imaged
-    // around this rebased camera for the rest of the cinematic.
-    if let Ok((ship_p, _)) = ship_pose.get(entity) {
-        let rebased = crate::physics::nearest_image(cam_xf.translation.truncate(), ship_p.0);
-        cam_xf.translation.x = rebased.x;
-        cam_xf.translation.y = rebased.y;
+    if let Ok((mut cam_xf, projection)) = cameras.single_mut() {
+        // Rebase the camera into the acting ship's arena cell. The
+        // auto-follow camera lives in a CONTINUOUS frame that may have
+        // drifted whole arenas away as the ships lapped the torus;
+        // snapping it to the image nearest the ship keeps the on-screen
+        // view identical while putting the dolly target next to it.
+        if let Some(sp) = ship_p {
+            let rebased = crate::physics::nearest_image(cam_xf.translation.truncate(), sp);
+            cam_xf.translation.x = rebased.x;
+            cam_xf.translation.y = rebased.y;
+        }
+        fx.orig_cam_pos = cam_xf.translation;
+        fx.orig_cam_scale = match projection {
+            Projection::Orthographic(ortho) => ortho.scale,
+            _ => 1.0,
+        };
     }
-
-    state.variant = variant_for_class(*class);
-    state.player_entity = Some(entity);
-    state.orig_cam_pos = cam_xf.translation;
-    state.orig_cam_scale = match projection {
-        Projection::Orthographic(ortho) => ortho.scale,
-        _ => 1.0,
-    };
-    state.orig_ship_scale = Some(ship_xf.scale);
-    state.phase = UltimatePhase::DramaticZoomIn;
-    state.phase_timer_s = 0.0;
-    // Portrait starts fully off-screen on the left; the camera-
-    // drive system eases it in during DramaticZoomIn.
-    state.portrait_in_t = 0.0;
-
-    // Mesh handles come from the `UltimateMeshes` resource —
-    // built once at Startup. Cloning a strong handle keeps the
-    // asset alive while any entity holds it.
+    let focus = Some(fx.orig_cam_pos.truncate());
     let quad_mesh = ultimate_meshes.quad.clone();
-    let blade_mesh = ultimate_meshes.blade.clone();
 
     // Portrait: Mesh2d + custom material with radial alpha fade.
-    // Path is per-variant so each captain gets their own art.
     let material = materials.add(PortraitMaterial {
         image: assets.load(portrait_path(state.variant)),
-        params: Vec4::new(0.0, 0.0, 0.0, 0.0),
+        params: Vec4::ZERO,
     });
-    let portrait = commands
-        .spawn((
-            UltimatePortraitTag,
-            Mesh2d(quad_mesh.clone()),
-            MeshMaterial2d(material.clone()),
-            Transform::from_scale(Vec3::new(620.0, 930.0, 1.0))
-                .with_translation(Vec3::new(0.0, 0.0, 60.0)),
-        ))
-        .id();
-    state.portrait_entity = Some(portrait);
-    state.portrait_material = Some(material);
-
-    state.beam_materials.clear();
-    state.beam_entities.clear();
-    state.glow_entity = None;
-    state.glow_material = None;
-    state.blast_dir = None;
+    fx.portrait_entity = Some(
+        commands
+            .spawn((
+                UltimatePortraitTag,
+                Mesh2d(quad_mesh.clone()),
+                MeshMaterial2d(material.clone()),
+                Transform::from_scale(Vec3::new(620.0, 930.0, 1.0))
+                    .with_translation(Vec3::new(0.0, 0.0, 60.0)),
+            ))
+            .id(),
+    );
+    fx.portrait_material = Some(material);
 
     match state.variant {
         UltimateVariant::Arilou => {
-            // Three layered beam triangles — core / mid / halo. Each
-            // layer gets its own ColorMaterial so alphas can be
-            // animated independently. Hidden until Unleashing.
+            // Three layered blade triangles — core / mid / halo, each
+            // with its own material so alphas animate independently.
+            // Hidden until Unleashing.
             for layer in 0u8..3 {
                 let (_w, color, z) = beam_layer_pose(layer, 0.0);
-                let mat_handle = color_mats
-                    .add(SoftBladeMaterial { color: color.to_linear() });
+                let mat_handle = color_mats.add(SoftBladeMaterial { color: color.to_linear() });
                 let id = commands
                     .spawn((
                         UltimateBeam { layer },
-                        Mesh2d(blade_mesh.clone()),
+                        Mesh2d(ultimate_meshes.blade.clone()),
                         MeshMaterial2d(mat_handle.clone()),
                         Transform::from_translation(Vec3::new(0.0, 0.0, z)),
                         Visibility::Hidden,
                     ))
                     .id();
-                state.beam_materials.push(mat_handle);
-                state.beam_entities.push(id);
+                fx.beam_materials.push(mat_handle);
+                fx.beam_entities.push(id);
             }
         }
         UltimateVariant::Earthling => {
-            // Pulsating bluish-white halo overlay. Sits at z just
-            // above the ship sprite; alpha is driven by
-            // `tick_lightspeed_glow`. Despawned in
-            // `exit_cinematic`.
-            let glow_mat = glow_materials.add(GlowMaterial {
-                params: Vec4::new(0.0, 0.0, 0.0, 0.0),
-            });
-            let id = commands
-                .spawn((
-                    LightspeedGlow,
-                    Mesh2d(quad_mesh.clone()),
-                    MeshMaterial2d(glow_mat.clone()),
-                    // Roughly 3× ship's pre-rotated sprite footprint
-                    // — big enough that the halo extends well past
-                    // the hull.
-                    Transform::from_scale(Vec3::new(240.0, 240.0, 1.0))
-                        .with_translation(ship_xf.translation.truncate().extend(0.40)),
-                ))
-                .id();
-            state.glow_entity = Some(id);
-            state.glow_material = Some(glow_mat);
+            // Pulsating bluish-white halo; driven by `tick_lightspeed_glow`.
+            let glow_mat = glow_materials.add(GlowMaterial { params: Vec4::ZERO });
+            let at = ship_p.map_or(Vec2::ZERO, |p| render_pos(p, focus));
+            fx.glow_entity = Some(
+                commands
+                    .spawn((
+                        LightspeedGlow,
+                        Mesh2d(quad_mesh.clone()),
+                        MeshMaterial2d(glow_mat.clone()),
+                        Transform::from_scale(Vec3::new(240.0, 240.0, 1.0))
+                            .with_translation(at.extend(0.40)),
+                    ))
+                    .id(),
+            );
+            fx.glow_material = Some(glow_mat);
         }
-        UltimateVariant::Pkunk => {
-            // Spawn the two clones immediately, at the trailing
-            // vertices of an equilateral triangle whose front
-            // vertex is the player ship. All three share the same
-            // `player_slot`, so apply_player_input /
-            // dispatch_primary / dispatch_special drive all three
-            // identically. Visual tint is applied each frame by
-            // `tick_pkunk_clone_visual`.
-            state.pkunk_clones.clear();
-            if let Ok((pos, rot)) = ship_pose.get(entity) {
-                let side = PKUNK_FORMATION_SIDE;
-                // Local-frame offsets for the two trailing
-                // vertices (the player's ship is the lead vertex).
-                // The order matters: index 0 is revealed by the
-                // first pan beat, index 1 by the second. Match
-                // the sub-phase thresholds in
-                // `drive_camera_during_ultimate`.
-                let local_offsets = [
-                    (Vec2::new(-side * 0.5, -side * 0.5 * 1.732_050_8), 0.20_f32),
-                    (Vec2::new( side * 0.5, -side * 0.5 * 1.732_050_8), 0.45_f32),
-                ];
-                let rot_angle = rot.sin.atan2(rot.cos);
-                let cos = rot.cos;
-                let sin = rot.sin;
-                for (offset, reveal_at) in local_offsets {
-                    let world_offset = Vec2::new(
-                        offset.x * cos - offset.y * sin,
-                        offset.x * sin + offset.y * cos,
-                    );
-                    let clone_pos = pos.0 + world_offset;
-                    if let Some(clone_entity) = crate::ship::spawn_class(
-                        &mut commands,
-                        &catalog,
-                        &assets,
-                        *class,
-                        clone_pos,
-                        rot_angle,
-                        ship.player_slot, // SAME slot — shares input
-                        &ship_colliders,
-                    ) {
-                        commands.entity(clone_entity).try_insert(PkunkClone {
-                            remaining_s: PKUNK_FORMATION_S,
-                            total_s: PKUNK_FORMATION_S,
-                            reveal_at_pan_t: reveal_at,
-                            warp_in_t: 0.0,
-                            formation_offset_local: offset,
-                            retreating: false,
-                        });
-                        // Half-HP clones — they're aggressive but
-                        // fragile. crew_max from catalog; if the
-                        // class is missing, fall back to a small
-                        // value so the clone still spawns alive.
-                        let half = catalog
-                            .ships
-                            .get(class.code())
-                            .map(|s| (s.crew_max / 2).max(1))
-                            .unwrap_or(5);
-                        commands.entity(clone_entity).try_insert(crate::ship::Crew {
-                            current: half,
-                            max: half,
-                        });
-                        // Ghostly aura: soft glow disc behind the
-                        // clone so the player can immediately tell
-                        // clones from the real Pkunk. Position-
-                        // tracked in `tick_pkunk_clone_visual`.
-                        let aura_mat = glow_materials.add(GlowMaterial {
-                            params: Vec4::new(1.0, 0.0, 0.0, 0.0),
-                        });
-                        commands.spawn((
-                            PkunkAura { clone: clone_entity },
-                            Mesh2d(quad_mesh.clone()),
-                            MeshMaterial2d(aura_mat),
-                            // Soft halo ~2× ship footprint. The
-                            // ship is 80–100 px depending on class.
-                            Transform::from_scale(Vec3::new(180.0, 180.0, 1.0))
-                                .with_translation(clone_pos.extend(0.10)),
-                        ));
-                        state.pkunk_clones.push(clone_entity);
-                    }
-                }
-            }
-        }
-        // The remaining variants do their spawning later, in
-        // their first active phase. Nothing pre-spawned here.
         UltimateVariant::Mmrnmhrm => {
-            // Snapshot the ship's current Transform.scale so the
-            // exit path can restore it cleanly.
-            if let Ok((_, _, _, ship_xf)) = ships.get(entity) {
-                state.mmrxf_orig_scale = Some(ship_xf.scale);
-            }
-            // Spawn the unified "unleashed" overlay sprite. This
-            // replaces the previous stack-two-sprites approach
-            // which read as ghostly and unclear. The PNG at
-            // ultimate/mmrxf_unleashed.png is loaded once and has
-            // its white background stripped to alpha by
-            // `strip_white_background_once`. Sized to ~2× a
-            // normal ship sprite (mmrxf ship_p00 = 100 px tall),
-            // so the unleashed form reads as a clear power-up
-            // rather than the previous 10× scale wipeout.
-            if let Ok((_, _, _, ship_xf)) = ships.get(entity) {
-                let overlay = commands
+            // The unified "unleashed" sprite (white background stripped
+            // by `strip_white_background_once`), ~2× a normal ship.
+            let at = ship_p.map_or(Vec2::ZERO, |p| render_pos(p, focus));
+            fx.mmrxf_overlay_entity = Some(
+                commands
                     .spawn((
                         MmrxfOverlaySprite,
                         Sprite {
                             image: assets.load("ultimate/mmrxf_unleashed.png"),
-                            color: Color::srgba(1.0, 1.0, 1.0, 1.0),
                             custom_size: Some(Vec2::splat(200.0)),
                             ..default()
                         },
-                        Transform::from_translation(
-                            ship_xf.translation.truncate().extend(0.45),
-                        ),
+                        Transform::from_translation(at.extend(0.45)),
+                        Visibility::Hidden,
                     ))
-                    .id();
-                state.mmrxf_overlay_entity = Some(overlay);
-            }
-            // Mark the ship as Mmrxf-ultimate-active so the normal
-            // dispatch path skips its primary + special.
-            commands.entity(entity).try_insert(MmrxfActive);
-            state.mmrxf_laser_cooldown_s = 0.0;
-            state.mmrxf_missile_cooldown_s = 0.0;
+                    .id(),
+            );
         }
-        UltimateVariant::Yehat
-        | UltimateVariant::Spathi
-        | UltimateVariant::Chenjesu
-        | UltimateVariant::Shofixti
-        | UltimateVariant::Slylandro
-        | UltimateVariant::Druuge
-        | UltimateVariant::KohrAh
-        | UltimateVariant::Mycon
-        | UltimateVariant::Thraddash
-        | UltimateVariant::Chmmr
-        | UltimateVariant::Alary
-        | UltimateVariant::KzerZa
-        | UltimateVariant::Ilwrath
-        | UltimateVariant::Vux
-        | UltimateVariant::Supox
-        | UltimateVariant::Syreen
-        | UltimateVariant::Androsynth
-        | UltimateVariant::Utwig
-        | UltimateVariant::ZoqFotPik
-        | UltimateVariant::Orz
-        | UltimateVariant::Umgah
-        | UltimateVariant::Melnorme
-        | UltimateVariant::None => {
-            // Placeholder variants have no per-prep setup — they
-            // own the cinematic shell only. Real-mechanic variants
-            // above spawn their effect entities here.
-        }
+        _ => {}
     }
 
-    // Pause everything else.
-    virt.pause();
-    state.was_paused = true;
-
-    // Sword-schwing SFX hits the same tick the cinematic opens. Plays
-    // alongside the captain's voice line, both over the ducked combat
-    // music — `tick_music_ducking` in `audio.rs` keys off
-    // `UltimateVoicePlayer` so the schwing self-cleans without needing
-    // its own marker.
-    commands.spawn((
-        AudioPlayer::<AudioSource>(assets.load("ultimate/schwing.mp3")),
-        PlaybackSettings::DESPAWN,
-    ));
-
-    // Vocal sample. `PlaybackSettings::DESPAWN` removes the
-    // AudioPlayer entity when the clip finishes so we don't
-    // accumulate. The Arilou variant additionally tags the
-    // entity with `ArilouVoicePlayer` — `watch_arilou_voice_end`
-    // notices when that marker is removed (because the entity
-    // despawned) and fires the stinger SFX in the same tick.
-    let mut voice = commands.spawn((
-        AudioPlayer::<AudioSource>(assets.load(voice_path(state.variant))),
-        PlaybackSettings::DESPAWN,
-        // Universal marker for the music-ducking hook in `audio.rs`.
-        UltimateVoicePlayer,
-    ));
-    if state.variant == UltimateVariant::Arilou {
-        voice.insert(ArilouVoicePlayer);
+    // Sword-schwing + captain's voice, once per cinematic (a rollback
+    // that re-simulates the trigger must not replay them).
+    if !fx.played.contains(&(entity, start)) {
+        fx.played.push_back((entity, start));
+        while fx.played.len() > 16 {
+            fx.played.pop_front();
+        }
+        commands.spawn((
+            AudioPlayer::<AudioSource>(assets.load("ultimate/schwing.mp3")),
+            PlaybackSettings::DESPAWN,
+        ));
+        let mut voice = commands.spawn((
+            AudioPlayer::<AudioSource>(assets.load(voice_path(state.variant))),
+            PlaybackSettings::DESPAWN,
+            // Universal marker for the music-ducking hook in `audio.rs`.
+            UltimateVoicePlayer,
+        ));
+        if state.variant == UltimateVariant::Arilou {
+            voice.insert(ArilouVoicePlayer);
+        }
     }
-
-    info!("ULTIMATE: P{} {}", ship.player_slot + 1, class.code());
 }
 
 // ----------------------------------------------------------------
-// Per-phase tweens.
+// Render: camera follow + portrait positioning.
 // ----------------------------------------------------------------
 
-fn tick_ultimate_phases(
-    // Must use `Time<Real>` because the cinematic pauses
-    // `Time<Virtual>` during DramaticZoomIn (and other paused
-    // phases) — and offline, `Res<Time>` inside GgrsSchedule
-    // still resolves to the paused Virtual time (bevy_ggrs only
-    // swaps it to GgrsTime when actually driving rollback).
-    // If this read delta = 0 during pause, the phase timer
-    // would never advance and the cinematic would freeze.
-    // Wall-clock divergence between peers is acceptable for
-    // cinematic timing — the gameplay state at the moment
-    // unpause resumes is what's consistent.
-    time: Res<Time<Real>>,
-    mut state: ResMut<UltimateState>,
-    mut commands: Commands,
-    mut materials: ResMut<Assets<PortraitMaterial>>,
-    mut zoom_state: ResMut<ZoomState>,
-    mut virt: ResMut<Time<Virtual>>,
-    mut beams: Query<&mut Visibility, With<UltimateBeam>>,
-    mut ships: Query<&mut AngularVelocity, With<Ship>>,
-) {
-    if state.phase == UltimatePhase::Idle {
-        return;
-    }
-    let dt = time.delta_secs();
-    state.phase_timer_s += dt;
-
-    let Some(p1) = state.player_entity else {
-        exit_cinematic(&mut state, &mut commands, &mut virt, &mut zoom_state);
-        return;
-    };
-
-    // Per-phase derived values:
-    //   `phase_total`        — duration of the current phase
-    //   `portrait_alpha`     — 0..1, fade target this tick
-    //   `beam_visible`       — Arilou blade visibility
-    //   `spin`               — angular velocity (Arilou only)
-    //   `should_be_paused`   — Time<Virtual> pause state
-    let (phase_total, portrait_alpha, beam_visible, spin, should_be_paused) =
-        match state.phase {
-            UltimatePhase::DramaticZoomIn => {
-                let p = (state.phase_timer_s / PHASE_ZOOM_IN_S).clamp(0.0, 1.0);
-                // Portrait fades to full over the first ~30% of the ram-in
-                // then HOLDS, so the rest of the (now longer) window is a
-                // clear freeze-frame instead of a still-fading flash.
-                let fade = (p / 0.3).clamp(0.0, 1.0);
-                let eased = 1.0 - (1.0 - fade).powi(3);
-                (PHASE_ZOOM_IN_S, eased, false, 0.0, true)
-            }
-            UltimatePhase::DramaticZoomOut => {
-                // Still paused; portrait fades out as the camera pulls back.
-                let p = (state.phase_timer_s / PHASE_ZOOM_OUT_S).clamp(0.0, 1.0);
-                (PHASE_ZOOM_OUT_S, 1.0 - p, false, 0.0, true)
-            }
-            UltimatePhase::ArilouUnleashing => {
-                let p = (state.phase_timer_s / PHASE_UNLEASH_S).clamp(0.0, 1.0);
-                let portrait_p = (p / 0.6).clamp(0.0, 1.0);
-                (PHASE_UNLEASH_S, 1.0 - portrait_p, true, crate::bladefx::spin(), false)
-            }
-            UltimatePhase::EarthlingCharging => {
-                // Portrait holds full alpha through the charge.
-                (EARTH_CHARGE_S, 1.0, false, 0.0, true)
-            }
-            UltimatePhase::EarthlingStretching => {
-                // Portrait still full while the spring loads.
-                (EARTH_STRETCH_S, 1.0, false, 0.0, true)
-            }
-            UltimatePhase::EarthlingBlasting => {
-                // Portrait fades over the first 35% of the blast.
-                let p = (state.phase_timer_s / EARTH_BLAST_S).clamp(0.0, 1.0);
-                let portrait_p = (p / 0.35).clamp(0.0, 1.0);
-                (EARTH_BLAST_S, 1.0 - portrait_p, false, 0.0, false)
-            }
-            UltimatePhase::YehatSummoning => {
-                (YEHAT_SUMMON_S, 1.0, false, 0.0, true)
-            }
-            UltimatePhase::YehatBattle => {
-                let p = (state.phase_timer_s / YEHAT_BATTLE_S).clamp(0.0, 1.0);
-                let portrait_p = (p / 0.4).clamp(0.0, 1.0);
-                (YEHAT_BATTLE_S, 1.0 - portrait_p, false, 0.0, false)
-            }
-            UltimatePhase::SpathiLockOn => (SPATHI_LOCKON_S, 1.0, false, 0.0, true),
-            UltimatePhase::SpathiBarrage => {
-                let p = (state.phase_timer_s / SPATHI_BARRAGE_S).clamp(0.0, 1.0);
-                (SPATHI_BARRAGE_S, 1.0 - p, false, 0.0, false)
-            }
-            UltimatePhase::ChenjesuCharging => (CHEBR_CHARGE_S, 1.0, false, 0.0, true),
-            UltimatePhase::ChenjesuTempest => {
-                let p = (state.phase_timer_s / CHEBR_TEMPEST_S).clamp(0.0, 1.0);
-                let portrait_p = (p / 0.5).clamp(0.0, 1.0);
-                (CHEBR_TEMPEST_S, 1.0 - portrait_p, false, 0.0, false)
-            }
-            UltimatePhase::ShofixtiCharging => (SHOSC_CHARGE_S, 1.0, false, 0.0, true),
-            UltimatePhase::ShofixtiNova => {
-                let p = (state.phase_timer_s / SHOSC_NOVA_S).clamp(0.0, 1.0);
-                (SHOSC_NOVA_S, 1.0 - p, false, 0.0, false)
-            }
-            UltimatePhase::PkunkSummoning => (PKUNK_SUMMON_S, 1.0, false, 0.0, true),
-            UltimatePhase::PkunkPan => (PKUNK_PAN_S, 1.0, false, 0.0, true),
-            UltimatePhase::PkunkFormation => {
-                let p = (state.phase_timer_s / PKUNK_FORMATION_S).clamp(0.0, 1.0);
-                let portrait_p = (p / 0.35).clamp(0.0, 1.0);
-                (PKUNK_FORMATION_S, 1.0 - portrait_p, false, 0.0, false)
-            }
-            UltimatePhase::SlylandroCharging => (SLYP_CHARGE_S, 1.0, false, 0.0, true),
-            UltimatePhase::SlylandroPullback => (SLYP_PULLBACK_S, 1.0, false, 0.0, true),
-            UltimatePhase::SlylandroStorm => {
-                let p = (state.phase_timer_s / SLYP_STORM_S).clamp(0.0, 1.0);
-                let portrait_p = (p / 0.5).clamp(0.0, 1.0);
-                (SLYP_STORM_S, 1.0 - portrait_p, false, 0.0, false)
-            }
-            UltimatePhase::MmrxfTransform => (MMRXF_TRANSFORM_S, 1.0, false, 0.0, true),
-            UltimatePhase::MmrxfUnleashing => {
-                let p = (state.phase_timer_s / MMRXF_UNLEASH_S).clamp(0.0, 1.0);
-                let portrait_p = (p / 0.5).clamp(0.0, 1.0);
-                (MMRXF_UNLEASH_S, 1.0 - portrait_p, false, 0.0, false)
-            }
-            UltimatePhase::DruugeCharging => (DRUUGE_CHARGE_S, 1.0, false, 0.0, true),
-            UltimatePhase::DruugeBarrage => {
-                let p = (state.phase_timer_s / DRUUGE_BARRAGE_S).clamp(0.0, 1.0);
-                (DRUUGE_BARRAGE_S, 1.0 - p, false, 0.0, false)
-            }
-            UltimatePhase::KohrAhSharpening => (KOHRAH_SHARPEN_S, 1.0, false, 0.0, true),
-            UltimatePhase::KohrAhSlaughter => {
-                let p = (state.phase_timer_s / KOHRAH_SLAUGHTER_S).clamp(0.0, 1.0);
-                (KOHRAH_SLAUGHTER_S, 1.0 - p, false, 0.0, false)
-            }
-            UltimatePhase::MyconGathering => (MYCON_GATHER_S, 1.0, false, 0.0, true),
-            UltimatePhase::MyconHurricane => {
-                let p = (state.phase_timer_s / MYCON_HURRICANE_S).clamp(0.0, 1.0);
-                (MYCON_HURRICANE_S, 1.0 - p, false, 0.0, false)
-            }
-            UltimatePhase::ThraddashIgniting => (THRADDASH_IGNITE_S, 1.0, false, 0.0, true),
-            UltimatePhase::ThraddashBurning => {
-                let p = (state.phase_timer_s / THRADDASH_BURN_S).clamp(0.0, 1.0);
-                (THRADDASH_BURN_S, 1.0 - p, false, 0.0, false)
-            }
-            UltimatePhase::ChmmrCharging => (CHMMR_CHARGE_S, 1.0, false, 0.0, true),
-            // Time stays frozen while the swarm's lasers fire.
-            UltimatePhase::ChmmrVolley => (CHMMR_VOLLEY_S, 1.0, false, 0.0, true),
-            UltimatePhase::AlaryGrowing => (ALARY_GROW_S, 1.0, false, 0.0, true),
-            UltimatePhase::GenericFlourish => {
-                // Time has resumed; portrait already faded out by
-                // zoom-out. Nothing to animate — just hold the
-                // beat for `GENERIC_FLOURISH_S` then exit cleanly.
-                (GENERIC_FLOURISH_S, 0.0, false, 0.0, false)
-            }
-            UltimatePhase::Idle => unreachable!(),
-        };
-
-    // Unpause Time<Virtual> the first tick of an unpaused phase.
-    if !should_be_paused && state.was_paused {
-        virt.unpause();
-        state.was_paused = false;
-    }
-
-    // The portrait only ever shows during the two dramatic beats now;
-    // once we've zoomed back out it's gone for the rest of the move
-    // (no lingering portrait floating over the ordinary-camera action).
-    let portrait_alpha = if is_cinematic_camera_phase(state.phase) {
-        portrait_alpha
-    } else {
-        0.0
-    };
-
-    if let Some(mat_handle) = state.portrait_material.clone() {
-        if let Some(mat) = materials.get_mut(&mat_handle) {
-            mat.params.x = portrait_alpha * 0.92;
-        }
-    }
-
-    let target_vis = if beam_visible {
-        Visibility::Visible
-    } else {
-        Visibility::Hidden
-    };
-    for mut v in &mut beams {
-        if *v != target_vis {
-            *v = target_vis;
-        }
-    }
-
-    // Some variants want the player to keep *normal* input
-    // control of their ship during the active phases:
-    //   - Pkunk: player flies a three-ship formation, so the
-    //     original needs to respond to input alongside the clones.
-    //   - Slylandro: the asteroids do the work; the ship just
-    //     flies around dodging the chaos like normal.
-    // For everything else we lock the input via HyperActive + a
-    // forced ang_vel write (the cinematic owns the ship's motion).
-    let needs_lock = !matches!(
-        state.variant,
-        UltimateVariant::Pkunk
-            | UltimateVariant::Slylandro
-            | UltimateVariant::Mmrnmhrm
-            // Thraddash keeps the player at the helm — the whole
-            // point of the ultimate is to fly around painting kill
-            // streaks with the lethal exhaust trail.
-            | UltimateVariant::Thraddash
-    );
-    if needs_lock {
-        if let Ok(mut av) = ships.get_mut(p1) {
-            av.0 = match state.variant {
-                UltimateVariant::Arilou => spin,
-                // Earthling locks orientation so the blast goes
-                // straight.
-                _ => 0.0,
-            };
-        }
-        // `commands.entity(p1)` would panic if `p1` was
-        // despawned out from under us (rematch reset / class
-        // switch mid-cinematic). `get_entity` returns a Result;
-        // bail silently if the ship is gone — the next
-        // `abort_cinematic_if_ship_gone` tick will clean up.
-        if let Ok(mut e) = commands.get_entity(p1) {
-            e.try_insert(HyperActive {
-                forced_ang_vel: spin,
-                beam_width_mult: if beam_visible { 1.0 } else { 0.0 },
-            });
-        }
-    }
-
-    if state.phase_timer_s >= phase_total {
-        let prev_phase = state.phase;
-        state.phase_timer_s = 0.0;
-        state.phase = match (state.phase, state.variant) {
-            // Pkunk runs its own paused, zoomed-in reveal pan straight
-            // after the zoom-in (no generic zoom-out here — the pan ends
-            // by pulling back to normal itself).
-            (UltimatePhase::DramaticZoomIn, UltimateVariant::Pkunk) => {
-                UltimatePhase::PkunkSummoning
-            }
-            // Everyone else: zoom-in hands off to the (still-paused)
-            // zoom-out; only after THAT does the variant's first phase
-            // begin, so time stays frozen until the camera is back to
-            // normal.
-            (UltimatePhase::DramaticZoomIn, _) => UltimatePhase::DramaticZoomOut,
-            // Shared entry: variant decides what comes after the zoom-out.
-            (UltimatePhase::DramaticZoomOut, UltimateVariant::Arilou) => {
-                UltimatePhase::ArilouUnleashing
-            }
-            (UltimatePhase::DramaticZoomOut, UltimateVariant::Earthling) => {
-                UltimatePhase::EarthlingCharging
-            }
-            (UltimatePhase::DramaticZoomOut, UltimateVariant::Yehat) => {
-                UltimatePhase::YehatSummoning
-            }
-            (UltimatePhase::DramaticZoomOut, UltimateVariant::Spathi) => {
-                UltimatePhase::SpathiLockOn
-            }
-            (UltimatePhase::DramaticZoomOut, UltimateVariant::Chenjesu) => {
-                UltimatePhase::ChenjesuCharging
-            }
-            (UltimatePhase::DramaticZoomOut, UltimateVariant::Shofixti) => {
-                UltimatePhase::ShofixtiCharging
-            }
-            (UltimatePhase::DramaticZoomOut, UltimateVariant::Slylandro) => {
-                UltimatePhase::SlylandroCharging
-            }
-            (UltimatePhase::EarthlingCharging, _) => UltimatePhase::EarthlingStretching,
-            (UltimatePhase::EarthlingStretching, _) => UltimatePhase::EarthlingBlasting,
-            (UltimatePhase::YehatSummoning, _) => UltimatePhase::YehatBattle,
-            (UltimatePhase::SpathiLockOn, _) => UltimatePhase::SpathiBarrage,
-            (UltimatePhase::ChenjesuCharging, _) => UltimatePhase::ChenjesuTempest,
-            (UltimatePhase::ShofixtiCharging, _) => UltimatePhase::ShofixtiNova,
-            (UltimatePhase::PkunkSummoning, _) => UltimatePhase::PkunkPan,
-            (UltimatePhase::PkunkPan, _) => UltimatePhase::PkunkFormation,
-            (UltimatePhase::SlylandroCharging, _) => UltimatePhase::SlylandroPullback,
-            (UltimatePhase::SlylandroPullback, _) => UltimatePhase::SlylandroStorm,
-            (UltimatePhase::DramaticZoomOut, UltimateVariant::Mmrnmhrm) => {
-                UltimatePhase::MmrxfTransform
-            }
-            (UltimatePhase::MmrxfTransform, _) => UltimatePhase::MmrxfUnleashing,
-            (UltimatePhase::DramaticZoomOut, UltimateVariant::Druuge) => {
-                UltimatePhase::DruugeCharging
-            }
-            (UltimatePhase::DruugeCharging, _) => UltimatePhase::DruugeBarrage,
-            (UltimatePhase::DramaticZoomOut, UltimateVariant::KohrAh) => {
-                UltimatePhase::KohrAhSharpening
-            }
-            (UltimatePhase::KohrAhSharpening, _) => UltimatePhase::KohrAhSlaughter,
-            (UltimatePhase::DramaticZoomOut, UltimateVariant::Mycon) => {
-                UltimatePhase::MyconGathering
-            }
-            (UltimatePhase::MyconGathering, _) => UltimatePhase::MyconHurricane,
-            (UltimatePhase::DramaticZoomOut, UltimateVariant::Thraddash) => {
-                UltimatePhase::ThraddashIgniting
-            }
-            (UltimatePhase::ThraddashIgniting, _) => UltimatePhase::ThraddashBurning,
-            (UltimatePhase::DramaticZoomOut, UltimateVariant::Chmmr) => {
-                UltimatePhase::ChmmrCharging
-            }
-            (UltimatePhase::ChmmrCharging, _) => UltimatePhase::ChmmrVolley,
-            (UltimatePhase::DramaticZoomOut, UltimateVariant::Alary) => {
-                UltimatePhase::AlaryGrowing
-            }
-            // Placeholder variants: hand off to the shared
-            // cinematic-only finale. No new mechanics — they exist
-            // for the per-class voice + portrait + schwing identity
-            // while the real per-ship cinematics get designed.
-            (
-                UltimatePhase::DramaticZoomOut,
-                UltimateVariant::KzerZa
-                | UltimateVariant::Ilwrath
-                | UltimateVariant::Vux
-                | UltimateVariant::Supox
-                | UltimateVariant::Syreen
-                | UltimateVariant::Androsynth
-                | UltimateVariant::Utwig
-                | UltimateVariant::ZoqFotPik
-                | UltimateVariant::Orz
-                | UltimateVariant::Umgah
-                | UltimateVariant::Melnorme,
-            ) => UltimatePhase::GenericFlourish,
-            // Final phases: exit.
-            (UltimatePhase::ArilouUnleashing, _)
-            | (UltimatePhase::EarthlingBlasting, _)
-            | (UltimatePhase::YehatBattle, _)
-            | (UltimatePhase::SpathiBarrage, _)
-            | (UltimatePhase::ChenjesuTempest, _)
-            | (UltimatePhase::ShofixtiNova, _)
-            | (UltimatePhase::PkunkFormation, _)
-            | (UltimatePhase::SlylandroStorm, _)
-            | (UltimatePhase::MmrxfUnleashing, _)
-            | (UltimatePhase::DruugeBarrage, _)
-            | (UltimatePhase::KohrAhSlaughter, _)
-            | (UltimatePhase::MyconHurricane, _)
-            | (UltimatePhase::ThraddashBurning, _)
-            | (UltimatePhase::ChmmrVolley, _)
-            | (UltimatePhase::AlaryGrowing, _)
-            | (UltimatePhase::GenericFlourish, _) => {
-                exit_cinematic(&mut state, &mut commands, &mut virt, &mut zoom_state);
-                return;
-            }
-            _ => {
-                exit_cinematic(&mut state, &mut commands, &mut virt, &mut zoom_state);
-                return;
-            }
-        };
-        info!(
-            "phase transition: {:?} → {:?} (variant {:?})",
-            prev_phase, state.phase, state.variant
-        );
-    }
-}
-
-fn exit_cinematic(
-    state: &mut UltimateState,
-    commands: &mut Commands,
-    virt: &mut Time<Virtual>,
-    zoom_state: &mut ZoomState,
-) {
-    let exiting_from = state.phase;
-    info!(
-        "exit_cinematic: variant={:?} phase={:?} was_paused={}",
-        state.variant, exiting_from, state.was_paused
-    );
-    if state.was_paused {
-        virt.unpause();
-        state.was_paused = false;
-    }
-    if let Some(p1) = state.player_entity.take() {
-        // get_entity returns Err if the entity was despawned out
-        // from under us (rematch reset / class switch mid-cinematic).
-        if let Ok(mut e) = commands.get_entity(p1) {
-            e.try_remove::<HyperActive>();
-            // Earthling keeps its blast velocity after the
-            // cinematic; PostUltimateCoasting lets cap_velocity
-            // and apply_player_input know not to snap it back.
-            // `try_insert` because on the reset/class-cycle path
-            // `teardown_match` may despawn this ship in the same
-            // state transition — `get_entity` still sees it (the
-            // despawn is only queued), so a plain `insert` would
-            // panic when the despawn flushes first.
-            if state.variant == UltimateVariant::Earthling {
-                e.try_insert(PostUltimateCoasting);
-            }
-            // Drop the Mmrnmhrm-active marker so normal abilities
-            // resume + restore the ship's original scale on the
-            // next tick via MmrxfNeedsRestore.
-            if state.variant == UltimateVariant::Mmrnmhrm {
-                e.try_remove::<MmrxfActive>();
-                if let Some(orig) = state.mmrxf_orig_scale {
-                    e.try_insert(MmrxfNeedsRestore { orig });
-                }
-            }
-        }
-    }
-    if let Some(p) = state.portrait_entity.take() {
-        if let Ok(mut e) = commands.get_entity(p) {
-            e.try_despawn();
-        }
-    }
-    for e in state.beam_entities.drain(..) {
-        if let Ok(mut ec) = commands.get_entity(e) {
-            ec.try_despawn();
-        }
-    }
-    if let Some(g) = state.glow_entity.take() {
-        if let Ok(mut e) = commands.get_entity(g) {
-            e.try_despawn();
-        }
-    }
-    for f in state.yehat_fighters.drain(..) {
-        if let Ok(mut ec) = commands.get_entity(f) {
-            ec.try_despawn();
-        }
-    }
-    for clone in state.pkunk_clones.drain(..) {
-        if let Ok(mut ec) = commands.get_entity(clone) {
-            ec.try_despawn();
-        }
-    }
-    state.glow_material = None;
-    state.orig_ship_scale = None;
-    state.blast_dir = None;
-    state.chebr_ring_timer_s = 0.0;
-    // Mmrnmhrm cleanup: despawn the overlay, drop the active
-    // marker, and restore the ship's original Transform.scale.
-    if let Some(overlay) = state.mmrxf_overlay_entity.take() {
-        if let Ok(mut ec) = commands.get_entity(overlay) {
-            ec.try_despawn();
-        }
-    }
-    state.mmrxf_orig_scale = None;
-    state.mmrxf_laser_cooldown_s = 0.0;
-    state.mmrxf_missile_cooldown_s = 0.0;
-    state.druuge_shots_fired = 0;
-    state.chmmr_stage = 0;
-    // Strip HyperActive off the Chmmr volley victim so they
-    // regain cap_velocity clamping + their own input.
-    if let Some(opp) = state.chmmr_opponent.take() {
-        if let Ok(mut e) = commands.get_entity(opp) {
-            e.try_remove::<HyperActive>();
-        }
-    }
-    state.chmmr_stage_timer_s = 0.0;
-    state.chmmr_sat_targets = [Vec2::ZERO; 3];
-    state.thraddash_flame_timer_s = 0.0;
-    // Restore the Thraddash ship's speed_max if we had bumped it.
-    // The ship may already be despawned (rematch reset); ignore.
-    if let Some(orig) = state.thraddash_orig_speed_max.take() {
-        // We can't query in here (no system params), so store it
-        // for the next `tick_thraddash_restore` poll. The marker
-        // component approach is simpler: insert a marker on the
-        // ship in the tick system itself when the phase ends.
-        let _ = orig;
-    }
-    // Despawn any leftover Mycon orbs that weren't released.
-    for orb in state.mycon_orbs.drain(..) {
-        if let Ok(mut ec) = commands.get_entity(orb) {
-            ec.try_despawn();
-        }
-    }
-    state.mycon_orb_t0 = 0.0;
-    state.variant = UltimateVariant::None;
-    state.beam_materials.clear();
-    state.portrait_material = None;
-    state.portrait_aspect = 0.0;
-    state.portrait_in_t = 0.0;
-    zoom_state.target_scale = state.orig_cam_scale;
-    state.phase = UltimatePhase::Idle;
-    state.phase_timer_s = 0.0;
-}
-
-/// If the player's ship gets despawned mid-cinematic (rematch reset,
-/// Tab to switch class), tear down the cinematic gracefully on the
-/// next frame so we don't try to access a dead entity. Without this
-/// the next phase tick hits `commands.entity(p1)` on a despawned id
-/// and panics.
-fn abort_cinematic_if_ship_gone(
-    mut state: ResMut<UltimateState>,
-    mut commands: Commands,
-    mut virt: ResMut<Time<Virtual>>,
-    mut zoom_state: ResMut<ZoomState>,
-    ships: Query<(), With<Ship>>,
-) {
-    if state.phase == UltimatePhase::Idle {
-        return;
-    }
-    if let Some(p1) = state.player_entity {
-        if ships.get(p1).is_err() {
-            exit_cinematic(&mut state, &mut commands, &mut virt, &mut zoom_state);
-        }
-    }
-}
-
-/// OnEnter(Resetting): unconditionally tear down any active
-/// cinematic before `ship::teardown_match` despawns ships.
-/// This handles the class-cycle hotkey + rematch [R] paths in
-/// one place. Idempotent — if no cinematic was running, this
-/// is a no-op.
-fn abort_cinematic_on_reset(
-    mut state: ResMut<UltimateState>,
-    mut commands: Commands,
-    mut virt: ResMut<Time<Virtual>>,
-    mut zoom_state: ResMut<ZoomState>,
-) {
-    if state.phase == UltimatePhase::Idle {
-        return;
-    }
-    info!("abort_cinematic_on_reset: tearing down active cinematic");
-    exit_cinematic(&mut state, &mut commands, &mut virt, &mut zoom_state);
-}
-
-// ----------------------------------------------------------------
-// Camera follow + portrait positioning.
-// ----------------------------------------------------------------
-
+#[allow(clippy::too_many_arguments)]
 fn drive_camera_during_ultimate(
     time: Res<Time<Real>>,
-    mut state: ResMut<UltimateState>,
+    state: Res<UltimateState>,
+    clock: Res<UltRenderClock>,
+    mut fx: ResMut<UltimateFx>,
     ships: Query<&Position, With<Ship>>,
     ship_lookup: Query<&Ship>,
     windows: Query<&Window>,
@@ -2171,242 +1973,238 @@ fn drive_camera_during_ultimate(
     >,
 ) {
     // Only the dramatic beats + the Pkunk reveal pan own the camera.
-    // Every other phase — paused wind-ups AND the unpaused action — is
-    // handed to the ordinary `follow_ships_with_camera`, so the move
-    // plays out at normal zoom with normal movement.
-    if !is_cinematic_camera_phase(state.phase) {
+    // Every other phase is handed to the ordinary
+    // `follow_ships_with_camera`.
+    if !is_cinematic_camera_phase(state.phase) || fx.key.is_none() {
         return;
     }
     let Some(p1) = state.player_entity else { return };
-    let Ok(ship_pos) = ships.get(p1) else { return };
+    let orig = fx.orig_cam_pos.truncate();
+    let image = |e: Entity| ships.get(e).ok().map(|p| crate::physics::nearest_image(p.0, orig));
+    let Some(ship_pos) = image(p1) else { return };
+    let t = render_phase_t(&state, &clock);
 
-    // Resolve this frame's camera target position + orthographic scale
-    // for whichever cinematic beat we're in.
-    let z = cameras
-        .single()
-        .map(|(t, _)| t.translation.z)
-        .unwrap_or(999.0);
+    let z = cameras.single().map(|(t, _)| t.translation.z).unwrap_or(999.0);
     let (target_pos, scale) = match state.phase {
         UltimatePhase::DramaticZoomIn => {
-            let p = (state.phase_timer_s / PHASE_ZOOM_IN_S).clamp(0.0, 1.0);
+            let p = (t / PHASE_ZOOM_IN_S).clamp(0.0, 1.0);
             // Hard ease-out so the camera *snaps* toward the ship.
             let eased = 1.0 - (1.0 - p).powi(4);
-            let pos = state.orig_cam_pos.truncate().lerp(ship_pos.0, eased);
             (
-                pos,
-                state.orig_cam_scale * (1.0 - eased) + HYPER_CAM_SCALE * eased,
+                orig.lerp(ship_pos, eased),
+                fx.orig_cam_scale * (1.0 - eased) + HYPER_CAM_SCALE * eased,
             )
         }
         UltimatePhase::DramaticZoomOut => {
-            let p = (state.phase_timer_s / PHASE_ZOOM_OUT_S).clamp(0.0, 1.0);
+            let p = (t / PHASE_ZOOM_OUT_S).clamp(0.0, 1.0);
             let eased = 1.0 - (1.0 - p).powi(3);
-            let pos = ship_pos.0.lerp(state.orig_cam_pos.truncate(), eased);
             (
-                pos,
-                HYPER_CAM_SCALE * (1.0 - eased) + state.orig_cam_scale * eased,
+                ship_pos.lerp(orig, eased),
+                HYPER_CAM_SCALE * (1.0 - eased) + fx.orig_cam_scale * eased,
             )
         }
         // Pkunk reveal: hold the close-up on the leader while the clones
         // pop in, then pan across the trio (still zoomed, still frozen).
-        UltimatePhase::PkunkSummoning => (ship_pos.0, HYPER_CAM_SCALE),
+        UltimatePhase::PkunkSummoning => (ship_pos, HYPER_CAM_SCALE),
         UltimatePhase::PkunkPan => {
-            // Gather leader + live clone positions.
-            let mut positions: Vec<Vec2> = Vec::with_capacity(3);
-            positions.push(ship_pos.0);
-            for &c in &state.pkunk_clones {
-                if let Ok(p) = ships.get(c) {
-                    positions.push(p.0);
-                }
-            }
-            let centroid =
-                positions.iter().copied().sum::<Vec2>() / positions.len().max(1) as f32;
-            let leader = positions.first().copied().unwrap_or(ship_pos.0);
+            let mut positions: Vec<Vec2> = vec![ship_pos];
+            positions.extend(state.pkunk_clones.iter().filter_map(|&c| image(c)));
+            let centroid = positions.iter().copied().sum::<Vec2>() / positions.len() as f32;
+            let leader = ship_pos;
             let c1 = positions.get(1).copied().unwrap_or(centroid);
             let c2 = positions.get(2).copied().unwrap_or(centroid);
             // Five beats across PKUNK_PAN_S: hold leader, pan to clone 1,
             // pan to clone 2, settle on the centroid, then ZOOM OUT to
             // the normal framing (the only beat that changes scale).
-            let t = (state.phase_timer_s / PKUNK_PAN_S).clamp(0.0, 1.0);
-            let (pos, scale) = if t < 0.18 {
+            let t = (t / PKUNK_PAN_S).clamp(0.0, 1.0);
+            let ease = |s: f32| 1.0 - (1.0 - s.clamp(0.0, 1.0)).powi(3);
+            if t < 0.18 {
                 (leader, HYPER_CAM_SCALE)
             } else if t < 0.42 {
-                let s = ((t - 0.18) / 0.24).clamp(0.0, 1.0);
-                let e = 1.0 - (1.0 - s).powi(3);
-                (leader.lerp(c1, e), HYPER_CAM_SCALE)
+                (leader.lerp(c1, ease((t - 0.18) / 0.24)), HYPER_CAM_SCALE)
             } else if t < 0.66 {
-                let s = ((t - 0.42) / 0.24).clamp(0.0, 1.0);
-                let e = 1.0 - (1.0 - s).powi(3);
-                (c1.lerp(c2, e), HYPER_CAM_SCALE)
+                (c1.lerp(c2, ease((t - 0.42) / 0.24)), HYPER_CAM_SCALE)
             } else {
-                // Settle on the centroid AND pull back to the ordinary
-                // framing so the handoff to the live formation is seamless.
-                let s = ((t - 0.66) / 0.34).clamp(0.0, 1.0);
-                let e = 1.0 - (1.0 - s).powi(3);
+                let e = ease((t - 0.66) / 0.34);
                 (
                     c2.lerp(centroid, e),
-                    HYPER_CAM_SCALE * (1.0 - e) + state.orig_cam_scale * e,
+                    HYPER_CAM_SCALE * (1.0 - e) + fx.orig_cam_scale * e,
                 )
-            };
-            (pos, scale)
+            }
         }
-        // is_cinematic_camera_phase guarantees only the beats above.
         _ => return,
     };
 
-    if let Ok((mut cam_xf, mut projection)) = cameras.single_mut() {
-        cam_xf.translation = target_pos.extend(z);
-        if let Projection::Orthographic(ref mut ortho) = *projection {
-            ortho.scale = scale;
+    let Ok((mut cam_xf, mut projection)) = cameras.single_mut() else { return };
+    cam_xf.translation = target_pos.extend(z);
+    if let Projection::Orthographic(ref mut ortho) = *projection {
+        ortho.scale = scale;
+    }
+
+    // Portrait zip animation: slide on during the zoom-in / Pkunk
+    // reveal, slide off during the zoom-out.
+    const ZIP_IN_S: f32 = 0.12;
+    const ZIP_OUT_S: f32 = 0.18;
+    let target = if matches!(
+        state.phase,
+        UltimatePhase::DramaticZoomIn | UltimatePhase::PkunkSummoning | UltimatePhase::PkunkPan
+    ) {
+        1.0
+    } else {
+        0.0
+    };
+    let rate = if target > fx.portrait_in_t { 1.0 / ZIP_IN_S } else { 1.0 / ZIP_OUT_S };
+    let step = rate * time.delta_secs();
+    if (target - fx.portrait_in_t).abs() <= step {
+        fx.portrait_in_t = target;
+    } else {
+        fx.portrait_in_t += step * (target - fx.portrait_in_t).signum();
+    }
+    // Cubic ease-out so the slide-in lands gently.
+    let eased = 1.0 - (1.0 - fx.portrait_in_t.clamp(0.0, 1.0)).powi(3);
+
+    let Ok(mut portrait_xf) = portraits.single_mut() else { return };
+    const MAX_SCREEN_DIM_PX: f32 = 320.0;
+    let aspect = if fx.portrait_aspect > 0.0 { fx.portrait_aspect } else { 620.0 / 930.0 };
+    let (w_px, h_px) = if aspect >= 1.0 {
+        (MAX_SCREEN_DIM_PX, MAX_SCREEN_DIM_PX / aspect)
+    } else {
+        (MAX_SCREEN_DIM_PX * aspect, MAX_SCREEN_DIM_PX)
+    };
+    let (win_w, win_h) = match windows.single() {
+        Ok(w) => (w.width().max(1.0), w.height().max(1.0)),
+        Err(_) => (1280.0, 720.0),
+    };
+    let half_w_px = win_w * 0.5;
+    let half_h_px = win_h * 0.5;
+    const LEFT_MARGIN_PX: f32 = 12.0;
+    let rest_x_world = (-half_w_px + LEFT_MARGIN_PX + w_px * 0.5) * scale;
+    let off_x_world = (-half_w_px - w_px * 0.5 - LEFT_MARGIN_PX) * scale;
+    let x_world = off_x_world + (rest_x_world - off_x_world) * eased;
+    let slot = ship_lookup.get(p1).map(|s| s.player_slot).unwrap_or(0);
+    let y_anchor_frac: f32 = 0.49;
+    let y_world = if slot == 0 {
+        half_h_px * y_anchor_frac * scale
+    } else {
+        -half_h_px * y_anchor_frac * scale
+    };
+    let pz = portrait_xf.translation.z;
+    portrait_xf.translation = cam_xf.translation + Vec3::new(x_world, y_world, 0.0);
+    portrait_xf.translation.z = pz;
+    portrait_xf.scale = Vec3::new(w_px * scale, h_px * scale, 1.0);
+}
+
+/// Portrait opacity for the current beat: it only ever shows during the
+/// camera-owning beats (zoom-in, zoom-out, the Pkunk reveal).
+fn portrait_alpha(phase: UltimatePhase, t: f32) -> f32 {
+    match phase {
+        UltimatePhase::DramaticZoomIn => {
+            // Fades to full over the first ~30% of the ram-in then HOLDS:
+            // the rest of the window is a clear freeze-frame.
+            let p = (t / PHASE_ZOOM_IN_S).clamp(0.0, 1.0);
+            let fade = (p / 0.3).clamp(0.0, 1.0);
+            1.0 - (1.0 - fade).powi(3)
         }
-
-        // Portrait zip animation: slide on during the zoom-in / Pkunk
-        // reveal, slide off during the zoom-out (and anywhere else).
-        const ZIP_IN_S: f32 = 0.12;
-        const ZIP_OUT_S: f32 = 0.18;
-        let target = if matches!(
-            state.phase,
-            UltimatePhase::DramaticZoomIn
-                | UltimatePhase::PkunkSummoning
-                | UltimatePhase::PkunkPan
-        ) {
-            1.0
-        } else {
-            0.0
-        };
-        let rate = if target > state.portrait_in_t {
-            1.0 / ZIP_IN_S
-        } else {
-            1.0 / ZIP_OUT_S
-        };
-        let dt = time.delta_secs();
-        let step = (target - state.portrait_in_t).signum() * rate * dt;
-        if (target - state.portrait_in_t).abs() <= step.abs() {
-            state.portrait_in_t = target;
-        } else {
-            state.portrait_in_t += step;
-        }
-        let in_t = state.portrait_in_t.clamp(0.0, 1.0);
-        // Cubic ease-out so the slide-in lands gently.
-        let eased = 1.0 - (1.0 - in_t).powi(3);
-
-        if let Ok(mut portrait_xf) = portraits.single_mut() {
-            const MAX_SCREEN_DIM_PX: f32 = 320.0;
-            let aspect = if state.portrait_aspect > 0.0 {
-                state.portrait_aspect
-            } else {
-                620.0 / 930.0
-            };
-            let (w_px, h_px) = if aspect >= 1.0 {
-                (MAX_SCREEN_DIM_PX, MAX_SCREEN_DIM_PX / aspect)
-            } else {
-                (MAX_SCREEN_DIM_PX * aspect, MAX_SCREEN_DIM_PX)
-            };
-
-            let (win_w, win_h) = match windows.single() {
-                Ok(w) => (w.width().max(1.0), w.height().max(1.0)),
-                Err(_) => (1280.0, 720.0),
-            };
-            let half_w_px = win_w * 0.5;
-            let half_h_px = win_h * 0.5;
-            const LEFT_MARGIN_PX: f32 = 12.0;
-            let rest_x_world = (-half_w_px + LEFT_MARGIN_PX + w_px * 0.5) * scale;
-            let off_x_world = (-half_w_px - w_px * 0.5 - LEFT_MARGIN_PX) * scale;
-            let x_world = off_x_world + (rest_x_world - off_x_world) * eased;
-
-            let slot = state
-                .player_entity
-                .and_then(|e| ship_lookup.get(e).ok())
-                .map(|s| s.player_slot)
-                .unwrap_or(0);
-            let y_anchor_frac: f32 = 0.49;
-            let y_world = if slot == 0 {
-                half_h_px * y_anchor_frac * scale
-            } else {
-                -half_h_px * y_anchor_frac * scale
-            };
-
-            let pz = portrait_xf.translation.z;
-            portrait_xf.translation = cam_xf.translation + Vec3::new(x_world, y_world, 0.0);
-            portrait_xf.translation.z = pz;
-            portrait_xf.scale = Vec3::new(w_px * scale, h_px * scale, 1.0);
-        }
+        UltimatePhase::DramaticZoomOut => 1.0 - (t / PHASE_ZOOM_OUT_S).clamp(0.0, 1.0),
+        UltimatePhase::PkunkSummoning | UltimatePhase::PkunkPan => 1.0,
+        _ => 0.0,
     }
 }
 
-// ----------------------------------------------------------------
-// Manual rotation advance (physics is paused so AngularVelocity
-// doesn't integrate — we write Rotation directly).
-// ----------------------------------------------------------------
-
-fn drive_ship_rotation_during_ultimate(
-    time: Res<Time<Real>>,
-    state: Res<UltimateState>,
-    mut rotations: Query<&mut Rotation, With<HyperActive>>,
-) {
-    // No manual rotation in DramaticZoomIn (ship is frozen with the
-    // world). During Unleashing, Time<Virtual> is unpaused so Avian
-    // integrates AngularVelocity normally — we don't need to write
-    // Rotation by hand any more. This system stays as a safety in
-    // case we ever pause again mid-Unleashing.
+/// Arilou blade brightness: snaps on over the first 8% of Unleashing,
+/// holds, fades over the last 15%.
+fn blade_alpha(state: &UltimateState, t: f32) -> f32 {
     if state.phase != UltimatePhase::ArilouUnleashing {
+        return 0.0;
+    }
+    let p = (t / PHASE_UNLEASH_S).clamp(0.0, 1.0);
+    if p < 0.08 {
+        p / 0.08
+    } else if p > 0.85 {
+        ((1.0 - p) / 0.15).clamp(0.0, 1.0)
+    } else {
+        1.0
+    }
+}
+
+/// Portrait fade + Arilou blade layers (pose, colour, visibility).
+#[allow(clippy::too_many_arguments)]
+fn drive_portrait_and_beams(
+    state: Res<UltimateState>,
+    clock: Res<UltRenderClock>,
+    fx: Res<UltimateFx>,
+    mut materials: ResMut<Assets<PortraitMaterial>>,
+    mut color_mats: ResMut<Assets<SoftBladeMaterial>>,
+    ships: Query<(&Position, &Rotation), With<Ship>>,
+    camera: Query<&Transform, (With<crate::starfield::PrimaryCamera>, Without<UltimateBeam>)>,
+    mut beams: Query<(&UltimateBeam, &mut Transform, &mut Visibility)>,
+) {
+    if fx.key.is_none() {
         return;
     }
-    let dt = time.delta_secs();
-    let _ = (dt, &mut rotations);
+    let t = render_phase_t(&state, &clock);
+    if let Some(mat) = fx.portrait_material.as_ref().and_then(|h| materials.get_mut(h)) {
+        mat.params.x = portrait_alpha(state.phase, t) * 0.92;
+    }
+    let alpha = blade_alpha(&state, t);
+    let owner = state.player_entity.and_then(|e| ships.get(e).ok());
+    let show = alpha > 0.001 && owner.is_some();
+    let focus = camera.single().ok().map(|c| c.translation.truncate());
+    for (beam, mut xf, mut vis) in &mut beams {
+        let want = if show { Visibility::Visible } else { Visibility::Hidden };
+        if *vis != want {
+            *vis = want;
+        }
+        let Some((pos, rot)) = owner.filter(|_| show) else { continue };
+        // Triangle mesh: apex at local (0, 0), base at (±0.5, 1). At the
+        // ship with scale = (width, length) the apex sits on the hull
+        // and the base reaches the tip.
+        let world_dir = Vec2::new(-rot.sin, rot.cos);
+        let angle = world_dir.y.atan2(world_dir.x) - std::f32::consts::FRAC_PI_2;
+        let (w, color, z) = beam_layer_pose(beam.layer, alpha);
+        xf.translation = render_pos(pos.0, focus).extend(z);
+        xf.rotation = Quat::from_rotation_z(angle);
+        xf.scale = Vec3::new(w, HYPER_BEAM_LEN, 1.0);
+        if let Some(mat) = fx.beam_materials.get(beam.layer as usize).and_then(|h| color_mats.get_mut(h)) {
+            mat.color = color.to_linear();
+        }
+    }
 }
 
 // ----------------------------------------------------------------
 // Beam: pose each tick, deal damage, spawn smear trails.
 // ----------------------------------------------------------------
 
+/// Arilou blade gameplay (sim): damage what the blade touches and cut
+/// asteroids / enemy shots in its sweep. The blade's look is drawn by
+/// `drive_portrait_and_beams` and `crate::bladefx`.
+#[allow(clippy::too_many_arguments)]
 fn tick_ultimate_beams(
     time: Res<Time>,
-    mut state: ResMut<UltimateState>,
+    state: Res<UltimateState>,
     spatial: SpatialQuery,
     ships: Query<(&Position, &Rotation), With<Ship>>,
     ship_lookup: Query<&Ship>,
     mut crews: Query<&mut Crew>,
-    mut beams: Query<(&UltimateBeam, &mut Transform, &Visibility), Without<BeamTrail>>,
-    mut color_mats: ResMut<Assets<SoftBladeMaterial>>,
     asteroids: Query<(Entity, &Position), With<crate::ship::Asteroid>>,
     projectiles: Query<(Entity, &Position, &crate::ship::Projectile), Without<Ship>>,
     assets: Res<AssetServer>,
     mut commands: Commands,
+    online: Option<Res<crate::rollnet::OnlineMatch>>,
 ) {
-    if state.phase == UltimatePhase::Idle {
+    if state.variant != UltimateVariant::Arilou {
         return;
     }
     let Some(p1) = state.player_entity else { return };
     let Ok((pos, rot)) = ships.get(p1) else { return };
     let owner_pos = pos.0;
-
-    // Ship-local "forward" is +Y; rotate by current Rotation to get
-    // world direction. Same convention as ship.rs's beam math.
-    let cos = rot.cos;
-    let sin = rot.sin;
-    let world_dir = Vec2::new(-sin, cos);
-
-    // Blade only exists during Unleashing — DramaticZoomIn is the
-    // "held breath" before the punch. Ramps up fast at the start of
-    // Unleashing and holds until a brief fade in the last 15%.
-    let phase_alpha = match state.phase {
-        UltimatePhase::ArilouUnleashing => {
-            let p = (state.phase_timer_s / PHASE_UNLEASH_S).clamp(0.0, 1.0);
-            // Snap on over the first 0.08 of the phase; hold; fade
-            // out over the last 0.15.
-            if p < 0.08 {
-                (p / 0.08).clamp(0.0, 1.0)
-            } else if p > 0.85 {
-                ((1.0 - p) / 0.15).clamp(0.0, 1.0)
-            } else {
-                1.0
-            }
-        }
-        _ => 0.0,
-    };
-    if phase_alpha <= 0.001 {
+    // Blade only exists during Unleashing (same curve the visuals use).
+    if blade_alpha(&state, state.phase_timer_s) <= 0.001 {
         return;
     }
+
+    // Ship-local "forward" is +Y.
+    let world_dir = Vec2::new(-rot.sin, rot.cos);
 
     // Raycast for damage. Visually the blade always extends
     // HYPER_BEAM_LEN — like a lightsaber poking through whatever
@@ -2416,9 +2214,7 @@ fn tick_ultimate_beams(
     let hit = spatial.cast_ray(owner_pos, dir, HYPER_BEAM_LEN, true, &filter);
 
     if let Some(ref h) = hit {
-        if let (Ok(target_ship), Ok(owner_ship)) =
-            (ship_lookup.get(h.entity), ship_lookup.get(p1))
-        {
+        if let (Ok(target_ship), Ok(owner_ship)) = (ship_lookup.get(h.entity), ship_lookup.get(p1)) {
             if target_ship.player_slot != owner_ship.player_slot {
                 if let Ok(mut crew) = crews.get_mut(h.entity) {
                     let dmg = (HYPER_DAMAGE_PER_SEC * time.delta_secs()).round() as i32;
@@ -2431,14 +2227,13 @@ fn tick_ultimate_beams(
     }
 
     // Asteroids and other ships' shots in the blade's sweep arc are
-    // destroyed. The blade spins fast (default 14
-    // rad/s ≈ 0.23 rad/frame at 60 fps); a ±0.18 rad window catches
-    // everything the sweep passes through without false positives
-    // behind the ship.
+    // destroyed. The blade spins fast (default 14 rad/s ≈ 0.22 rad per
+    // 64 Hz tick); a ±0.18 rad window catches everything the sweep
+    // passes through without false positives behind the ship.
     let blade_angle = world_dir.y.atan2(world_dir.x);
-    // Widen the window if the FX panel spins the blade faster than the
-    // default 14 rad/s, so a 64 Hz tick can't step over a target.
-    let arilou_sweep_arc: f32 = (crate::bladefx::spin() / 64.0 * 0.75).max(0.18);
+    // Widen the window if the blade spins faster than the default, so
+    // a tick can't step over a target.
+    let arilou_sweep_arc: f32 = (arilou_spin(online.is_some()) / 64.0 * 0.75).max(0.18);
     let in_sweep = |p: Vec2| -> bool {
         let v = crate::physics::min_image(p - owner_pos);
         let d2 = v.length_squared();
@@ -2475,29 +2270,6 @@ fn tick_ultimate_beams(
             ec.sim_despawn();
         }
     }
-
-    let blade_len = HYPER_BEAM_LEN;
-    let angle = world_dir.y.atan2(world_dir.x) - std::f32::consts::FRAC_PI_2;
-
-    // Triangle mesh has apex at local (0, 0) and base at
-    // (±0.5, 1). Placing it at the ship's position with
-    // Transform.scale = (width, length, 1) makes the apex sit at the
-    // ship and the base extend to the tip — a cone whose origin is a
-    // point and whose tip is `width` units wide.
-    for (beam, mut xf, _vis) in &mut beams {
-        let (w, color, z) = beam_layer_pose(beam.layer, phase_alpha);
-        xf.translation = owner_pos.extend(z);
-        xf.rotation = Quat::from_rotation_z(angle);
-        xf.scale = Vec3::new(w, blade_len, 1.0);
-        if let Some(mat_handle) = state.beam_materials.get(beam.layer as usize) {
-            if let Some(mat) = color_mats.get_mut(mat_handle) {
-                mat.color = color.to_linear();
-            }
-        }
-    }
-
-    // The trail itself is drawn by crate::bladefx.
-    state.last_blade_angle = Some(angle);
 }
 
 /// Width / colour / z per beam layer (0 core, 1 mid, 2 halo).
@@ -2564,106 +2336,92 @@ fn tick_beam_trails(
 // Earthling jump-to-light-speed — glow, stretch, blast, trail.
 // ----------------------------------------------------------------
 
-/// Pulsating glow that overlays the Earthling ship through the
-/// Charging and Stretching phases. Sets the glow material's alpha
-/// each tick to a `sin`-modulated breathing curve, scales the halo
-/// up during the buildup, follows the ship's world position, and
-/// stretches the ship sprite during the spring-load phase.
-fn tick_lightspeed_glow(
-    time: Res<Time<Real>>,
+/// Earthling wind-up (sim, `UltimateSim`, so it runs while frozen):
+/// the ship loses all inertia and swells during the spring-load, then
+/// snaps back to size on release.
+fn tick_earthling_charge(
     state: Res<UltimateState>,
-    mut glow_mats: ResMut<Assets<GlowMaterial>>,
-    ships: Query<(&Position, &Rotation), With<Ship>>,
-    mut transforms: Query<&mut Transform, Without<Ship>>,
-    mut ship_transforms: Query<&mut Transform, With<Ship>>,
-    mut lin_vels: Query<&mut LinearVelocity, With<Ship>>,
+    mut ships: Query<(&mut Transform, &mut LinearVelocity), With<Ship>>,
 ) {
     if state.variant != UltimateVariant::Earthling {
         return;
     }
-    let Some(p1) = state.player_entity else {
+    let Some(p1) = state.player_entity else { return };
+    let Ok((mut xf, mut lv)) = ships.get_mut(p1) else { return };
+    // Uniform scale rather than a directional stretch: the ship renders
+    // via pre-rotated sprite frames whose texture-Y axis is world-Y,
+    // so a directional stretch would only read for the up frame.
+    let stretch = match state.phase {
+        UltimatePhase::EarthlingStretching => {
+            // Ease-in cubic — wind-up accelerates toward release.
+            let p = ((state.phase_ticks + 1) as f32 / phase_total_ticks(state.phase) as f32).clamp(0.0, 1.0);
+            1.0 + (EARTH_STRETCH_PEAK - 1.0) * (p * p * p)
+        }
+        _ => 1.0,
+    };
+    if let Some(orig) = state.orig_ship_scale {
+        let want = orig * stretch;
+        if xf.scale != want {
+            xf.scale = want;
+        }
+    }
+    if matches!(
+        state.phase,
+        UltimatePhase::EarthlingCharging | UltimatePhase::EarthlingStretching
+    ) {
+        lv.0 = Vec2::ZERO;
+    }
+}
+
+/// Pulsating glow that overlays the Earthling ship through the
+/// Charging and Stretching phases (render only).
+fn tick_lightspeed_glow(
+    time: Res<Time<Real>>,
+    state: Res<UltimateState>,
+    clock: Res<UltRenderClock>,
+    fx: Res<UltimateFx>,
+    mut glow_mats: ResMut<Assets<GlowMaterial>>,
+    ships: Query<(&Position, &Rotation), With<Ship>>,
+    camera: Query<&Transform, (With<crate::starfield::PrimaryCamera>, Without<LightspeedGlow>)>,
+    mut glows: Query<&mut Transform, (With<LightspeedGlow>, Without<Ship>)>,
+) {
+    if fx.variant != UltimateVariant::Earthling {
+        return;
+    }
+    let Some((pos, rot)) = state.player_entity.and_then(|e| ships.get(e).ok()) else {
         return;
     };
-    let Ok((pos, rot)) = ships.get(p1) else { return };
-
-    // Pulse alpha intensity: ramps up during Charging, holds during
-    // Stretching, vanishes at Blasting. The high-frequency `sin`
-    // gives the breathing "energy buildup" feel.
+    let t = render_phase_t(&state, &clock);
+    // Ramps up during Charging, holds during Stretching, vanishes at
+    // Blasting. The high-frequency `sin` gives the breathing feel.
     let (base_intensity, halo_scale) = match state.phase {
         UltimatePhase::EarthlingCharging => {
-            let p = (state.phase_timer_s / EARTH_CHARGE_S).clamp(0.0, 1.0);
-            // Quadratic ramp-up so the build feels like it
-            // accelerates toward release.
+            let p = (t / EARTH_CHARGE_S).clamp(0.0, 1.0);
             (p * p, 200.0 + 80.0 * p)
         }
         UltimatePhase::EarthlingStretching => {
-            // Full intensity, halo pulses bigger as the ship
-            // stretches — about to release.
-            let p = (state.phase_timer_s / EARTH_STRETCH_S).clamp(0.0, 1.0);
+            let p = (t / EARTH_STRETCH_S).clamp(0.0, 1.0);
             (1.0, 280.0 + 80.0 * (p * p))
         }
         UltimatePhase::EarthlingBlasting => {
-            // Quick fade-out as the ship springs forward.
-            let p = (state.phase_timer_s / 0.12).clamp(0.0, 1.0);
+            let p = (t / 0.12).clamp(0.0, 1.0);
             (1.0 - p, 360.0 + 200.0 * p)
         }
         _ => (0.0, 200.0),
     };
     let pulse = 0.75 + 0.25 * (time.elapsed_secs() * 14.0).sin();
-    let intensity = base_intensity * pulse;
-
-    if let Some(mat_handle) = state.glow_material.clone() {
-        if let Some(mat) = glow_mats.get_mut(&mat_handle) {
-            mat.params.x = intensity.clamp(0.0, 1.0);
-        }
+    if let Some(mat) = fx.glow_material.as_ref().and_then(|h| glow_mats.get_mut(h)) {
+        mat.params.x = (base_intensity * pulse).clamp(0.0, 1.0);
     }
-    if let Some(glow_entity) = state.glow_entity {
-        if let Ok(mut xf) = transforms.get_mut(glow_entity) {
-            xf.translation.x = pos.0.x;
-            xf.translation.y = pos.0.y;
-            // Rotate the halo to match ship facing and elongate
-            // 40% along the forward axis so the glow visibly
-            // points where the jump will go — fixes the "I don't
-            // understand the orientation of the ellipse" confusion.
-            let angle = rot.sin.atan2(rot.cos);
-            xf.rotation = Quat::from_rotation_z(angle);
-            xf.scale = Vec3::new(halo_scale * 0.7, halo_scale, 1.0);
-        }
-    }
-
-    // Spring-load: ship swells then snaps back. We use a uniform
-    // scale rather than a directional stretch because the ship
-    // renders via pre-rotated sprite frames whose texture-Y axis
-    // is world-Y, not the ship's facing direction — a directional
-    // stretch would only point "correctly" for the up-facing frame.
-    // Uniform scale reads as "loading energy" instead of literal
-    // elongation but lands the same beat.
-    let stretch = match state.phase {
-        UltimatePhase::EarthlingCharging => 1.0,
-        UltimatePhase::EarthlingStretching => {
-            let p = (state.phase_timer_s / EARTH_STRETCH_S).clamp(0.0, 1.0);
-            // Ease-in cubic — wind-up accelerates toward release.
-            1.0 + (EARTH_STRETCH_PEAK - 1.0) * (p * p * p)
-        }
-        UltimatePhase::EarthlingBlasting => 1.0,
-        _ => 1.0,
-    };
-    if let Some(orig_scale) = state.orig_ship_scale {
-        if let Ok(mut ship_xf) = ship_transforms.get_mut(p1) {
-            let _ = rot;
-            ship_xf.scale = orig_scale * stretch;
-        }
-    }
-
-    // Ship loses all inertia at the start of Charging and stays
-    // pinned to zero velocity until Blasting starts.
-    if matches!(
-        state.phase,
-        UltimatePhase::EarthlingCharging | UltimatePhase::EarthlingStretching
-    ) {
-        if let Ok(mut lv) = lin_vels.get_mut(p1) {
-            lv.0 = Vec2::ZERO;
-        }
+    let focus = camera.single().ok().map(|c| c.translation.truncate());
+    if let Some(mut xf) = fx.glow_entity.and_then(|g| glows.get_mut(g).ok()) {
+        let at = render_pos(pos.0, focus);
+        xf.translation.x = at.x;
+        xf.translation.y = at.y;
+        // Rotate the halo to match ship facing and elongate it along
+        // the forward axis so the glow points where the jump will go.
+        xf.rotation = Quat::from_rotation_z(rot.sin.atan2(rot.cos));
+        xf.scale = Vec3::new(halo_scale * 0.7, halo_scale, 1.0);
     }
 }
 
@@ -2777,52 +2535,46 @@ fn tick_blast_trails(
 // Yehat — battle fleet ultimate
 // ----------------------------------------------------------------
 
-/// One blue orb spawns at the start of `YehatSummoning` and traces a
-/// one-stroke 5-pointed star (pentagram) around the Terminator. Future
-/// steps add projectile/asteroid absorption and the homing-missile
-/// finish; for now it only orbits.
-fn tick_yehat_battle_fleet(
+/// One blue orb spawns on entry to `YehatSummoning` and traces a
+/// one-stroke 5-pointed star (pentagram) around the Terminator. Runs in
+/// `UltimateSim` (the summoning beat is frozen).
+fn tick_yehat_summon(
     state: Res<UltimateState>,
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
     mut color_mats: ResMut<Assets<ColorMaterial>>,
     ships: Query<(&Position, &Ship)>,
-    orbs: Query<(), With<YehatOrb>>,
 ) {
-    if state.variant != UltimateVariant::Yehat {
+    if state.variant != UltimateVariant::Yehat
+        || state.phase != UltimatePhase::YehatSummoning
+        || state.phase_ticks != 0
+    {
         return;
     }
     let Some(p1) = state.player_entity else { return };
-    // Spawn the single orb once, on entry to Summoning. `tick_yehat_orb`
-    // (a persistent system) then owns its motion + lifetime, so it lives
-    // on through normal gameplay after the cinematic ends.
-    if state.phase == UltimatePhase::YehatSummoning && orbs.is_empty() {
-        let Ok((ship_pos, ship)) = ships.get(p1) else { return };
-        let pos = ship_pos.0 + star_point(0.0, YEHAT_ORB_RADIUS);
-        let mesh = meshes.add(Circle::new(YEHAT_ORB_SIZE * 0.5));
-        let mat = color_mats.add(ColorMaterial::from(Color::srgb(0.35, 0.65, 1.0)));
-        commands.spawn((
-            YehatOrb {
-                owner: p1,
-                owner_slot: ship.player_slot,
-                age_s: 0.0,
-                phase: 0.0,
-                absorbed_damage: 0,
-            },
-            Mesh2d(mesh),
-            MeshMaterial2d(mat),
-            Transform::from_translation(pos.extend(0.45)),
-        ));
-    }
+    let Ok((ship_pos, ship)) = ships.get(p1) else { return };
+    let pos = ship_pos.0 + star_point(0.0, YEHAT_ORB_RADIUS);
+    let mesh = meshes.add(Circle::new(YEHAT_ORB_SIZE * 0.5));
+    let mat = color_mats.add(ColorMaterial::from(Color::srgb(0.35, 0.65, 1.0)));
+    commands.spawn((
+        YehatOrb {
+            owner: p1,
+            owner_slot: ship.player_slot,
+            age_s: 0.0,
+            phase: 0.0,
+            absorbed_damage: 0,
+        },
+        Mesh2d(mesh),
+        MeshMaterial2d(mat),
+        Transform::from_translation(pos.extend(0.45)),
+    ));
 }
 
-/// Persistent: move the orb along its star path around the owner, age
-/// it, and despawn at the end of its life. Runs in normal gameplay (not
-/// just during the cinematic), so the orb survives the cinematic exit
-/// and lives its full ~20 s. Absorption + the homing-missile finish are
-/// added in later steps; for now it just orbits then vanishes.
+/// Persistent (sim): move the orb along its star path around the owner,
+/// age it, and despawn at the end of its life. Runs in normal gameplay,
+/// so the orb outlives the cinematic.
 fn tick_yehat_orb(
-    time: Res<Time<Real>>,
+    time: Res<Time>,
     mut commands: Commands,
     ships: Query<&Position, With<Ship>>,
     mut orbs: Query<(Entity, &mut YehatOrb, &mut Transform)>,
@@ -2832,16 +2584,14 @@ fn tick_yehat_orb(
         // Owner ship gone (died / despawned) → the orb goes with it.
         let Ok(owner_pos) = ships.get(orb.owner) else {
             if let Ok(mut ec) = commands.get_entity(e) {
-                ec.try_despawn();
+                ec.sim_despawn();
             }
             continue;
         };
         orb.age_s += dt;
         if orb.age_s >= YEHAT_ORB_LIFE_S {
-            // Step 4 will convert this into a homing missile carrying
-            // base + absorbed damage. For now it simply expires.
             if let Ok(mut ec) = commands.get_entity(e) {
-                ec.try_despawn();
+                ec.sim_despawn();
             }
             continue;
         }
@@ -2860,32 +2610,30 @@ fn tick_yehat_orb(
 /// once, at the start of the Barrage phase. They use the existing
 /// projectile + Homing pipeline.
 fn tick_spathi_barrage(
-    mut state: ResMut<UltimateState>,
+    state: Res<UltimateState>,
     mut commands: Commands,
     assets: Res<AssetServer>,
-    mut rng: ResMut<crate::rng::GameRng>,
-    ships: Query<&Position, With<Ship>>,
+    sim_rand: crate::rng::SimRand,
+    ships: Query<(&Position, &Ship)>,
 ) {
     if state.variant != UltimateVariant::Spathi
         || state.phase != UltimatePhase::SpathiBarrage
+        // Fire once, on the phase's first tick.
+        || state.phase_ticks != 0
     {
         return;
     }
-    // Fire-once gate: use phase_timer to detect the entry frame.
-    // The phase enters with phase_timer_s == 0; we tick it once
-    // and then it grows positive. Fire on the first tick only.
-    if state.phase_timer_s > 0.02 {
-        return;
-    }
     let Some(p1) = state.player_entity else { return };
-    let Ok(ship_pos) = ships.get(p1) else { return };
+    let Ok((ship_pos, ship)) = ships.get(p1) else { return };
     let world = ship_pos.0;
     let speed = 110.0 * crate::ship::SC2_VEL_SCALE;
+    let mut rng = sim_rand.keyed(
+        crate::rng::salt("ult_spathi_barrage"),
+        crate::rng::ship_key(ship.player_slot, world),
+    );
 
     for i in 0..SPATHI_MISSILE_COUNT {
         let theta = (i as f32) * std::f32::consts::TAU / SPATHI_MISSILE_COUNT as f32;
-        // Determinism-critical: each missile's launch direction
-        // feeds homing physics for the duration of its life.
         let jitter = rng.signed_unit() * 0.1;
         let dir = Vec2::new((theta + jitter).cos(), (theta + jitter).sin());
         let init_angle = dir.y.atan2(dir.x) - std::f32::consts::FRAC_PI_2;
@@ -2919,47 +2667,43 @@ fn tick_spathi_barrage(
             CollisionEventsEnabled,
         ));
     }
-    // Bump phase_timer past the gate so we don't fire again next tick.
-    state.phase_timer_s = 0.05;
 }
 
 // ----------------------------------------------------------------
 // Chenjesu — crystal tempest ultimate
 // ----------------------------------------------------------------
 
-/// Each tick during ChenjesuTempest, accumulate time; when the
-/// accumulator crosses CHEBR_RING_INTERVAL_S, emit a ring of
-/// CHEBR_RING_SIZE crystal shards radiating outward.
+/// Every CHEBR_RING_INTERVAL_S (in whole ticks) during ChenjesuTempest,
+/// emit a ring of CHEBR_RING_SIZE crystal shards radiating outward.
 fn tick_chenjesu_tempest(
-    time: Res<Time>,
-    mut state: ResMut<UltimateState>,
+    state: Res<UltimateState>,
     mut commands: Commands,
     assets: Res<AssetServer>,
-    mut rng: ResMut<crate::rng::GameRng>,
-    ships: Query<&Position, With<Ship>>,
+    sim_rand: crate::rng::SimRand,
+    ships: Query<(&Position, &Ship)>,
 ) {
     if state.variant != UltimateVariant::Chenjesu
         || state.phase != UltimatePhase::ChenjesuTempest
     {
         return;
     }
-    let Some(p1) = state.player_entity else { return };
-    let Ok(ship_pos) = ships.get(p1) else { return };
-    let dt = time.delta_secs();
-    state.chebr_ring_timer_s += dt;
-    if state.chebr_ring_timer_s < CHEBR_RING_INTERVAL_S {
+    // One ring every CHEBR_RING_INTERVAL_S, counted in whole ticks.
+    let interval = secs_to_ticks(CHEBR_RING_INTERVAL_S);
+    if (state.phase_ticks + 1) % interval != 0 {
         return;
     }
-    state.chebr_ring_timer_s -= CHEBR_RING_INTERVAL_S;
+    let Some(p1) = state.player_entity else { return };
+    let Ok((ship_pos, ship)) = ships.get(p1) else { return };
 
     let world = ship_pos.0;
     let speed = 80.0 * crate::ship::SC2_VEL_SCALE;
-    // All draws are gameplay-critical (drive projectile
-    // trajectories / colliders / spin).
+    let mut rng = sim_rand.keyed(
+        crate::rng::salt("ult_chenjesu_tempest"),
+        crate::rng::ship_key(ship.player_slot, world),
+    );
     let theta_offset = rng.f32() * std::f32::consts::TAU;
     for i in 0..CHEBR_RING_SIZE {
-        let theta = theta_offset
-            + (i as f32) * std::f32::consts::TAU / CHEBR_RING_SIZE as f32;
+        let theta = theta_offset + (i as f32) * std::f32::consts::TAU / CHEBR_RING_SIZE as f32;
         let dir = Vec2::new(theta.cos(), theta.sin());
         let init_angle = dir.y.atan2(dir.x) - std::f32::consts::FRAC_PI_2;
         let speed_mult = 0.7 + rng.f32() * 0.6;
@@ -2970,11 +2714,6 @@ fn tick_chenjesu_tempest(
             let r = 4.0 + rng.f32() * 5.0;
             *v = Vec2::new(a.cos() * r, a.sin() * r);
         }
-        // Colour draws stay on the seeded RNG too so the
-        // stream advances the same number of slots per shard.
-        // (The tint draws are now unused: the shards show canon art.)
-        let _cr = 0.7 + rng.f32() * 0.3;
-        let _cg = 0.8 + rng.f32() * 0.2;
         let ang_v = rng.signed_unit() * 6.0;
         commands.spawn((
             crate::ship::Projectile {
@@ -3014,7 +2753,7 @@ fn tick_chenjesu_tempest(
 /// firer (set its crew to 0). Standard tick_damage_zones handles
 /// per-tick damage application + lifetime decay.
 fn tick_shofixti_nova(
-    mut state: ResMut<UltimateState>,
+    state: Res<UltimateState>,
     mut commands: Commands,
     assets: Res<AssetServer>,
     mut crews: Query<&mut crate::ship::Crew>,
@@ -3022,10 +2761,9 @@ fn tick_shofixti_nova(
 ) {
     if state.variant != UltimateVariant::Shofixti
         || state.phase != UltimatePhase::ShofixtiNova
+        // Detonate once, on the phase's first tick.
+        || state.phase_ticks != 0
     {
-        return;
-    }
-    if state.phase_timer_s > 0.02 {
         return;
     }
     let Some(p1) = state.player_entity else { return };
@@ -3066,7 +2804,6 @@ fn tick_shofixti_nova(
     if let Ok(mut crew) = crews.get_mut(p1) {
         crew.current = 0;
     }
-    state.phase_timer_s = 0.05;
 }
 
 // ----------------------------------------------------------------
@@ -3085,7 +2822,7 @@ fn tick_pkunk_clones(
     mut clones: Query<(Entity, &mut PkunkClone)>,
 ) {
     // Only count down while the formation is active. During earlier
-    // paused phases the clones exist but their timer doesn't run.
+    // frozen phases the clones exist but their timer doesn't run.
     if state.phase != UltimatePhase::PkunkFormation {
         return;
     }
@@ -3094,56 +2831,84 @@ fn tick_pkunk_clones(
         clone.remaining_s -= dt;
         if clone.remaining_s <= 0.0 {
             if let Ok(mut ec) = commands.get_entity(e) {
-                ec.try_despawn();
+                ec.sim_despawn();
             }
         }
     }
 }
 
-/// Pulsing magenta-cyan tint on PkunkClone sprites so the player
-/// can tell the ephemeral copies from the real ship. Also fades
-/// alpha as the clone's remaining_s drops, so the visual countdown
-/// communicates "you're about to lose your wingmen".
-///
-/// Runs in Update after swap_rotation_frame so the per-frame sprite
-/// image swap doesn't overwrite our color. swap_rotation_frame
-/// touches `image` only, not `color`, so they coexist fine — this
-/// is just a write to a different field.
-/// Position-track and fade each `PkunkAura` to its clone each
-/// frame. Despawns the aura if its clone has been destroyed
-/// (crew damage → `destroy_zero_crew_ships`).
+/// How far a clone has warped into view (0 hidden → 1 solid): it pops
+/// in over 0.15 s once the reveal pan reaches its spot. Derived from
+/// the phase clock, so a rollback can't leave it half-way.
+fn clone_warp(state: &UltimateState, t: f32, reveal_at: f32) -> f32 {
+    match state.phase {
+        UltimatePhase::PkunkPan => ((t - reveal_at * PKUNK_PAN_S) / 0.15).clamp(0.0, 1.0),
+        UltimatePhase::PkunkFormation => 1.0,
+        // Clones outlive the cinematic (until their timer ends).
+        UltimatePhase::Idle => 1.0,
+        _ => {
+            if state.variant == UltimateVariant::Pkunk {
+                0.0
+            } else {
+                1.0
+            }
+        }
+    }
+}
+
+/// Ghostly aura behind each clone so the player can tell clones from
+/// the real Pkunk (render only: auras are spawned here, keyed by
+/// clone, and removed when their clone is gone).
+#[allow(clippy::too_many_arguments)]
 fn tick_pkunk_auras(
     time: Res<Time<Real>>,
     state: Res<UltimateState>,
+    clock: Res<UltRenderClock>,
+    meshes: Res<UltimateMeshes>,
     mut commands: Commands,
-    clone_pose: Query<(&Position, &PkunkClone), With<crate::ship::Ship>>,
-    mut auras: Query<(Entity, &PkunkAura, &mut Transform, &MeshMaterial2d<GlowMaterial>)>,
+    mut by_clone: Local<std::collections::HashMap<Entity, Entity>>,
+    clone_pose: Query<(Entity, &Position, &PkunkClone), With<crate::ship::Ship>>,
+    camera: Query<&Transform, (With<crate::starfield::PrimaryCamera>, Without<PkunkAura>)>,
+    mut auras: Query<(&mut Transform, &MeshMaterial2d<GlowMaterial>), With<PkunkAura>>,
     mut glow_mats: ResMut<Assets<GlowMaterial>>,
 ) {
     let t = time.elapsed_secs();
+    let pt = render_phase_t(&state, &clock);
     let cinematic_active = matches!(
         state.phase,
-        UltimatePhase::PkunkSummoning
-            | UltimatePhase::PkunkPan
-            | UltimatePhase::PkunkFormation
+        UltimatePhase::PkunkSummoning | UltimatePhase::PkunkPan | UltimatePhase::PkunkFormation
     );
-    for (aura_e, aura, mut xf, mat_handle) in &mut auras {
-        // Clone gone → aura gone.
-        let Ok((pos, clone)) = clone_pose.get(aura.clone) else {
-            if let Ok(mut ec) = commands.get_entity(aura_e) {
-                ec.try_despawn();
-            }
-            continue;
-        };
-        xf.translation.x = pos.0.x;
-        xf.translation.y = pos.0.y;
-        // Pulse the glow intensity. Slightly higher while
-        // retreating so the "recharging" state reads visually.
+    let focus = camera.single().ok().map(|c| c.translation.truncate());
+    // Clone gone → aura gone.
+    by_clone.retain(|clone, aura| {
+        let keep = clone_pose.get(*clone).is_ok();
+        if !keep {
+            commands.entity(*aura).try_despawn();
+        }
+        keep
+    });
+    for (clone_e, pos, clone) in &clone_pose {
+        let at = render_pos(pos.0, focus);
+        let aura_e = *by_clone.entry(clone_e).or_insert_with(|| {
+            let mat = glow_mats.add(GlowMaterial { params: Vec4::new(1.0, 0.0, 0.0, 0.0) });
+            commands
+                .spawn((
+                    PkunkAura { clone: clone_e },
+                    Mesh2d(meshes.quad.clone()),
+                    MeshMaterial2d(mat),
+                    // Soft halo ~2× ship footprint.
+                    Transform::from_scale(Vec3::new(180.0, 180.0, 1.0)).with_translation(at.extend(0.10)),
+                ))
+                .id()
+        });
+        let Ok((mut xf, mat_handle)) = auras.get_mut(aura_e) else { continue };
+        xf.translation.x = at.x;
+        xf.translation.y = at.y;
         let base = if clone.retreating { 1.4 } else { 1.0 };
         let pulse = 0.7 + 0.3 * (t * 5.0).sin();
         let life = (clone.remaining_s / clone.total_s).clamp(0.0, 1.0);
         let visible = if cinematic_active {
-            clone.warp_in_t * life
+            clone_warp(&state, pt, clone.reveal_at_pan_t) * life
         } else {
             0.0
         };
@@ -3153,46 +2918,25 @@ fn tick_pkunk_auras(
     }
 }
 
+/// Pulsing magenta-cyan tint on PkunkClone sprites so the player can
+/// tell the ephemeral copies from the real ship; alpha follows the
+/// warp-in and wears thin as the clone's timer runs out (render only).
 fn tick_pkunk_clone_visual(
     time: Res<Time<Real>>,
     state: Res<UltimateState>,
-    mut clones: Query<(&mut PkunkClone, &mut Sprite)>,
+    clock: Res<UltRenderClock>,
+    mut clones: Query<(&PkunkClone, &mut Sprite)>,
 ) {
     let t = time.elapsed_secs();
-    // PkunkPan timer fraction (0..1) — clones use this against
-    // their own `reveal_at_pan_t` to decide if they should be
-    // warping into view yet. Before PkunkPan: stay hidden.
-    // After PkunkPan ends: all clones are revealed.
-    let pan_t = match state.phase {
-        UltimatePhase::PkunkSummoning => 0.0,
-        UltimatePhase::PkunkPan => {
-            (state.phase_timer_s / PKUNK_PAN_S).clamp(0.0, 1.0)
-        }
-        UltimatePhase::PkunkFormation => 1.0,
-        _ => 0.0,
-    };
-    let dt = time.delta_secs();
-    for (mut clone, mut sprite) in &mut clones {
-        // Ramp warp_in_t toward the target (1 once the camera has
-        // arrived at this clone's spot, 0 before). 0.15 s to fully
-        // pop in — fast enough to feel like a snap-warp, slow
-        // enough that the eye registers it.
-        let target = if pan_t >= clone.reveal_at_pan_t { 1.0 } else { 0.0 };
-        let direction = (target - clone.warp_in_t).signum();
-        clone.warp_in_t =
-            (clone.warp_in_t + direction * (1.0 / 0.15) * dt).clamp(0.0, 1.0);
-
-        // Pulsing magenta ↔ cyan tint for the ephemeral feel.
+    let pt = render_phase_t(&state, &clock);
+    for (clone, mut sprite) in &mut clones {
+        let warp = clone_warp(&state, pt, clone.reveal_at_pan_t);
         let phase = (t * 4.0).sin() * 0.5 + 0.5;
-        let r = 1.0;
         let g = 0.45 + 0.4 * phase;
         let b = 0.85 + 0.15 * (1.0 - phase);
-        // Alpha fades with both warp-in (snap-pop) and remaining
-        // lifetime (visibly wears thin as the timer runs out).
         let life = (clone.remaining_s / clone.total_s).clamp(0.0, 1.0);
-        let life_alpha = 0.45 + 0.45 * life;
-        let alpha = life_alpha * clone.warp_in_t;
-        sprite.color = Color::srgba(r, g, b, alpha);
+        let alpha = (0.45 + 0.45 * life) * warp;
+        sprite.color = Color::srgba(1.0, g, b, alpha);
     }
 }
 
@@ -3202,19 +2946,18 @@ fn tick_pkunk_clone_visual(
 /// the portrait without stretching. The probe is cheap (a couple
 /// of asset lookups) and stops the moment the aspect is known.
 fn detect_portrait_aspect(
-    mut state: ResMut<UltimateState>,
+    mut fx: ResMut<UltimateFx>,
     images: Res<Assets<Image>>,
     materials: Res<Assets<PortraitMaterial>>,
 ) {
-    if state.portrait_aspect > 0.0 || state.phase == UltimatePhase::Idle {
+    if fx.portrait_aspect > 0.0 || fx.key.is_none() {
         return;
     }
-    let Some(mat_handle) = state.portrait_material.clone() else { return };
-    let Some(mat) = materials.get(&mat_handle) else { return };
+    let Some(mat) = fx.portrait_material.as_ref().and_then(|h| materials.get(h)) else { return };
     let Some(image) = images.get(&mat.image) else { return };
     let size = image.size();
     if size.x > 0 && size.y > 0 {
-        state.portrait_aspect = size.x as f32 / size.y as f32;
+        fx.portrait_aspect = size.x as f32 / size.y as f32;
     }
 }
 
@@ -3234,7 +2977,7 @@ fn detect_portrait_aspect(
 ///     [SLYP_LAUNCH_SPEED_MIN, _MAX], aim is jittered by at most
 ///     SLYP_AIM_JITTER_RAD on either side.
 fn tick_slylandro_storm(
-    mut state: ResMut<UltimateState>,
+    state: Res<UltimateState>,
     mut commands: Commands,
     rand: crate::rng::SimRand,
     ships: Query<(Entity, &crate::ship::Ship, &Position, &LinearVelocity)>,
@@ -3249,13 +2992,13 @@ fn tick_slylandro_storm(
         (With<crate::ship::Asteroid>, Without<crate::ship::Ship>),
     >,
 ) {
-    if state.variant != UltimateVariant::Slylandro {
+    if state.variant != UltimateVariant::Slylandro || state.phase_ticks != 0 {
         return;
     }
     let Some(firer) = state.player_entity else { return };
 
-    // Phase 1: freeze + arm. Fire once on entry to Charging.
-    if state.phase == UltimatePhase::SlylandroCharging && state.phase_timer_s <= 0.02 {
+    // Phase 1: freeze + arm. Once, on entry to Charging.
+    if state.phase == UltimatePhase::SlylandroCharging {
         let mut stopped = 0;
         for (asteroid, mut lin, mut ang, _pos, marker) in &mut asteroids {
             if marker.is_some() {
@@ -3272,67 +3015,48 @@ fn tick_slylandro_storm(
             });
             stopped += 1;
         }
-        info!("Slylandro storm: froze {} asteroids", stopped);
-        // Bump the timer just enough that we don't re-trigger.
-        state.phase_timer_s = 0.05;
+        debug!("Slylandro storm: froze {} asteroids", stopped);
         return;
     }
 
-    // Phase 2: launch impulse. Fire once on entry to Storm.
-    if state.phase != UltimatePhase::SlylandroStorm || state.phase_timer_s > 0.02 {
+    // Phase 2: launch impulse. Once, on entry to Storm.
+    if state.phase != UltimatePhase::SlylandroStorm {
         return;
     }
-
     let Ok((_, firer_ship, firer_pos, _)) = ships.get(firer) else { return };
     let firer_slot = firer_ship.player_slot;
 
-    // Pick the nearest non-friendly ship to aim the swarm at.
-    let mut target_state: Option<(Vec2, Vec2)> = None;
-    let mut best_d2 = f32::INFINITY;
-    for (e, s, p, v) in &ships {
-        if e == firer || s.player_slot == firer_slot {
-            continue;
-        }
-        let d2 = (p.0 - firer_pos.0).length_squared();
-        if d2 < best_d2 {
-            best_d2 = d2;
-            target_state = Some((p.0, v.0));
-        }
-    }
-    // No enemy → aim toward the world centre. Better than nothing
-    // (and won't happen during a normal match).
-    let (target_pos, target_vel) =
-        target_state.unwrap_or((Vec2::ZERO, Vec2::ZERO));
+    // Aim the swarm at the nearest non-friendly ship (wrap-aware; ties
+    // go to the lowest slot / ship key, never query order).
+    let target_state = ships
+        .iter()
+        .filter(|(e, s, ..)| *e != firer && s.player_slot != firer_slot)
+        .map(|(_, s, p, v)| {
+            let d2 = crate::physics::min_image(p.0 - firer_pos.0).length_squared();
+            (d2, s.player_slot, crate::rng::ship_key(s.player_slot, p.0), p.0, v.0)
+        })
+        .min_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)).then(a.2.cmp(&b.2)))
+        .map(|(_, _, _, p, v)| (p, v));
+    // No enemy → aim toward the world centre.
+    let (target_pos, target_vel) = target_state.unwrap_or((Vec2::ZERO, Vec2::ZERO));
 
-    // Draws are keyed per asteroid (see `SimRand`); Entity indices
-    // differ between machines, so sorting by them can't order this.
-    let mut entries: Vec<(Entity, _, _, _, _)> = asteroids.iter_mut().collect();
-    entries.sort_by_key(|(e, _, _, _, _)| e.index());
-
+    // Draws are keyed per asteroid (see `SimRand`), so iteration order
+    // doesn't matter.
     let mut count = 0;
-    for (_asteroid, mut vel, _ang, pos, marker) in entries {
-        let mut rng = rand.keyed(crate::rng::salt("slylandro_storm"), crate::rng::pos_key(pos.0));
+    for (_asteroid, mut vel, _ang, pos, marker) in &mut asteroids {
         if marker.is_none() {
             // Asteroid wasn't armed during charging — skip.
             continue;
         }
-        // Per-asteroid random speed across the launch range.
-        // Determinism-critical: this drives the impulse that
-        // moves the asteroid, and a wrong direction means peers
-        // disagree about who got hit.
-        let speed = SLYP_LAUNCH_SPEED_MIN
-            + rng.f32() * (SLYP_LAUNCH_SPEED_MAX - SLYP_LAUNCH_SPEED_MIN);
-        // Predictive aim: solve the quadratic for the time τ at
-        // which a projectile launched from `pos.0` at `speed` will
-        // intercept a target at `target_pos` moving with
-        // `target_vel`. If the target is faster than the projectile
-        // and moving away, or no positive root exists, fall back
-        // to a direct aim at the current target position.
-        let delta = target_pos - pos.0;
+        let mut rng = rand.keyed(crate::rng::salt("slylandro_storm"), crate::rng::pos_key(pos.0));
+        let speed = SLYP_LAUNCH_SPEED_MIN + rng.f32() * (SLYP_LAUNCH_SPEED_MAX - SLYP_LAUNCH_SPEED_MIN);
+        // Predictive aim at the target's nearest image: solve for the
+        // time τ at which a rock launched at `speed` meets it; fall
+        // back to a direct aim if there's no positive root.
+        let delta = crate::physics::min_image(target_pos - pos.0);
         let intercept_dir = match intercept_time(delta, target_vel, speed) {
             Some(tau) => {
-                let intercept = target_pos + target_vel * tau;
-                let aim = intercept - pos.0;
+                let aim = delta + target_vel * tau;
                 if aim.length_squared() > 1.0 {
                     aim.normalize()
                 } else {
@@ -3341,8 +3065,8 @@ fn tick_slylandro_storm(
             }
             None => delta.normalize_or_zero(),
         };
-        // Apply a small random jitter around the intercept aim so
-        // the swarm doesn't read as 8 lines converging to a point.
+        // Small random jitter so the swarm doesn't read as lines
+        // converging to a point.
         let jitter = rng.signed_unit() * SLYP_AIM_JITTER_RAD;
         let (cj, sj) = (jitter.cos(), jitter.sin());
         let dir = Vec2::new(
@@ -3352,11 +3076,7 @@ fn tick_slylandro_storm(
         vel.0 = dir * speed;
         count += 1;
     }
-    info!(
-        "Slylandro storm: launched {} asteroids (predictive aim, target_vel=({:.0}, {:.0}))",
-        count, target_vel.x, target_vel.y
-    );
-    state.phase_timer_s = 0.05;
+    debug!("Slylandro storm: launched {} asteroids", count);
 }
 
 /// Classic intercept-time solver for a projectile launching from
@@ -3395,58 +3115,65 @@ fn intercept_time(d: Vec2, tv: Vec2, s: f32) -> Option<f32> {
         })
 }
 
-/// While `SlylandroLaunched` is on an asteroid, tick its remaining
-/// armed time + pulse a bright cyan-white tint on the sprite so
-/// the eye reads it as glowing-hot. Expiry removes the marker and
-/// restores the asteroid's normal grey tint so it goes back to
-/// being a benign drifting rock.
-fn tick_slylandro_glow(
+/// Count down each armed asteroid's glow timer and hit flash (sim);
+/// expiry removes the marker so it's a benign drifting rock again.
+fn tick_slylandro_launched(
     time: Res<Time>,
     mut commands: Commands,
-    mut q: Query<(
-        Entity,
-        &mut SlylandroLaunched,
-        &mut Sprite,
-        &Position,
-        &Transform,
-    )>,
+    mut q: Query<(Entity, &mut SlylandroLaunched)>,
 ) {
     let dt = time.delta_secs();
-    let t = time.elapsed_secs();
-    for (e, mut launched, mut sprite, pos, xf) in &mut q {
+    for (e, mut launched) in &mut q {
         launched.remaining_s -= dt;
-        launched.hit_flash_remaining_s =
-            (launched.hit_flash_remaining_s - dt).max(0.0);
+        launched.hit_flash_remaining_s = (launched.hit_flash_remaining_s - dt).max(0.0);
         if launched.remaining_s <= 0.0 {
-            // Done glowing — restore default white tint so the
-            // asteroid sprite renders at its native colour.
-            sprite.color = Color::WHITE;
             if let Ok(mut ec) = commands.get_entity(e) {
                 ec.try_remove::<SlylandroLaunched>();
             }
-            continue;
         }
+    }
+}
 
-        // Tint: hot-flash white briefly after a damage hit,
-        // otherwise a pulsing cyan-white glow.
+/// Render side of the storm: hot cyan-white tint on armed rocks (white
+/// flash after a hit) plus a fading ghost trail; rocks that stop being
+/// armed get their normal tint back.
+fn tick_slylandro_glow(
+    time: Res<Time<Real>>,
+    mut commands: Commands,
+    mut tinted: Local<std::collections::HashSet<Entity>>,
+    camera: Query<&Transform, (With<crate::starfield::PrimaryCamera>, Without<SlylandroLaunched>)>,
+    mut armed: Query<(Entity, &SlylandroLaunched, &mut Sprite, &Position, &Transform)>,
+    mut sprites: Query<&mut Sprite, Without<SlylandroLaunched>>,
+) {
+    let t = time.elapsed_secs();
+    // Done glowing (or rolled back to before the storm) — restore the
+    // native colour.
+    tinted.retain(|e| {
+        if armed.contains(*e) {
+            return true;
+        }
+        if let Ok(mut s) = sprites.get_mut(*e) {
+            s.color = Color::WHITE;
+        }
+        false
+    });
+    let focus = camera.single().ok().map(|c| c.translation.truncate());
+    for (e, launched, mut sprite, pos, xf) in &mut armed {
+        tinted.insert(e);
         let life_frac = (launched.remaining_s / launched.total_s).clamp(0.0, 1.0);
         let flash = (launched.hit_flash_remaining_s / SLYP_HIT_FLASH_S).clamp(0.0, 1.0);
         if flash > 0.0 {
-            sprite.color = Color::srgba(1.0, 1.0, 1.0, 1.0);
+            sprite.color = Color::WHITE;
         } else {
             let pulse = (t * 18.0).sin() * 0.5 + 0.5;
             let r = 0.65 + 0.35 * pulse * life_frac;
             let g = 0.85 + 0.15 * pulse;
-            let b = 1.0;
             let a = 0.6 + 0.4 * pulse * life_frac;
-            sprite.color = Color::srgba(r, g, b, a);
+            sprite.color = Color::srgba(r, g, 1.0, a);
         }
-
-        // Emit one fading ghost copy per asteroid per frame — the
-        // "comet trail" look. Reuses the asteroid's current sprite
-        // image so the trail visually matches.
-        let trail_color =
-            Color::srgba(0.55, 0.85, 1.0, 0.55 * life_frac);
+        // One fading ghost copy per asteroid per frame — the "comet
+        // trail" look, reusing the rock's current sprite image.
+        let trail_color = Color::srgba(0.55, 0.85, 1.0, 0.55 * life_frac);
         commands.spawn((
             AsteroidGhost {
                 remaining_s: 0.40,
@@ -3460,10 +3187,7 @@ fn tick_slylandro_glow(
                 ..default()
             },
             Transform {
-                translation: pos.0.extend(0.05),
-                // Inherit a snapshot of the current rotation so
-                // the trail "ghost" looks like the rock at that
-                // moment.
+                translation: render_pos(pos.0, focus).extend(0.05),
                 rotation: xf.rotation,
                 scale: xf.scale,
             },
@@ -3471,10 +3195,10 @@ fn tick_slylandro_glow(
     }
 }
 
-/// Decay each AsteroidGhost's alpha + slight scale over its life
-/// and despawn at zero. Same shape as BeamTrail but textured.
+/// Decay each AsteroidGhost's alpha + slight scale over its life and
+/// despawn at zero (render only).
 fn tick_asteroid_ghosts(
-    time: Res<Time>,
+    time: Res<Time<Real>>,
     mut commands: Commands,
     mut q: Query<(Entity, &mut AsteroidGhost, &mut Sprite, &mut Transform)>,
 ) {
@@ -3482,16 +3206,13 @@ fn tick_asteroid_ghosts(
     for (e, mut ghost, mut sprite, mut xf) in &mut q {
         ghost.remaining_s -= dt;
         if ghost.remaining_s <= 0.0 {
-            if let Ok(mut ec) = commands.get_entity(e) {
-                ec.try_despawn();
-            }
+            commands.entity(e).try_despawn();
             continue;
         }
         let frac = (ghost.remaining_s / ghost.total_s).clamp(0.0, 1.0);
         let lin = ghost.base_color.to_linear();
         let alpha = lin.alpha * frac.powf(0.6);
         sprite.color = Color::srgba(lin.red, lin.green, lin.blue, alpha);
-        // Slight scale shrink so the ghost "thins out" as it fades.
         xf.scale *= 0.985;
     }
 }
@@ -3532,10 +3253,7 @@ fn handle_slylandro_asteroid_hits(
         if ships.get(ship_e).is_err() {
             continue;
         }
-        let factor = shields
-            .get(ship_e)
-            .map(|s| s.damage_factor)
-            .unwrap_or(1.0);
+        let factor = shields.get(ship_e).map(|s| s.damage_factor).unwrap_or(1.0);
         let dmg = ((damage_amt as f32 * factor).round() as i32).max(0);
         if dmg <= 0 {
             continue;
@@ -3543,20 +3261,13 @@ fn handle_slylandro_asteroid_hits(
         if let Ok(mut crew) = crews.get_mut(ship_e) {
             crew.current = (crew.current - dmg).max(0);
         }
-        // Asteroid explodes on contact: kaboom at its current
-        // world position + despawn. The `replenish_asteroids`
-        // tick auto-spawns a new (non-attacking) rock off-screen
-        // shortly after — keeps the field populated.
+        // Asteroid explodes on contact. `replenish_asteroids` spawns a
+        // new (non-attacking) rock off-screen shortly after.
         if let Ok(ast_pos) = positions.get(asteroid) {
-            crate::ship::spawn_asteroid_explosion(
-                &mut commands,
-                &assets,
-                ast_pos.0,
-                24.0,
-            );
+            crate::ship::spawn_asteroid_explosion(&mut commands, &assets, ast_pos.0, 24.0);
         }
         if let Ok(mut ec) = commands.get_entity(asteroid) {
-            ec.try_despawn();
+            ec.sim_despawn();
         }
     }
 }
@@ -3570,25 +3281,25 @@ fn spawn_arilou_stinger_on_unleash(
     state: Res<UltimateState>,
     mut commands: Commands,
     assets: Res<AssetServer>,
-    mut local_started: Local<bool>,
+    mut played: Local<Option<(Entity, u64)>>,
 ) {
-    let active = state.variant == UltimateVariant::Arilou
-        && state.phase == UltimatePhase::ArilouUnleashing;
-    if !active {
-        // Reset for next cinematic.
-        *local_started = false;
+    if state.variant != UltimateVariant::Arilou || state.phase != UltimatePhase::ArilouUnleashing {
         return;
     }
-    if *local_started {
+    // Once per cinematic, keyed by (ship, start tick), so a rollback
+    // that replays the unleash doesn't play it twice.
+    let key = state.key();
+    if key.is_none() || *played == key {
         return;
     }
-    *local_started = true;
+    *played = key;
+    let remaining = (PHASE_UNLEASH_S - state.phase_timer_s).max(0.05);
     commands.spawn((
         AudioPlayer::<AudioSource>(assets.load("ultimate/arisk_stinger.mp3")),
         PlaybackSettings::DESPAWN,
         ArilouStinger {
             total_s: PHASE_UNLEASH_S,
-            remaining_s: PHASE_UNLEASH_S,
+            remaining_s: remaining,
         },
     ));
 }
@@ -4052,18 +3763,18 @@ pub fn tick_pkunk_aggressive_clones(
         // compiling; no other behaviour depends on it.
         clone.retreating = false;
 
-        // Pick nearest non-friendly ship.
-        let mut best: Option<(Vec2, f32)> = None;
-        for (e, s, p) in &enemies {
-            if e == clone_e || s.player_slot == clone_ship.player_slot {
-                continue;
-            }
-            let d2 = (p.0 - pos.0).length_squared();
-            if best.map_or(true, |(_, bd2)| d2 < bd2) {
-                best = Some((p.0, d2));
-            }
-        }
-        let Some((target_pos, _)) = best else { continue };
+        // Pick the nearest non-friendly ship across the wrap (ties go to
+        // the lower slot / ship key, never query order). `target_pos` is
+        // its image nearest this clone.
+        let best = enemies
+            .iter()
+            .filter(|(e, s, _)| *e != clone_e && s.player_slot != clone_ship.player_slot)
+            .map(|(_, s, p)| {
+                let d = crate::physics::min_image(p.0 - pos.0);
+                (d.length_squared(), s.player_slot, crate::rng::ship_key(s.player_slot, p.0), pos.0 + d)
+            })
+            .min_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)).then(a.2.cmp(&b.2)));
+        let Some((.., target_pos)) = best else { continue };
 
         // Steer toward the target. Pure pursuit — no whirl
         // overlay (the previous death-spiral was throwing the
@@ -4100,67 +3811,35 @@ pub fn tick_pkunk_aggressive_clones(
 // Mmrnmhrm — transform ultimate
 // ----------------------------------------------------------------
 
-/// During MmrxfTransform + MmrxfUnleashing:
-///   - Hide the underlying ship sprite so we don't see two ships
-///     stacked. The ship entity itself stays alive (collider,
-///     weapons, AI) — only the renderer is suppressed.
-///   - Glue the unified overlay sprite to the ship's world
-///     position and rotate it to match the ship's heading.
-///
-/// The ship's Visibility is restored on exit by
-/// `tick_mmrxf_needs_restore`, which now also flips Visibility
-/// back to Inherited alongside the (now no-op) scale restore.
+/// During MmrxfTransform + MmrxfUnleashing the sim hides the ship's
+/// own sprite (`advance_ultimate`); this glues the unified "unleashed"
+/// overlay to the ship's position and heading (render only).
 pub fn tick_mmrxf_transform(
     state: Res<UltimateState>,
+    fx: Res<UltimateFx>,
     leader: Query<(&Position, &Rotation), With<crate::ship::Ship>>,
-    mut ship_vis: Query<&mut Visibility, (With<crate::ship::Ship>, Without<MmrxfOverlaySprite>)>,
-    mut overlay_q: Query<
-        &mut Transform,
-        (With<MmrxfOverlaySprite>, Without<crate::ship::Ship>),
-    >,
+    camera: Query<&Transform, (With<crate::starfield::PrimaryCamera>, Without<MmrxfOverlaySprite>)>,
+    mut overlay_q: Query<(&mut Transform, &mut Visibility), (With<MmrxfOverlaySprite>, Without<crate::ship::Ship>)>,
 ) {
-    if state.variant != UltimateVariant::Mmrnmhrm {
-        return;
+    let Some(overlay) = fx.mmrxf_overlay_entity else { return };
+    let Ok((mut overlay_xf, mut vis)) = overlay_q.get_mut(overlay) else { return };
+    let active = state.variant == UltimateVariant::Mmrnmhrm
+        && matches!(state.phase, UltimatePhase::MmrxfTransform | UltimatePhase::MmrxfUnleashing);
+    let pose = state.player_entity.and_then(|p| leader.get(p).ok());
+    let want = if active && pose.is_some() { Visibility::Inherited } else { Visibility::Hidden };
+    if *vis != want {
+        *vis = want;
     }
-    let active = matches!(
-        state.phase,
-        UltimatePhase::MmrxfTransform | UltimatePhase::MmrxfUnleashing
-    );
-    if !active {
-        return;
-    }
-    let Some(p1) = state.player_entity else { return };
-    let Ok((pos, rot)) = leader.get(p1) else { return };
-
-    // Hide the underlying ship sprite. The overlay (the unified
-    // "unleashed" sprite) is what the player sees instead.
-    if let Ok(mut vis) = ship_vis.get_mut(p1) {
-        if *vis != Visibility::Hidden {
-            *vis = Visibility::Hidden;
-        }
-    }
-
-    // Update the overlay: glued to ship position and rotated to
-    // match the ship's heading. The sprite is a single unified
-    // image (not pre-rotated frames), so a direct Quat from the
-    // ship's angle does the right thing. The ship sprite art is
-    // drawn facing +Y (up) — same convention as ship_p00 frames —
-    // so the angle math just subtracts π/2 to align the sprite.
-    if let Some(overlay) = state.mmrxf_overlay_entity {
-        if let Ok(mut overlay_xf) = overlay_q.get_mut(overlay) {
-            overlay_xf.translation.x = pos.0.x;
-            overlay_xf.translation.y = pos.0.y;
-            // Sprite art is drawn pointing +Y, same baseline as
-            // `Rotation` (identity = facing +Y). So the rotation
-            // angle the sprite needs IS just `atan2(sin, cos)`
-            // — no axis-mapping offset. The previous code
-            // subtracted π/2 which left the sprite 90° CW off
-            // its actual heading.
-            let angle = rot.sin.atan2(rot.cos);
-            overlay_xf.rotation = Quat::from_rotation_z(angle);
-            overlay_xf.scale = Vec3::ONE;
-        }
-    }
+    let Some((pos, rot)) = pose.filter(|_| active) else { return };
+    // Glued to the ship (the sim hides the ship's own sprite) and
+    // turned to its heading. The art faces +Y, the same baseline as
+    // `Rotation`, so the angle is just atan2(sin, cos).
+    let focus = camera.single().ok().map(|c| c.translation.truncate());
+    let at = render_pos(pos.0, focus);
+    overlay_xf.translation.x = at.x;
+    overlay_xf.translation.y = at.y;
+    overlay_xf.rotation = Quat::from_rotation_z(rot.sin.atan2(rot.cos));
+    overlay_xf.scale = Vec3::ONE;
 }
 
 /// Strong handle to `ultimate/mmrxf_unleashed.png`. Held by a
@@ -4238,97 +3917,57 @@ pub fn strip_white_background_once(
     res.stripped = true;
 }
 
-/// Marker dropped onto the ship at cinematic exit when the
-/// Mmrnmhrm variant was active. `tick_mmrxf_needs_restore` reads
-/// it, writes Transform.scale back to `orig`, and removes the
-/// marker. Done in a follow-up tick because `exit_cinematic`
-/// doesn't have Transform access.
-#[derive(Component, Debug, Clone)]
-pub struct MmrxfNeedsRestore {
-    pub orig: Vec3,
-}
+/// Lightning bolts the sim fired this tick, for `draw_mmrxf_bolts` to
+/// draw: (firer, sim tick, start, end). The bolts' jagged shape is pure
+/// decoration, so it's drawn on the render side with a local RNG.
+#[derive(Resource, Default)]
+pub struct MmrxfBolts(pub Vec<(Entity, u64, Vec2, Vec2)>);
 
-/// Consume `MmrxfNeedsRestore`: restore the ship's Transform.scale
-/// (kept as a safety net for older code paths that may still have
-/// scaled the ship) and flip Visibility back to Inherited so the
-/// ship sprite re-appears now that the overlay is gone.
-pub fn tick_mmrxf_needs_restore(
-    mut commands: Commands,
-    mut q: Query<(Entity, &MmrxfNeedsRestore, &mut Transform, &mut Visibility)>,
-) {
-    for (e, restore, mut xf, mut vis) in &mut q {
-        xf.scale = restore.orig;
-        *vis = Visibility::Inherited;
-        if let Ok(mut ec) = commands.get_entity(e) {
-            ec.try_remove::<MmrxfNeedsRestore>();
-        }
-    }
-}
-
-/// While MmrxfUnleashing is active and the player holds FIRE,
-/// the tangled-rope homing laser always renders three chaotic
-/// sinusoidal streams. Damage is only applied when a non-friendly
-/// target is within range; otherwise the curves still fire,
-/// pointing along the ship's forward direction.
+/// While MmrxfUnleashing is active and the player holds FIRE, zap
+/// the nearest enemy in range every MMRXF_LASER_FIRE_INTERVAL_S
+/// (sim). With nobody in range the bolts still fire, along the
+/// ship's forward direction.
+#[allow(clippy::too_many_arguments)]
 pub fn tick_mmrxf_tangled_laser(
-    time: Res<Time<Physics>>,
+    time: Res<Time>,
+    tick: Res<SimTick>,
     mut state: ResMut<UltimateState>,
     slot_inputs: Res<crate::input::SlotInputs>,
-    mut commands: Commands,
     ships: Query<(Entity, &crate::ship::Ship, &Position, &Rotation)>,
-    target_ships: Query<
-        (Entity, &crate::ship::Ship, &Position),
-        Without<crate::ship::Invisible>,
-    >,
+    target_ships: Query<(Entity, &crate::ship::Ship, &Position), Without<crate::ship::Invisible>>,
     shields: Query<&crate::ship::ShieldActive>,
     mut crews: Query<&mut crate::ship::Crew>,
-    // Determinism-critical: runs in GgrsSchedule, spawns visual
-    // segments whose `fork_perp_sign` jitter (rng below) needs to
-    // match across peers — `fastrand::bool()` diverges per peer.
-    mut rng: ResMut<crate::rng::GameRng>,
+    mut bolts: ResMut<MmrxfBolts>,
 ) {
-    if state.variant != UltimateVariant::Mmrnmhrm
-        || state.phase != UltimatePhase::MmrxfUnleashing
-    {
+    if state.variant != UltimateVariant::Mmrnmhrm || state.phase != UltimatePhase::MmrxfUnleashing {
         return;
     }
     let Some(p1) = state.player_entity else { return };
     let Ok((_, firer_ship, firer_pos, firer_rot)) = ships.get(p1) else { return };
-    let fire_held =
-        slot_inputs.pressed(firer_ship.player_slot, crate::input::INPUT_FIRE);
+    let fire_held = slot_inputs.pressed(firer_ship.player_slot, crate::input::INPUT_FIRE);
     let dt = time.delta_secs();
     state.mmrxf_laser_cooldown_s = (state.mmrxf_laser_cooldown_s - dt).max(0.0);
-    if !fire_held {
-        return;
-    }
-    if state.mmrxf_laser_cooldown_s > 0.0 {
+    if !fire_held || state.mmrxf_laser_cooldown_s > 0.0 {
         return;
     }
     state.mmrxf_laser_cooldown_s = MMRXF_LASER_FIRE_INTERVAL_S;
 
-    // Pick nearest non-friendly non-invisible ship within range,
-    // if any. Damage is gated on a hit; rendering is not.
+    // Nearest non-friendly visible ship within range (wrap-aware; ties
+    // go to the lower slot / ship key, never query order).
     let firer_slot = firer_ship.player_slot;
-    let mut best: Option<(Vec2, Entity, f32)> = None;
-    for (e, s, p) in &target_ships {
-        if e == p1 || s.player_slot == firer_slot {
-            continue;
-        }
-        let d2 = (p.0 - firer_pos.0).length_squared();
-        if d2 > MMRXF_LASER_RANGE * MMRXF_LASER_RANGE {
-            continue;
-        }
-        if best.map_or(true, |(_, _, b)| d2 < b) {
-            best = Some((p.0, e, d2));
-        }
-    }
+    let best = target_ships
+        .iter()
+        .filter(|(e, s, _)| *e != p1 && s.player_slot != firer_slot)
+        .filter_map(|(e, s, p)| {
+            let d = crate::physics::min_image(p.0 - firer_pos.0);
+            let d2 = d.length_squared();
+            (d2 <= MMRXF_LASER_RANGE * MMRXF_LASER_RANGE)
+                .then(|| (d2, s.player_slot, crate::rng::ship_key(s.player_slot, p.0), e, d))
+        })
+        .min_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)).then(a.2.cmp(&b.2)));
 
-    // Apply damage if we have a target.
-    if let Some((_, target_e, _)) = best {
-        let factor = shields
-            .get(target_e)
-            .map(|s| s.damage_factor)
-            .unwrap_or(1.0);
+    if let Some((_, _, _, target_e, _)) = best {
+        let factor = shields.get(target_e).map(|s| s.damage_factor).unwrap_or(1.0);
         let dmg = ((MMRXF_LASER_DAMAGE as f32 * factor).round() as i32).max(0);
         if dmg > 0 {
             if let Ok(mut crew) = crews.get_mut(target_e) {
@@ -4336,106 +3975,92 @@ pub fn tick_mmrxf_tangled_laser(
             }
         }
     }
-
-    // Slylandro-style chaotic lightning. The bolt is a random
-    // walk that takes biased steps toward `end`: each step picks
-    // a heading roughly along the remaining-to-target vector but
-    // perturbed by a wide random angle, so the bolt zig-zags
-    // wildly. Multiple bolts in distinct colors fire each tick,
-    // and some steps fork short dead-end branches off into space.
     let start = firer_pos.0;
     let end = match best {
-        Some((tp, _, _)) => tp,
-        None => {
-            let fwd = Vec2::new(-firer_rot.sin, firer_rot.cos);
-            start + fwd * MMRXF_LASER_RANGE
-        }
+        Some((.., d)) => start + d,
+        None => start + Vec2::new(-firer_rot.sin, firer_rot.cos) * MMRXF_LASER_RANGE,
     };
+    bolts.0.push((p1, tick.0, start, end));
+    // Never let an unrendered backlog grow (headless runs).
+    if bolts.0.len() > 64 {
+        bolts.0.drain(..32);
+    }
+}
 
-    /// Bolts per tick (one per color).
-    const BOLT_COUNT: usize = 3;
+/// Draw the Mmrnmhrm laser's chaotic lightning (render only): each
+/// bolt is a random walk biased toward its end, in three colours, with
+/// short dead-end forks. Deduped by (firer, tick) so a rollback that
+/// re-fires a tick doesn't draw it twice.
+fn draw_mmrxf_bolts(
+    mut bolts: ResMut<MmrxfBolts>,
+    mut drawn: Local<std::collections::VecDeque<(Entity, u64)>>,
+    camera: Query<&Transform, With<crate::starfield::PrimaryCamera>>,
+    mut commands: Commands,
+) {
+    if bolts.0.is_empty() {
+        return;
+    }
+    let focus = camera.single().ok().map(|c| c.translation.truncate());
     /// Steps in each main bolt. More = more jaggedness.
     const STEPS: usize = 18;
-    /// Max angular deviation per step (radians). The bolt picks a
-    /// new heading uniformly in [-DEV, DEV] off the current
-    /// remaining-to-target bearing. ~1.0 rad ≈ 57° per step =>
-    /// very jagged.
+    /// Max angular deviation per step (radians).
     const STEP_ANGLE_DEV: f32 = 1.0;
-    /// Probability per main-bolt step of forking a short
-    /// dead-end branch off into space.
+    /// Probability per main-bolt step of forking a dead-end branch.
     const FORK_PROB: f32 = 0.18;
-    /// Steps in a fork branch (short).
     const FORK_STEPS: usize = 5;
     /// Step length as fraction of remaining distance, floored.
     const STEP_FRAC: f32 = 0.10;
     const STEP_MIN: f32 = 20.0;
-
-    let colors: [Color; BOLT_COUNT] = [
+    let colors = [
         Color::srgba(0.55, 0.95, 1.00, 0.95), // cyan-white core
         Color::srgba(1.00, 0.35, 1.00, 0.85), // magenta arc
         Color::srgba(1.00, 1.00, 0.55, 0.80), // yellow arc
     ];
-
-    for color in colors {
-        let mut cursor = start;
-        for _ in 0..STEPS {
-            let remaining = end - cursor;
-            let remaining_len = remaining.length();
-            if remaining_len < 4.0 {
-                break;
-            }
-            let dir = remaining / remaining_len;
-            let base_angle = dir.y.atan2(dir.x);
-            let dev = (rng.f32() - 0.5) * 2.0 * STEP_ANGLE_DEV;
-            let step_angle = base_angle + dev;
-            let step_len = (remaining_len * STEP_FRAC)
-                .max(STEP_MIN)
-                .min(remaining_len);
-            let next = cursor
-                + Vec2::new(step_angle.cos(), step_angle.sin()) * step_len;
-            spawn_lightning_segment(&mut commands, cursor, next, color, 5.0, 0.10);
-
-            // Dead-end fork: shoots roughly perpendicular for
-            // FORK_STEPS short steps. Adds the "tangled rope"
-            // fingers without changing where the main bolt ends.
-            if rng.f32() < FORK_PROB {
-                let mut fork_cursor = cursor;
-                let fork_perp_sign = if rng.bool() { 1.0 } else { -1.0 };
-                let mut fork_angle =
-                    base_angle + fork_perp_sign * std::f32::consts::FRAC_PI_2;
-                for _ in 0..FORK_STEPS {
-                    fork_angle += (rng.f32() - 0.5) * 2.0 * STEP_ANGLE_DEV;
-                    let fork_step = step_len * 0.6;
-                    let fork_next = fork_cursor
-                        + Vec2::new(fork_angle.cos(), fork_angle.sin()) * fork_step;
-                    spawn_lightning_segment(
-                        &mut commands,
-                        fork_cursor,
-                        fork_next,
-                        color,
-                        3.5,
-                        0.07,
-                    );
-                    fork_cursor = fork_next;
+    for (e, t, start_w, end_w) in bolts.0.drain(..) {
+        if drawn.contains(&(e, t)) {
+            continue;
+        }
+        drawn.push_back((e, t));
+        while drawn.len() > 256 {
+            drawn.pop_front();
+        }
+        let start = render_pos(start_w, focus);
+        let end = start + (end_w - start_w);
+        for color in colors {
+            let mut cursor = start;
+            for _ in 0..STEPS {
+                let remaining = end - cursor;
+                let remaining_len = remaining.length();
+                if remaining_len < 4.0 {
+                    break;
                 }
+                let dir = remaining / remaining_len;
+                let base_angle = dir.y.atan2(dir.x);
+                let step_angle = base_angle + (fastrand::f32() - 0.5) * 2.0 * STEP_ANGLE_DEV;
+                let step_len = (remaining_len * STEP_FRAC).max(STEP_MIN).min(remaining_len);
+                let next = cursor + Vec2::new(step_angle.cos(), step_angle.sin()) * step_len;
+                spawn_lightning_segment(&mut commands, cursor, next, color, 5.0, 0.10);
+                if fastrand::f32() < FORK_PROB {
+                    let mut fork_cursor = cursor;
+                    let sign = if fastrand::bool() { 1.0 } else { -1.0 };
+                    let mut fork_angle = base_angle + sign * std::f32::consts::FRAC_PI_2;
+                    for _ in 0..FORK_STEPS {
+                        fork_angle += (fastrand::f32() - 0.5) * 2.0 * STEP_ANGLE_DEV;
+                        let fork_next =
+                            fork_cursor + Vec2::new(fork_angle.cos(), fork_angle.sin()) * (step_len * 0.6);
+                        spawn_lightning_segment(&mut commands, fork_cursor, fork_next, color, 3.5, 0.07);
+                        fork_cursor = fork_next;
+                    }
+                }
+                cursor = next;
             }
-
-            cursor = next;
         }
     }
 }
 
 /// Spawn one short bright line segment that fades alpha → 0 over
-/// `lifetime_s` via `tick_mmrxf_laser_segments`. Helper for the
-/// lightning random-walk above.
-fn spawn_lightning_segment(
-    commands: &mut Commands,
-    from: Vec2,
-    to: Vec2,
-    color: Color,
-    width: f32,
-    lifetime_s: f32,
-) {
+/// `lifetime_s` via `tick_mmrxf_laser_segments`.
+fn spawn_lightning_segment(commands: &mut Commands, from: Vec2, to: Vec2, color: Color, width: f32, lifetime_s: f32) {
     let mid = (from + to) * 0.5;
     let seg = to - from;
     let seg_len = seg.length().max(1.0);
@@ -4457,7 +4082,7 @@ fn spawn_lightning_segment(
 
 /// Fade laser-segment alpha out over their short lifetime.
 fn tick_mmrxf_laser_segments(
-    time: Res<Time>,
+    time: Res<Time<Real>>,
     mut commands: Commands,
     mut q: Query<(Entity, &mut MmrxfLaserSegment, &mut Sprite)>,
 ) {
@@ -4465,9 +4090,7 @@ fn tick_mmrxf_laser_segments(
     for (e, mut seg, mut sprite) in &mut q {
         seg.remaining_s -= dt;
         if seg.remaining_s <= 0.0 {
-            if let Ok(mut ec) = commands.get_entity(e) {
-                ec.try_despawn();
-            }
+            commands.entity(e).try_despawn();
             continue;
         }
         let frac = (seg.remaining_s / seg.total_s).clamp(0.0, 1.0);
@@ -4482,7 +4105,7 @@ fn tick_mmrxf_laser_segments(
 /// children radially outward — each child is also Homing toward
 /// the nearest enemy, so the cluster scatters then re-aims.
 pub fn tick_mmrxf_split_launcher(
-    time: Res<Time<Physics>>,
+    time: Res<Time>,
     mut state: ResMut<UltimateState>,
     slot_inputs: Res<crate::input::SlotInputs>,
     mut commands: Commands,
@@ -4560,7 +4183,7 @@ pub fn tick_mmrxf_split_launcher(
 /// `child_count` smaller Homing projectiles radially around the
 /// parent's last known position.
 pub fn tick_mmrxf_split_missiles(
-    time: Res<Time<Physics>>,
+    time: Res<Time>,
     mut commands: Commands,
     assets: Res<AssetServer>,
     rand: crate::rng::SimRand,
@@ -4572,11 +4195,9 @@ pub fn tick_mmrxf_split_missiles(
     )>,
 ) {
     let dt = time.delta_secs();
-    // Draws are keyed per missile (see `SimRand`); Entity indices
-    // differ between machines, so sorting by them can't order this.
-    let mut entries: Vec<_> = parents.iter_mut().collect();
-    entries.sort_by_key(|(e, _, _, _)| e.index());
-    for (e, mut split, pos, vel) in entries {
+    // Draws are keyed per missile (see `SimRand`), so iteration order
+    // doesn't matter.
+    for (e, mut split, pos, vel) in &mut parents {
         let mut rng = rand.keyed(crate::rng::salt("mmrxf_split"), crate::rng::pos_key(pos.0));
         split.timer_s += dt;
         if split.timer_s < split.split_at_s {
@@ -4628,7 +4249,7 @@ pub fn tick_mmrxf_split_missiles(
             ));
         }
         if let Ok(mut ec) = commands.get_entity(e) {
-            ec.try_despawn();
+            ec.sim_despawn();
         }
     }
 }
@@ -4659,16 +4280,16 @@ fn tick_druuge_barrage(
         return;
     }
     let Some(p1) = state.player_entity else {
-        info!("Druuge: no player_entity, skipping shot");
+        debug!("Druuge: no player_entity, skipping shot");
         return;
     };
     let Ok((pos, rot, mut vel)) = ships.get_mut(p1) else {
-        info!(
+        debug!(
             "Druuge: ships.get_mut({p1:?}) failed (ship despawned?), skipping shot"
         );
         return;
     };
-    info!(
+    debug!(
         "Druuge: firing shot {} at t={:.2}s (due_at={:.2}s)",
         state.druuge_shots_fired,
         state.phase_timer_s,
@@ -4719,37 +4340,29 @@ fn tick_druuge_barrage(
 /// with `KohrAhBlade` so `tick_kohrah_blades` accelerates them
 /// outward each frame for a continuously-expanding kill ring.
 fn tick_kohrah_spawn(
-    mut state: ResMut<UltimateState>,
+    state: Res<UltimateState>,
     mut commands: Commands,
     assets: Res<AssetServer>,
-    mut rng: ResMut<crate::rng::GameRng>,
-    ships: Query<&Position, With<crate::ship::Ship>>,
+    sim_rand: crate::rng::SimRand,
+    ships: Query<(&Position, &Ship)>,
 ) {
     if state.variant != UltimateVariant::KohrAh
         || state.phase != UltimatePhase::KohrAhSlaughter
+        // Once, on the phase's first tick.
+        || state.phase_ticks != 0
     {
         return;
     }
-    if state.phase_timer_s > 0.02 {
-        return;
-    }
-    let Some(p1) = state.player_entity else {
-        info!("Kohr-Ah spawn: no player_entity, skipping");
-        return;
-    };
-    let Ok(pos) = ships.get(p1) else {
-        info!("Kohr-Ah spawn: ships.get({p1:?}) failed, skipping");
-        return;
-    };
-    info!(
-        "Kohr-Ah: spawning {} blades at t={:.3}s",
-        KOHRAH_BLADE_COUNT, state.phase_timer_s
-    );
+    let Some(p1) = state.player_entity else { return };
+    let Ok((pos, ship)) = ships.get(p1) else { return };
     let world = pos.0;
     let speed = 80.0 * crate::ship::SC2_VEL_SCALE;
+    let mut rng = sim_rand.keyed(
+        crate::rng::salt("ult_kohrah_blades"),
+        crate::rng::ship_key(ship.player_slot, world),
+    );
     for i in 0..KOHRAH_BLADE_COUNT {
         let theta = (i as f32) * std::f32::consts::TAU / KOHRAH_BLADE_COUNT as f32;
-        // Determinism-critical: blade trajectories.
         let theta = theta + rng.signed_unit() * 0.05;
         let dir = Vec2::new(theta.cos(), theta.sin());
         let init_angle = dir.y.atan2(dir.x) - std::f32::consts::FRAC_PI_2;
@@ -4787,11 +4400,6 @@ fn tick_kohrah_spawn(
             CollisionEventsEnabled,
         ));
     }
-    // Past the gate so we don't re-fire.
-    state.phase_timer_s = 0.05;
-    // Suppress the unused-import warning for state (otherwise
-    // rustc thinks ResMut is unused after the gate).
-    let _ = &mut state;
 }
 
 /// Each tick, accelerate every existing `KohrAhBlade` outward
@@ -4799,7 +4407,7 @@ fn tick_kohrah_spawn(
 /// lifetime are despawned (the normal projectile lifetime tick
 /// also handles them, but this is a belt-and-braces cleanup).
 fn tick_kohrah_blades(
-    time: Res<Time<Physics>>,
+    time: Res<Time>,
     mut commands: Commands,
     mut q: Query<(Entity, &mut KohrAhBlade, &mut LinearVelocity)>,
 ) {
@@ -4808,7 +4416,7 @@ fn tick_kohrah_blades(
         blade.lifetime_s -= dt;
         if blade.lifetime_s <= 0.0 {
             if let Ok(mut ec) = commands.get_entity(e) {
-                ec.try_despawn();
+                ec.sim_despawn();
             }
             continue;
         }
@@ -4821,37 +4429,31 @@ fn tick_kohrah_blades(
 // Mycon — Plasma Hurricane
 // ----------------------------------------------------------------
 
-/// On the first tick of MyconGathering, spawn MYCON_ORB_COUNT
-/// orbs around the ship at a wide initial radius. Each tick the
-/// orbs are re-positioned along a tightening spiral via
-/// `tick_mycon_orbit`. On phase transition to MyconHurricane the
-/// orbs convert to homing projectiles in `tick_mycon_release`.
+/// MyconGathering (sim, `UltimateSim` — the gather is frozen): on the
+/// first tick spawn MYCON_ORB_COUNT orbs around the ship at a wide
+/// radius, then spiral them in to MYCON_ORBIT_R. On the move to
+/// MyconHurricane the orbs become homing projectiles
+/// (`tick_mycon_release`).
 fn tick_mycon_gather(
-    // Time<Real> so the gather animation ticks during the
-    // paused MyconGathering phase — same reason as
-    // tick_ultimate_phases.
-    time: Res<Time<Real>>,
     mut state: ResMut<UltimateState>,
     mut commands: Commands,
     assets: Res<AssetServer>,
     ships: Query<&Position, With<crate::ship::Ship>>,
+    mut orbs: Query<(&mut MyconOrbit, &mut Transform), Without<crate::ship::Ship>>,
 ) {
-    if state.variant != UltimateVariant::Mycon
-        || state.phase != UltimatePhase::MyconGathering
-    {
+    if state.variant != UltimateVariant::Mycon || state.phase != UltimatePhase::MyconGathering {
         return;
     }
     let Some(p1) = state.player_entity else { return };
     let Ok(pos) = ships.get(p1) else { return };
     let world = pos.0;
+    let start_r = MYCON_ORBIT_R * 2.4;
 
-    // First-tick gate: spawn the orbs once.
-    if state.mycon_orbs.is_empty() {
-        state.mycon_orb_t0 = time.elapsed_secs();
+    // First tick of the gather: spawn the orbs.
+    if state.phase_ticks == 0 {
         for i in 0..MYCON_ORB_COUNT {
             let theta = (i as f32) * std::f32::consts::TAU / MYCON_ORB_COUNT as f32;
-            let r = MYCON_ORBIT_R * 2.4;
-            let off = Vec2::new(theta.cos(), theta.sin()) * r;
+            let p = world + Vec2::new(theta.cos(), theta.sin()) * start_r;
             let id = commands
                 .spawn((
                     MyconOrbit {
@@ -4859,6 +4461,7 @@ fn tick_mycon_gather(
                         theta,
                         // Counter-clockwise sweep at a brisk rate.
                         omega: 3.0,
+                        pos: p,
                     },
                     Sprite {
                         image: assets.load("ships/mycpo/sprites/shot_a01.png"),
@@ -4866,42 +4469,24 @@ fn tick_mycon_gather(
                         custom_size: Some(Vec2::splat(28.0)),
                         ..default()
                     },
-                    Transform::from_translation((world + off).extend(0.4)),
+                    Transform::from_translation(p.extend(0.4)),
                 ))
                 .id();
             state.mycon_orbs.push(id);
         }
-    }
-}
-
-/// While MyconGathering or MyconHurricane is active, advance each
-/// `MyconOrbit`'s phase and lerp its radius down toward
-/// `MYCON_ORBIT_R` over the gather phase. The ship's position is
-/// the orbit center.
-fn tick_mycon_orbit(
-    // Time<Real> so the spiraling-in animation keeps moving
-    // during the paused gather beat.
-    time: Res<Time<Real>>,
-    state: Res<UltimateState>,
-    mut orbs: Query<(&mut MyconOrbit, &mut Transform), Without<crate::ship::Ship>>,
-    ships: Query<&Position, With<crate::ship::Ship>>,
-) {
-    if state.phase != UltimatePhase::MyconGathering {
         return;
     }
-    let Some(p1) = state.player_entity else { return };
-    let Ok(pos) = ships.get(p1) else { return };
-    let world = pos.0;
-    let dt = time.delta_secs();
-    // Tightening factor: 0 at start → 1 at end of gather.
-    let elapsed = (time.elapsed_secs() - state.mycon_orb_t0).max(0.0);
-    let tighten = (elapsed / MYCON_GATHER_S).clamp(0.0, 1.0);
-    let r = MYCON_ORBIT_R * 2.4 * (1.0 - tighten) + MYCON_ORBIT_R * tighten;
-    for (mut orb, mut xf) in &mut orbs {
-        orb.theta += orb.omega * dt;
-        let dir = Vec2::new(orb.theta.cos(), orb.theta.sin());
-        let p = world + dir * r;
-        xf.translation = p.extend(0.4);
+
+    // Spiral in: advance each orb's angle and tighten the radius from
+    // 2.4× down to MYCON_ORBIT_R by the end of the gather. The ship is
+    // the orbit centre.
+    let tighten = ((state.phase_ticks + 1) as f32 / phase_total_ticks(state.phase) as f32).clamp(0.0, 1.0);
+    let r = start_r * (1.0 - tighten) + MYCON_ORBIT_R * tighten;
+    for &e in &state.mycon_orbs {
+        let Ok((mut orb, mut xf)) = orbs.get_mut(e) else { continue };
+        orb.theta += orb.omega * DT;
+        orb.pos = world + Vec2::new(orb.theta.cos(), orb.theta.sin()) * r;
+        xf.translation = orb.pos.extend(0.4);
     }
 }
 
@@ -4914,23 +4499,22 @@ fn tick_mycon_release(
     mut state: ResMut<UltimateState>,
     mut commands: Commands,
     assets: Res<AssetServer>,
-    orbs: Query<(Entity, &MyconOrbit, &Transform)>,
+    orbs: Query<&MyconOrbit>,
 ) {
     if state.variant != UltimateVariant::Mycon
         || state.phase != UltimatePhase::MyconHurricane
+        || state.phase_ticks != 0
     {
-        return;
-    }
-    if state.phase_timer_s > 0.02 {
         return;
     }
     let Some(p1) = state.player_entity else { return };
     let speed = 110.0 * crate::ship::SC2_VEL_SCALE;
-    for (e, orb, xf) in &orbs {
+    for e in std::mem::take(&mut state.mycon_orbs) {
+        let Ok(orb) = orbs.get(e) else { continue };
         if orb.owner != p1 {
             continue;
         }
-        let pos2 = xf.translation.truncate();
+        let pos2 = orb.pos;
         // Initial velocity: tangent to the orbit (perpendicular
         // to the radial direction), giving the swarm a brief
         // outward spiral before the homing kicks in.
@@ -4939,7 +4523,7 @@ fn tick_mycon_release(
         let init_dir = (tangent + radial * 0.5).normalize_or_zero();
         let init_angle = init_dir.y.atan2(init_dir.x) - std::f32::consts::FRAC_PI_2;
         if let Ok(mut ec) = commands.get_entity(e) {
-            ec.try_despawn();
+            ec.sim_despawn();
         }
         commands.spawn((
             crate::ship::Projectile {
@@ -4971,8 +4555,6 @@ fn tick_mycon_release(
             CollisionEventsEnabled,
         ));
     }
-    state.mycon_orbs.clear();
-    state.phase_timer_s = 0.05;
 }
 
 // ----------------------------------------------------------------
@@ -4981,28 +4563,24 @@ fn tick_mycon_release(
 
 /// While ThraddashBurning:
 ///   - Bump the ship's `derived.speed_max` to 5× its pre-ultimate
-///     value the first tick of the phase; snapshot the original
-///     so `tick_thraddash_restore` can put it back on exit.
+///     value; the original is snapshotted so `exit_cinematic` can put
+///     it back.
 ///   - Every THRADDASH_FLAME_INTERVAL_S, spawn a lethal damage
-///     zone at the ship's current rear (just behind the engine
-///     nozzle). The zone has THRADDASH_FLAME_LIFE_S lifetime and
-///     applies THRADDASH_FLAME_DPS while overlapping a hostile
-///     ship — turning the entire trail behind the Torch into a
-///     kill streak the player paints with their own flight path.
+///     zone just behind the engine nozzle, turning the trail behind
+///     the Torch into a kill streak painted with its flight path.
 fn tick_thraddash_burn(
-    time: Res<Time<Physics>>,
+    time: Res<Time>,
     mut state: ResMut<UltimateState>,
     mut commands: Commands,
     assets: Res<AssetServer>,
     mut ships: Query<(&Position, &Rotation, &mut crate::ship::ShipPhysicsDerived), With<crate::ship::Ship>>,
 ) {
-    if state.variant != UltimateVariant::Thraddash
-        || state.phase != UltimatePhase::ThraddashBurning
-    {
+    if state.variant != UltimateVariant::Thraddash || state.phase != UltimatePhase::ThraddashBurning {
         return;
     }
     let Some(p1) = state.player_entity else { return };
     let Ok((pos, rot, mut derived)) = ships.get_mut(p1) else { return };
+    // `exit_cinematic` puts the original back.
     if state.thraddash_orig_speed_max.is_none() {
         state.thraddash_orig_speed_max = Some(derived.speed_max);
     }
@@ -5015,8 +4593,7 @@ fn tick_thraddash_burn(
         return;
     }
     state.thraddash_flame_timer_s = 0.0;
-    let fwd = Vec2::new(-rot.sin, rot.cos);
-    let back = -fwd;
+    let back = -Vec2::new(-rot.sin, rot.cos);
     // Spawn point: behind the engine nozzle by ~24 wu so the
     // puff sits in the visible exhaust plume.
     let spawn = pos.0 + back * 24.0;
@@ -5032,25 +4609,6 @@ fn tick_thraddash_burn(
         Color::WHITE,
         Some(assets.load("ships/thrto/sprites/shot_b02.png")),
     );
-}
-
-/// If we left ThraddashBurning while holding a speed_max
-/// override, restore the original speed_max so the ship doesn't
-/// permanently fly at 5× speed.
-fn tick_thraddash_restore(
-    mut state: ResMut<UltimateState>,
-    mut ships: Query<&mut crate::ship::ShipPhysicsDerived, With<crate::ship::Ship>>,
-) {
-    let burning = state.variant == UltimateVariant::Thraddash
-        && state.phase == UltimatePhase::ThraddashBurning;
-    if burning {
-        return;
-    }
-    let Some(orig) = state.thraddash_orig_speed_max.take() else { return };
-    let Some(p1) = state.player_entity else { return };
-    if let Ok(mut derived) = ships.get_mut(p1) {
-        derived.speed_max = orig;
-    }
 }
 
 // ----------------------------------------------------------------
@@ -5097,38 +4655,32 @@ const SWARM_COLORS: [[f32; 3]; 4] = [
     [0.5, 1.0, 0.45],
 ];
 
+#[derive(Debug, Clone)]
 struct SwarmEdge {
     a: usize,
     b: usize,
     t0: f32,
     t1: f32,
     hit_checked: bool,
-    glow: Entity,
-    core: Entity,
-    head: Entity,
 }
 
-#[derive(Resource, Default)]
+/// The swarm's sim state (rolled back). Positions are in the arena
+/// frame unwrapped around `origin` (the Chmmr's position when the move
+/// started); node 0 is the Chmmr. The look is drawn by `drive_chmmr_fx`.
+#[derive(Resource, Default, Clone)]
 pub struct ChmmrSwarm {
-    active: bool,
-    /// Render-space positions; node 0 is the Chmmr.
+    /// The cinematic this swarm belongs to.
+    key: Option<(Entity, u64)>,
     origin: Vec2,
-    enemy: Option<(Entity, Vec2)>,
+    enemy: Option<Entity>,
     targets: Vec<Vec2>,
-    sats: Vec<Entity>,
     trees: Vec<Vec<SwarmEdge>>,
-    tree_hit: [bool; 4],
-    /// Planets in render space (centre, radius): satellites stay out
-    /// of them and no laser edge crosses one.
+    /// Where each tree's pulse hit the enemy (each tree hits once).
+    tree_hit: [Option<Vec2>; 4],
+    /// Planets (centre, radius): satellites stay out of them and no
+    /// laser edge crosses one.
     planets: Vec<(Vec2, f32)>,
-    /// Hit bursts: (entity, start time, colour index).
-    bursts: Vec<(Entity, f32)>,
     built: bool,
-    t: f32,
-    /// Swarm time at the previous frame (edge launches are detected as
-    /// t0 crossing (prev_t, t]) and of the last zap sound.
-    prev_t: f32,
-    last_zap: f32,
 }
 
 fn sunflower(center: Vec2, radius: f32, n: usize, phase: f32) -> Vec<Vec2> {
@@ -5299,18 +4851,13 @@ fn seg_dist(p: Vec2, a: Vec2, b: Vec2) -> (f32, Vec2) {
     (p.distance(q), q)
 }
 
-/// Drives the swarm through ChmmrCharging / ChmmrVolley. Lives in
-/// Update on real time because both phases run with game time frozen.
+/// Drives the swarm through ChmmrCharging / ChmmrVolley (sim). Runs in
+/// `UltimateSim`, as both phases hold the world still.
 #[allow(clippy::too_many_arguments)]
-pub fn tick_chmmr_ultimate(
-    time: Res<Time<Real>>,
-    mut commands: Commands,
+fn tick_chmmr_swarm(
     mut state: ResMut<UltimateState>,
     mut swarm: ResMut<ChmmrSwarm>,
-    assets: Res<AssetServer>,
     ships: Query<(Entity, &crate::ship::Ship, &Position)>,
-    camera: Query<&Transform, (With<crate::starfield::PrimaryCamera>, Without<ChmmrSwarmFx>)>,
-    mut fx: Query<(&mut Transform, &mut Sprite), With<ChmmrSwarmFx>>,
     shields: Query<&crate::ship::ShieldActive>,
     mut crews: Query<&mut crate::ship::Crew>,
     planets_q: Query<(&crate::ship::Planet, &Position)>,
@@ -5318,37 +4865,28 @@ pub fn tick_chmmr_ultimate(
     let running = state.variant == UltimateVariant::Chmmr
         && matches!(state.phase, UltimatePhase::ChmmrCharging | UltimatePhase::ChmmrVolley);
     if !running {
-        if swarm.active {
-            for e in swarm.sats.drain(..) {
-                commands.entity(e).try_despawn();
-            }
-            for (e, _) in swarm.bursts.drain(..) {
-                commands.entity(e).try_despawn();
-            }
-            for tree in swarm.trees.drain(..) {
-                for e in tree {
-                    for x in [e.glow, e.core, e.head] {
-                        commands.entity(x).try_despawn();
-                    }
-                }
-            }
+        if swarm.key.is_some() {
             *swarm = ChmmrSwarm::default();
         }
         return;
     }
     let Some(p1) = state.player_entity else { return };
     let Ok((_, chmmr_ship, chmmr_pos)) = ships.get(p1) else { return };
-    let dt = time.delta_secs();
 
     // ---- Start: pick the enemy, lay out the swarm. ----
-    if !swarm.active {
-        let focus = camera.single().map_or(chmmr_pos.0, |t| t.translation.truncate());
-        let origin = crate::physics::nearest_image(chmmr_pos.0, focus);
+    if swarm.key != state.key() {
+        let origin = chmmr_pos.0;
+        // Nearest enemy across the wrap; ties go to the lower slot /
+        // ship key, never query order.
         let enemy = ships
             .iter()
             .filter(|(e, s, _)| *e != p1 && s.player_slot != chmmr_ship.player_slot)
-            .map(|(e, _, p)| (e, origin + crate::physics::min_image(p.0 - chmmr_pos.0)))
-            .min_by(|a, b| a.1.distance_squared(origin).total_cmp(&b.1.distance_squared(origin)));
+            .map(|(e, s, p)| {
+                let ep = origin + crate::physics::min_image(p.0 - origin);
+                (ep.distance_squared(origin), s.player_slot, crate::rng::ship_key(s.player_slot, p.0), e, ep)
+            })
+            .min_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)).then(a.2.cmp(&b.2)))
+            .map(|(.., e, ep)| (e, ep));
         state.chmmr_opponent = enemy.map(|(e, _)| e);
         let (center, radius) = match enemy {
             Some((_, ep)) => {
@@ -5360,7 +4898,7 @@ pub fn tick_chmmr_ultimate(
         let phase = (origin.x * 0.013 + origin.y * 0.007).fract() * std::f32::consts::TAU;
         let planets: Vec<(Vec2, f32)> = planets_q
             .iter()
-            .map(|(pl, p)| (origin + crate::physics::min_image(p.0 - chmmr_pos.0), pl.radius))
+            .map(|(pl, p)| (origin + crate::physics::min_image(p.0 - origin), pl.radius))
             .collect();
         // Spread over a slightly larger disc and drop spots inside a
         // planet (with a margin), keeping the swarm size.
@@ -5375,48 +4913,24 @@ pub fn tick_chmmr_ultimate(
             m += 2;
         }
         targets.truncate(SWARM_N);
-        let image: Handle<Image> = assets.load("ships/chmav/sprites/shot_b01.png");
-        let sats = targets
-            .iter()
-            .map(|_| {
-                commands
-                    .spawn((
-                        ChmmrSwarmFx,
-                        Sprite { image: image.clone(), custom_size: Some(Vec2::splat(24.0)), ..default() },
-                        Transform::from_translation(origin.extend(0.31)),
-                    ))
-                    .id()
-            })
-            .collect();
-        *swarm = ChmmrSwarm { active: true, origin, enemy, targets, sats, planets, ..default() };
-        commands.spawn((
-            AudioPlayer::<AudioSource>(assets.load("ships/chmav/sounds/wave_b01.wav")),
-            PlaybackSettings::DESPAWN,
-        ));
-    }
-    swarm.t += dt;
-
-    // ---- Satellites fly out (staggered ease-out) and hold. ----
-    let deploy_t = if state.phase == UltimatePhase::ChmmrCharging { state.phase_timer_s } else { 99.0 };
-    for (i, (&e, &tgt)) in swarm.sats.iter().zip(swarm.targets.iter()).enumerate() {
-        let start = i as f32 / SWARM_N as f32 * (CHMMR_CHARGE_S * 0.45);
-        let k = ((deploy_t - start) / (CHMMR_CHARGE_S * 0.5)).clamp(0.0, 1.0);
-        let k = 1.0 - (1.0 - k).powi(3);
-        if let Ok((mut xf, _)) = fx.get_mut(e) {
-            let p = swarm.origin.lerp(tgt, k);
-            xf.translation = p.extend(0.31);
-            xf.rotation = Quat::from_rotation_z(swarm.t * 3.0 + i as f32);
-        }
+        *swarm = ChmmrSwarm {
+            key: state.key(),
+            origin,
+            enemy: enemy.map(|(e, _)| e),
+            targets,
+            planets,
+            ..default()
+        };
     }
     if state.phase != UltimatePhase::ChmmrVolley {
         return;
     }
 
-    // ---- Volley start: graph + trees + laser sprites. ----
+    // ---- Volley start: graph + trees. ----
+    let mut pts = vec![swarm.origin];
+    pts.extend(swarm.targets.iter().copied());
     if !swarm.built {
         swarm.built = true;
-        let mut pts = vec![swarm.origin];
-        pts.extend(swarm.targets.iter().copied());
         let adj = connect_around(&pts, gabriel_graph(&pts), &swarm.planets);
         let h = |a: usize, b: usize| {
             let (a, b) = (a.min(b) as u64, a.max(b) as u64);
@@ -5428,18 +4942,175 @@ pub fn tick_chmmr_ultimate(
             tree_dfs(&adj, &pts),
             tree_prim(&adj, h),
         ];
-        let mut trees = Vec::new();
-        for (k, par) in parents.iter().enumerate() {
+        swarm.trees = parents
+            .iter()
+            .enumerate()
+            .map(|(k, par)| {
+                let start = k as f32 * SWARM_TREE_STAGGER_S;
+                tree_edges(par, &pts)
+                    .into_iter()
+                    .map(|(a, b, t0, t1)| SwarmEdge { a, b, t0: start + t0, t1: start + t1, hit_checked: false })
+                    .collect()
+            })
+            .collect();
+    }
+
+    // ---- Damage as each pulse passes the enemy. ----
+    let t = state.phase_timer_s;
+    let origin = swarm.origin;
+    let enemy = swarm.enemy.and_then(|e| ships.get(e).ok()).map(|(e, _, p)| (e, origin + crate::physics::min_image(p.0 - origin)));
+    let mut hits: Vec<(usize, Vec2)> = Vec::new();
+    for (k, tree) in swarm.trees.iter_mut().enumerate() {
+        for e in tree.iter_mut() {
+            if e.hit_checked || t < e.t1 {
+                continue;
+            }
+            e.hit_checked = true;
+            if let Some((_, ep)) = enemy {
+                let (d, q) = seg_dist(ep, pts[e.a], pts[e.b]);
+                if d <= SWARM_HIT_RADIUS {
+                    hits.push((k, q));
+                }
+            }
+        }
+    }
+    for (k, q) in hits {
+        if swarm.tree_hit[k].is_some() {
+            continue;
+        }
+        swarm.tree_hit[k] = Some(q);
+        let Some((enemy_e, _)) = enemy else { continue };
+        let factor = shields.get(enemy_e).map_or(1.0, |s| s.damage_factor);
+        let dmg = ((SWARM_HIT_DAMAGE as f32 * factor).round() as i32).max(0);
+        if let Ok(mut crew) = crews.get_mut(enemy_e) {
+            crew.current = (crew.current - dmg).max(0);
+        }
+        debug!("chmmr swarm: tree {k} pulse hits for {dmg}");
+    }
+}
+
+/// Render-only pieces of the Chmmr swarm (satellites, lasers, pulse heads).
+#[derive(Component)]
+pub struct ChmmrSwarmFx;
+
+/// What `drive_chmmr_fx` has on screen for the current swarm.
+#[derive(Default)]
+struct ChmmrFxState {
+    key: Option<(Entity, u64)>,
+    sats: Vec<Entity>,
+    /// Per tree, per edge: (glow, core, head).
+    edges: Vec<Vec<[Entity; 3]>>,
+    /// Hit bursts: (entity, start time on `clock`).
+    bursts: Vec<(Entity, f32)>,
+    shown_hits: [bool; 4],
+    /// Volley time at the previous frame (edge launches are detected
+    /// as t0 crossing (prev_t, t]) and of the last zap sound.
+    prev_t: f32,
+    last_zap: f32,
+    /// Real seconds since this swarm appeared (spin, bursts).
+    clock: f32,
+    /// Swarms whose start sound already played.
+    played: std::collections::VecDeque<(Entity, u64)>,
+}
+
+/// Draw the swarm from `ChmmrSwarm` (render only): satellites fly out
+/// during Charging, laser pulses race along the trees during Volley,
+/// with zaps, bursts, booms and a flash on each hit.
+#[allow(clippy::too_many_arguments)]
+fn drive_chmmr_fx(
+    time: Res<Time<Real>>,
+    mut commands: Commands,
+    state: Res<UltimateState>,
+    clock: Res<UltRenderClock>,
+    swarm: Res<ChmmrSwarm>,
+    assets: Res<AssetServer>,
+    mut st: Local<ChmmrFxState>,
+    camera: Query<&Transform, (With<crate::starfield::PrimaryCamera>, Without<ChmmrSwarmFx>)>,
+    mut fx: Query<(&mut Transform, &mut Sprite, &mut Visibility), With<ChmmrSwarmFx>>,
+) {
+    let st = &mut *st;
+    let running = swarm.key.is_some() && swarm.key == state.key();
+    let key = if running { swarm.key } else { None };
+    if st.key != key {
+        let ents: Vec<Entity> = st
+            .sats
+            .drain(..)
+            .chain(st.bursts.drain(..).map(|(e, _)| e))
+            .chain(st.edges.drain(..).flatten().flatten())
+            .collect();
+        for e in ents {
+            commands.entity(e).try_despawn();
+        }
+        let played = std::mem::take(&mut st.played);
+        *st = ChmmrFxState { key, played, prev_t: -1.0, last_zap: -1.0, ..default() };
+        if let Some(k) = key {
+            let image: Handle<Image> = assets.load("ships/chmav/sprites/shot_b01.png");
+            st.sats = swarm
+                .targets
+                .iter()
+                .map(|_| {
+                    commands
+                        .spawn((
+                            ChmmrSwarmFx,
+                            Sprite { image: image.clone(), custom_size: Some(Vec2::splat(24.0)), ..default() },
+                            Transform::from_translation(Vec3::new(0.0, 0.0, 0.31)),
+                            Visibility::Hidden,
+                        ))
+                        .id()
+                })
+                .collect();
+            if !st.played.contains(&k) {
+                st.played.push_back(k);
+                while st.played.len() > 8 {
+                    st.played.pop_front();
+                }
+                commands.spawn((
+                    AudioPlayer::<AudioSource>(assets.load("ships/chmav/sounds/wave_b01.wav")),
+                    PlaybackSettings::DESPAWN,
+                ));
+            }
+        }
+    }
+    if key.is_none() {
+        return;
+    }
+    st.clock += time.delta_secs();
+    let now = st.clock;
+    // Draw the swarm around the image of its origin nearest the camera.
+    let focus = camera.single().map_or(swarm.origin, |t| t.translation.truncate());
+    let shift = crate::physics::nearest_image(swarm.origin, focus) - swarm.origin;
+    let origin = swarm.origin + shift;
+    let pt = render_phase_t(&state, &clock);
+
+    // ---- Satellites fly out (staggered ease-out) and hold. ----
+    let deploy_t = if state.phase == UltimatePhase::ChmmrCharging { pt } else { 99.0 };
+    for (i, (&e, &tgt)) in st.sats.iter().zip(swarm.targets.iter()).enumerate() {
+        let start = i as f32 / SWARM_N as f32 * (CHMMR_CHARGE_S * 0.45);
+        let k = ((deploy_t - start) / (CHMMR_CHARGE_S * 0.5)).clamp(0.0, 1.0);
+        let k = 1.0 - (1.0 - k).powi(3);
+        if let Ok((mut xf, _, mut vis)) = fx.get_mut(e) {
+            xf.translation = origin.lerp(tgt + shift, k).extend(0.31);
+            xf.rotation = Quat::from_rotation_z(now * 3.0 + i as f32);
+            *vis = Visibility::Inherited;
+        }
+    }
+    if state.phase != UltimatePhase::ChmmrVolley || !swarm.built {
+        return;
+    }
+
+    // ---- Volley: laser sprites, once. ----
+    if st.edges.is_empty() {
+        let mut edges = Vec::new();
+        for (k, tree) in swarm.trees.iter().enumerate() {
             let c = SWARM_COLORS[k];
-            let start = k as f32 * SWARM_TREE_STAGGER_S;
-            let mut edges = Vec::new();
-            for (a, b, t0, t1) in tree_edges(par, &pts) {
+            let mut row = Vec::new();
+            for _ in tree {
                 let mut sp = |w: f32, col: Color, z: f32| {
                     commands
                         .spawn((
                             ChmmrSwarmFx,
                             Sprite::from_color(col, Vec2::new(w, 0.0)),
-                            Transform::from_translation(pts[a].extend(z)),
+                            Transform::from_translation(origin.extend(z)),
                             Visibility::Hidden,
                         ))
                         .id()
@@ -5455,31 +5126,26 @@ pub fn tick_chmmr_ultimate(
                             custom_size: Some(Vec2::splat(30.0)),
                             ..default()
                         },
-                        Transform::from_translation(pts[a].extend(0.34)),
+                        Transform::from_translation(origin.extend(0.34)),
                         Visibility::Hidden,
                     ))
                     .id();
-                edges.push(SwarmEdge { a, b, t0: start + t0, t1: start + t1, hit_checked: false, glow, core, head });
+                row.push([glow, core, head]);
             }
-            trees.push(edges);
+            edges.push(row);
         }
-        swarm.trees = trees;
-        swarm.t = 0.0;
-        swarm.prev_t = -1.0;
-        swarm.last_zap = -1.0;
+        st.edges = edges;
     }
 
     // ---- Pulses race along the trees. ----
-    let t = swarm.t;
-    let mut pts = vec![swarm.origin];
-    pts.extend(swarm.targets.iter().copied());
-    let enemy = swarm.enemy;
-    let mut hits: Vec<(usize, Vec2)> = Vec::new();
-    let prev_t = swarm.prev_t;
-    swarm.prev_t = t;
+    let t = pt;
+    let mut pts = vec![origin];
+    pts.extend(swarm.targets.iter().map(|p| *p + shift));
+    let prev_t = st.prev_t;
+    st.prev_t = t;
     let mut launched: Option<usize> = None;
-    for (k, tree) in swarm.trees.iter_mut().enumerate() {
-        for e in tree.iter_mut() {
+    for (k, (tree, sprites)) in swarm.trees.iter().zip(st.edges.iter()).enumerate() {
+        for (e, &[glow, core, head]) in tree.iter().zip(sprites.iter()) {
             if e.t0 > prev_t && e.t0 <= t {
                 launched.get_or_insert(k);
             }
@@ -5491,30 +5157,20 @@ pub fn tick_chmmr_ultimate(
             let tip = a.lerp(b, prog);
             let dir = b - a;
             let ang = dir.y.atan2(dir.x) - std::f32::consts::FRAC_PI_2;
-            for (ent, w) in [(e.glow, 12.0), (e.core, 3.0)] {
-                if let Ok((mut xf, mut sp)) = fx.get_mut(ent) {
+            for (ent, w) in [(glow, 12.0), (core, 3.0)] {
+                if let Ok((mut xf, mut sp, mut vis)) = fx.get_mut(ent) {
                     xf.translation = ((a + tip) * 0.5).extend(xf.translation.z);
                     xf.rotation = Quat::from_rotation_z(ang);
                     sp.custom_size = Some(Vec2::new(w * (0.6 + 0.4 * fade), a.distance(tip)));
                     sp.color.set_alpha(if w > 5.0 { 0.35 * fade } else { fade });
-                    commands.entity(ent).insert(if visible { Visibility::Visible } else { Visibility::Hidden });
+                    *vis = if visible { Visibility::Visible } else { Visibility::Hidden };
                 }
             }
-            if let Ok((mut xf, mut sp)) = fx.get_mut(e.head) {
+            if let Ok((mut xf, mut sp, mut vis)) = fx.get_mut(head) {
                 xf.translation = tip.extend(0.34);
                 sp.custom_size = Some(Vec2::splat(30.0));
                 let live = t >= e.t0 && t <= e.t1;
-                commands.entity(e.head).insert(if live { Visibility::Visible } else { Visibility::Hidden });
-            }
-            // Damage as the pulse passes the enemy.
-            if !e.hit_checked && t >= e.t1 {
-                e.hit_checked = true;
-                if let Some((_, ep)) = enemy {
-                    let (d, q) = seg_dist(ep, a, b);
-                    if d <= SWARM_HIT_RADIUS {
-                        hits.push((k, q));
-                    }
-                }
+                *vis = if live { Visibility::Visible } else { Visibility::Hidden };
             }
         }
     }
@@ -5522,8 +5178,8 @@ pub fn tick_chmmr_ultimate(
     // pitched per tree, at most every 60 ms so a burst of launches reads
     // as a crackle rather than one smeared tone.
     if let Some(k) = launched {
-        if t - swarm.last_zap >= 0.06 || swarm.last_zap > t {
-            swarm.last_zap = t;
+        if t - st.last_zap >= 0.06 || st.last_zap > t {
+            st.last_zap = t;
             let jitter = ((t * 977.0).sin() * 0.5 + 0.5) * 0.12;
             commands.spawn((
                 AudioPlayer::<AudioSource>(assets.load("ships/chmav/sounds/wave_a01.wav")),
@@ -5533,28 +5189,21 @@ pub fn tick_chmmr_ultimate(
             ));
         }
     }
-    for &(e, t0) in &swarm.bursts {
-        let k = ((t - t0) / 0.45).clamp(0.0, 1.0);
-        if let Ok((mut xf, mut sp)) = fx.get_mut(e) {
+    for &(e, t0) in &st.bursts {
+        let k = ((now - t0) / 0.45).clamp(0.0, 1.0);
+        if let Ok((mut xf, mut sp, _)) = fx.get_mut(e) {
             sp.custom_size = Some(Vec2::splat(40.0 + 200.0 * (1.0 - (1.0 - k).powi(2))));
             sp.color.set_alpha((1.0 - k).powf(1.5));
             xf.rotation = Quat::IDENTITY;
         }
     }
-    for (k, q) in hits {
-        if swarm.tree_hit[k] {
+    // A burst, a boom and a faint full-screen flash for each tree's hit.
+    for k in 0..4 {
+        let Some(q) = swarm.tree_hit[k] else { continue };
+        if st.shown_hits[k] {
             continue;
         }
-        swarm.tree_hit[k] = true;
-        let Some((enemy_e, _)) = enemy else { continue };
-        let factor = shields.get(enemy_e).map_or(1.0, |s| s.damage_factor);
-        let dmg = ((SWARM_HIT_DAMAGE as f32 * factor).round() as i32).max(0);
-        if let Ok(mut crew) = crews.get_mut(enemy_e) {
-            crew.current = (crew.current - dmg).max(0);
-        }
-        info!("chmmr swarm: tree {k} pulse hits for {dmg}");
-        // Game time is frozen, so the burst runs on the swarm's clock
-        // (a KABOOM sprite would sit on its first frame).
+        st.shown_hits[k] = true;
         let c = SWARM_COLORS[k];
         let burst = commands
             .spawn((
@@ -5565,10 +5214,11 @@ pub fn tick_chmmr_ultimate(
                     custom_size: Some(Vec2::splat(40.0)),
                     ..default()
                 },
-                Transform::from_translation(q.extend(0.35)),
+                Transform::from_translation((q + shift).extend(0.35)),
+                Visibility::Inherited,
             ))
             .id();
-        swarm.bursts.push((burst, t));
+        st.bursts.push((burst, now));
         commands.spawn((
             AudioPlayer::<AudioSource>(assets.load("sfx/boom_pl03.wav")),
             PlaybackSettings::DESPAWN,
@@ -5587,10 +5237,6 @@ pub fn tick_chmmr_ultimate(
         ));
     }
 }
-
-/// Render-only pieces of the Chmmr swarm (satellites, lasers, pulse heads).
-#[derive(Component)]
-pub struct ChmmrSwarmFx;
 
 /// Fade ChmmrFlash UI overlays toward alpha 0 over their
 /// lifetime, then despawn.
@@ -5618,27 +5264,17 @@ fn tick_chmmr_flashes(
 // Alary Battle Cruiser — "double in size" ultimate
 // ----------------------------------------------------------------
 
-/// During AlaryGrowing: lerp the cruiser's Transform.scale from
-/// 1× to ALARY_GROW_FACTOR over the phase. On the final tick,
-/// stamp `AlaryDoubled` (so the ultimate can't grow it again)
-/// and swap the collider for one of double the radius so the
-/// hitbox matches the bigger sprite. The scale is PERMANENT —
-/// unlike Mmrnmhrm, we never restore it on exit.
-///
-/// Lives in Update (not GgrsSchedule) so it advances during the
-/// paused AlaryGrowing phase — same pattern as the other paused-
-/// phase cinematic systems.
+/// During AlaryGrowing (sim, `UltimateSim` — the phase is frozen): ease
+/// the cruiser's Transform.scale from 1× to ALARY_GROW_FACTOR. On the
+/// phase's last tick, stamp `AlaryDoubled` (so the ultimate can't grow
+/// it again) and swap in a collider of double the radius. The scale is
+/// PERMANENT — never restored on exit.
 pub fn tick_alary_grow(
     state: Res<UltimateState>,
     mut commands: Commands,
-    mut ships: Query<
-        (&mut Transform, Option<&AlaryDoubled>),
-        With<crate::ship::Ship>,
-    >,
+    mut ships: Query<(&mut Transform, Option<&AlaryDoubled>), With<crate::ship::Ship>>,
 ) {
-    if state.variant != UltimateVariant::Alary
-        || state.phase != UltimatePhase::AlaryGrowing
-    {
+    if state.variant != UltimateVariant::Alary || state.phase != UltimatePhase::AlaryGrowing {
         return;
     }
     let Some(p1) = state.player_entity else { return };
@@ -5650,15 +5286,15 @@ pub fn tick_alary_grow(
         return;
     }
 
-    // Ease scale 1 → ALARY_GROW_FACTOR across the phase.
-    let p = (state.phase_timer_s / ALARY_GROW_S).clamp(0.0, 1.0);
+    // Ease scale 1 → ALARY_GROW_FACTOR across the phase, reaching the
+    // full size on its last tick.
+    let p = ((state.phase_ticks + 1) as f32 / phase_total_ticks(state.phase) as f32).clamp(0.0, 1.0);
     let factor = 1.0 + (ALARY_GROW_FACTOR - 1.0) * p;
     xf.scale = Vec3::new(factor, factor, 1.0);
 
     // On the final tick: lock in the permanent state — stamp the
     // marker + double the collider radius so the hitbox matches.
     if p >= 1.0 {
-        xf.scale = Vec3::new(ALARY_GROW_FACTOR, ALARY_GROW_FACTOR, 1.0);
         if let Ok(mut ec) = commands.get_entity(p1) {
             ec.try_insert(AlaryDoubled);
             // Alary's spawn collider is circle(40); double it.
@@ -5671,51 +5307,37 @@ pub fn tick_alary_grow(
 #[cfg(test)]
 mod split_conflict_tests {
     use super::*;
-    // B0001 probe for the cinematic-trigger camera/ship system after the
-    // PrimaryCamera repoint. See starfield::split_conflict_tests.
+    // B0001 probes for the cinematic systems that touch the camera and
+    // ships. See starfield::split_conflict_tests.
     #[test]
-    fn hyper_trigger_has_no_query_conflict() {
+    fn ultimate_systems_have_no_query_conflict() {
         let mut world = World::new();
         let mut sched = Schedule::default();
-        sched.add_systems(hyper_trigger);
+        sched.add_systems((hyper_trigger, sync_ultimate_fx, drive_camera_during_ultimate, advance_ultimate));
         let _ = sched.initialize(&mut world);
     }
 }
 
 
 /// Rollback registration for this module's simulation state (see
-/// `crate::rollback`). Generated from every `Component`/`Resource` here;
-/// new sim types must be added or SyncTest will flag them.
+/// `crate::rollback`). Render-only markers (portrait, blades, glows,
+/// trails, ghosts, auras, overlay, flashes, voice players) are left out:
+/// they live outside the sim and never carry `SimEntity`.
 pub(crate) fn register_rollback(app: &mut App) {
     use crate::rollback::RollbackAppExt;
     app
         .rollback_resource::<UltimateState>()
+        .rollback_resource::<ChmmrSwarm>()
         .rollback_component::<AlaryDoubled>()
         .rollback_component::<MmrxfActive>()
-        .rollback_component::<MmrxfOverlaySprite>()
         .rollback_component::<MmrxfSplitMissile>()
-        .rollback_component::<MmrxfLaserSegment>()
         .rollback_component::<PkunkClone>()
-        .rollback_component::<PkunkAura>()
         .rollback_component::<SlylandroLaunched>()
-        .rollback_component::<AsteroidGhost>()
-        .rollback_component::<YehatFighter>()
         .rollback_component::<YehatOrb>()
         .rollback_component::<MyconOrbit>()
         .rollback_component::<KohrAhBlade>()
         .rollback_component::<HyperActive>()
-        .rollback_component::<LightspeedGlow>()
-        .rollback_component::<PostUltimateCoasting>()
-        .rollback_component::<BlastTrail>()
-        .rollback_component::<UltimateBeam>()
-        .rollback_component::<BeamTrail>()
-        .rollback_component::<UltimatePortraitTag>()
-        .rollback_component::<ArilouVoicePlayer>()
-        .rollback_component::<UltimateVoicePlayer>()
-        .rollback_component::<ArilouStinger>()
-        .rollback_component::<GuestCinematicFade>()
-        .rollback_component::<MmrxfNeedsRestore>()
-        .rollback_component::<ChmmrFlash>();
+        .rollback_component::<PostUltimateCoasting>();
 }
 
 #[cfg(test)]
