@@ -5491,41 +5491,60 @@ fn abilities_for(class: ShipClass) -> Option<crate::ability::ShipAbilities> {
                 cooldown_s: 6.0 / 20.0,
             },
             special: AbilitySpec {
+                // Canon shpkzedr.cpp activate_special: two fighters, from
+                // the rear corners, angled back and out at 7/8 of a turn
+                // either side; each costs one crew and needs crew > 1.
                 kind: AbilityKind::Sequence(vec![
-                    // SpecialDrain=8 already deducted; canonical burns
-                    // 1 crew per fighter launched.
-                    AbilityKind::ModifyCrew { delta: -1 },
-                    AbilityKind::SpawnSubEntity {
-                        // Spawn from the back of the dreadnought.
-                        local_offset: Vec2::new(0.0, -25.0),
-                        initial_angle_offset: std::f32::consts::PI,
-                        // .ini Special Velocity=35 → 336 u/s.
-                        initial_speed: 35.0 * SC2_VEL_SCALE,
-                        sprite_path: Some("ships/kzedr/sprites/shot_b01.png".into()),
-                        // shot_b01 is the 100×100 fighter sprite.
-                        sprite_size: 36.0,
-                        color: Color::srgb(1.0, 1.0, 1.0),
-                        // .ini Special Armour = 1 (effectively one-hit).
-                        hp: 1,
-                        lifetime_s: 20.0,
-                        // Canon `KzerZaFighter::calculate`: fly out,
-                        // orbit the target at ~laser_range × 0.8, zap
-                        // them periodically. Not a kamikaze homer.
-                        ai: crate::ability::SubEntityAiSpec::KzerZaFighter {
-                            turn_rate: sc2_turning(4.0),
-                            speed: 35.0 * SC2_VEL_SCALE,
-                            // Laser range from canon Special is in SC2
-                            // units; ~4 → 160 wu lets the fighter close
-                            // to a useful "circle and shoot" distance.
-                            laser_range: 160.0,
-                            laser_damage: 1,
-                            // Per-laser recharge ~0.5 s (canon
-                            // ~10 frames @ 20 Hz). Enough that a pair
-                            // of fighters does sustained-but-not-
-                            // melting DPS while orbiting.
-                            recharge_s: 0.5,
+                    AbilityKind::IfCrewAbove { min: 1, then: vec![
+                        AbilityKind::ModifyCrew { delta: -1 },
+                        AbilityKind::SpawnSubEntity {
+                            local_offset: Vec2::new(-25.0, -50.0),
+                            initial_angle_offset: 7.0 * std::f32::consts::PI / 8.0,
+                            // .ini Special Velocity=35.
+                            initial_speed: 35.0 * SC2_VEL_SCALE,
+                            sprite_path: Some("ships/kzedr/sprites/shot_b01.png".into()),
+                            sprite_size: 36.0,
+                            color: Color::srgb(1.0, 1.0, 1.0),
+                            // .ini Special Armour = 1.
+                            hp: 1,
+                            // .ini Special Frames = 23000 ms of air time.
+                            lifetime_s: KZ_FIGHTER_AIR_S,
+                            ai: crate::ability::SubEntityAiSpec::KzerZaFighter {
+                                turn_rate: sc2_turning(4.0),
+                                speed: 35.0 * SC2_VEL_SCALE,
+                                // LaserRange 3 (x40), LaserDamage 1,
+                                // LaserDrain 550 ms between shots.
+                                laser_range: 3.0 * SC2_RANGE_SCALE,
+                                laser_damage: 1,
+                                recharge_s: 0.55,
+                            },
                         },
-                    },
+                    ]},
+                    AbilityKind::IfCrewAbove { min: 1, then: vec![
+                        AbilityKind::ModifyCrew { delta: -1 },
+                        AbilityKind::SpawnSubEntity {
+                            local_offset: Vec2::new(25.0, -50.0),
+                            initial_angle_offset: -7.0 * std::f32::consts::PI / 8.0,
+                            // .ini Special Velocity=35.
+                            initial_speed: 35.0 * SC2_VEL_SCALE,
+                            sprite_path: Some("ships/kzedr/sprites/shot_b01.png".into()),
+                            sprite_size: 36.0,
+                            color: Color::srgb(1.0, 1.0, 1.0),
+                            // .ini Special Armour = 1.
+                            hp: 1,
+                            // .ini Special Frames = 23000 ms of air time.
+                            lifetime_s: KZ_FIGHTER_AIR_S,
+                            ai: crate::ability::SubEntityAiSpec::KzerZaFighter {
+                                turn_rate: sc2_turning(4.0),
+                                speed: 35.0 * SC2_VEL_SCALE,
+                                // LaserRange 3 (x40), LaserDamage 1,
+                                // LaserDrain 550 ms between shots.
+                                laser_range: 3.0 * SC2_RANGE_SCALE,
+                                laser_damage: 1,
+                                recharge_s: 0.55,
+                            },
+                        },
+                    ]},
                 ]),
                 cooldown_s: 9.0 / 20.0,
             },
@@ -7777,6 +7796,9 @@ fn update_overlay_sprites(
 ///
 /// Generic enough to cover four canonical mechanics by varying the AI
 /// component alone. Living off the existing Avian collision events;
+/// Kzer-Za fighter air time (.ini Special Frames = 23000 ms).
+pub const KZ_FIGHTER_AIR_S: f32 = 23.0;
+
 /// `handle_sub_entity_collisions` dispatches the right effect per AI.
 #[derive(Component, Debug, Clone)]
 #[component(on_add = auto_assign_net_id)]
@@ -13499,6 +13521,7 @@ fn tick_sub_entities(
     ships: Query<(Entity, &Ship, &Position), Without<SubEntity>>,
     mut crews: Query<&mut Crew>,
     shields: Query<&ShieldActive>,
+    ship_rots: Query<&Rotation, (With<Ship>, Without<SubEntity>)>,
 ) {
     let dt = time.delta_secs();
     for (sub_entity, mut sub, sub_pos, mut sub_vel, mut ai, boarded) in &mut subs {
@@ -13622,49 +13645,35 @@ fn tick_sub_entities(
                     }
                     *target = best.map(|(e, _)| e);
                 }
+                // Canon KzerZaFighter::calculate: for the second half of
+                // its air time (or with nothing to hunt) it flies home.
+                let homing_home = sub.remaining_s < KZ_FIGHTER_AIR_S * 0.5 || target.is_none();
+                if homing_home {
+                    if let Ok((_, _, o_pos)) = ships.get(sub.owner) {
+                        let d = crate::physics::min_image(o_pos.0 - sub_pos.0);
+                        sub_vel.0 = d.normalize_or_zero() * *speed;
+                    }
+                    continue;
+                }
+                let _ = turn_rate;
                 let Some(t) = *target else { continue };
                 let Ok((_, _, t_pos)) = ships.get(t) else { continue };
 
-                let to_target = t_pos.0 - sub_pos.0;
+                let to_target = crate::physics::min_image(t_pos.0 - sub_pos.0);
                 let dist = to_target.length().max(1e-3);
-                // Orbit station: tangential to the target's bearing,
-                // at `laser_range × 0.8`. Pick the side the fighter
-                // is already closer to (cheap canon-equivalent of the
-                // "compare distance to left flank vs right flank" in
-                // shpkzedr.cpp).
-                let radial = to_target / dist;
-                let tangent = Vec2::new(-radial.y, radial.x);
-                let side = if tangent.dot(sub_pos.0 - t_pos.0) >= 0.0 {
-                    1.0
-                } else {
-                    -1.0
-                };
-                let station = t_pos.0 + tangent * side * (*laser_range * 0.8) - radial * (*laser_range * 0.8);
-                let to_station = (station - sub_pos.0).normalize_or_zero();
-
-                if to_station != Vec2::ZERO {
-                    // Steer the velocity vector toward the orbit
-                    // station, capped at turn_rate · dt per tick.
-                    let cur_dir = sub_vel.0.normalize_or_zero();
-                    let new_dir = if cur_dir == Vec2::ZERO {
-                        to_station
-                    } else {
-                        let cur_a = cur_dir.y.atan2(cur_dir.x);
-                        let tgt_a = to_station.y.atan2(to_station.x);
-                        let mut diff = tgt_a - cur_a;
-                        while diff > std::f32::consts::PI {
-                            diff -= std::f32::consts::TAU;
-                        }
-                        while diff < -std::f32::consts::PI {
-                            diff += std::f32::consts::TAU;
-                        }
-                        let cap = (*turn_rate * dt).abs();
-                        let actual = diff.clamp(-cap, cap);
-                        let (sn, cs) = actual.sin_cos();
-                        Vec2::new(cur_dir.x * cs - cur_dir.y * sn, cur_dir.x * sn + cur_dir.y * cs)
-                    };
-                    sub_vel.0 = new_dir * *speed;
-                }
+                // Head straight for the nearer of the two flank points
+                // beside the target (relative to ITS heading) at 0.8 x
+                // laser range, slowing over the last 20 px. Canon turns
+                // instantly (angle is set, not steered).
+                let (ts, tc) = ship_rots.get(t).map(|r| (r.sin, r.cos)).unwrap_or((0.0, 1.0));
+                let side = Vec2::new(tc, ts);
+                let flank_l = sub_pos.0 + to_target - side * (*laser_range * 0.8);
+                let flank_r = sub_pos.0 + to_target + side * (*laser_range * 0.8);
+                let (dl, dr) = (flank_l - sub_pos.0, flank_r - sub_pos.0);
+                let go = if dl.length_squared() < dr.length_squared() { dl } else { dr };
+                let d2t = go.length().min(20.0);
+                let in_range = dist < *laser_range && *laser_cooldown_s <= 0.0;
+                sub_vel.0 = if in_range { Vec2::ZERO } else { go.normalize_or_zero() * *speed * d2t / 20.0 };
 
                 // Fire when in range and recharged. Canon stops the
                 // fighter for the laser tick; we just keep it on its

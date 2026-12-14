@@ -241,7 +241,10 @@ fn setup_kit(mut commands: Commands, mut images: ResMut<Assets<Image>>, mut mesh
             }
             let d = (u * u + v * v).sqrt();
             let body = (1.0 - d * 1.05 + (n - 0.5) * 0.9).clamp(0.0, 1.0);
-            let a = body.powf(0.9) * (0.55 + n * 0.6);
+            // Fade fully out before the square edge, or dark smoke shows
+            // as a box over whatever is behind it.
+            let edge = ((0.98 - d) / 0.3).clamp(0.0, 1.0);
+            let a = body.powf(0.9) * (0.55 + n * 0.6) * edge * edge * (3.0 - 2.0 * edge);
             let l = 0.55 + n * 0.5;
             [l, l, l, a]
         }))

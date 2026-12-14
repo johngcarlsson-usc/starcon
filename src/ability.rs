@@ -206,6 +206,9 @@ pub enum AbilityKind {
     /// `Sequence([ApplyImpulse, SpawnDamageZone])`. Nested Sequences
     /// flatten naturally because each element re-enters apply_ability.
     Sequence(Vec<AbilityKind>),
+    /// Run `then` only while the firer has more than `min` crew (the
+    /// Kzer-Za launches a fighter only if it can spare the crew).
+    IfCrewAbove { min: i32, then: Vec<AbilityKind> },
 
     /// Behaviour that needs a primitive we haven't built yet. The
     /// dispatcher logs the ident once per activation and applies no
@@ -727,7 +730,7 @@ fn apply_kind(ctx: &mut AbilityCtx, kind: &AbilityKind) {
                     // ~0.6 s grace = enough for the launch velocity to
                     // clear the dreadnought's collider before owner
                     // contact starts counting as a dock.
-                    air_grace_s: 0.6,
+                    air_grace_s: 0.35,
                 },
                 SubEntityAiSpec::DriftAndCollect { crew_value } => {
                     SubEntityAi::DriftAndCollect {
@@ -900,6 +903,13 @@ fn apply_kind(ctx: &mut AbilityCtx, kind: &AbilityKind) {
         AbilityKind::Sequence(steps) => {
             for step in steps {
                 apply_kind(ctx, step);
+            }
+        }
+        AbilityKind::IfCrewAbove { min, then } => {
+            if ctx.crew.current > *min {
+                for step in then {
+                    apply_kind(ctx, step);
+                }
             }
         }
         AbilityKind::ManagedExternally { .. } => {
