@@ -37,11 +37,13 @@ impl Plugin for FxLabPlugin {
             .add_systems(Update, (tick_shows, tick_bits, tick_glows, tick_lights, tick_flash, draw_arcs).chain())
             .add_systems(Update, (ai_demo_start, demo_crew_cap, hide_hud))
             .init_resource::<Wrecks>()
+            .init_resource::<Shake>()
+            .add_systems(PreUpdate, unshake)
             .add_observer(wreck_removed)
             .add_systems(PostUpdate, demo_director.before(crate::starfield::apply_toroidal_render_offset))
             .add_systems(
                 PostUpdate,
-                (wreck_disabled, death_shows, light_sprites)
+                (wreck_disabled, death_shows, light_sprites, apply_shake)
                     .chain()
                     .after(crate::starfield::apply_toroidal_render_offset)
                     .before(bevy::transform::TransformSystems::Propagate),
@@ -496,7 +498,7 @@ impl Fx<'_, '_, '_> {
 
     fn light(&mut self, pos: Vec2, color: Vec3, radius: f32, mut env: Env) {
         let pos = self.at(pos);
-        let radius = radius * self.scale.max(0.2);
+        let radius = radius * self.scale.max(0.05);
         env.peak *= self.scale.sqrt();
         self.commands.spawn(FxLight { env, age: 0.0, pos, color, radius });
     }
@@ -1279,51 +1281,62 @@ pub fn spawn_show(commands: &mut Commands, style: usize, at: Vec2, scale: f32) {
 /// crystal/energy tech implodes, otherdimensional hulls collapse into a
 /// void, living ships splatter, volatile reactors chain-react, and
 /// ordinary hulls burst into burning shrapnel.
-pub fn death_style(class: crate::ship::ShipClass) -> (usize, f32) {
+pub fn death_style(class: crate::ship::ShipClass) -> usize {
     match class.code() {
-        "chmav" | "kzedr" | "kohma" => (SUPERNOVA, 1.0),
-        "chebr" | "slypr" => (IMPLOSION, 1.0),
-        "mmrxf" => (IMPLOSION, 0.8),
-        "arisk" => (VOID, 0.7),
-        "orzne" => (VOID, 0.9),
-        "mycpo" | "umgdr" => (SPLATTER, 1.0),
-        "zfpst" | "supbl" => (SPLATTER, 0.75),
-        // The Glory Device is a full-size chain reaction.
-        "shosc" | "druma" => (CHAIN, 1.0),
-        "thrto" | "earcr" => (CHAIN, 0.8),
-        "pkufu" | "spael" | "syrpe" => (SHRAPNEL, 0.7),
-        "yehte" | "ilwav" | "vuxin" | "utwju" | "meltr" | "andgu" => (SHRAPNEL, 0.9),
+        "chmav" | "kzedr" | "kohma" => SUPERNOVA,
+        "chebr" | "slypr" | "mmrxf" => IMPLOSION,
+        "arisk" | "orzne" => VOID,
+        "mycpo" | "umgdr" | "zfpst" | "supbl" => SPLATTER,
+        "shosc" | "druma" | "thrto" | "earcr" => CHAIN,
+        "pkufu" | "spael" | "syrpe" | "yehte" | "ilwav" | "vuxin" | "utwju" | "meltr" | "andgu" => SHRAPNEL,
         other => {
             let h = other.bytes().fold(7u32, |a, b| a.wrapping_mul(31).wrapping_add(b as u32));
-            ([SHRAPNEL, CHAIN, IMPLOSION, SHRAPNEL][(h % 4) as usize], 0.85)
+            [SHRAPNEL, CHAIN, IMPLOSION, SHRAPNEL][(h % 4) as usize]
         }
     }
 }
 
-/// Weapon impacts that get a styled blast instead of the plain burst:
-/// the same looks at torpedo scale, picked to suit the weapon.
-pub fn impact_style(class: crate::ship::ShipClass) -> Option<(usize, f32)> {
-    Some(match class.code() {
+/// Death blast size from the hull's mass (TW-Light masses run 1..22):
+/// a Shofixti Scout pops, an Ur-Quan Dreadnought fills the screen.
+pub fn death_scale(class: crate::ship::ShipClass, mass: f32) -> f32 {
+    let s = (0.45 + mass * 0.03).clamp(0.5, 1.15);
+    // The Glory Device is a self-destruct: far bigger than the hull.
+    if class.code() == "shosc" { s.max(0.95) } else { s }
+}
+
+/// Screen shake for a ship's death, by mass: capital ships rattle the
+/// whole screen, fighters barely nudge it.
+pub fn death_trauma(class: crate::ship::ShipClass, mass: f32) -> f32 {
+    let t = ((mass - 6.0) / 14.0).clamp(0.08, 1.0);
+    if class.code() == "shosc" { t.max(0.7) } else { t }
+}
+
+/// The look a weapon's hits take, by the firing ship's tech (all ships:
+/// mapped weapons first, else the ship's own death style).
+pub fn impact_style(class: crate::ship::ShipClass) -> usize {
+    match class.code() {
         // Fusion blasts and nukes: a miniature nova.
-        "kzedr" => (SUPERNOVA, 0.2),
-        "earcr" => (SUPERNOVA, 0.16),
-        "meltr" => (SUPERNOVA, 0.14),
+        "kzedr" | "earcr" | "meltr" => SUPERNOVA,
         // Crystal and energy shot bursts.
-        "chebr" => (IMPLOSION, 0.24),
-        "utwju" => (IMPLOSION, 0.12),
+        "chebr" | "utwju" => IMPLOSION,
         // Howitzer rounds from *outside*.
-        "orzne" => (VOID, 0.16),
+        "orzne" => VOID,
         // Plasmoids, acid, limpets, spit.
-        "mycpo" => (SPLATTER, 0.3),
-        "andgu" => (SPLATTER, 0.14),
-        "vuxin" => (SPLATTER, 0.12),
-        "zfpst" | "supbl" => (SPLATTER, 0.1),
+        "mycpo" | "andgu" | "vuxin" | "zfpst" | "supbl" => SPLATTER,
         // Cannon shells, missiles, blades: shrapnel or a short chain.
-        "druma" => (CHAIN, 0.22),
-        "spael" | "kohma" => (SHRAPNEL, 0.2),
-        "thrto" | "pkufu" | "mmrxf" | "shosc" => (SHRAPNEL, 0.11),
-        _ => return None,
-    })
+        "druma" => CHAIN,
+        "spael" | "kohma" | "thrto" | "pkufu" | "mmrxf" | "shosc" => SHRAPNEL,
+        _ => death_style(class),
+    }
+}
+
+/// Impact blast size from the hit's damage. The hit spawns its KABOOM at
+/// radius `5 + 4*damage` (clamped 7..44), so recover the damage from
+/// that: a 1-point pellet is a pinprick spark, a 6-point Ur-Quan fusion
+/// bolt a proper fireball, the heaviest hits near half a ship death.
+pub fn impact_scale(boom_radius: f32) -> f32 {
+    let dmg = ((boom_radius - 5.0) / 4.0).max(0.5);
+    (0.045 * dmg.powf(1.15)).clamp(0.02, 0.7)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1379,7 +1392,7 @@ fn tick_shows(
 /// (rollback can revive it) or despawned outright.
 #[derive(Resource, Default)]
 pub struct Wrecks {
-    pending: Vec<(Entity, crate::ship::ShipClass, Vec2)>,
+    pending: Vec<(Entity, crate::ship::ShipClass, f32, Vec2)>,
     /// Where recent deaths happened (arena space, real time), so the
     /// plain hit burst isn't stacked on a death blast.
     pub recent: Vec<(Vec2, f32)>,
@@ -1389,35 +1402,34 @@ pub struct Wrecks {
 fn wreck_removed(
     ev: On<Remove, crate::ship::Ship>,
     q: Query<
-        (&crate::ship::Crew, &crate::ship::ShipClass, &Transform),
+        (&crate::ship::Ship, &crate::ship::Crew, &crate::ship::ShipClass, &Transform),
         bevy::ecs::query::Allow<bevy::ecs::entity_disabling::Disabled>,
     >,
     mut wrecks: ResMut<Wrecks>,
 ) {
     let e = ev.event_target();
-    if let Ok((crew, class, tf)) = q.get(e) {
+    if let Ok((ship, crew, class, tf)) = q.get(e) {
         if crew.current <= 0 {
-            wrecks.pending.push((e, *class, tf.translation.truncate()));
+            wrecks.pending.push((e, *class, ship.stats.mass, tf.translation.truncate()));
         }
     }
 }
 
 fn wreck_disabled(
     ships: Query<
-        (Entity, &crate::ship::Crew, &crate::ship::ShipClass, &Transform),
+        (Entity, &crate::ship::Ship, &crate::ship::Crew, &crate::ship::ShipClass, &Transform),
         (
-            With<crate::ship::Ship>,
             Changed<crate::ship::Crew>,
             bevy::ecs::query::Allow<bevy::ecs::entity_disabling::Disabled>,
         ),
     >,
     mut wrecks: ResMut<Wrecks>,
 ) {
-    for (e, crew, class, tf) in &ships {
+    for (e, ship, crew, class, tf) in &ships {
         if crew.current > 0 {
             wrecks.done.remove(&e);
         } else {
-            wrecks.pending.push((e, *class, tf.translation.truncate()));
+            wrecks.pending.push((e, *class, ship.stats.mass, tf.translation.truncate()));
         }
     }
 }
@@ -1428,20 +1440,81 @@ pub fn death_shows(
     time: Res<Time<Real>>,
     camera: Query<&Transform, With<crate::starfield::PrimaryCamera>>,
     mut wrecks: ResMut<Wrecks>,
+    mut shake: ResMut<Shake>,
 ) {
     let now = time.elapsed_secs();
     let focus = camera.single().ok().map(|t| t.translation.truncate());
     let w = &mut *wrecks;
     w.recent.retain(|(_, t)| now - *t < 0.6);
-    for (e, class, at) in std::mem::take(&mut w.pending) {
+    for (e, class, mass, at) in std::mem::take(&mut w.pending) {
         if !w.done.insert(e) {
             continue;
         }
         w.recent.push((at, now));
-        let (style, scale) = death_style(class);
+        shake.add(death_trauma(class, mass));
+        let (style, scale) = (death_style(class), death_scale(class, mass));
         let shown = focus.map_or(at, |f| crate::physics::nearest_image(at, f));
         spawn_show(&mut commands, style, shown, scale);
     }
+}
+
+/// Render-only camera shake. `trauma` (0..1) decays; the offset grows
+/// with its square, so small knocks stay subtle and big ones violent.
+#[derive(Resource, Default)]
+pub struct Shake {
+    trauma: f32,
+    t: f32,
+    applied: Vec2,
+    applied_rot: f32,
+}
+
+impl Shake {
+    pub fn add(&mut self, amount: f32) {
+        self.trauma = (self.trauma + amount).min(1.0);
+    }
+}
+
+/// Take last frame's shake back off the camera before anything moves it.
+fn unshake(mut shake: ResMut<Shake>, mut cam: Query<&mut Transform, With<crate::starfield::PrimaryCamera>>) {
+    if shake.applied == Vec2::ZERO && shake.applied_rot == 0.0 {
+        return;
+    }
+    if let Ok(mut tf) = cam.single_mut() {
+        tf.translation.x -= shake.applied.x;
+        tf.translation.y -= shake.applied.y;
+        tf.rotate_z(-shake.applied_rot);
+    }
+    shake.applied = Vec2::ZERO;
+    shake.applied_rot = 0.0;
+}
+
+fn apply_shake(
+    time: Res<Time<Real>>,
+    mut shake: ResMut<Shake>,
+    mut cam: Query<(&mut Transform, &Projection), With<crate::starfield::PrimaryCamera>>,
+) {
+    if shake.trauma <= 0.0 {
+        return;
+    }
+    let dt = time.delta_secs().min(0.05);
+    shake.t += dt;
+    let Ok((mut tf, proj)) = cam.single_mut() else { return };
+    let zoom = match proj {
+        Projection::Orthographic(o) => o.scale,
+        _ => 1.0,
+    };
+    let k = shake.trauma * shake.trauma;
+    let t = shake.t * 38.0;
+    // Smooth pseudo-noise: a few incommensurate sines per axis.
+    let n = |a: f32, b: f32| ((t * a).sin() * 0.6 + (t * b + 1.7).sin() * 0.4);
+    let off = Vec2::new(n(1.0, 2.31), n(1.37, 2.91)) * 22.0 * k * zoom;
+    let rot = n(0.71, 1.93) * 0.035 * k;
+    tf.translation.x += off.x;
+    tf.translation.y += off.y;
+    tf.rotate_z(rot);
+    shake.applied = off;
+    shake.applied_rot = rot;
+    shake.trauma = (shake.trauma - dt * 0.9).max(0.0);
 }
 
 /// Plain blast light for big generic explosions, so heavy hits light up

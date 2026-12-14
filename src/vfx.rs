@@ -503,6 +503,7 @@ fn explosion_bursts(
     >,
     camera: Query<&Transform, With<crate::starfield::PrimaryCamera>>,
     wrecks: Res<crate::fxlab::Wrecks>,
+    mut shake: ResMut<crate::fxlab::Shake>,
 ) {
     let focus = camera.single().ok().map(|t| t.translation.truncate());
     let Some(vfx) = vfx else { return };
@@ -534,7 +535,12 @@ fn explosion_bursts(
             None => shot.map_or(0, |(_, c, _)| c as usize),
         }
         .min(PALETTES.len() - 1);
-        let styled = if style.is_none() { shot.and_then(|s| s.2).and_then(crate::fxlab::impact_style) } else { None };
+        // Every shot hit gets its weapon's look, sized by damage.
+        let styled = if style.is_none() {
+            shot.and_then(|s| s.2).map(|c| (crate::fxlab::impact_style(c), crate::fxlab::impact_scale(r)))
+        } else {
+            None
+        };
         if pal != 0 {
             // Pull the KABOOM sprite toward the theme.
             let m = PALETTES[pal][2];
@@ -545,10 +551,16 @@ fn explosion_bursts(
         }
         recent.0.push((at, now));
         if let Some((st, scale)) = styled {
+            // The styled blast replaces the flipbook KABOOM.
+            sprite.color = Color::NONE;
             // Same weapon, a little different every time.
             let h = crate::rng::mix64(((at.x.to_bits() as u64) << 32) | at.y.to_bits() as u64);
             let jitter = 0.8 + (h & 0xff) as f32 / 255.0 * 0.45;
             crate::fxlab::spawn_show(&mut commands, st, shown, scale * jitter);
+            // Heavy hits give the camera a knock.
+            if scale > 0.2 {
+                shake.add((scale - 0.2) * 0.5);
+            }
             continue;
         }
         let tier = tier_for_radius(r);
