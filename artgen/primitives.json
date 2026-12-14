@@ -862,5 +862,659 @@
     "comment": "exhaust prong"
    }
   ]
+ },
+ "dakvi": {
+  "size": [
+   80,
+   80
+  ],
+  "comment": "silver sphere with tail boom and thin jointed manipulator arms; arms tilt above/below the plane but project onto the original's (Hunyuan turned the arms into floating blobs)",
+  "parts": [
+   {
+    "type": "sphere",
+    "c": [
+     40.4,
+     32.1,
+     0
+    ],
+    "r": 14.3,
+    "color": [
+     205,
+     208,
+     215
+    ],
+    "metal": 0.85,
+    "rough": 0.18,
+    "comment": "hull sphere"
+   },
+   {
+    "type": "rod",
+    "a": [
+     40.4,
+     44,
+     0
+    ],
+    "b": [
+     40.4,
+     66,
+     0
+    ],
+    "r": 4.0,
+    "color": [
+     205,
+     208,
+     215
+    ],
+    "metal": 0.8,
+    "rough": 0.25,
+    "comment": "tail boom"
+   },
+   {
+    "type": "rod",
+    "a": [
+     40.4,
+     44,
+     4.2
+    ],
+    "b": [
+     40.4,
+     66,
+     4.2
+    ],
+    "r": 0.6,
+    "color": [
+     90,
+     40,
+     160
+    ],
+    "metal": 0.2,
+    "rough": 0.4,
+    "comment": "tail stripe"
+   },
+   {
+    "type": "torus",
+    "c": [
+     40.4,
+     65.5,
+     0
+    ],
+    "R": 4.1,
+    "r": 0.8,
+    "color": [
+     140,
+     142,
+     148
+    ],
+    "metal": 0.6,
+    "rough": 0.3,
+    "comment": "tail cap"
+   },
+   {
+    "type": "cone",
+    "base": [
+     40.4,
+     19,
+     0
+    ],
+    "tip": [
+     40.4,
+     12.5,
+     0
+    ],
+    "r": 1.0,
+    "color": [
+     200,
+     20,
+     60
+    ],
+    "metal": 0.3,
+    "rough": 0.35,
+    "comment": "nose spike"
+   },
+   {
+    "type": "rod",
+    "a": [
+     27.0,
+     30.0,
+     0.5
+    ],
+    "b": [
+     22.0,
+     30.0,
+     1.0
+    ],
+    "r": 0.6,
+    "color": [
+     235,
+     235,
+     240
+    ],
+    "metal": 0.4,
+    "rough": 0.3,
+    "comment": "left shoulder strut"
+   },
+   {
+    "type": "sphere",
+    "c": [
+     22.0,
+     30.0,
+     1.0
+    ],
+    "r": 1.6,
+    "color": [
+     140,
+     142,
+     148
+    ],
+    "metal": 0.6,
+    "rough": 0.35,
+    "comment": "left shoulder joint"
+   },
+   {
+    "type": "rod",
+    "a": [
+     22.0,
+     30.0,
+     1.0
+    ],
+    "b": [
+     22.0,
+     15.0,
+     7.0
+    ],
+    "r": 0.45,
+    "color": [
+     235,
+     235,
+     240
+    ],
+    "metal": 0.4,
+    "rough": 0.3,
+    "comment": "left upper arm (rises)"
+   },
+   {
+    "type": "sphere",
+    "c": [
+     22.0,
+     18.0,
+     5.8
+    ],
+    "r": 1.2,
+    "color": [
+     140,
+     142,
+     148
+    ],
+    "metal": 0.6,
+    "rough": 0.35,
+    "comment": "left upper joint"
+   },
+   {
+    "type": "sphere",
+    "c": [
+     22.0,
+     14.6,
+     7.2
+    ],
+    "r": 1.3,
+    "color": [
+     140,
+     142,
+     148
+    ],
+    "metal": 0.6,
+    "rough": 0.35,
+    "comment": "left upper claw"
+   },
+   {
+    "type": "rod",
+    "a": [
+     22.0,
+     30.0,
+     1.0
+    ],
+    "b": [
+     16.5,
+     30.5,
+     -1.0
+    ],
+    "r": 0.5,
+    "color": [
+     235,
+     235,
+     240
+    ],
+    "metal": 0.4,
+    "rough": 0.3,
+    "comment": "left forearm"
+   },
+   {
+    "type": "sphere",
+    "c": [
+     16.5,
+     30.5,
+     -1.0
+    ],
+    "r": 1.5,
+    "color": [
+     140,
+     142,
+     148
+    ],
+    "metal": 0.6,
+    "rough": 0.35,
+    "comment": "left elbow"
+   },
+   {
+    "type": "rod",
+    "a": [
+     16.5,
+     30.5,
+     -1.0
+    ],
+    "b": [
+     10.5,
+     29.0,
+     -3.0
+    ],
+    "r": 0.45,
+    "color": [
+     235,
+     235,
+     240
+    ],
+    "metal": 0.4,
+    "rough": 0.3,
+    "comment": "left wrist"
+   },
+   {
+    "type": "rod",
+    "a": [
+     10.5,
+     29.0,
+     -3.0
+    ],
+    "b": [
+     20.4,
+     46.4,
+     -5.0
+    ],
+    "r": 0.45,
+    "color": [
+     235,
+     235,
+     240
+    ],
+    "metal": 0.4,
+    "rough": 0.3,
+    "comment": "left lower arm (dips)"
+   },
+   {
+    "type": "sphere",
+    "c": [
+     20.4,
+     46.4,
+     -5.0
+    ],
+    "r": 1.6,
+    "color": [
+     140,
+     142,
+     148
+    ],
+    "metal": 0.6,
+    "rough": 0.35,
+    "comment": "left lower claw"
+   },
+   {
+    "type": "rod",
+    "a": [
+     28.5,
+     38.0,
+     -1.0
+    ],
+    "b": [
+     23.6,
+     42.9,
+     -3.5
+    ],
+    "r": 0.45,
+    "color": [
+     235,
+     235,
+     240
+    ],
+    "metal": 0.4,
+    "rough": 0.3,
+    "comment": "left brace"
+   },
+   {
+    "type": "rod",
+    "a": [
+     53.8,
+     30.0,
+     0.5
+    ],
+    "b": [
+     58.8,
+     30.0,
+     1.0
+    ],
+    "r": 0.6,
+    "color": [
+     235,
+     235,
+     240
+    ],
+    "metal": 0.4,
+    "rough": 0.3,
+    "comment": "right shoulder strut"
+   },
+   {
+    "type": "sphere",
+    "c": [
+     58.8,
+     30.0,
+     1.0
+    ],
+    "r": 1.6,
+    "color": [
+     140,
+     142,
+     148
+    ],
+    "metal": 0.6,
+    "rough": 0.35,
+    "comment": "right shoulder joint"
+   },
+   {
+    "type": "rod",
+    "a": [
+     58.8,
+     30.0,
+     1.0
+    ],
+    "b": [
+     58.8,
+     15.0,
+     7.0
+    ],
+    "r": 0.45,
+    "color": [
+     235,
+     235,
+     240
+    ],
+    "metal": 0.4,
+    "rough": 0.3,
+    "comment": "right upper arm (rises)"
+   },
+   {
+    "type": "sphere",
+    "c": [
+     58.8,
+     18.0,
+     5.8
+    ],
+    "r": 1.2,
+    "color": [
+     140,
+     142,
+     148
+    ],
+    "metal": 0.6,
+    "rough": 0.35,
+    "comment": "right upper joint"
+   },
+   {
+    "type": "sphere",
+    "c": [
+     58.8,
+     14.6,
+     7.2
+    ],
+    "r": 1.3,
+    "color": [
+     140,
+     142,
+     148
+    ],
+    "metal": 0.6,
+    "rough": 0.35,
+    "comment": "right upper claw"
+   },
+   {
+    "type": "rod",
+    "a": [
+     58.8,
+     30.0,
+     1.0
+    ],
+    "b": [
+     64.3,
+     30.5,
+     -1.0
+    ],
+    "r": 0.5,
+    "color": [
+     235,
+     235,
+     240
+    ],
+    "metal": 0.4,
+    "rough": 0.3,
+    "comment": "right forearm"
+   },
+   {
+    "type": "sphere",
+    "c": [
+     64.3,
+     30.5,
+     -1.0
+    ],
+    "r": 1.5,
+    "color": [
+     140,
+     142,
+     148
+    ],
+    "metal": 0.6,
+    "rough": 0.35,
+    "comment": "right elbow"
+   },
+   {
+    "type": "rod",
+    "a": [
+     64.3,
+     30.5,
+     -1.0
+    ],
+    "b": [
+     70.3,
+     29.0,
+     -3.0
+    ],
+    "r": 0.45,
+    "color": [
+     235,
+     235,
+     240
+    ],
+    "metal": 0.4,
+    "rough": 0.3,
+    "comment": "right wrist"
+   },
+   {
+    "type": "rod",
+    "a": [
+     70.3,
+     29.0,
+     -3.0
+    ],
+    "b": [
+     60.4,
+     46.4,
+     -5.0
+    ],
+    "r": 0.45,
+    "color": [
+     235,
+     235,
+     240
+    ],
+    "metal": 0.4,
+    "rough": 0.3,
+    "comment": "right lower arm (dips)"
+   },
+   {
+    "type": "sphere",
+    "c": [
+     60.4,
+     46.4,
+     -5.0
+    ],
+    "r": 1.6,
+    "color": [
+     140,
+     142,
+     148
+    ],
+    "metal": 0.6,
+    "rough": 0.35,
+    "comment": "right lower claw"
+   },
+   {
+    "type": "rod",
+    "a": [
+     52.3,
+     38.0,
+     -1.0
+    ],
+    "b": [
+     57.199999999999996,
+     42.9,
+     -3.5
+    ],
+    "r": 0.45,
+    "color": [
+     235,
+     235,
+     240
+    ],
+    "metal": 0.4,
+    "rough": 0.3,
+    "comment": "right brace"
+   }
+  ]
+ },
+ "dakvi_body": {
+  "size": [
+   80,
+   80
+  ],
+  "comment": "dakvi without the arms: rendered in 3D, arms drawn per frame from the original by scripts/arms_overlay.py",
+  "parts": [
+   {
+    "type": "sphere",
+    "c": [
+     40.4,
+     32.1,
+     0
+    ],
+    "r": 14.3,
+    "color": [
+     205,
+     208,
+     215
+    ],
+    "metal": 0.85,
+    "rough": 0.18,
+    "comment": "hull sphere"
+   },
+   {
+    "type": "rod",
+    "a": [
+     40.4,
+     44,
+     0
+    ],
+    "b": [
+     40.4,
+     66,
+     0
+    ],
+    "r": 4.0,
+    "color": [
+     205,
+     208,
+     215
+    ],
+    "metal": 0.8,
+    "rough": 0.25,
+    "comment": "tail boom"
+   },
+   {
+    "type": "rod",
+    "a": [
+     40.4,
+     44,
+     4.2
+    ],
+    "b": [
+     40.4,
+     66,
+     4.2
+    ],
+    "r": 0.6,
+    "color": [
+     90,
+     40,
+     160
+    ],
+    "metal": 0.2,
+    "rough": 0.4,
+    "comment": "tail stripe"
+   },
+   {
+    "type": "torus",
+    "c": [
+     40.4,
+     65.5,
+     0
+    ],
+    "R": 4.1,
+    "r": 0.8,
+    "color": [
+     140,
+     142,
+     148
+    ],
+    "metal": 0.6,
+    "rough": 0.3,
+    "comment": "tail cap"
+   },
+   {
+    "type": "cone",
+    "base": [
+     40.4,
+     19,
+     0
+    ],
+    "tip": [
+     40.4,
+     12.5,
+     0
+    ],
+    "r": 1.0,
+    "color": [
+     200,
+     20,
+     60
+    ],
+    "metal": 0.3,
+    "rough": 0.35,
+    "comment": "nose spike"
+   }
+  ]
  }
 }

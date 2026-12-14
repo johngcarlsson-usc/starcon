@@ -57,5 +57,8 @@
  },
  "lk_sa": {
   "route": "primitives"
+ },
+ "dakvi": {
+  "route": "primitives"
  }
 }

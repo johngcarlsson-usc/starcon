@@ -40,6 +40,9 @@ def parse():
     ap.add_argument("--out")
     ap.add_argument("--yaw", type=float, default=0.0)
     ap.add_argument("--no-fit", action="store_true")
+    ap.add_argument("--px", action="store_true",
+                    help="model is in original sprite pixels around the canvas centre "
+                         "(build_primitives.py): scale by the HD factor, no bbox fit")
     ap.add_argument("--engine", default="eevee", choices=["eevee", "cycles"])
     ap.add_argument("--samples", type=int, default=64)
     ap.add_argument("--frames", default="")
@@ -170,7 +173,13 @@ def main():
     root.rotation_euler = (0, 0, math.radians(a.yaw))
     bpy.context.view_layer.update()
 
-    if not a.no_fit:
+    if a.px:
+        k = info["scale"]
+        root.scale = (k, k, k)
+        bpy.context.view_layer.update()
+        lo, hi = world_bbox(meshes)
+        root.location = (0, 0, -hi.z)
+    elif not a.no_fit:
         lo, hi = world_bbox(meshes)
         x0, y0, x1, y1 = info["orig_bbox"]  # pixels, image coords (y down), 1x
         k = info["scale"]
