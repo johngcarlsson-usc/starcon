@@ -68,7 +68,7 @@ impl Plugin for FxLabPlugin {
     }
 }
 
-fn additive(descriptor: &mut RenderPipelineDescriptor) {
+pub(crate) fn additive(descriptor: &mut RenderPipelineDescriptor) {
     if let Some(f) = descriptor.fragment.as_mut() {
         for t in f.targets.iter_mut().flatten() {
             t.blend = Some(BlendState {
@@ -157,7 +157,7 @@ enum Img {
 }
 
 #[derive(Resource)]
-struct FxKit {
+pub struct FxKit {
     dot: Handle<Image>,
     goo: Handle<Image>,
     smoke: [Handle<Image>; 4],
@@ -1666,6 +1666,77 @@ fn shot_fx(
         }
     }
     seen.retain(|e, _| alive.contains(e));
+}
+
+/// A one-off sprite particle for effects outside this module (the hyper
+/// combos): a soft dot / spark streak, or a smoke puff.
+#[derive(Clone, Copy)]
+pub struct Ember {
+    pub life: f32,
+    pub size0: f32,
+    pub size1: f32,
+    pub col0: LinearRgba,
+    pub col1: LinearRgba,
+    pub damp: f32,
+    /// Stretch along velocity per unit speed (0 = round).
+    pub stretch: f32,
+    pub spin: f32,
+    pub fade_in: f32,
+    /// Pull toward a point with this strength.
+    pub attract: Option<(Vec2, f32)>,
+    /// Smoke puff (variant 0..3) instead of a soft dot.
+    pub smoke: Option<u8>,
+    pub z: f32,
+}
+
+impl Default for Ember {
+    fn default() -> Self {
+        let b = BitSpec::default();
+        Self {
+            life: b.life,
+            size0: b.size0,
+            size1: b.size1,
+            col0: b.col0,
+            col1: b.col1,
+            damp: b.damp,
+            stretch: 0.0,
+            spin: 0.0,
+            fade_in: 0.0,
+            attract: None,
+            smoke: None,
+            z: b.z,
+        }
+    }
+}
+
+/// Spawn one [`Ember`] (render only).
+pub fn spawn_ember(commands: &mut Commands, kit: &FxKit, pos: Vec2, vel: Vec2, e: Ember) {
+    let spec = BitSpec {
+        img: e.smoke.map_or(Img::Dot, Img::Smoke),
+        life: e.life,
+        size0: e.size0,
+        size1: e.size1,
+        col0: e.col0,
+        col1: e.col1,
+        fade_in: e.fade_in,
+        damp: e.damp,
+        stretch: e.stretch,
+        spin: e.spin,
+        attract: e.attract,
+        trail: None,
+        z: e.z,
+    };
+    let angle = hash2(pos.x, pos.y, e.life) * std::f32::consts::TAU;
+    commands.spawn((
+        Sprite { image: kit.img(spec.img), color: Color::NONE, custom_size: Some(Vec2::splat(spec.size0)), ..default() },
+        Transform::from_translation(pos.extend(spec.z)),
+        FxBit { spec, vel, age: 0.0, trail_acc: 0.0, angle },
+    ));
+}
+
+/// A point light that lights up nearby hulls, with its own decay time.
+pub fn spawn_light_decay(commands: &mut Commands, at: Vec2, color: Vec3, radius: f32, peak: f32, decay: f32) {
+    commands.spawn(FxLight { env: Env { peak, rise: 0.01, decay }, age: 0.0, pos: at, color, radius });
 }
 
 /// Plain blast light for big generic explosions, so heavy hits light up

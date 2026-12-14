@@ -54,6 +54,8 @@ use crate::rollback::{SimDespawnExt, SimTick};
 use crate::ship::{Crew, Ship, ShipClass};
 use crate::starfield::ZoomState;
 
+mod hypers;
+
 /// One sim tick in seconds (`crate::rollback::SIM_DT`, 1/64 s).
 const DT: f32 = 1.0 / 64.0;
 
@@ -368,15 +370,18 @@ pub struct MyconOrbit {
     pub pos: Vec2,
 }
 
-/// A spinning F.R.I.E.D. blade spawned by the Kohr-Ah ultimate.
-/// Owned-projectile-ish: damages on contact, but also accelerates
-/// outward radially over its lifetime so the kill zone expands.
+/// A Kohr-Ah spinning blade mine swept up by the Kohr-Ah hyper combo
+/// (one the Marauder had already laid, or one of the extra blades the
+/// combo plants across the arena). While the combo charges it glows in
+/// place; on release it is flung at `speed` toward the enemy and steers
+/// onto it (`hypers::tick_kohrah_blades`).
 #[derive(Component, Debug, Clone)]
 pub struct KohrAhBlade {
     pub owner: Entity,
-    pub dir: Vec2,
+    /// Launch speed (wu/s); 0 until launched.
     pub speed: f32,
-    pub lifetime_s: f32,
+    /// Planted by the combo (true) rather than laid by the primary.
+    pub planted: bool,
 }
 
 /// Which captain's ultimate is currently playing. Drives portrait /
@@ -429,10 +434,9 @@ pub enum UltimateVariant {
     /// extreme recoil — the Mauler's signature kickback amplified
     /// to "fling the ship halfway across the arena" levels.
     Druuge,
-    /// Kohr-Ah: Sanctified Slaughter. Twelve F.R.I.E.D. saw
-    /// blades emit outward in a 360° radial pattern from the
-    /// spinning Marauder. The blades persist and accelerate so
-    /// the kill zone keeps expanding.
+    /// Kohr-Ah: Sanctified Slaughter. Every spinning blade mine the
+    /// Marauder has laid, plus eight more planted evenly across the
+    /// arena, glows hot and is then flung at the enemy at high speed.
     KohrAh,
     /// Mycon: Plasma Hurricane. Eight plasmoids orbit the Podship
     /// in a tightening spiral during the buildup, then launch as
@@ -462,6 +466,8 @@ pub enum UltimateVariant {
     // changes. Safe to ship while the real per-ship cinematics get
     // designed. Mapped via `variant_for_class` and run through
     // `UltimatePhase::GenericFlourish` for the post-zoom-out beat.
+    /// Ur-Quan Kzer-Za: one thick sustained column of fusion flame
+    /// straight out of the Dreadnought's nose (see `hypers`).
     KzerZa,
     Ilwrath,
     Vux,
@@ -471,6 +477,8 @@ pub enum UltimateVariant {
     Utwig,
     ZoqFotPik,
     Orz,
+    /// Umgah: a forward antimatter blast — narrower, shorter and
+    /// weaker than the Kzer-Za column (see `hypers`).
     Umgah,
     Melnorme,
 }
@@ -573,11 +581,22 @@ pub enum UltimatePhase {
     /// the ship.
     DruugeBarrage,
     // ---- Kohr-Ah sanctified slaughter ----
-    /// Paused. Ship spins faster and faster as blades sharpen.
+    /// Paused. Every laid blade mine is swept up, eight more are
+    /// planted across the arena, and they all glow hot in place.
     KohrAhSharpening,
-    /// Unpaused. Twelve saw projectiles emit in a 360° pattern,
-    /// each accelerating outward over time.
+    /// Unpaused. The blades are flung at the enemy at high speed and
+    /// steer onto it.
     KohrAhSlaughter,
+    // ---- Kzer-Za fusion column ----
+    /// Paused. Energy gathers at the Dreadnought's nose.
+    KzerZaCharging,
+    /// Unpaused. The column of flame fires straight ahead.
+    KzerZaBeam,
+    // ---- Umgah antimatter blast ----
+    /// Paused. Antimatter gathers at the Drone's nose.
+    UmgahCharging,
+    /// Unpaused. The antimatter beam fires straight ahead.
+    UmgahBlast,
     // ---- Mycon plasma hurricane ----
     /// Paused. Eight plasmoids spawn orbiting the ship in a
     /// tightening spiral, glowing brighter as they close in.
@@ -612,9 +631,8 @@ pub enum UltimatePhase {
     /// again. The 2× scale is permanent (not restored on exit).
     AlaryGrowing,
     /// Unpaused. Cinematic-only finale shared by the placeholder
-    /// variants (`KzerZa`, `Ilwrath`, `Vux`, `Supox`, `Syreen`,
-    /// `Androsynth`, `Utwig`, `ZoqFotPik`, `Orz`, `Umgah`,
-    /// `Melnorme`). No spawns, no damage — the portrait has
+    /// variants (`Ilwrath`, `Vux`, `Supox`, `Syreen`, `Androsynth`,
+    /// `Utwig`, `ZoqFotPik`, `Orz`, `Melnorme`). No spawns, no damage — the portrait has
     /// already faded out at the end of zoom-out, so this is just
     /// a short tail where time has resumed and the cinematic
     /// settles back into normal play before exiting.
@@ -803,6 +821,7 @@ fn install_time_freeze(app: &mut App) {
 impl Plugin for UltimatePlugin {
     fn build(&self, app: &mut App) {
         install_time_freeze(app);
+        hypers::build(app);
         app.add_plugins((
             Material2dPlugin::<PortraitMaterial>::default(),
             Material2dPlugin::<GlowMaterial>::default(),
@@ -865,8 +884,6 @@ impl Plugin for UltimatePlugin {
                 tick_slylandro_launched,
                 tick_mycon_release,
                 tick_druuge_barrage,
-                tick_kohrah_spawn,
-                tick_kohrah_blades,
                 tick_yehat_orb,
             )
                 .run_if(crate::netcode::role_is_authoritative),
@@ -1168,11 +1185,8 @@ const DRUUGE_SHOT_INTERVAL_S: f32 = 0.22;
 const DRUUGE_RECOIL_IMPULSE: f32 = 220.0;
 
 // -- Kohr-Ah Sanctified Slaughter --
-const KOHRAH_SHARPEN_S: f32 = 0.55;
-const KOHRAH_SLAUGHTER_S: f32 = 2.4;
-const KOHRAH_BLADE_COUNT: usize = 12;
-/// Acceleration outward applied to each blade per second (wu/s²).
-const KOHRAH_BLADE_ACCEL: f32 = 240.0;
+const KOHRAH_SHARPEN_S: f32 = hypers::KOHRAH_SHARPEN_S;
+const KOHRAH_SLAUGHTER_S: f32 = hypers::KOHRAH_SLAUGHTER_S;
 
 // -- Mycon Plasma Hurricane --
 const MYCON_GATHER_S: f32 = 0.95;
@@ -1302,6 +1316,8 @@ fn variant_for_class(class: ShipClass) -> UltimateVariant {
         ShipClass::Mmrxf => UltimateVariant::Mmrnmhrm,
         ShipClass::Druma => UltimateVariant::Druuge,
         ShipClass::Kohma => UltimateVariant::KohrAh,
+        ShipClass::Kzedr => UltimateVariant::KzerZa,
+        ShipClass::Umgdr => UltimateVariant::Umgah,
         ShipClass::Mycpo => UltimateVariant::Mycon,
         ShipClass::Thrto => UltimateVariant::Thraddash,
         ShipClass::Chmav => UltimateVariant::Chmmr,
@@ -1309,7 +1325,6 @@ fn variant_for_class(class: ShipClass) -> UltimateVariant {
         // Cinematic-only placeholders. Each gets its own variant so
         // portrait + voice + schwing are class-specific, and the
         // `GenericFlourish` finale keeps the cinematic harmless.
-        ShipClass::Kzedr => UltimateVariant::KzerZa,
         ShipClass::Ilwav => UltimateVariant::Ilwrath,
         ShipClass::Vuxin => UltimateVariant::Vux,
         ShipClass::Supbl => UltimateVariant::Supox,
@@ -1318,7 +1333,6 @@ fn variant_for_class(class: ShipClass) -> UltimateVariant {
         ShipClass::Utwju => UltimateVariant::Utwig,
         ShipClass::Zfpst => UltimateVariant::ZoqFotPik,
         ShipClass::Orzne => UltimateVariant::Orz,
-        ShipClass::Umgdr => UltimateVariant::Umgah,
         ShipClass::Meltr => UltimateVariant::Melnorme,
         // Arilou is the original fallback; keep it explicit.
         ShipClass::Arisk => UltimateVariant::Arilou,
@@ -1393,6 +1407,8 @@ pub fn phase_freezes(phase: UltimatePhase) -> bool {
             | MmrxfTransform
             | DruugeCharging
             | KohrAhSharpening
+            | KzerZaCharging
+            | UmgahCharging
             | MyconGathering
             | ThraddashIgniting
             | ChmmrCharging
@@ -1433,6 +1449,10 @@ fn phase_total_s(phase: UltimatePhase) -> f32 {
         DruugeBarrage => DRUUGE_BARRAGE_S,
         KohrAhSharpening => KOHRAH_SHARPEN_S,
         KohrAhSlaughter => KOHRAH_SLAUGHTER_S,
+        KzerZaCharging => hypers::KZER.charge_s,
+        KzerZaBeam => hypers::KZER.beam_s,
+        UmgahCharging => hypers::UMGAH.charge_s,
+        UmgahBlast => hypers::UMGAH.beam_s,
         MyconGathering => MYCON_GATHER_S,
         MyconHurricane => MYCON_HURRICANE_S,
         ThraddashIgniting => THRADDASH_IGNITE_S,
@@ -1476,12 +1496,13 @@ fn next_phase(phase: UltimatePhase, variant: UltimateVariant) -> Option<Ultimate
         (P::DramaticZoomOut, V::Thraddash) => P::ThraddashIgniting,
         (P::DramaticZoomOut, V::Chmmr) => P::ChmmrCharging,
         (P::DramaticZoomOut, V::Alary) => P::AlaryGrowing,
+        (P::DramaticZoomOut, V::KzerZa) => P::KzerZaCharging,
+        (P::DramaticZoomOut, V::Umgah) => P::UmgahCharging,
         // Placeholder variants: hand off to the shared
         // cinematic-only finale.
         (
             P::DramaticZoomOut,
-            V::KzerZa
-            | V::Ilwrath
+            V::Ilwrath
             | V::Vux
             | V::Supox
             | V::Syreen
@@ -1489,7 +1510,6 @@ fn next_phase(phase: UltimatePhase, variant: UltimateVariant) -> Option<Ultimate
             | V::Utwig
             | V::ZoqFotPik
             | V::Orz
-            | V::Umgah
             | V::Melnorme,
         ) => P::GenericFlourish,
         (P::EarthlingCharging, _) => P::EarthlingStretching,
@@ -1505,6 +1525,8 @@ fn next_phase(phase: UltimatePhase, variant: UltimateVariant) -> Option<Ultimate
         (P::MmrxfTransform, _) => P::MmrxfUnleashing,
         (P::DruugeCharging, _) => P::DruugeBarrage,
         (P::KohrAhSharpening, _) => P::KohrAhSlaughter,
+        (P::KzerZaCharging, _) => P::KzerZaBeam,
+        (P::UmgahCharging, _) => P::UmgahBlast,
         (P::MyconGathering, _) => P::MyconHurricane,
         (P::ThraddashIgniting, _) => P::ThraddashBurning,
         (P::ChmmrCharging, _) => P::ChmmrVolley,
@@ -4628,95 +4650,7 @@ fn tick_druuge_barrage(
 // Kohr-Ah — Sanctified Slaughter
 // ----------------------------------------------------------------
 
-/// On the first tick of KohrAhSlaughter, fan KOHRAH_BLADE_COUNT
-/// saw-blade projectiles out in a 360° pattern. Each is tagged
-/// with `KohrAhBlade` so `tick_kohrah_blades` accelerates them
-/// outward each frame for a continuously-expanding kill ring.
-fn tick_kohrah_spawn(
-    state: Res<UltimateState>,
-    mut commands: Commands,
-    assets: Res<AssetServer>,
-    sim_rand: crate::rng::SimRand,
-    ships: Query<(&Position, &Ship)>,
-) {
-    if state.variant != UltimateVariant::KohrAh
-        || state.phase != UltimatePhase::KohrAhSlaughter
-        // Once, on the phase's first tick.
-        || state.phase_ticks != 0
-    {
-        return;
-    }
-    let Some(p1) = state.player_entity else { return };
-    let Ok((pos, ship)) = ships.get(p1) else { return };
-    let world = pos.0;
-    let speed = 80.0 * crate::ship::SC2_VEL_SCALE;
-    let mut rng = sim_rand.keyed(
-        crate::rng::salt("ult_kohrah_blades"),
-        crate::rng::ship_key(ship.player_slot, world),
-    );
-    for i in 0..KOHRAH_BLADE_COUNT {
-        let theta = (i as f32) * std::f32::consts::TAU / KOHRAH_BLADE_COUNT as f32;
-        let theta = theta + rng.signed_unit() * 0.05;
-        let dir = Vec2::new(theta.cos(), theta.sin());
-        let init_angle = dir.y.atan2(dir.x) - std::f32::consts::FRAC_PI_2;
-        commands.spawn((
-            crate::ship::Projectile {
-                owner: p1,
-                damage: 4,
-                lifetime: KOHRAH_SLAUGHTER_S * 1.1,
-            },
-            KohrAhBlade {
-                owner: p1,
-                dir,
-                speed,
-                lifetime_s: KOHRAH_SLAUGHTER_S * 1.1,
-            },
-            Sprite {
-                image: assets.load("ships/kohma/sprites/shot_a01.png"),
-                color: Color::srgb(1.0, 0.85, 0.40),
-                custom_size: Some(Vec2::splat(28.0)),
-                ..default()
-            },
-            Transform::from_translation(world.extend(0.5)),
-            RigidBody::Dynamic,
-            Collider::circle(12.0),
-            Sensor,
-            Mass(0.4),
-            Position(world + dir * 30.0),
-            Rotation::radians(init_angle),
-            LinearVelocity(dir * speed),
-            // Visual: blade spins fast in place even as it
-            // translates outward.
-            AngularVelocity(18.0),
-            LinearDamping(0.0),
-            AngularDamping(0.0),
-            CollisionEventsEnabled,
-        ));
-    }
-}
-
-/// Each tick, accelerate every existing `KohrAhBlade` outward
-/// along its initial direction. Blades that have outlived their
-/// lifetime are despawned (the normal projectile lifetime tick
-/// also handles them, but this is a belt-and-braces cleanup).
-fn tick_kohrah_blades(
-    time: Res<Time>,
-    mut commands: Commands,
-    mut q: Query<(Entity, &mut KohrAhBlade, &mut LinearVelocity)>,
-) {
-    let dt = time.delta_secs();
-    for (e, mut blade, mut vel) in &mut q {
-        blade.lifetime_s -= dt;
-        if blade.lifetime_s <= 0.0 {
-            if let Ok(mut ec) = commands.get_entity(e) {
-                ec.sim_despawn();
-            }
-            continue;
-        }
-        blade.speed += KOHRAH_BLADE_ACCEL * dt;
-        vel.0 = blade.dir * blade.speed;
-    }
-}
+// The Kohr-Ah combo (blade sweep + launch) lives in `hypers`.
 
 // ----------------------------------------------------------------
 // Mycon — Plasma Hurricane
