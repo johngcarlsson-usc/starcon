@@ -35,7 +35,7 @@ impl Plugin for FxLabPlugin {
         ));
         app.add_systems(Startup, setup_kit)
             .add_systems(Update, (tick_shows, tick_bits, tick_glows, tick_lights, tick_flash, draw_arcs).chain())
-            .add_systems(Update, (ai_demo_start, demo_crew_cap))
+            .add_systems(Update, (ai_demo_start, demo_crew_cap, hide_hud))
             .add_systems(PostUpdate, demo_director.before(crate::starfield::apply_toroidal_render_offset))
             .add_systems(
                 PostUpdate,
@@ -387,6 +387,9 @@ struct FxDecor;
 #[derive(Component)]
 struct FxLabel;
 
+#[derive(Component)]
+struct FxLabelRoot;
+
 /// Lit overlay of a sprite: the overlay entity + its material.
 #[derive(Component)]
 struct FxLitBy {
@@ -665,6 +668,7 @@ fn run_lab(
                     ..default()
                 },
                 GlobalZIndex(60),
+                FxLabelRoot,
                 children![(Text::new(""), FxLabel, fonts.display(24.0), TextColor(Color::WHITE))],
             ));
         }
@@ -1424,11 +1428,37 @@ fn ai_demo_start(
     next.set(crate::AppState::InMatch);
 }
 
-fn demo_crew_cap(mut cap: Local<Option<Option<i32>>>, mut ships: Query<&mut crate::ship::Crew, Added<crate::ship::Ship>>) {
-    let cap = *cap.get_or_insert_with(|| crate::physics::url_param("demohp").and_then(|v| v.parse().ok()));
-    let Some(n) = cap else { return };
-    for mut crew in &mut ships {
-        crew.current = crew.current.min(n);
+/// `demohp=N` caps every ship's crew; `demotgt=N` caps only slot 2+
+/// (the target in a staged duel), so the attacker survives.
+fn demo_crew_cap(
+    mut caps: Local<Option<(Option<i32>, Option<i32>)>>,
+    mut ships: Query<(&crate::ship::Ship, &mut crate::ship::Crew), Added<crate::ship::Ship>>,
+) {
+    let (all, tgt) = *caps.get_or_insert_with(|| {
+        let p = |k| crate::physics::url_param(k).and_then(|v| v.parse().ok());
+        (p("demohp"), p("demotgt"))
+    });
+    for (ship, mut crew) in &mut ships {
+        let cap = if ship.player_slot >= 1 { tgt.or(all) } else { all };
+        if let Some(n) = cap {
+            crew.current = crew.current.min(n);
+        }
+    }
+}
+
+/// `nohud`: hide every top-level UI node (banners, panels, buttons) for
+/// clean captures; effect flashes and the lab label stay.
+fn hide_hud(
+    mut on: Local<Option<bool>>,
+    mut roots: Query<&mut Visibility, (With<Node>, Without<ChildOf>, Without<FxFlash>, Without<FxLabelRoot>)>,
+) {
+    if !*on.get_or_insert_with(|| crate::physics::url_param("nohud").is_some()) {
+        return;
+    }
+    for mut v in &mut roots {
+        if *v != Visibility::Hidden {
+            *v = Visibility::Hidden;
+        }
     }
 }
 
