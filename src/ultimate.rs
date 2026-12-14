@@ -3952,7 +3952,7 @@ fn spawn_mega_shell(commands: &mut Commands, assets: &AssetServer, owner: Entity
         ),
     ));
     if homing {
-        ec.insert(crate::ship::Homing { target: None, turn_rate: crate::ship::sc2_turning(4.0) });
+        ec.insert(crate::ship::Homing { target: None, turn_rate: crate::ship::sc2_turning(0.6) });
     }
     ec.id()
 }

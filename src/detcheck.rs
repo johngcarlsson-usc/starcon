@@ -136,6 +136,9 @@ pub struct ShipTestOpts {
     pub no_special: bool,
     /// The target holds fire during the fire phase (shot-vs-shot tests).
     pub target_fire: bool,
+    /// `mash`: from the hyper trigger on, hold FIRE and pulse SPECIAL
+    /// (to film a hyper combo's weapons whatever the phase).
+    pub mash: bool,
 }
 
 const PH_FIRE: u8 = 1;
@@ -174,6 +177,7 @@ impl ShipTestOpts {
                 "ult" => o.ult_tick = v.parse().ok(),
                 "nosp" => o.no_special = true,
                 "tfire" => o.target_fire = true,
+                "mash" => o.mash = true,
                 _ => {}
             }
         }
@@ -366,6 +370,12 @@ fn shiptest_script(o: &ShipTestOpts, t: u64, slot: usize) -> PlayerInput {
         }
         if o.turnr & bit != 0 {
             buttons |= INPUT_RIGHT;
+        }
+        if o.mash && o.ult_tick.is_some_and(|u| t >= u) {
+            buttons |= INPUT_FIRE;
+            if (t / 40) % 2 == 0 {
+                buttons |= INPUT_SPECIAL;
+            }
         }
         if o.no_special {
             buttons &= !INPUT_SPECIAL;
