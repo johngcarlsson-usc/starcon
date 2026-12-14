@@ -142,7 +142,9 @@ def ship_info(code: str) -> dict:
 # assets/legacy-dat/timewarp-2006/ships/shpiceco.dat, extracted with
 # artgen/tools/read_dat.py into artgen/sources/.
 ARTGEN_DIR = Path(__file__).resolve().parent.parent
-SOURCE_OVERRIDE = {"iceco": "sources/iceco/ship_base.png"}
+# lyrwa/vezba/rogsq/kolfl: ship_base.png is a weapon shot (SHOT_C00, SHOT_E01,
+# SHOT_A01, SHOT_A0x); the hull is SHIP_S01 in the same dat (audit 2026-12-13).
+SOURCE_OVERRIDE = {c: f"sources/{c}/ship_base.png" for c in ("iceco", "lyrwa", "vezba", "rogsq", "kolfl")}
 
 
 def rotation_frames(code: str) -> list[Path]:

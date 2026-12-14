@@ -81,22 +81,6 @@
    ]
   }
  ],
- "lyrwa": [
-  {
-   "op": "clipz",
-   "comment": "Hunyuan added a second ring crossing the flat one (gyroscope); cut it back to the flat ring",
-   "h": 0.05
-  },
-  {
-   "op": "ring",
-   "comment": "ring renders ~1 px thicker than the 3-4 px original; thin it",
-   "u": 0.5,
-   "v": 0.5,
-   "r0": 0.4,
-   "r1": 0.52,
-   "k": 0.72
-  }
- ],
  "radfi": [
   {
    "op": "ring",
@@ -107,13 +91,6 @@
    "r1": 0.52,
    "k": 0.55,
    "vmax": 0.55
-  }
- ],
- "vezba": [
-  {
-   "op": "scalez",
-   "comment": "Hunyuan built the U as tall walls; squash to a low armoured freighter",
-   "s": 0.4
   }
  ],
  "chmav@shot_b": [
