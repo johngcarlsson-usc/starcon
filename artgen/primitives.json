@@ -1,5 +1,5 @@
 {
- "_doc": "Ships built from exact primitives by build_primitives.py instead of Hunyuan. Coordinates in pixels of the original north frame (x right, y down, z up). Types: sphere (c, r, optional scale [sx,sy,sz]), rod (a, b, r), torus (c, R, r), cone (base, tip, r), box (c, size).",
+ "_doc": "Ships built from exact primitives by build_primitives.py instead of Hunyuan. Coordinates in pixels of the original north frame (x right, y down, z up). Types: sphere (c, r, optional scale [sx,sy,sz]), rod (a, b, r), torus (c, R, r), cone (base, tip, r), box (c, size), hull (points: convex hull of [x,y,z]).",
  "spael": {
   "size": [
    72,
@@ -3490,6 +3490,323 @@
     "metal": 0.75,
     "rough": 0.25,
     "comment": "right arm joint"
+   }
+  ]
+ },
+ "fopsl": {
+  "size": [
+   85,
+   85
+  ],
+  "comment": "two faceted blades joined by a crossbar with a yellow V; open slot front and rear (Hunyuan filled the rear slot with a fuselage)",
+  "parts": [
+   {
+    "type": "hull",
+    "points": [
+     [
+      30.5,
+      4,
+      -1.0
+     ],
+     [
+      30.5,
+      4,
+      1.0
+     ],
+     [
+      12,
+      60,
+      -1.0
+     ],
+     [
+      12,
+      60,
+      1.0
+     ],
+     [
+      30.5,
+      78.5,
+      -1.0
+     ],
+     [
+      30.5,
+      78.5,
+      1.0
+     ],
+     [
+      31,
+      78.5,
+      -1.0
+     ],
+     [
+      31,
+      78.5,
+      1.0
+     ],
+     [
+      31,
+      4,
+      -1.0
+     ],
+     [
+      31,
+      4,
+      1.0
+     ],
+     [
+      30.5,
+      6,
+      -4.5
+     ],
+     [
+      30.5,
+      6,
+      4.5
+     ],
+     [
+      26,
+      22,
+      -4.5
+     ],
+     [
+      26,
+      22,
+      4.5
+     ],
+     [
+      22,
+      44,
+      -4.5
+     ],
+     [
+      22,
+      44,
+      4.5
+     ],
+     [
+      21,
+      60,
+      -4.5
+     ],
+     [
+      21,
+      60,
+      4.5
+     ],
+     [
+      28,
+      74,
+      -4.5
+     ],
+     [
+      28,
+      74,
+      4.5
+     ]
+    ],
+    "color": [
+     150,
+     153,
+     162
+    ],
+    "metal": 0.6,
+    "rough": 0.3,
+    "comment": "left blade"
+   },
+   {
+    "type": "hull",
+    "points": [
+     [
+      50.0,
+      4,
+      -1.0
+     ],
+     [
+      50.0,
+      4,
+      1.0
+     ],
+     [
+      68.5,
+      60,
+      -1.0
+     ],
+     [
+      68.5,
+      60,
+      1.0
+     ],
+     [
+      50.0,
+      78.5,
+      -1.0
+     ],
+     [
+      50.0,
+      78.5,
+      1.0
+     ],
+     [
+      49.5,
+      78.5,
+      -1.0
+     ],
+     [
+      49.5,
+      78.5,
+      1.0
+     ],
+     [
+      49.5,
+      4,
+      -1.0
+     ],
+     [
+      49.5,
+      4,
+      1.0
+     ],
+     [
+      50.0,
+      6,
+      -4.5
+     ],
+     [
+      50.0,
+      6,
+      4.5
+     ],
+     [
+      54.5,
+      22,
+      -4.5
+     ],
+     [
+      54.5,
+      22,
+      4.5
+     ],
+     [
+      58.5,
+      44,
+      -4.5
+     ],
+     [
+      58.5,
+      44,
+      4.5
+     ],
+     [
+      59.5,
+      60,
+      -4.5
+     ],
+     [
+      59.5,
+      60,
+      4.5
+     ],
+     [
+      52.5,
+      74,
+      -4.5
+     ],
+     [
+      52.5,
+      74,
+      4.5
+     ]
+    ],
+    "color": [
+     150,
+     153,
+     162
+    ],
+    "metal": 0.6,
+    "rough": 0.3,
+    "comment": "right blade"
+   },
+   {
+    "type": "box",
+    "c": [
+     40.25,
+     42.5,
+     0
+    ],
+    "size": [
+     19.0,
+     9.0,
+     4.0
+    ],
+    "color": [
+     150,
+     153,
+     162
+    ],
+    "metal": 0.6,
+    "rough": 0.3,
+    "comment": "crossbar"
+   },
+   {
+    "type": "rod",
+    "a": [
+     32,
+     38.5,
+     2.3
+    ],
+    "b": [
+     39.5,
+     43.5,
+     2.3
+    ],
+    "r": 1.1,
+    "color": [
+     235,
+     215,
+     30
+    ],
+    "metal": 0.2,
+    "rough": 0.35,
+    "comment": "yellow V"
+   },
+   {
+    "type": "rod",
+    "a": [
+     39.5,
+     43.5,
+     2.3
+    ],
+    "b": [
+     47.5,
+     38.5,
+     2.3
+    ],
+    "r": 1.1,
+    "color": [
+     235,
+     215,
+     30
+    ],
+    "metal": 0.2,
+    "rough": 0.35,
+    "comment": "yellow V"
+   },
+   {
+    "type": "sphere",
+    "c": [
+     39.5,
+     43.5,
+     2.3
+    ],
+    "r": 1.1,
+    "color": [
+     235,
+     215,
+     30
+    ],
+    "metal": 0.2,
+    "rough": 0.35,
+    "comment": "V joint"
    }
   ]
  }

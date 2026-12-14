@@ -58,6 +58,8 @@ def main():
         elif t == "box":  # c (centre), size [sx, sy, sz] in sprite px, optional bevel-free
             m = trimesh.creation.box(extents=s["size"])
             m.apply_translation(P(s["c"]))
+        elif t == "hull":  # convex hull of points [x, y, z] in sprite px: faceted blades, wedges
+            m = trimesh.convex.convex_hull(np.array([P(q) for q in s["points"]]))
         elif t == "cone":
             a, b = P(s["base"]), P(s["tip"])
             m = trimesh.creation.cone(radius=s["r"], height=np.linalg.norm(b - a), sections=48)

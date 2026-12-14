@@ -78,5 +78,8 @@
  },
  "alabc": {
   "clamp": 6
+ },
+ "fopsl": {
+  "route": "primitives"
  }
 }
