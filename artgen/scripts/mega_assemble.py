@@ -14,6 +14,7 @@ Renders two views from one simulation sampled at 240 frames/s:
 """
 
 import argparse
+import json
 import math
 import random
 import sys
@@ -152,12 +153,99 @@ def import_ship():
     return root
 
 
+def export(objs, flights, flashes, ship, variant):
+    """Game assets in assets/ships_hd/mmrxf/mega/ (see README.md there)."""
+    sc = bpy.context.scene
+    dest = mm.HD / "mmrxf" / "mega"
+    dest.mkdir(parents=True, exist_ok=True)
+    ship.hide_render = True
+    for o in ship.children_recursive:
+        o.hide_render = True
+    for fo, _, _ in flashes.values():
+        fo.hide_render = True
+    cd = bpy.data.cameras.new("exp")
+    cd.type = "ORTHO"
+    cd.clip_end = 5000
+    cam = bpy.data.objects.new("exp", cd)
+    cam.location = (0, 0, 1500)
+    sc.collection.objects.link(cam)
+    sc.camera = cam
+    info = {p[0]: p for p in mm.PIECES}
+    pieces = []
+    for f in flights:
+        o = objs[f.name]
+        for q in objs.values():
+            q.hide_render = q is not o
+        o.matrix_world = Matrix.Identity(4)
+        bpy.context.view_layer.update()
+        r2 = max(math.hypot(v.co.x, v.co.y) for v in o.data.vertices)
+        r3 = max(v.co.length for v in o.data.vertices)
+        d = dest / f.name
+        (d / "fly").mkdir(parents=True, exist_ok=True)
+        # 1. landed: 64 rotation frames about the attach point
+        units = 2 * math.ceil(r2 + 2)
+        setup_render(units * mm.SCALE, units * mm.SCALE, "eevee", 64)
+        sc.render.film_transparent = True
+        cd.ortho_scale = units
+        for i in range(64):
+            o.matrix_world = Matrix.Rotation(-math.radians(i * 5.625), 4, "Z")
+            sc.render.filepath = str(d / f"r{i:02d}.png")
+            bpy.ops.render.render(write_still=True)
+        # 2. fly-in: the 3D tumble, one frame per 1/60 s, ship-local and
+        # north-up (the game rotates it with the ship), centred on the piece
+        funits = 2 * math.ceil(r3 + 2)
+        setup_render(funits * mm.SCALE, funits * mm.SCALE, "eevee", 32)
+        sc.render.film_transparent = True
+        cd.ortho_scale = funits
+        track = []
+        n = round((f.t_hit - f.t0) * 60)
+        for k in range(n):
+            t = f.t0 + k / 60
+            p, q = f.state(t, Matrix.Identity(4))
+            o.matrix_world = q.to_matrix().to_4x4()
+            sc.render.filepath = str(d / "fly" / f"f{k:02d}.png")
+            bpy.ops.render.render(write_still=True)
+            track.append([round(t, 4), round(p.x, 1), round(p.y, 1), round(p.z, 1)])
+        name, _, attach, layer, weapon, hit_r, hp = info[f.name]
+        pieces.append({
+            "name": name, "attach": list(attach), "layer": layer, "weapon": weapon,
+            "hit_radius": hit_r, "hp": hp,
+            "rot_canvas_px": units * mm.SCALE, "fly_canvas_px": funits * mm.SCALE,
+            "t_start": round(f.t0, 4), "t_impact": f.t_hit,
+            "impact_dir": [round(-f.n.x, 3), round(-f.n.y, 3), round(-f.n.z, 3)],
+            "flash_at": [round(c, 1) for c in (f.A + f.n * 4)],
+            "fly": track,
+        })
+    # 3. ship recoil, sampled at 60 Hz: offset (px) and yaw (deg)
+    recoil = []
+    for k in range(round((TOTAL + 0.5) * 60) + 1):
+        t = k / 60
+        R = rig_matrix(t, flights)
+        tr = R.to_translation()
+        yaw = math.degrees(R.to_euler("ZXY").z)
+        recoil.append([round(t, 4), round(tr.x, 2), round(tr.y, 2), round(yaw, 3)])
+    mani = {
+        "ship": "mmrxf", "variant": "hammerhead", "duration_s": TOTAL,
+        "units": "original sprite px (the Mmrnmhrm hull is 80 x 80); HD frames are 2 px per unit",
+        "axes": "ship-local: +x right, +y forward (nose), +z up out of the screen; origin = ship pivot",
+        "rotation_frames": "r00-r63: landed piece, frame i = heading rotated i * 5.625 deg clockwise, pivot at canvas centre = attach point",
+        "fly_frames": "fly/fNN.png at 60 fps from t_start: the tumble, drawn in ship-local orientation (rotate with the ship); fly[k] = [t, x, y, z]; suggested draw scale 1 + z / 500 (height), z-order above landed pieces",
+        "draw_order": "layer ascending; the ship's own sprite below layer 1. Pieces fully cover the hull in either form.",
+        "impact": "at t_impact the piece switches to its rotation frames; flash/ frames centred at flash_at (100 ms)",
+        "recoil": "add [dx, dy] (ship-local) and yaw to the ship and every landed piece; [t, dx, dy, yaw_deg] at 60 Hz",
+        "pieces": pieces, "recoil": recoil,
+    }
+    (dest / "manifest.json").write_text(json.dumps(mani, indent=1) + "\n")
+
+
 def main():
     argv = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
     ap = argparse.ArgumentParser()
     ap.add_argument("--variant", default="b")
     ap.add_argument("--still", action="store_true", help="a few cine frames only")
     ap.add_argument("--seed", type=int, default=7)
+    ap.add_argument("--export", action="store_true",
+                    help="game assets: per-piece rotation sets, fly-in tumble frames, tracks, manifest")
     a = ap.parse_args(argv)
     bpy.ops.wm.read_factory_settings(use_empty=True)
     mm.M = mm.make_materials()
@@ -212,6 +300,10 @@ def main():
                 em.inputs["Strength"].default_value = 40 * (1 - k)
             else:
                 fo.hide_render = True
+
+    if a.export:
+        export(objs, flights, flashes, ship, a.variant)
+        return
 
     # cameras
     cd = bpy.data.cameras.new("cine")
