@@ -105,5 +105,8 @@
  },
  "trige": {
   "route": "primitives"
+ },
+ "uosli": {
+  "route": "primitives"
  }
 }
