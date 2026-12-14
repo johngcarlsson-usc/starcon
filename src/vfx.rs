@@ -415,7 +415,7 @@ struct RecentBooms(Vec<(Vec2, f32)>);
 /// the explosion a shot leaves behind can take its colour.
 #[derive(Resource, Default)]
 struct ShotColors {
-    shots: Vec<(Vec2, u8)>,
+    shots: Vec<(Vec2, u8, Option<crate::ship::ShipClass>)>,
     by_image: std::collections::HashMap<AssetId<Image>, u8>,
 }
 
@@ -463,11 +463,12 @@ fn image_palette(img: &Image) -> u8 {
 fn track_shot_colors(
     images: Res<Assets<Image>>,
     mut colors: ResMut<ShotColors>,
-    shots: Query<(&avian2d::prelude::Position, &Sprite), With<crate::ship::Projectile>>,
+    shots: Query<(&avian2d::prelude::Position, &Sprite, &crate::ship::Projectile)>,
+    owners: Query<&crate::ship::ShipClass>,
 ) {
     let ShotColors { shots: list, by_image } = &mut *colors;
     list.clear();
-    for (xf, sprite) in &shots {
+    for (xf, sprite, proj) in &shots {
         let id = sprite.image.id();
         let base = match by_image.get(&id) {
             Some(p) => *p,
@@ -482,7 +483,7 @@ fn track_shot_colors(
         };
         // A tinted sprite reads as its tint.
         let pal = palette_for_color(sprite.color, base);
-        list.push((xf.0, pal));
+        list.push((xf.0, pal, owners.get(proj.owner).ok().copied()));
     }
 }
 
@@ -513,17 +514,18 @@ fn explosion_bursts(
         xf.translation.x = shown.x;
         xf.translation.y = shown.y;
         let r = sprite.custom_size.map(|s| s.x / 3.0).unwrap_or(24.0);
+        let shot = colors
+            .shots
+            .iter()
+            .map(|(p, c, k)| (p.distance_squared(at), *c, *k))
+            .filter(|(d, _, _)| *d < 45.0 * 45.0)
+            .min_by(|a, b| a.0.total_cmp(&b.0));
         let pal = match style {
             Some(s) => s.0 as usize,
-            None => colors
-                .shots
-                .iter()
-                .map(|(p, c)| (p.distance_squared(at), *c))
-                .filter(|(d, _)| *d < 45.0 * 45.0)
-                .min_by(|a, b| a.0.total_cmp(&b.0))
-                .map_or(0, |(_, c)| c as usize),
+            None => shot.map_or(0, |(_, c, _)| c as usize),
         }
         .min(PALETTES.len() - 1);
+        let styled = if style.is_none() { shot.and_then(|s| s.2).and_then(crate::fxlab::impact_style) } else { None };
         if pal != 0 {
             // Pull the KABOOM sprite toward the theme.
             let m = PALETTES[pal][2];
@@ -533,7 +535,19 @@ fn explosion_bursts(
             continue;
         }
         recent.0.push((at, now));
-        spawn_boom(&mut commands, &vfx, shown, tier_for_radius(r), pal);
+        if let Some((st, scale)) = styled {
+            // Same weapon, a little different every time.
+            let h = crate::rng::mix64(((at.x.to_bits() as u64) << 32) | at.y.to_bits() as u64);
+            let jitter = 0.8 + (h & 0xff) as f32 / 255.0 * 0.45;
+            crate::fxlab::spawn_show(&mut commands, st, shown, scale * jitter);
+            continue;
+        }
+        let tier = tier_for_radius(r);
+        spawn_boom(&mut commands, &vfx, shown, tier, pal);
+        if tier >= 3 {
+            let m = PALETTES[pal][1];
+            crate::fxlab::spawn_light(&mut commands, shown, Vec3::from(m), r * 7.0, 1.2 + tier as f32 * 0.4);
+        }
     }
 }
 

@@ -33,9 +33,15 @@ impl Plugin for FxLabPlugin {
             Material2dPlugin::<FxGlowMaterial>::default(),
             Material2dPlugin::<FxLitMaterial>::default(),
         ));
-        if !on {
-            return;
-        }
+        app.add_systems(Startup, setup_kit)
+            .add_systems(Update, (tick_shows, tick_bits, tick_glows, tick_lights, tick_flash, draw_arcs).chain())
+            .add_systems(Update, (ai_demo_start, demo_crew_cap))
+            .add_systems(
+                PostUpdate,
+                (demo_director.before(crate::starfield::apply_toroidal_render_offset), (death_shows, light_sprites).chain())
+                    .after(crate::starfield::apply_toroidal_render_offset)
+                    .before(bevy::transform::TransformSystems::Propagate),
+            );
         // `fxdt=0.0333`: advance a fixed time per frame, so a slow
         // (software-rendered) capture still plays back at true speed.
         if let Some(dt) = crate::physics::url_param("fxdt").and_then(|v| v.parse::<f32>().ok()) {
@@ -43,15 +49,10 @@ impl Plugin for FxLabPlugin {
                 std::time::Duration::from_secs_f32(dt),
             ));
         }
-        app.init_resource::<FxLabState>()
-            .add_systems(Startup, setup_kit)
-            .add_systems(Update, (run_lab, tick_bits, tick_glows, tick_lights, tick_flash, draw_arcs).chain())
-            .add_systems(
-                PostUpdate,
-                light_sprites
-                    .after(crate::starfield::apply_toroidal_render_offset)
-                    .before(bevy::transform::TransformSystems::Propagate),
-            );
+        if !on {
+            return;
+        }
+        app.init_resource::<FxLabState>().add_systems(Update, run_lab.before(tick_shows));
     }
 }
 
@@ -417,10 +418,47 @@ struct Fx<'a, 'w, 's> {
     kit: &'a FxKit,
     glows: &'a mut Assets<FxGlowMaterial>,
     rng: &'a Rng,
+    /// Every style is authored at full (ship-death) size around its
+    /// centre; `scale` shrinks it about `origin` for weapon impacts.
+    origin: Vec2,
+    scale: f32,
+    /// Small particles left before the frame's particle budget runs out.
+    budget: i32,
 }
 
 impl Fx<'_, '_, '_> {
-    fn bit(&mut self, pos: Vec2, vel: Vec2, spec: BitSpec) {
+    fn at(&self, p: Vec2) -> Vec2 {
+        self.origin + (p - self.origin) * self.scale
+    }
+
+    /// Share of the small particles kept at this scale.
+    fn keep(&self) -> f32 {
+        self.scale.sqrt().clamp(0.18, 1.0)
+    }
+
+    fn bit(&mut self, pos: Vec2, vel: Vec2, mut spec: BitSpec) {
+        let k = self.scale;
+        let big = spec.size0.max(spec.size1) > 60.0;
+        if !big {
+            if self.rng.f() > self.keep() || self.budget <= 0 {
+                return;
+            }
+            self.budget -= 1;
+        }
+        // Spread shrinks with the blast; particles shrink less, so a
+        // small burst still reads.
+        let sz = if big { k } else { k.sqrt() };
+        spec.size0 *= sz;
+        spec.size1 *= sz;
+        if let Some((to, a)) = spec.attract {
+            spec.attract = Some((self.at(to), a * k));
+        }
+        if let Some(t) = spec.trail.as_mut() {
+            t.size *= k.sqrt();
+            t.every /= k.sqrt().max(0.3);
+        }
+        let pos = self.at(pos);
+        let vel = vel * k;
         let angle = self.rng.f() * std::f32::consts::TAU;
         self.commands.spawn((
             Sprite {
@@ -435,7 +473,9 @@ impl Fx<'_, '_, '_> {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn glow(&mut self, pos: Vec2, color: Vec3, size0: f32, size1: f32, grow: f32, env: Env, ring: f32, z: f32) {
+    fn glow(&mut self, pos: Vec2, color: Vec3, size0: f32, size1: f32, grow: f32, mut env: Env, ring: f32, z: f32) {
+        let (pos, size0, size1) = (self.at(pos), size0 * self.scale, size1 * self.scale);
+        env.peak *= self.scale.sqrt().max(0.5);
         let mat = self.glows.add(FxGlowMaterial {
             u: GlowUniform { color: Vec4::ZERO, params: Vec4::new(1.6, ring, 0.6, self.rng.f() * 100.0) },
         });
@@ -447,11 +487,19 @@ impl Fx<'_, '_, '_> {
         ));
     }
 
-    fn light(&mut self, pos: Vec2, color: Vec3, radius: f32, env: Env) {
+    fn light(&mut self, pos: Vec2, color: Vec3, radius: f32, mut env: Env) {
+        let pos = self.at(pos);
+        let radius = radius * self.scale.max(0.2);
+        env.peak *= self.scale.sqrt();
         self.commands.spawn(FxLight { env, age: 0.0, pos, color, radius });
     }
 
-    fn flash(&mut self, color: Vec3, env: Env) {
+    fn flash(&mut self, color: Vec3, mut env: Env) {
+        // Only blasts near full size white out the screen.
+        if self.scale < 0.7 {
+            return;
+        }
+        env.peak *= self.scale;
         self.commands.spawn((
             Node {
                 position_type: PositionType::Absolute,
@@ -466,6 +514,10 @@ impl Fx<'_, '_, '_> {
     }
 
     fn arc(&mut self, from: Vec2, to: Vec2, life: f32, color: Color) {
+        if self.scale < 0.6 {
+            return;
+        }
+        let from = self.at(from);
         self.commands.spawn(FxArc { from, to, age: 0.0, life, color });
     }
 
@@ -627,7 +679,6 @@ fn run_lab(
         st.style = (st.style + 1) % STYLES.len();
     }
     let (t0, t1) = if st.t < prev { (-1.0, st.t) } else { (prev, st.t) };
-    let at = |k: f32| t0 < k && t1 >= k;
     if let Ok(mut text) = label.single_mut() {
         let (name, desc) = STYLES[st.style];
         let s = format!("{}/{}   {name}\n{desc}", st.style + 1, STYLES.len());
@@ -639,20 +690,31 @@ fn run_lab(
     let rng = Rng::new(st.seed ^ ((st.style as u64) << 32));
     let c = st.center;
     let ships = st.ships.clone();
-    let mut fx = Fx { commands: &mut commands, kit: &kit, glows: &mut glows, rng: &rng };
+    let mut fx = Fx { commands: &mut commands, kit: &kit, glows: &mut glows, rng: &rng, origin: c, scale: 1.0, budget: 4000 };
+    style_events(&mut fx, vfx.as_deref(), st.style, c, &ships, t0, t1);
+}
+
+/// Fire the events of explosion `style` centred on `c` that fall in
+/// the time window (t0, t1] since it started. `ships` are nearby hulls
+/// (for arcs).
+#[allow(clippy::too_many_arguments)]
+fn style_events(fx: &mut Fx, vfx: Option<&crate::vfx::VfxAssets>, style: usize, c: Vec2, ships: &[Vec2], t0: f32, t1: f32) {
+    let at = |k: f32| t0 < k && t1 >= k;
     let boom = |fx: &mut Fx, p: Vec2, tier: usize, pal: usize| {
-        if let Some(v) = vfx.as_deref() {
+        if let Some(v) = vfx {
+            let tier = (tier as f32 + fx.scale.log2() * 1.2).round().clamp(0.0, 4.0) as usize;
+            let p = fx.at(p);
             crate::vfx::spawn_boom(fx.commands, v, p, tier, pal);
         }
     };
     let lin = LinearRgba::new;
-    match st.style {
+    match style {
         // ---------------------------------------------------- splatter
         0 => {
             if at(0.0) {
                 fx.glow(c, Vec3::new(0.5, 1.0, 0.2), 60.0, 300.0, 0.25, Env { peak: 2.2, rise: 0.03, decay: 0.22 }, 0.0, 0.33);
                 fx.light(c, Vec3::new(0.55, 1.0, 0.25), 260.0, Env { peak: 2.4, rise: 0.02, decay: 0.3 });
-                boom(&mut fx, c, 3, 2);
+                boom(fx, c, 3, 2);
                 for _ in 0..90 {
                     let r = fx.rng.f();
                     let v = fx.rng.dir() * (110.0 + 480.0 * r * r);
@@ -742,7 +804,7 @@ fn run_lab(
                 fx.sparks(c, 170, (450.0, 1400.0), lin(1.0, 1.0, 0.9, 1.0), lin(1.0, 0.4, 0.08, 0.0), 1.2);
                 for _ in 0..5 {
                     let p = c + fx.rng.dir() * fx.rng.range(0.0, 70.0);
-                    boom(&mut fx, p, 4, 5);
+                    boom(fx, p, 4, 5);
                 }
                 for _ in 0..70 {
                     let v = fx.rng.dir() * fx.rng.range(40.0, 260.0);
@@ -799,9 +861,9 @@ fn run_lab(
                 fx.sparks(c, 120, (300.0, 1000.0), lin(0.9, 0.97, 1.0, 1.0), lin(0.3, 0.3, 1.0, 0.0), 0.9);
                 for _ in 0..3 {
                     let p = c + fx.rng.dir() * 40.0;
-                    boom(&mut fx, p, 4, 1);
+                    boom(fx, p, 4, 1);
                 }
-                for &s in &ships {
+                for &s in ships {
                     fx.arc(c, s, 0.4, Color::srgb(0.85, 0.9, 1.0));
                 }
             }
@@ -809,7 +871,7 @@ fn run_lab(
         // ---------------------------------------------------- shrapnel
         3 => {
             if at(0.0) {
-                boom(&mut fx, c, 4, 0);
+                boom(fx, c, 4, 0);
                 fx.light(c, Vec3::new(1.0, 0.55, 0.2), 420.0, Env { peak: 4.0, rise: 0.02, decay: 0.4 });
                 fx.glow(c, Vec3::new(1.0, 0.6, 0.25), 80.0, 420.0, 0.3, Env { peak: 1.8, rise: 0.02, decay: 0.3 }, 0.0, 0.36);
                 for _ in 0..40 {
@@ -842,7 +904,7 @@ fn run_lab(
             for k in [0.5f32, 0.8, 1.15] {
                 if at(k) {
                     let p = c + fx.rng.dir() * fx.rng.range(120.0, 260.0);
-                    boom(&mut fx, p, 2, 0);
+                    boom(fx, p, 2, 0);
                     fx.light(p, Vec3::new(1.0, 0.5, 0.15), 220.0, Env { peak: 2.5, rise: 0.02, decay: 0.2 });
                 }
             }
@@ -855,7 +917,7 @@ fn run_lab(
                     let a = i as f32 * 1.9;
                     let p = c + Vec2::from_angle(a) * (20.0 + i as f32 * 34.0);
                     let tier = (1 + i / 2).min(4);
-                    boom(&mut fx, p, tier, if i % 2 == 0 { 4 } else { 0 });
+                    boom(fx, p, tier, if i % 2 == 0 { 4 } else { 0 });
                     fx.light(p, Vec3::new(1.0, 0.4, 0.15), 180.0 + i as f32 * 20.0, Env { peak: 3.0, rise: 0.01, decay: 0.18 });
                     fx.glow(p, Vec3::new(1.0, 0.45, 0.2), 40.0, 200.0, 0.2, Env { peak: 1.4, rise: 0.01, decay: 0.15 }, 0.0, 0.35);
                     fx.smoke(p, 6, 20.0, (60.0, 160.0), lin(0.22, 0.16, 0.14, 0.6), (2.0, 3.0));
@@ -867,7 +929,7 @@ fn run_lab(
                 fx.glow(c, Vec3::new(1.0, 0.35, 0.15), 60.0, 1500.0, 1.0, Env { peak: 2.0, rise: 0.02, decay: 0.5 }, 0.08, 0.37);
                 for _ in 0..4 {
                     let p = c + fx.rng.dir() * fx.rng.range(0.0, 80.0);
-                    boom(&mut fx, p, 4, 4);
+                    boom(fx, p, 4, 4);
                 }
                 fx.sparks(c, 120, (350.0, 1100.0), lin(1.0, 0.9, 0.7, 1.0), lin(1.0, 0.15, 0.05, 0.0), 1.0);
                 fx.smoke(c, 30, 90.0, (130.0, 360.0), lin(0.24, 0.15, 0.13, 0.65), (3.0, 4.0));
@@ -926,7 +988,7 @@ fn run_lab(
                 fx.sparks(c, 160, (400.0, 1300.0), lin(1.0, 0.85, 1.0, 1.0), lin(0.6, 0.1, 1.0, 0.0), 1.1);
                 for _ in 0..4 {
                     let p = c + fx.rng.dir() * fx.rng.range(0.0, 60.0);
-                    boom(&mut fx, p, 4, 3);
+                    boom(fx, p, 4, 3);
                 }
             }
         }
@@ -1173,5 +1235,252 @@ fn light_sprites(
                 m.tex = sprite.image.clone();
             }
         }
+    }
+}
+
+
+// ----------------------------------------------------------------
+// In play: styles on ship deaths and weapon impacts
+// ----------------------------------------------------------------
+
+pub const SPLATTER: usize = 0;
+pub const SUPERNOVA: usize = 1;
+pub const IMPLOSION: usize = 2;
+pub const SHRAPNEL: usize = 3;
+pub const CHAIN: usize = 4;
+pub const VOID: usize = 5;
+
+/// A style playing out at `at`, `t` seconds in.
+#[derive(Component)]
+struct FxShow {
+    style: usize,
+    scale: f32,
+    at: Vec2,
+    t: f32,
+    seed: u64,
+}
+
+/// Play explosion `style` at `at` (render space). `scale` 1.0 is a
+/// ship-death blast; weapon impacts use a fraction.
+pub fn spawn_show(commands: &mut Commands, style: usize, at: Vec2, scale: f32) {
+    let seed = crate::rng::mix64(((at.x.to_bits() as u64) << 32) ^ at.y.to_bits() as u64 ^ style as u64);
+    commands.spawn(FxShow { style, scale, at, t: 0.0, seed });
+}
+
+/// How a ship goes up, by what it is: capital powerhouses go nova,
+/// crystal/energy tech implodes, otherdimensional hulls collapse into a
+/// void, living ships splatter, volatile reactors chain-react, and
+/// ordinary hulls burst into burning shrapnel.
+pub fn death_style(class: crate::ship::ShipClass) -> (usize, f32) {
+    match class.code() {
+        "chmav" | "kzedr" | "kohma" => (SUPERNOVA, 1.0),
+        "chebr" | "slypr" => (IMPLOSION, 1.0),
+        "mmrxf" => (IMPLOSION, 0.8),
+        "arisk" => (VOID, 0.7),
+        "orzne" => (VOID, 0.9),
+        "mycpo" | "umgdr" => (SPLATTER, 1.0),
+        "zfpst" | "supbl" => (SPLATTER, 0.75),
+        // The Glory Device is a full-size chain reaction.
+        "shosc" | "druma" => (CHAIN, 1.0),
+        "thrto" | "earcr" => (CHAIN, 0.8),
+        "pkufu" | "spael" | "syrpe" => (SHRAPNEL, 0.7),
+        "yehte" | "ilwav" | "vuxin" | "utwju" | "meltr" | "andgu" => (SHRAPNEL, 0.9),
+        other => {
+            let h = other.bytes().fold(7u32, |a, b| a.wrapping_mul(31).wrapping_add(b as u32));
+            ([SHRAPNEL, CHAIN, IMPLOSION, SHRAPNEL][(h % 4) as usize], 0.85)
+        }
+    }
+}
+
+/// Weapon impacts that get a styled blast instead of the plain burst:
+/// the same looks at torpedo scale, picked to suit the weapon.
+pub fn impact_style(class: crate::ship::ShipClass) -> Option<(usize, f32)> {
+    Some(match class.code() {
+        // Fusion blasts and nukes: a miniature nova.
+        "kzedr" => (SUPERNOVA, 0.2),
+        "earcr" => (SUPERNOVA, 0.16),
+        "meltr" => (SUPERNOVA, 0.14),
+        // Crystal and energy shot bursts.
+        "chebr" => (IMPLOSION, 0.24),
+        "utwju" => (IMPLOSION, 0.12),
+        // Howitzer rounds from *outside*.
+        "orzne" => (VOID, 0.16),
+        // Plasmoids, acid, limpets, spit.
+        "mycpo" => (SPLATTER, 0.3),
+        "andgu" => (SPLATTER, 0.14),
+        "vuxin" => (SPLATTER, 0.12),
+        "zfpst" | "supbl" => (SPLATTER, 0.1),
+        // Cannon shells, missiles, blades: shrapnel or a short chain.
+        "druma" => (CHAIN, 0.22),
+        "spael" | "kohma" => (SHRAPNEL, 0.2),
+        "thrto" | "pkufu" | "mmrxf" | "shosc" => (SHRAPNEL, 0.11),
+        _ => return None,
+    })
+}
+
+#[allow(clippy::too_many_arguments)]
+fn tick_shows(
+    mut commands: Commands,
+    time: Res<Time<Real>>,
+    kit: Option<Res<FxKit>>,
+    vfx: Option<Res<crate::vfx::VfxAssets>>,
+    mut glows: ResMut<Assets<FxGlowMaterial>>,
+    mut shows: Query<(Entity, &mut FxShow)>,
+    bits: Query<(), With<FxBit>>,
+    ships: Query<&Transform, With<crate::ship::Ship>>,
+) {
+    let Some(kit) = kit else { return };
+    if shows.is_empty() {
+        return;
+    }
+    let dt = time.delta_secs().min(0.05);
+    let ship_pos: Vec<Vec2> = ships.iter().map(|t| t.translation.truncate()).collect();
+    let mut budget = 2500 - bits.iter().count() as i32;
+    for (e, mut show) in &mut shows {
+        // Small blasts play their beats faster.
+        let speed = (1.0 / show.scale.sqrt()).clamp(1.0, 2.5);
+        let t0 = if show.t == 0.0 { -1.0 } else { show.t };
+        show.t += dt * speed;
+        let t1 = show.t;
+        if t1 > 2.5 {
+            commands.entity(e).despawn();
+        }
+        show.seed = show.seed.wrapping_add(1);
+        let rng = Rng::new(show.seed);
+        let near: Vec<Vec2> = ship_pos
+            .iter()
+            .copied()
+            .filter(|p| p.distance(show.at) > 30.0 && p.distance(show.at) < 700.0)
+            .collect();
+        let mut fx = Fx {
+            commands: &mut commands,
+            kit: &kit,
+            glows: &mut glows,
+            rng: &rng,
+            origin: show.at,
+            scale: show.scale,
+            budget: budget.max(0),
+        };
+        style_events(&mut fx, vfx.as_deref(), show.style, show.at, &near, t0, t1);
+        budget = fx.budget;
+    }
+}
+
+/// A ship whose crew hits zero goes up in its class's style.
+fn death_shows(
+    mut commands: Commands,
+    ships: Query<(Entity, &crate::ship::Crew, &crate::ship::ShipClass, &Transform), (With<crate::ship::Ship>, Changed<crate::ship::Crew>)>,
+    mut done: Local<std::collections::HashSet<Entity>>,
+) {
+    for (e, crew, class, tf) in &ships {
+        if crew.current > 0 {
+            done.remove(&e);
+            continue;
+        }
+        if !done.insert(e) {
+            continue;
+        }
+        let (style, scale) = death_style(*class);
+        spawn_show(&mut commands, style, tf.translation.truncate(), scale);
+    }
+}
+
+/// Plain blast light for big generic explosions, so heavy hits light up
+/// nearby hulls too.
+pub fn spawn_light(commands: &mut Commands, at: Vec2, color: Vec3, radius: f32, peak: f32) {
+    commands.spawn(FxLight { env: Env { peak, rise: 0.02, decay: 0.2 }, age: 0.0, pos: at, color, radius });
+}
+
+/// `?aidemo=a+b+c,d+e+f`: start an AI-vs-AI fleet melee straight away
+/// (for demo captures). `demohp=N` caps each ship's crew at N.
+#[allow(clippy::too_many_arguments)]
+fn ai_demo_start(
+    mut commands: Commands,
+    state: Res<State<crate::AppState>>,
+    mut config: ResMut<crate::ship::MatchConfig>,
+    mut next: ResMut<NextState<crate::AppState>>,
+    mut done: Local<bool>,
+) {
+    if *done || *state.get() != crate::AppState::MainMenu {
+        return;
+    }
+    *done = true;
+    let Some(spec) = crate::physics::url_param("aidemo") else { return };
+    let spec = spec.replace("%2C", ",").replace("%2B", "+").replace("%2b", "+").replace("%2c", ",");
+    let find = |code: &str| crate::ship::ALL_CLASSES.iter().copied().find(|c| c.code() == code);
+    let slots: Vec<crate::ship::SlotConfig> = spec
+        .split(',')
+        .map(|team| crate::ship::SlotConfig::fleet_ai(team.split(['+', ' ']).filter_map(find).collect()))
+        .filter(|s| !s.fleet.is_empty())
+        .collect();
+    if slots.len() < 2 {
+        return;
+    }
+    *config = crate::ship::MatchConfig { slots, melee: true, boss: false, invuln: false, heist: false };
+    commands.insert_resource(crate::netcode::NetRole::Solo);
+    commands.insert_resource(crate::netcode::LocalHandle(0));
+    next.set(crate::AppState::InMatch);
+}
+
+fn demo_crew_cap(mut cap: Local<Option<Option<i32>>>, mut ships: Query<&mut crate::ship::Crew, Added<crate::ship::Ship>>) {
+    let cap = *cap.get_or_insert_with(|| crate::physics::url_param("demohp").and_then(|v| v.parse().ok()));
+    let Some(n) = cap else { return };
+    for mut crew in &mut ships {
+        crew.current = crew.current.min(n);
+    }
+}
+
+
+/// `demozoom=W`: a capture camera that keeps the action big on screen
+/// (W world units across). It frames a big blast while it plays, else
+/// both ships when they're close, else whichever ship was hit last.
+#[allow(clippy::type_complexity)]
+fn demo_director(
+    time: Res<Time<Real>>,
+    windows: Query<&Window>,
+    shows: Query<&FxShow>,
+    ships: Query<(Entity, &avian2d::prelude::Position, &crate::ship::Crew), With<crate::ship::Ship>>,
+    mut cams: Query<(&mut Transform, &mut Projection), With<crate::starfield::PrimaryCamera>>,
+    mut width: Local<Option<Option<f32>>>,
+    mut hurt: Local<(std::collections::HashMap<Entity, i32>, Option<Entity>)>,
+) {
+    let Some(w) = *width.get_or_insert_with(|| crate::physics::url_param("demozoom").and_then(|v| v.parse().ok())) else {
+        return;
+    };
+    let Ok((mut tf, mut proj)) = cams.single_mut() else { return };
+    let Ok(win) = windows.single() else { return };
+    let focus = tf.translation.truncate();
+    let (crew_seen, last_hit) = &mut *hurt;
+    let mut pos = Vec::new();
+    for (e, p, c) in &ships {
+        let img = crate::physics::nearest_image(p.0, focus);
+        if crew_seen.insert(e, c.current).is_some_and(|old| c.current < old) {
+            *last_hit = Some(e);
+        }
+        pos.push((e, img));
+    }
+    if pos.is_empty() {
+        return;
+    }
+    let mut span = w;
+    let target = if let Some(sh) = shows.iter().filter(|s| s.scale >= 0.5).max_by(|a, b| a.scale.total_cmp(&b.scale)) {
+        span = w * (0.8 + sh.scale * 0.6);
+        crate::physics::nearest_image(sh.at, focus)
+    } else if pos.len() >= 2 && pos[0].1.distance(pos[1].1) < w * 0.75 {
+        let (a, b) = (pos[0].1, pos[1].1);
+        span = (a.distance(b) * 1.6).max(w * 0.6).min(w);
+        (a + b) * 0.5
+    } else {
+        let pick = last_hit.and_then(|h| pos.iter().find(|(e, _)| *e == h)).unwrap_or(&pos[0]);
+        pick.1
+    };
+    let dt = time.delta_secs().min(0.1);
+    let k = 1.0 - (-dt * 3.0).exp();
+    let p = focus + (target - focus) * k;
+    tf.translation.x = p.x;
+    tf.translation.y = p.y;
+    if let Projection::Orthographic(o) = &mut *proj {
+        let want = span / win.width().max(1.0);
+        o.scale += (want - o.scale) * k;
     }
 }
