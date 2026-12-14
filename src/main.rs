@@ -14,6 +14,7 @@ mod indicator;
 mod input;
 mod keyconfig;
 mod melee;
+mod mmrxf_mega;
 mod tour;
 mod menu;
 mod minimap;

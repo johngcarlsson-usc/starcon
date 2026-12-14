@@ -157,6 +157,15 @@ pub struct UltimateState {
     // -- Mmrnmhrm transform --
     pub mmrxf_laser_cooldown_s: f32,
     pub mmrxf_missile_cooldown_s: f32,
+    /// Mega-ship pieces, in `mmrxf_mega::PIECES` order: HP left (<= 0 =
+    /// shot off).
+    pub mmrxf_piece_hp: Vec<i8>,
+    /// Sim tick each piece was shot off (0 = still attached).
+    pub mmrxf_piece_lost: Vec<u64>,
+    /// Gun cooldowns: [bow + forward guns, broadsides, main turret].
+    pub mmrxf_gun_cd_s: [f32; 3],
+    /// Volleys fired (cycles barrels and missile cells).
+    pub mmrxf_volley: u32,
     /// Number of supershots fired so far in the current Druuge
     /// barrage. Used by `tick_druuge_barrage` to gate the
     /// per-shot interval.
@@ -805,7 +814,8 @@ impl Plugin for UltimatePlugin {
         .init_resource::<UltimateFx>()
         .init_resource::<UltRenderClock>()
         .init_resource::<MmrxfBolts>()
-        .init_resource::<MmrxfUnleashedSprite>()
+        .init_resource::<MegaArt>()
+        .init_resource::<MegaView>()
         .add_systems(Startup, build_ultimate_meshes)
         // A cinematic never carries over into another match: the
         // sim entities it references are swept between matches.
@@ -865,7 +875,9 @@ impl Plugin for UltimatePlugin {
             FixedUpdate,
             (
                 tick_thraddash_burn,
+                tick_mmrxf_piece_hits,
                 tick_mmrxf_tangled_laser,
+                tick_mmrxf_mega_guns,
                 tick_mmrxf_split_launcher,
                 tick_mmrxf_split_missiles,
             )
@@ -900,10 +912,10 @@ impl Plugin for UltimatePlugin {
         .add_systems(
             Update,
             (
-                tick_mmrxf_transform,
+                preload_mega_art,
+                draw_mmrxf_mega,
                 draw_mmrxf_bolts,
                 tick_mmrxf_laser_segments,
-                strip_white_background_once,
                 drive_chmmr_fx,
                 tick_chmmr_flashes,
             )
@@ -1126,7 +1138,8 @@ const SLYP_ASTEROID_DAMAGE: i32 = 6;
 const SLYP_HIT_FLASH_S: f32 = 0.18;
 
 // -- Mmrnmhrm transform --
-const MMRXF_TRANSFORM_S: f32 = 0.6;
+/// The mega ship's assembly (1.2 s) plus a beat to admire it.
+const MMRXF_TRANSFORM_S: f32 = 1.4;
 const MMRXF_UNLEASH_S: f32 = 5.0;
 /// Tangled laser primary: range = 2× the canonical Mmrxf T-form
 /// laser (8 SC2 units → 320 wu), damage per SC2-frame, and the
@@ -1639,6 +1652,11 @@ pub fn hyper_trigger(
             // The normal dispatch path skips the ship's primary +
             // special while this is on; the ultimate's weapons replace them.
             commands.entity(entity).try_insert(MmrxfActive);
+            // The mega ship's pieces, all attached at full HP.
+            state.mmrxf_piece_hp = crate::mmrxf_mega::PIECES.iter().map(|p| p.hp).collect();
+            state.mmrxf_piece_lost = vec![0; crate::mmrxf_mega::PIECES.len()];
+            state.mmrxf_gun_cd_s = [0.0; 3];
+            state.mmrxf_volley = 0;
         }
         _ => {}
     }
@@ -1684,7 +1702,7 @@ fn advance_ultimate(
 
     let unleashing = state.phase == UltimatePhase::ArilouUnleashing;
     let spin = if unleashing { arilou_spin(online.is_some()) } else { 0.0 };
-    let Ok((mut av, hyper, mut vis)) = ships.get_mut(p1) else { return };
+    let Ok((mut av, hyper, _vis)) = ships.get_mut(p1) else { return };
     if needs_lock(state.variant) {
         // Arilou spins; everyone else is pinned (Earthling locks its
         // heading so the blast goes straight).
@@ -1703,15 +1721,6 @@ fn advance_ultimate(
                 commands.entity(p1).try_insert(want);
             }
         }
-    }
-    // Mmrnmhrm: the unified "unleashed" overlay (render) replaces the
-    // ship sprite while transformed. Visibility is rolled back, so the
-    // sim owns it.
-    if state.variant == UltimateVariant::Mmrnmhrm
-        && matches!(state.phase, UltimatePhase::MmrxfTransform | UltimatePhase::MmrxfUnleashing)
-        && *vis != Visibility::Hidden
-    {
-        *vis = Visibility::Hidden;
     }
 }
 
@@ -1894,25 +1903,6 @@ fn sync_ultimate_fx(
                     .id(),
             );
             fx.glow_material = Some(glow_mat);
-        }
-        UltimateVariant::Mmrnmhrm => {
-            // The unified "unleashed" sprite (white background stripped
-            // by `strip_white_background_once`), ~2× a normal ship.
-            let at = ship_p.map_or(Vec2::ZERO, |p| render_pos(p, focus));
-            fx.mmrxf_overlay_entity = Some(
-                commands
-                    .spawn((
-                        MmrxfOverlaySprite,
-                        Sprite {
-                            image: assets.load("ultimate/mmrxf_unleashed.png"),
-                            custom_size: Some(Vec2::splat(200.0)),
-                            ..default()
-                        },
-                        Transform::from_translation(at.extend(0.45)),
-                        Visibility::Hidden,
-                    ))
-                    .id(),
-            );
         }
         _ => {}
     }
@@ -3811,111 +3801,423 @@ pub fn tick_pkunk_aggressive_clones(
 // Mmrnmhrm — transform ultimate
 // ----------------------------------------------------------------
 
-/// During MmrxfTransform + MmrxfUnleashing the sim hides the ship's
-/// own sprite (`advance_ultimate`); this glues the unified "unleashed"
-/// overlay to the ship's position and heading (render only).
-pub fn tick_mmrxf_transform(
-    state: Res<UltimateState>,
-    fx: Res<UltimateFx>,
-    leader: Query<(&Position, &Rotation), With<crate::ship::Ship>>,
-    camera: Query<&Transform, (With<crate::starfield::PrimaryCamera>, Without<MmrxfOverlaySprite>)>,
-    mut overlay_q: Query<(&mut Transform, &mut Visibility), (With<MmrxfOverlaySprite>, Without<crate::ship::Ship>)>,
-) {
-    let Some(overlay) = fx.mmrxf_overlay_entity else { return };
-    let Ok((mut overlay_xf, mut vis)) = overlay_q.get_mut(overlay) else { return };
-    let active = state.variant == UltimateVariant::Mmrnmhrm
-        && matches!(state.phase, UltimatePhase::MmrxfTransform | UltimatePhase::MmrxfUnleashing);
-    let pose = state.player_entity.and_then(|p| leader.get(p).ok());
-    let want = if active && pose.is_some() { Visibility::Inherited } else { Visibility::Hidden };
-    if *vis != want {
-        *vis = want;
-    }
-    let Some((pos, rot)) = pose.filter(|_| active) else { return };
-    // Glued to the ship (the sim hides the ship's own sprite) and
-    // turned to its heading. The art faces +Y, the same baseline as
-    // `Rotation`, so the angle is just atan2(sin, cos).
-    let focus = camera.single().ok().map(|c| c.translation.truncate());
-    let at = render_pos(pos.0, focus);
-    overlay_xf.translation.x = at.x;
-    overlay_xf.translation.y = at.y;
-    overlay_xf.rotation = Quat::from_rotation_z(rot.sin.atan2(rot.cos));
-    overlay_xf.scale = Vec3::ONE;
+// The hammerhead mega ship (art and numbers from the artgen session,
+// `assets/ships_hd/mmrxf/mega/README.md`): 15 pieces fly in, tumbling,
+// and slam onto the Mmrnmhrm. In the sim each piece has HP and can be
+// shot off; the guns on it go with it.
+
+use crate::mmrxf_mega::{to_world, MegaGun, PIECES};
+
+/// Index of the piece called `name` in `PIECES`.
+fn mega_index(name: &str) -> usize {
+    PIECES.iter().position(|p| p.name == name).unwrap_or(0)
 }
 
-/// Strong handle to `ultimate/mmrxf_unleashed.png`. Held by a
-/// resource so the asset stays loaded once we've stripped its
-/// white background — without it, the GC would drop the image
-/// between cinematics and the next ultimate would see a blank
-/// sprite (or a re-load that needs another strip pass).
-#[derive(Resource, Default, Clone)]
-pub struct MmrxfUnleashedSprite {
-    pub handle: Option<Handle<Image>>,
-    pub stripped: bool,
+/// Is piece `i` still on the ship?
+fn mega_alive(state: &UltimateState, i: usize) -> bool {
+    state.mmrxf_piece_hp.get(i).is_some_and(|hp| *hp > 0)
 }
 
-/// Post-load post-process for `ultimate/mmrxf_unleashed.png`. The
-/// source PNG has a white (RGB ≈ 255,255,255) studio background
-/// that the user didn't manually clip; instead of doing it in an
-/// editor we walk the loaded image data once, set alpha → 0 on
-/// near-white pixels, and fade alpha down on near-white edge
-/// pixels to keep antialiasing.
-///
-/// Runs every Update until the image actually appears in
-/// `Assets<Image>` (loads happen asynchronously). On the first
-/// successful pass, sets `stripped = true` so subsequent ticks
-/// no-op. If the file doesn't exist at runtime the system just
-/// keeps polling — harmless.
-pub fn strip_white_background_once(
-    asset_server: Res<AssetServer>,
-    mut res: ResMut<MmrxfUnleashedSprite>,
-    mut images: ResMut<Assets<Image>>,
+/// Pieces, top layer first (shots hit the outermost piece).
+fn mega_hit_order() -> Vec<usize> {
+    let mut v: Vec<usize> = (0..PIECES.len()).collect();
+    v.sort_by_key(|&i| std::cmp::Reverse(PIECES[i].layer));
+    v
+}
+
+/// Enemy shots that reach an attached piece hit it instead of the hull:
+/// the piece takes the damage and the shot is spent. A piece at 0 HP is
+/// shot off (its guns stop firing).
+pub fn tick_mmrxf_piece_hits(
+    tick: Res<SimTick>,
+    mut state: ResMut<UltimateState>,
+    mut commands: Commands,
+    assets: Res<AssetServer>,
+    ships: Query<(&Position, &Rotation), With<crate::ship::Ship>>,
+    shots: Query<(Entity, &crate::ship::Projectile, &Position), Without<crate::ship::Ship>>,
 ) {
-    if res.stripped {
+    if state.variant != UltimateVariant::Mmrnmhrm || state.phase != UltimatePhase::MmrxfUnleashing {
         return;
     }
-    // Lazily load on first call. assets.load returns the same
-    // strong handle as the overlay spawn's, so they share asset
-    // identity.
-    if res.handle.is_none() {
-        res.handle = Some(asset_server.load("ultimate/mmrxf_unleashed.png"));
-    }
-    let Some(handle) = res.handle.as_ref() else { return };
-    let Some(img) = images.get_mut(handle) else { return };
-    // Bail safely on unexpected formats. Bevy decodes PNG with
-    // alpha into Rgba8UnormSrgb by default.
-    use bevy::render::render_resource::TextureFormat;
-    let fmt = img.texture_descriptor.format;
-    if fmt != TextureFormat::Rgba8UnormSrgb && fmt != TextureFormat::Rgba8Unorm {
-        // Mark as stripped to stop polling — we can't help here.
-        res.stripped = true;
+    let Some(p1) = state.player_entity else { return };
+    let Ok((pos, rot)) = ships.get(p1) else { return };
+    let mut list: Vec<(Entity, i32, Vec2)> = shots
+        .iter()
+        .filter(|(_, p, _)| p.owner != p1)
+        .map(|(e, p, at)| (e, p.damage, at.0))
+        .collect();
+    if list.is_empty() {
         return;
     }
-    let Some(data) = img.data.as_mut() else {
-        // Data isn't accessible (CPU side not retained). Mark
-        // stripped so we don't churn forever.
-        res.stripped = true;
-        return;
-    };
-    for chunk in data.chunks_exact_mut(4) {
-        let r = chunk[0];
-        let g = chunk[1];
-        let b = chunk[2];
-        // Treat "white" as the channel min — anti-aliased edges
-        // where one channel drops while the other two stay high
-        // still count as not-quite-white.
-        let m = r.min(g).min(b);
-        if m >= 245 {
-            chunk[3] = 0;
-        } else if m >= 210 {
-            // Partial fade so anti-aliased edges blend instead of
-            // cutting hard. Linear ramp from 245 → 210 maps alpha
-            // 0 → ~255.
-            let frac = ((245 - m) as u32 * 7).min(255) as u8;
-            chunk[3] = chunk[3].min(frac);
+    // Query order differs between peers; position order doesn't.
+    list.sort_by(|a, b| a.2.x.total_cmp(&b.2.x).then(a.2.y.total_cmp(&b.2.y)));
+    let order = mega_hit_order();
+    for (e, dmg, at) in list {
+        for &i in &order {
+            if !mega_alive(&state, i) {
+                continue;
+            }
+            let piece = &PIECES[i];
+            let w = to_world(pos.0, rot.cos, rot.sin, piece.attach);
+            if crate::physics::min_image(at - w).length() > piece.hit_radius {
+                continue;
+            }
+            let d = dmg.clamp(1, 100) as i8;
+            state.mmrxf_piece_hp[i] = state.mmrxf_piece_hp[i].saturating_sub(d);
+            if state.mmrxf_piece_hp[i] <= 0 {
+                state.mmrxf_piece_lost[i] = tick.0.max(1);
+            }
+            if let Ok(mut ec) = commands.get_entity(e) {
+                ec.sim_despawn();
+            }
+            let r = (5.0 + 4.0 * dmg.max(0) as f32).clamp(7.0, 44.0);
+            crate::ship::spawn_asteroid_explosion(&mut commands, &assets, at, r);
+            break;
         }
     }
-    res.stripped = true;
 }
+
+const MEGA_GUN_SPEED: f32 = 110.0 * crate::ship::SC2_VEL_SCALE;
+const MEGA_GUN_LIFE_S: f32 = 0.9;
+/// Bow + hammerhead guns, broadsides, main turret.
+const MEGA_GUN_INTERVAL_S: [f32; 3] = [0.18, 0.5, 0.45];
+
+fn spawn_mega_bullet(commands: &mut Commands, assets: &AssetServer, owner: Entity, at: Vec2, dir: Vec2, base_vel: Vec2, damage: i32, tint: Color, size: f32) {
+    let angle = dir.y.atan2(dir.x) - std::f32::consts::FRAC_PI_2;
+    commands.spawn((
+        (
+            crate::ship::Projectile { owner, damage, lifetime: MEGA_GUN_LIFE_S },
+            Sprite {
+                image: assets.load("ships/mmrxf/sprites/shot_a01.png"),
+                color: tint,
+                custom_size: Some(Vec2::splat(size)),
+                ..default()
+            },
+            Transform::from_translation(at.extend(0.5)),
+        ),
+        (
+            RigidBody::Dynamic,
+            Collider::circle(size * 0.35),
+            Sensor,
+            Mass(0.3),
+            Position(at),
+            Rotation::radians(angle),
+            LinearVelocity(base_vel + dir * MEGA_GUN_SPEED),
+            AngularVelocity::ZERO,
+            LinearDamping(0.0),
+            AngularDamping(0.0),
+            CollisionEventsEnabled,
+        ),
+    ));
+}
+
+/// FIRE during the unleash: every gun still attached fires. The bow and
+/// hammerhead guns cycle their three barrels forward, the broadside
+/// batteries fire outward, and the main turret throws a three-shell
+/// spread at the nearest enemy. (The rear laser turret is
+/// `tick_mmrxf_tangled_laser`; the missile cells are on SPECIAL.)
+#[allow(clippy::too_many_arguments)]
+pub fn tick_mmrxf_mega_guns(
+    time: Res<Time>,
+    mut state: ResMut<UltimateState>,
+    slot_inputs: Res<crate::input::SlotInputs>,
+    mut commands: Commands,
+    assets: Res<AssetServer>,
+    ships: Query<(&crate::ship::Ship, &Position, &Rotation, &LinearVelocity)>,
+    targets: Query<(Entity, &crate::ship::Ship, &Position), Without<crate::ship::Invisible>>,
+) {
+    if state.variant != UltimateVariant::Mmrnmhrm || state.phase != UltimatePhase::MmrxfUnleashing {
+        return;
+    }
+    let Some(p1) = state.player_entity else { return };
+    let Ok((ship, pos, rot, vel)) = ships.get(p1) else { return };
+    let dt = time.delta_secs();
+    for cd in state.mmrxf_gun_cd_s.iter_mut() {
+        *cd = (*cd - dt).max(0.0);
+    }
+    if !slot_inputs.pressed(ship.player_slot, crate::input::INPUT_FIRE) {
+        return;
+    }
+    let fwd = Vec2::new(-rot.sin, rot.cos);
+    let right = Vec2::new(rot.cos, rot.sin);
+    let at = |local: [f32; 2]| to_world(pos.0, rot.cos, rot.sin, local);
+    let gold = Color::srgb(1.0, 0.85, 0.45);
+    if state.mmrxf_gun_cd_s[0] <= 0.0 {
+        state.mmrxf_gun_cd_s[0] = MEGA_GUN_INTERVAL_S[0];
+        state.mmrxf_volley = state.mmrxf_volley.wrapping_add(1);
+        let bx = [-6.0, 0.0, 6.0][(state.mmrxf_volley % 3) as usize];
+        for (i, piece) in PIECES.iter().enumerate() {
+            if matches!(piece.gun, Some(MegaGun::Bow | MegaGun::Forward)) && mega_alive(&state, i) {
+                let m = at([piece.attach[0] + bx, piece.attach[1] + 16.0]);
+                spawn_mega_bullet(&mut commands, &assets, p1, m, fwd, vel.0, 1, gold, 9.0);
+            }
+        }
+    }
+    if state.mmrxf_gun_cd_s[1] <= 0.0 {
+        state.mmrxf_gun_cd_s[1] = MEGA_GUN_INTERVAL_S[1];
+        for (i, piece) in PIECES.iter().enumerate() {
+            if piece.gun == Some(MegaGun::Broadside) && mega_alive(&state, i) {
+                let side = piece.attach[0].signum();
+                for k in [-6.0, 6.0] {
+                    let m = at([piece.attach[0] + side * 12.0, piece.attach[1] + k]);
+                    spawn_mega_bullet(&mut commands, &assets, p1, m, right * side, vel.0, 1, gold, 9.0);
+                }
+            }
+        }
+    }
+    let main = mega_index("turret_f");
+    if state.mmrxf_gun_cd_s[2] <= 0.0 && mega_alive(&state, main) {
+        state.mmrxf_gun_cd_s[2] = MEGA_GUN_INTERVAL_S[2];
+        let m = at(PIECES[main].attach);
+        // Nearest enemy (wrap-aware; ties by slot, then ship key).
+        let aim = targets
+            .iter()
+            .filter(|(e, s, _)| *e != p1 && s.player_slot != ship.player_slot)
+            .map(|(_, s, p)| {
+                let d = crate::physics::min_image(p.0 - m);
+                (d.length_squared(), s.player_slot, crate::rng::ship_key(s.player_slot, p.0), d)
+            })
+            .min_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)).then(a.2.cmp(&b.2)))
+            .map(|t| t.3.normalize_or(fwd))
+            .unwrap_or(fwd);
+        for a in [-0.12_f32, 0.0, 0.12] {
+            let dir = Vec2::from_angle(a).rotate(aim);
+            spawn_mega_bullet(&mut commands, &assets, p1, m + aim * 18.0, dir, vel.0, 2, Color::srgb(1.0, 0.6, 0.3), 12.0);
+        }
+    }
+}
+
+/// The mega ship's art: landed frames, fly-in tumbles and the impact
+/// flash, loaded as soon as a Mmrnmhrm is in the match (so the first
+/// assembly doesn't show blanks).
+#[derive(Resource, Default)]
+pub struct MegaArt {
+    loaded: bool,
+    rot: Vec<Vec<Handle<Image>>>,
+    fly: Vec<Vec<Handle<Image>>>,
+    flash: Vec<Handle<Image>>,
+}
+
+fn preload_mega_art(mut art: ResMut<MegaArt>, assets: Res<AssetServer>, ships: Query<&ShipClass, Added<ShipClass>>) {
+    if art.loaded || !ships.iter().any(|c| *c == ShipClass::Mmrxf) {
+        return;
+    }
+    let dir = "ships_hd/mmrxf/mega";
+    art.rot = PIECES
+        .iter()
+        .map(|p| (0..64).map(|i| assets.load(format!("{dir}/{}/r{i:02}.png", p.name))).collect())
+        .collect();
+    art.fly = PIECES
+        .iter()
+        .map(|p| (0..p.fly.len()).map(|i| assets.load(format!("{dir}/{}/fly/f{i:02}.png", p.name))).collect())
+        .collect();
+    art.flash = (0..6).map(|i| assets.load(format!("{dir}/flash/f{i}.png"))).collect();
+    art.loaded = true;
+}
+
+/// A piece flying off: shot off, or the whole ship bursting apart when
+/// the unleash ends.
+struct Fling {
+    pos: Vec2,
+    vel: Vec2,
+    angle: f32,
+    spin: f32,
+    age: f32,
+}
+
+/// Render-side state of the mega ship (sprites per piece, flashes,
+/// debris). Never read by the sim.
+#[derive(Resource, Default)]
+pub struct MegaView {
+    key: Option<(Entity, u64)>,
+    sprites: Vec<Entity>,
+    flashed: Vec<bool>,
+    flings: Vec<Option<Fling>>,
+    /// Last drawn pose of each piece (for flinging it from there).
+    last: Vec<(Vec2, f32)>,
+    flashes: Vec<(Entity, f32)>,
+    /// Pieces still flying off after the mega ship is gone.
+    debris: Vec<(Entity, Fling)>,
+}
+
+const MEGA_FLING_S: f32 = 1.0;
+
+fn fling_from(pose: (Vec2, f32), ship_at: Vec2, seed: usize) -> Fling {
+    let out = (pose.0 - ship_at).normalize_or(Vec2::Y);
+    let h = crate::rng::mix64(seed as u64 * 7919 + 13);
+    let u = |k: u32| ((h >> k) & 0xffff) as f32 / 65535.0;
+    Fling {
+        pos: pose.0,
+        vel: Vec2::from_angle((u(0) - 0.5) * 0.8).rotate(out) * (160.0 + 120.0 * u(16)),
+        angle: pose.1,
+        spin: (u(32) - 0.5) * 9.0,
+        age: 0.0,
+    }
+}
+
+/// Draw the mega ship (render only): each piece tumbles in along its
+/// fly-in path, slams on with a flash, then rides the ship on its
+/// rotation frames (like a hull) with the impact recoil; pieces the sim
+/// has shot off fly away and fade.
+#[allow(clippy::too_many_arguments)]
+fn draw_mmrxf_mega(
+    mut commands: Commands,
+    time: Res<Time<Real>>,
+    state: Res<UltimateState>,
+    clock: Res<UltRenderClock>,
+    art: Res<MegaArt>,
+    mut view: ResMut<MegaView>,
+    ships: Query<(&Position, &Rotation), With<crate::ship::Ship>>,
+    camera: Query<&Transform, (With<crate::starfield::PrimaryCamera>, Without<MegaPieceSprite>)>,
+    mut sprites: Query<(&mut Sprite, &mut Transform, &mut Visibility), With<MegaPieceSprite>>,
+) {
+    let dt = time.delta_secs().min(0.05);
+    let view = &mut *view;
+    let focus = camera.single().ok().map(|c| c.translation.truncate());
+    let active = state.variant == UltimateVariant::Mmrnmhrm
+        && matches!(state.phase, UltimatePhase::MmrxfTransform | UltimatePhase::MmrxfUnleashing);
+    let key = if active { state.key() } else { None };
+    if view.key != key {
+        // Ended (or a rollback rewrote it): what's still on the ship
+        // bursts outward as debris.
+        let ship_at = view.last.iter().fold(Vec2::ZERO, |a, p| a + p.0) / view.last.len().max(1) as f32;
+        for (i, e) in std::mem::take(&mut view.sprites).into_iter().enumerate() {
+            let attached = view.flings.get(i).is_some_and(|f| f.is_none());
+            let visible = sprites.get(e).is_ok_and(|s| *s.2 != Visibility::Hidden);
+            match (attached && visible, view.last.get(i)) {
+                (true, Some(&pose)) => view.debris.push((e, fling_from(pose, ship_at, i))),
+                _ => commands.entity(e).try_despawn(),
+            }
+        }
+        view.flings.clear();
+        view.flashed.clear();
+        view.last.clear();
+        view.key = key;
+        if key.is_some() {
+            for _ in PIECES {
+                let e = commands.spawn((MegaPieceSprite, Sprite::default(), Transform::default(), Visibility::Hidden)).id();
+                view.sprites.push(e);
+                view.flings.push(None);
+                view.flashed.push(false);
+                view.last.push((Vec2::ZERO, 0.0));
+            }
+        }
+    }
+    // Debris from earlier ends.
+    view.debris.retain_mut(|(e, f)| {
+        f.age += dt;
+        f.pos += f.vel * dt;
+        f.angle += f.spin * dt;
+        let Ok((mut sp, mut tf, _)) = sprites.get_mut(*e) else { return false };
+        if f.age > MEGA_FLING_S {
+            commands.entity(*e).try_despawn();
+            return false;
+        }
+        tf.translation.x = f.pos.x;
+        tf.translation.y = f.pos.y;
+        tf.rotation = Quat::from_rotation_z(f.angle);
+        sp.color = Color::srgba(1.0, 1.0, 1.0, 1.0 - f.age / MEGA_FLING_S);
+        true
+    });
+    // Impact flashes (100 ms, six frames).
+    view.flashes.retain_mut(|(e, age)| {
+        *age += dt;
+        let Ok((mut sp, ..)) = sprites.get_mut(*e) else { return false };
+        let k = (*age / 0.1 * 6.0) as usize;
+        if k >= 6 || art.flash.len() < 6 {
+            commands.entity(*e).try_despawn();
+            return false;
+        }
+        sp.image = art.flash[k].clone();
+        true
+    });
+    let Some((p1, _)) = key else { return };
+    let Ok((pos, rot)) = ships.get(p1) else { return };
+    if !art.loaded {
+        return;
+    }
+    let ship_at = render_pos(pos.0, focus);
+    // Seconds since the assembly began.
+    let t = match state.phase {
+        UltimatePhase::MmrxfTransform => state.phase_ticks as f32 * DT + clock.since,
+        _ => MMRXF_TRANSFORM_S + state.phase_ticks as f32 * DT + clock.since,
+    };
+    // Impact recoil: ship-local offset plus a little yaw (visual only).
+    let k = (t * 60.0) as usize;
+    let [rdx, rdy, ryaw] = crate::mmrxf_mega::RECOIL.get(k).copied().unwrap_or([0.0; 3]);
+    let heading = rot.sin.atan2(rot.cos) - ryaw.to_radians();
+    let (hs, hc) = heading.sin_cos();
+    let step = std::f32::consts::TAU / 64.0;
+    for (i, piece) in PIECES.iter().enumerate() {
+        let e = view.sprites[i];
+        let Ok((mut sp, mut tf, mut vis)) = sprites.get_mut(e) else { continue };
+        // Shot off: fly away from where it was and fade.
+        let lost = state.mmrxf_piece_lost.get(i).is_some_and(|t| *t != 0);
+        if lost && view.flings[i].is_none() {
+            view.flings[i] = Some(fling_from(view.last[i], ship_at, i));
+        }
+        if let Some(f) = view.flings[i].as_mut() {
+            f.age += dt;
+            f.pos += f.vel * dt;
+            f.angle += f.spin * dt;
+            let fade = 1.0 - f.age / MEGA_FLING_S;
+            if fade <= 0.0 {
+                *vis = Visibility::Hidden;
+                continue;
+            }
+            tf.translation.x = f.pos.x;
+            tf.translation.y = f.pos.y;
+            tf.rotation = Quat::from_rotation_z(f.angle);
+            sp.color = Color::srgba(1.0, 1.0, 1.0, fade);
+            continue;
+        }
+        if t < piece.t_start {
+            *vis = Visibility::Hidden;
+            continue;
+        }
+        *vis = Visibility::Inherited;
+        sp.color = Color::WHITE;
+        if t < piece.t_impact {
+            // Tumbling in: frame and path at 60 Hz from t_start.
+            let f = (((t - piece.t_start) * 60.0) as usize).min(piece.fly.len() - 1);
+            let [x, y, z] = piece.fly[f];
+            let at = to_world(ship_at, hc, hs, [x + rdx, y + rdy]);
+            sp.image = art.fly[i][f.min(art.fly[i].len() - 1)].clone();
+            sp.custom_size = Some(Vec2::splat(piece.fly_px / crate::hdart::HD_SCALE * (1.0 + z / 500.0)));
+            tf.translation = at.extend(0.62 + piece.layer as f32 * 0.002);
+            tf.rotation = Quat::from_rotation_z(heading);
+            view.last[i] = (at, heading);
+            continue;
+        }
+        if !view.flashed[i] && art.flash.len() == 6 {
+            view.flashed[i] = true;
+            let fa = to_world(ship_at, hc, hs, piece.flash_at);
+            let fe = commands
+                .spawn((
+                    MegaPieceSprite,
+                    Sprite { image: art.flash[0].clone(), custom_size: Some(Vec2::splat(56.0)), ..default() },
+                    Transform::from_translation(fa.extend(0.7)),
+                ))
+                .id();
+            view.flashes.push((fe, 0.0));
+        }
+        // Landed: rotation frame by heading (like a hull), residual turn
+        // on the transform.
+        let raw = ((-heading) / std::f32::consts::TAU * 64.0).rem_euclid(64.0);
+        let idx = (raw.round() as usize) % 64;
+        let residual = heading + idx as f32 * step;
+        let at = to_world(ship_at, hc, hs, [piece.attach[0] + rdx, piece.attach[1] + rdy]);
+        sp.image = art.rot[i][idx].clone();
+        sp.custom_size = Some(Vec2::splat(piece.rot_px / crate::hdart::HD_SCALE));
+        tf.translation = at.extend(0.46 + piece.layer as f32 * 0.002);
+        tf.rotation = Quat::from_rotation_z(residual);
+        view.last[i] = (at, heading);
+    }
+}
+
+/// A mega-ship piece, flash or debris sprite (render only).
+#[derive(Component)]
+pub struct MegaPieceSprite;
 
 /// Lightning bolts the sim fired this tick, for `draw_mmrxf_bolts` to
 /// draw: (firer, sim tick, start, end). The bolts' jagged shape is pure
@@ -3947,9 +4249,12 @@ pub fn tick_mmrxf_tangled_laser(
     let fire_held = slot_inputs.pressed(firer_ship.player_slot, crate::input::INPUT_FIRE);
     let dt = time.delta_secs();
     state.mmrxf_laser_cooldown_s = (state.mmrxf_laser_cooldown_s - dt).max(0.0);
-    if !fire_held || state.mmrxf_laser_cooldown_s > 0.0 {
+    // The twin laser rides the rear turret: shot off, it's gone.
+    let turret = mega_index("turret_a");
+    if !fire_held || state.mmrxf_laser_cooldown_s > 0.0 || !mega_alive(&state, turret) {
         return;
     }
+    let muzzle = to_world(firer_pos.0, firer_rot.cos, firer_rot.sin, PIECES[turret].attach);
     state.mmrxf_laser_cooldown_s = MMRXF_LASER_FIRE_INTERVAL_S;
 
     // Nearest non-friendly visible ship within range (wrap-aware; ties
@@ -3959,7 +4264,7 @@ pub fn tick_mmrxf_tangled_laser(
         .iter()
         .filter(|(e, s, _)| *e != p1 && s.player_slot != firer_slot)
         .filter_map(|(e, s, p)| {
-            let d = crate::physics::min_image(p.0 - firer_pos.0);
+            let d = crate::physics::min_image(p.0 - muzzle);
             let d2 = d.length_squared();
             (d2 <= MMRXF_LASER_RANGE * MMRXF_LASER_RANGE)
                 .then(|| (d2, s.player_slot, crate::rng::ship_key(s.player_slot, p.0), e, d))
@@ -3975,7 +4280,7 @@ pub fn tick_mmrxf_tangled_laser(
             }
         }
     }
-    let start = firer_pos.0;
+    let start = muzzle;
     let end = match best {
         Some((.., d)) => start + d,
         None => start + Vec2::new(-firer_rot.sin, firer_rot.cos) * MMRXF_LASER_RANGE,
@@ -4126,14 +4431,27 @@ pub fn tick_mmrxf_split_launcher(
     if !special_held || state.mmrxf_missile_cooldown_s > 0.0 {
         return;
     }
+    // Missiles leave from the wing missile cells, alternating; with
+    // both cells shot off there are none.
+    let cells: Vec<usize> = PIECES
+        .iter()
+        .enumerate()
+        .filter(|(i, p)| p.gun == Some(MegaGun::Missiles) && mega_alive(&state, *i))
+        .map(|(i, _)| i)
+        .collect();
+    if cells.is_empty() {
+        return;
+    }
     state.mmrxf_missile_cooldown_s = MMRXF_MISSILE_COOLDOWN_S;
+    let cell = cells[(state.mmrxf_volley as usize / 2) % cells.len()];
+    state.mmrxf_volley = state.mmrxf_volley.wrapping_add(2);
 
     // Spawn the parent missile from the ship's nose, inheriting
     // its velocity. The Homing component steers it toward the
     // nearest enemy; the MmrxfSplitMissile marker tells the tick
     // system to split it after `split_at_s`.
     let forward = Vec2::new(-firer_rot.sin, firer_rot.cos);
-    let muzzle = firer_pos.0 + forward * 38.0;
+    let muzzle = to_world(firer_pos.0, firer_rot.cos, firer_rot.sin, PIECES[cell].attach) + forward * 8.0;
     let parent_speed = 80.0 * crate::ship::SC2_VEL_SCALE;
     let proj_vel = firer_vel.0 + forward * parent_speed;
     let init_angle = forward.y.atan2(forward.x) - std::f32::consts::FRAC_PI_2;
