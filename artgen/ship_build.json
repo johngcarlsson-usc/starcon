@@ -90,5 +90,8 @@
  },
  "samat": {
   "concept_rot": 90
+ },
+ "staba": {
+  "route": "primitives"
  }
 }
