@@ -26,6 +26,12 @@ for code in "${codes[@]}"; do
   if ! ls "work/concepts/$code"/s[0-9]*.png >/dev/null 2>&1; then
     ~/miniforge3/envs/comfy/bin/python scripts/concept.py "$code" --seeds 4 --seed 1 > "$log" 2>&1
   fi
+  # No concepts means ComfyUI is down or hung (e.g. after a suspend): stop
+  # instead of failing every remaining ship in a few seconds each.
+  if ! ls "work/concepts/$code"/s[0-9]*.png >/dev/null 2>&1; then
+    echo "ROSTER ABORT at $code: no concepts (is ComfyUI up?)" >> work/logs/roster.txt
+    exit 1
+  fi
   pick=$(.venv/bin/python scripts/auto_pick.py "$code")
   if scripts/make_ship.sh "$code" >> "$log" 2>&1; then res=PASS; else res=FAIL; fi
   scripts/orbit_video.sh "$code" >> "$log" 2>&1
