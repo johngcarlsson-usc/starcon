@@ -83,6 +83,7 @@ aritr	TWa	3	A
 artem	TWa	3	A
 bahbu	TW	3	A
 bipka	TW	3	A
+bipka@shot_b	part	-	-
 bogce	TWa	3	A
 bubex	TWa	3	A
 conho	TWa	3	A
