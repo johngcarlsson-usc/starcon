@@ -66,5 +66,8 @@
  },
  "rogsq": {
   "route": "primitives"
+ },
+ "vioge": {
+  "clamp": 6
  }
 }
