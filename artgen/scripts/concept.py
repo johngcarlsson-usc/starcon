@@ -67,6 +67,13 @@ def prep(code: str, smooth: bool = True, median: bool = False) -> Image.Image:
     name = "north_x1.png" if smooth else "north_x4.png"
     src = Image.open(WORK / "inputs" / code / name).convert("RGBA")
     src = src.crop(src.getbbox())
+    # ship_build.json "concept_rot": degrees CCW to turn a sideways sprite
+    # nose-up for the concept model (Qwen redraws sideways ships as vertical
+    # rockets: samat). build_model's orientation search turns the mesh back.
+    build = json.loads((ARTGEN / "ship_build.json").read_text())
+    rot = build.get(code, {}).get("concept_rot", 0)
+    if rot:
+        src = src.rotate(rot, expand=True)
     side = int(max(src.size) * 1.25) + 2
     canvas = Image.new("RGBA", (side, side), (0, 0, 0, 0))
     canvas.alpha_composite(src, ((side - src.width) // 2, (side - src.height) // 2))

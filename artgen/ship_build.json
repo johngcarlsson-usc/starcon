@@ -87,5 +87,8 @@
  },
  "quasi": {
   "route": "primitives"
+ },
+ "samat": {
+  "concept_rot": 90
  }
 }
