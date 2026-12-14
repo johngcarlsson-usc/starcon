@@ -43,9 +43,15 @@ impl Plugin for FxLabPlugin {
             .add_systems(PostUpdate, demo_director.before(crate::starfield::apply_toroidal_render_offset))
             .add_systems(
                 PostUpdate,
-                (wreck_disabled, death_shows, light_sprites, apply_shake)
-                    .chain()
+                wreck_disabled
                     .after(crate::starfield::apply_toroidal_render_offset)
+                    .before(crate::vfx::explosion_bursts),
+            )
+            .add_systems(
+                PostUpdate,
+                (death_shows, light_sprites, apply_shake)
+                    .chain()
+                    .after(crate::vfx::explosion_bursts)
                     .before(bevy::transform::TransformSystems::Propagate),
             );
         // `fxdt=0.0333`: advance a fixed time per frame, so a slow
@@ -1296,19 +1302,19 @@ pub fn death_style(class: crate::ship::ShipClass) -> usize {
     }
 }
 
-/// Death blast size from the hull's mass (TW-Light masses run 1..22):
-/// a Shofixti Scout pops, an Ur-Quan Dreadnought fills the screen.
-pub fn death_scale(class: crate::ship::ShipClass, mass: f32) -> f32 {
-    let s = (0.45 + mass * 0.03).clamp(0.5, 1.15);
-    // The Glory Device is a self-destruct: far bigger than the hull.
-    if class.code() == "shosc" { s.max(0.95) } else { s }
+/// Death blast size from the hull's mass (TW-Light masses run 1..22)
+/// and the damage of the killing hit. Either alone gives a moderate
+/// blast; only a heavy hull killed by a heavy weapon goes full size.
+pub fn death_scale(mass: f32, kill_damage: f32) -> f32 {
+    let hull = (0.3 + mass * 0.036).clamp(0.36, 1.1);
+    let hit = (0.66 + kill_damage * 0.06).clamp(0.7, 1.2);
+    hull * hit
 }
 
-/// Screen shake for a ship's death, by mass: capital ships rattle the
-/// whole screen, fighters barely nudge it.
-pub fn death_trauma(class: crate::ship::ShipClass, mass: f32) -> f32 {
-    let t = ((mass - 6.0) / 14.0).clamp(0.08, 1.0);
-    if class.code() == "shosc" { t.max(0.7) } else { t }
+/// Screen shake for a ship's death, from its blast size: small ships
+/// don't shake the screen; a capital ship under a heavy blow rattles it.
+pub fn death_trauma(scale: f32) -> f32 {
+    ((scale - 0.55) / 0.6).clamp(0.0, 1.0)
 }
 
 /// The look a weapon's hits take, by the firing ship's tech (all ships:
@@ -1395,8 +1401,34 @@ pub struct Wrecks {
     pending: Vec<(Entity, crate::ship::ShipClass, f32, Vec2)>,
     /// Where recent deaths happened (arena space, real time), so the
     /// plain hit burst isn't stacked on a death blast.
-    pub recent: Vec<(Vec2, f32)>,
+    recent: Vec<(Vec2, f32)>,
+    /// Recent hit booms (arena position, boom radius, real time).
+    hits: Vec<(Vec2, f32, f32)>,
     done: std::collections::HashSet<Entity>,
+}
+
+impl Wrecks {
+    pub fn note_hit(&mut self, at: Vec2, r: f32, now: f32) {
+        self.hits.retain(|(_, _, t)| now - *t < 0.5);
+        self.hits.push((at, r, now));
+    }
+
+    /// Is `at` on a ship that just died (or is dying this frame)?
+    pub fn near(&self, at: Vec2) -> bool {
+        let close = |p: Vec2| crate::physics::min_image(p - at).length() < 60.0;
+        self.recent.iter().any(|(p, _)| close(*p)) || self.pending.iter().any(|(_, _, _, p)| close(*p))
+    }
+
+    /// Damage of the heaviest recent hit on a wreck at `at` (from its
+    /// boom radius, `5 + 4*damage`); a ram or beam kill reads as 3.
+    fn killing_damage(&self, at: Vec2) -> f32 {
+        self.hits
+            .iter()
+            .filter(|(p, _, _)| crate::physics::min_image(*p - at).length() < 70.0)
+            .map(|(_, r, _)| ((r - 5.0) / 4.0).max(0.5))
+            .fold(None, |m: Option<f32>, d| Some(m.map_or(d, |m| m.max(d))))
+            .unwrap_or(3.0)
+    }
 }
 
 fn wreck_removed(
@@ -1451,8 +1483,9 @@ pub fn death_shows(
             continue;
         }
         w.recent.push((at, now));
-        shake.add(death_trauma(class, mass));
-        let (style, scale) = (death_style(class), death_scale(class, mass));
+        let scale = death_scale(mass, w.killing_damage(at));
+        shake.add(death_trauma(scale));
+        let style = death_style(class);
         let shown = focus.map_or(at, |f| crate::physics::nearest_image(at, f));
         spawn_show(&mut commands, style, shown, scale);
     }
@@ -1506,7 +1539,7 @@ fn apply_shake(
     let k = shake.trauma * shake.trauma;
     let t = shake.t * 38.0;
     // Smooth pseudo-noise: a few incommensurate sines per axis.
-    let n = |a: f32, b: f32| ((t * a).sin() * 0.6 + (t * b + 1.7).sin() * 0.4);
+    let n = |a: f32, b: f32| (t * a).sin() * 0.6 + (t * b + 1.7).sin() * 0.4;
     let off = Vec2::new(n(1.0, 2.31), n(1.37, 2.91)) * 22.0 * k * zoom;
     let rot = n(0.71, 1.93) * 0.035 * k;
     tf.translation.x += off.x;

@@ -41,7 +41,6 @@ impl Plugin for VfxPlugin {
             (explosion_bursts, laser_sparks, track_shot_colors)
                 .chain()
                 .after(crate::starfield::apply_toroidal_render_offset)
-                .after(crate::fxlab::death_shows)
                 .before(bevy::transform::TransformSystems::Propagate),
         );
     }
@@ -410,12 +409,12 @@ pub struct BoomStyle(pub u8);
 /// Recent bursts, so a rollback re-simulating an explosion (which
 /// re-adds its entity) doesn't burst twice at the same spot.
 #[derive(Resource, Default)]
-struct RecentBooms(Vec<(Vec2, f32)>);
+pub(crate) struct RecentBooms(Vec<(Vec2, f32)>);
 
 /// Where shots were last frame (sim space) and what palette each one reads as, so
 /// the explosion a shot leaves behind can take its colour.
 #[derive(Resource, Default)]
-struct ShotColors {
+pub(crate) struct ShotColors {
     shots: Vec<(Vec2, u8, Option<crate::ship::ShipClass>)>,
     by_image: std::collections::HashMap<AssetId<Image>, u8>,
 }
@@ -491,7 +490,7 @@ fn track_shot_colors(
 /// Every KABOOM sprite (asteroids, shots, ships — they all go through
 /// `spawn_asteroid_explosion`) also gets a particle burst sized to the
 /// explosion (five tiers) and coloured after the shot that caused it.
-fn explosion_bursts(
+pub(crate) fn explosion_bursts(
     mut commands: Commands,
     time: Res<Time<Real>>,
     vfx: Option<Res<VfxAssets>>,
@@ -502,28 +501,29 @@ fn explosion_bursts(
         (Added<crate::ship::AsteroidExplosion>, Without<crate::starfield::PrimaryCamera>),
     >,
     camera: Query<&Transform, With<crate::starfield::PrimaryCamera>>,
-    wrecks: Res<crate::fxlab::Wrecks>,
-    mut shake: ResMut<crate::fxlab::Shake>,
+    mut wrecks: ResMut<crate::fxlab::Wrecks>,
 ) {
     let focus = camera.single().ok().map(|t| t.translation.truncate());
     let Some(vfx) = vfx else { return };
-    // Ship deaths get their own blast (fxlab::death_shows); don't stack
-    // a weapon-impact blast or a plain burst on top.
-    let wrecks: Vec<Vec2> = wrecks.recent.iter().map(|(p, _)| *p).collect();
     let now = time.elapsed_secs();
     recent.0.retain(|(_, t)| now - *t < 0.5);
     for (mut xf, mut sprite, style) in &mut booms {
         // Spawned in arena coordinates: match shot colours there, then
         // move the KABOOM (and its burst) to the copy nearest the camera.
         let at = xf.translation.truncate();
-        if wrecks.iter().any(|w| crate::physics::min_image(*w - at).length() < 60.0) {
+        let r = sprite.custom_size.map(|s| s.x / 3.0).unwrap_or(24.0);
+        // Every hit is remembered for a moment, so a ship's death blast
+        // can size itself by the shot that killed it.
+        wrecks.note_hit(at, r, now);
+        // Ship deaths get their own blast (fxlab::death_shows); don't stack
+        // a weapon-impact blast or a plain burst on top.
+        if wrecks.near(at) {
             sprite.color = Color::NONE;
             continue;
         }
         let shown =focus.map_or(at, |f| crate::physics::nearest_image(at, f));
         xf.translation.x = shown.x;
         xf.translation.y = shown.y;
-        let r = sprite.custom_size.map(|s| s.x / 3.0).unwrap_or(24.0);
         let shot = colors
             .shots
             .iter()
@@ -557,10 +557,6 @@ fn explosion_bursts(
             let h = crate::rng::mix64(((at.x.to_bits() as u64) << 32) | at.y.to_bits() as u64);
             let jitter = 0.8 + (h & 0xff) as f32 / 255.0 * 0.45;
             crate::fxlab::spawn_show(&mut commands, st, shown, scale * jitter);
-            // Heavy hits give the camera a knock.
-            if scale > 0.2 {
-                shake.add((scale - 0.2) * 0.5);
-            }
             continue;
         }
         let tier = tier_for_radius(r);
