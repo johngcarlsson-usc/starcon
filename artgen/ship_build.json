@@ -57,5 +57,8 @@
  "chmav@shot_b": {
   "axis": "y",
   "comment": "original frames spin the satellite about its long axis (panels roll edge-on at frame 32); the body never turns on screen"
+ },
+ "lk_sa": {
+  "route": "primitives"
  }
 }

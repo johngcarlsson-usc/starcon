@@ -46,6 +46,8 @@ def main():
         t = s["type"]
         if t == "sphere":
             m = trimesh.creation.icosphere(subdivisions=4, radius=s["r"])
+            if "scale" in s:  # e.g. [1, 1, 0.35]: a disc / lens
+                m.apply_scale(s["scale"])
             m.apply_translation(P(s["c"]))
         elif t == "rod":
             m = rod(P(s["a"]), P(s["b"]), s["r"])
