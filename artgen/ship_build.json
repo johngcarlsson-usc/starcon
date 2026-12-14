@@ -102,5 +102,8 @@
  },
  "tausl": {
   "route": "primitives"
+ },
+ "trige": {
+  "route": "primitives"
  }
 }
