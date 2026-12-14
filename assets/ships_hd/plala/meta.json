@@ -1,0 +1,13 @@
+{
+  "code": "plala",
+  "frames": 64,
+  "scale": 2,
+  "orig_w": 11,
+  "orig_h": 12,
+  "hd_w": 40,
+  "hd_h": 40,
+  "source": "concept: Qwen-Image-Edit Rapid AIO v23 (s4c); mesh: Hunyuan3D-2.1 shape; texture: top-down projection of the concept; render: Blender 4.5 EEVEE",
+  "model": "artgen/models/plala.glb",
+  "notes": "Mode B (reinterpreted from placeholder art; silhouette, colours and features kept)",
+  "palette": 256
+}
