@@ -14,7 +14,7 @@ import sys
 import numpy as np
 from PIL import Image
 
-from shiplib import HD, SCALE, hd_canvas, hd_dir, load_json, original_frame, rotation_frames
+from shiplib import ARTGEN_DIR as ARTGEN, HD, SCALE, hd_canvas, hd_dir, load_json, original_frame, rotation_frames
 
 IOU_MIN = 0.70
 
@@ -70,7 +70,13 @@ def check(code: str) -> bool:
             problems.append(f"orientation: HD r00 best matches original frame {best}, not 0")
         mean, worst = float(np.mean(ious)), float(np.min(ious))
         status = "ok" if mean >= IOU_MIN and worst >= IOU_MIN - 0.1 else "LOW"
-        if status == "LOW":
+        # Owner-approved exception (ship_build.json "iou_exempt": reason): the
+        # original frames are not a rotation of one shape (strsc bakes odd 3D
+        # angles into each frame), so only frame 0 has to match.
+        exempt = load_json(ARTGEN / "ship_build.json", {}).get(code, {}).get("iou_exempt")
+        if status == "LOW" and exempt and ious[0] >= IOU_MIN:
+            status = f"exempt: {exempt}; frame 0 {ious[0]:.2f}"
+        elif status == "LOW":
             problems.append(f"silhouette IoU mean {mean:.2f} min {worst:.2f} (want >= {IOU_MIN})")
         print(f"{code}: silhouette IoU mean {mean:.2f}, min {worst:.2f} [{status}]")
     for pr in problems:

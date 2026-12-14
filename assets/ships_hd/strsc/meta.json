@@ -1,0 +1,14 @@
+{
+  "code": "strsc",
+  "frames": 64,
+  "scale": 2,
+  "orig_w": 150,
+  "orig_h": 150,
+  "hd_w": 300,
+  "hd_h": 300,
+  "source": "concept: Qwen-Image-Edit Rapid AIO v23 (s1c); mesh: Hunyuan3D-2.1 shape; texture: top-down projection of the concept; render: Blender 4.5 EEVEE",
+  "model": "artgen/models/strsc.glb",
+  "notes": "Mode A (faithful reconstruction of the original art)",
+  "palette": 96,
+  "check": "pass"
+}
