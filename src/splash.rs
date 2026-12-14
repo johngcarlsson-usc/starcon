@@ -100,7 +100,7 @@ fn spawn_splash(
             ));
             root.spawn((
                 SplashSub,
-                Text::new("M O D E R N   S T A R   C O N T R O L   ·   T I M E W A R P"),
+                Text::new("A   F A N - M A D E   S P A C E   M E L E E"),
                 fonts.display_light(15.0 * s),
                 TextColor(ui_theme::TEXT_DIM.with_alpha(0.0)),
             ));

@@ -149,7 +149,7 @@ fn spawn_menu(mut commands: Commands, windows: Query<&Window>, fonts: Res<UiFont
                 TextShadow { offset: Vec2::new(0.0, 3.0 * s), color: Color::srgba(0.0, 0.35, 0.6, 0.8) },
             ));
             root.spawn((
-                Text::new("M O D E R N   S T A R   C O N T R O L   ·   T I M E W A R P"),
+                Text::new("A   F A N - M A D E   S P A C E   M E L E E"),
                 fonts.display_light(12.0 * s),
                 TextColor(ui_theme::TEXT_DIM),
                 Node { margin: UiRect::bottom(Val::Px(16.0 * s)), ..default() },
