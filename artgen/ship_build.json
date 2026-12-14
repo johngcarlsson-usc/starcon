@@ -72,5 +72,8 @@
  },
  "xilcr": {
   "route": "primitives"
+ },
+ "yurpa": {
+  "route": "primitives"
  }
 }

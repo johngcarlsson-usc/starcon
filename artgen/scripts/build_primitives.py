@@ -55,6 +55,9 @@ def main():
             m = trimesh.creation.torus(major_radius=s["R"], minor_radius=s["r"],
                                        major_sections=96, minor_sections=24)
             m.apply_translation(P(s["c"]))
+        elif t == "box":  # c (centre), size [sx, sy, sz] in sprite px, optional bevel-free
+            m = trimesh.creation.box(extents=s["size"])
+            m.apply_translation(P(s["c"]))
         elif t == "cone":
             a, b = P(s["base"]), P(s["tip"])
             m = trimesh.creation.cone(radius=s["r"], height=np.linalg.norm(b - a), sections=48)
