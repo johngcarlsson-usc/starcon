@@ -99,5 +99,8 @@
  },
  "taumc@shot_e": {
   "route": "primitives"
+ },
+ "tausl": {
+  "route": "primitives"
  }
 }
