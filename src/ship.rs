@@ -4095,6 +4095,7 @@ impl Plugin for ShipPlugin {
                 tick_lyrwa_primary,
                 tick_lyrwa_special,
                 tick_vezba_primary,
+                tick_vezba_missiles,
                 tick_vezba_special,
                 tick_koapa_primary,
                 tick_koapa_special,
@@ -11234,6 +11235,7 @@ fn tick_lyrwa_special(
 /// point aft). WeaponRate 6, Damage 2.
 fn tick_vezba_primary(
     mut commands: Commands, time: Res<Time<Physics>>, assets: Res<AssetServer>, slot_inputs: Res<input::SlotInputs>,
+    rand: crate::rng::SimRand,
     mut ships: Query<(Entity, &Ship, &Position, &Rotation, &LinearVelocity, &mut VezbaState, &mut Battery)>,
 ) {
     let dt = time.delta_secs();
@@ -11243,9 +11245,73 @@ fn tick_vezba_primary(
         if !slot_inputs.pressed(ship.player_slot, input::INPUT_FIRE) || st.weapon_cd_s > 0.0 || batt.current < 2 { continue; }
         batt.current -= 2; st.weapon_cd_s = 6.0 / 20.0;
         let fwd = Vec2::new(-rot.sin, rot.cos); let back = -fwd; let right = Vec2::new(rot.cos, rot.sin);
+        // Canon (shpvezba.cpp `MissileCourse`): each missile launches
+        // astern from a rear corner and swings 180 - SpreadAngle(-3) =
+        // 183 degrees INWARD over the first SpreadDistance (5%) of its
+        // range, so the pair cross behind the barge and fly forward
+        // angled 3 degrees in, converging ahead. `ScrambleCourse` then
+        // jitters every leg (Randomness = 2 passes).
+        let launch = rot.as_radians() + std::f32::consts::PI;
+        let mut rng = rand.keyed(crate::rng::salt("vezba"), crate::rng::ship_key(ship.player_slot, pos.0));
         for sgn in [-1.0_f32, 1.0] {
-            spawn_bolt(&mut commands, e, pos.0 + right * (sgn * 18.0) - fwd * 14.0, back, sgn * 3.0_f32.to_radians(), lvel.0, speed, 2, life, Vec2::new(5.0, 13.0), Color::srgb(1.0, 0.8, 0.6), Some(assets.load("ships/vezba/sprites/shot_a01.png")));
+            // Muzzles at (±0.32 w, -0.4 h) of the 96 px sprite.
+            let b = spawn_bolt(&mut commands, e, pos.0 + right * (sgn * 0.32 * 96.0) - fwd * (0.4 * 96.0), back, 0.0, lvel.0, speed, 2, life, Vec2::new(5.0, 13.0), Color::srgb(1.0, 0.8, 0.6), Some(assets.load("ships/vezba/sprites/shot_a01.png")));
+            let mut turn = [-sgn * 183.0_f32.to_radians(), 0.0, 0.0, 0.0];
+            let mut legs = [0.05_f32, 0.25, 0.35, 0.37];
+            for _ in 0..2 {
+                let mut r = || rng.f32() * 2.0 - 1.0;
+                turn[0] += r() / 30.0;
+                turn[1] += r() / 10.0;
+                turn[2] += r() / 5.0;
+                turn[3] += r() / 2.0;
+                legs[0] += r() / 500.0;
+                legs[1] += r() / 8.0;
+                legs[2] += r() / 8.0;
+                legs[3] += r() / 8.0;
+            }
+            commands.entity(b).insert(VezbaMissile { launch, turn, legs, travelled: 0.0, range: speed * life, speed });
         }
+    }
+}
+
+/// A Vezlagari missile's scripted course (canon `MissileCourse`).
+#[derive(Component, Clone, Debug)]
+pub struct VezbaMissile {
+    /// Rotation (radians) at launch: the ship's heading + 180 degrees.
+    pub launch: f32,
+    /// Turn (radians) spread over each of the four legs.
+    pub turn: [f32; 4],
+    /// Length of each leg as a fraction of the range.
+    pub legs: [f32; 4],
+    pub travelled: f32,
+    pub range: f32,
+    pub speed: f32,
+}
+
+/// Steer Vezlagari missiles along their course (canon
+/// `GetCurrentFacing`). Like canon `changeDirection`, the velocity is the
+/// missile's own speed along the new facing (the ship's launch momentum
+/// is dropped).
+fn tick_vezba_missiles(
+    time: Res<Time<Physics>>,
+    mut q: Query<(&mut VezbaMissile, &mut LinearVelocity, &mut Rotation)>,
+) {
+    let dt = time.delta_secs();
+    for (mut m, mut v, mut r) in &mut q {
+        m.travelled += m.speed * dt;
+        let mut frac = m.travelled / m.range.max(1.0);
+        let mut a = m.launch;
+        for i in 0..4 {
+            let leg = m.legs[i];
+            if frac < leg && leg > 0.0 {
+                a += m.turn[i] * (frac / leg);
+                break;
+            }
+            a += m.turn[i];
+            frac -= leg;
+        }
+        *r = Rotation::radians(a);
+        v.0 = Vec2::new(-a.sin(), a.cos()) * m.speed;
     }
 }
 
@@ -15876,6 +15942,7 @@ pub(crate) fn register_rollback(app: &mut App) {
         .rollback_component::<GlacrState>()
         .rollback_component::<LyrwaState>()
         .rollback_component::<VezbaState>()
+        .rollback_component::<VezbaMissile>()
         .rollback_component::<KoapaState>()
         .rollback_component::<SclfrState>()
         .rollback_component::<UlzinState>()

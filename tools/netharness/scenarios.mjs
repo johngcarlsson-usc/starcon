@@ -44,7 +44,7 @@ export const SCENARIOS = {
   vyrin: { opt: 'thrust=fire+both,d=200', expect: { any: ['dmg'] }, note: 'contact shield: ram with fire held' },
   dakvi: { opt: 'thrust=fire+both,d=200', expect: { any: ['dmg'] }, note: 'ram with the drill spinning to latch' },
   // ---- fires backward: turn tail ----
-  vezba: { opt: 'ang=180,d=200', expect: { fire: ['dmg'] }, note: 'twin rear guns' },
+  vezba: { opt: 'd=250', expect: { fire: ['dmg'] }, note: 'missiles launch astern, loop 183 deg and converge ahead' },
   koapa: { opt: 'ang=180,d=200', expect: { fire: ['dmg'] }, note: 'rear missile' },
   // ---- charge and release ----
   gahmo: { expect: { special: ['dmg'] }, note: 'primary fires on release of a charge (the harness holds fire); special dumps the charge' },

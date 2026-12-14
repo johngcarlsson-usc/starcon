@@ -638,6 +638,7 @@ struct ShipInfo {
     invisible: bool,
     crew: i32,
     crew_max: i32,
+    rot: Rotation,
 }
 
 type ShipInfoQuery<'w, 's> = Query<
@@ -660,6 +661,7 @@ fn gather(q: &ShipInfoQuery) -> Vec<ShipInfo> {
             invisible: inv,
             crew: crew.current,
             crew_max: crew.max,
+            rot: *r,
         })
         .collect();
     v.sort_by_key(|s| (s.slot, pos_key(s.pos)));
@@ -1092,6 +1094,7 @@ fn tick_raame(
     time: Res<Time<Physics>>,
     inputs: Res<input::SlotInputs>,
     rand: SimRand,
+    hulls: Query<&Collider, With<Ship>>,
     mut set: ParamSet<(
         ShipInfoQuery,
         Query<(
@@ -1155,7 +1158,14 @@ fn tick_raame(
         // Latch on when the drill touches an enemy hull.
         if st.timer_a > 0.0 && !st.flag {
             let me_r = crate::ship::physics_spec(*class).collider_radius;
-            if let Some(t) = ships.iter().find(|t| t.slot != slot && md(pos.0, t.pos).length() < me_r + t.radius + 4.0) {
+            // Test the real hulls: ships bounce on their sprite polygons,
+            // which reach past the nominal radius.
+            let mine = hulls.get(e).ok();
+            let touch = |t: &&ShipInfo| {
+                let g = mine.zip(hulls.get(t.e).ok()).and_then(|(m, h)| crate::physics::hull_gap(m, pos.0, *rot, h, t.pos, t.rot));
+                g.map_or(md(pos.0, t.pos).length() < me_r + t.radius + 4.0, |g| g <= 4.0)
+            };
+            if let Some(t) = ships.iter().find(|t| t.slot != slot && touch(t)) {
                 let to = md(pos.0, t.pos);
                 st.flag = true;
                 st.flag2 = true;

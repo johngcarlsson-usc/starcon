@@ -153,6 +153,24 @@ pub fn nearest_image(pos: Vec2, focus: Vec2) -> Vec2 {
     focus - min_image(focus - pos)
 }
 
+/// Gap between two collider shapes (0 when they overlap), with `b` taken
+/// at its image nearest `a`. Ships collide on polygon hulls traced from
+/// their sprites, which reach well past their nominal radius, so contact
+/// abilities (rams, drills, contact shields) must test the real hulls or
+/// the ships bounce apart before a radius check ever passes. `None` for
+/// a shape pair parry can't measure; callers fall back to radii.
+pub fn hull_gap(
+    a: &avian2d::prelude::Collider,
+    pa: Vec2,
+    ra: avian2d::prelude::Rotation,
+    b: &avian2d::prelude::Collider,
+    pb: Vec2,
+    rb: avian2d::prelude::Rotation,
+) -> Option<f32> {
+    let pb = nearest_image(pb, pa);
+    avian2d::collision::collider::contact_query::distance(a, pa, ra, b, pb, rb).ok()
+}
+
 pub struct PhysicsPlugin;
 
 impl Plugin for PhysicsPlugin {

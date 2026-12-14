@@ -312,6 +312,7 @@ struct ShipInfo {
     angle: f32,
     radius: f32,
     invisible: bool,
+    rot: Rotation,
 }
 
 type ShipInfoQuery<'w, 's> = Query<
@@ -330,6 +331,7 @@ fn gather(q: &ShipInfoQuery) -> Vec<ShipInfo> {
             angle: angle_of(r),
             radius: crate::ship::physics_spec(*c).collider_radius,
             invisible: inv,
+            rot: *r,
         })
         .collect()
 }
@@ -356,6 +358,13 @@ fn nearest_enemy(ships: &[ShipInfo], slot: usize, from: Vec2, within: f32) -> Op
         }
     }
     best.map(|(s, _)| s)
+}
+
+/// Hull-to-hull gap from ship `me` (shape `mine` at `pos`/`rot`) to `t`,
+/// or `None` when either hull can't be measured.
+fn gap_to(hulls: &Query<&Collider, With<Ship>>, mine: &Collider, pos: Vec2, rot: Rotation, t: &ShipInfo) -> Option<f32> {
+    let theirs = hulls.get(t.e).ok()?;
+    crate::physics::hull_gap(mine, pos, rot, theirs, t.pos, t.rot)
 }
 
 fn hurt(crew: &mut Crew, shield: Option<&ShieldActive>, dmg: i32) {
@@ -806,6 +815,7 @@ fn tick_dakvi(
     mut q: Query<
         (Entity, &Ship, &ShipClass, &Position, &Rotation, &LinearVelocity, &mut Sc3State, &mut Battery, &mut AltLook, Option<&mut DrillLatch>),
     >,
+    hulls: Query<&Collider, With<Ship>>,
 ) {
     let dt = time.delta_secs();
     let ships = gather(&info);
@@ -851,7 +861,11 @@ fn tick_dakvi(
         }
         if latch.is_none() {
             let me_r = crate::ship::physics_spec(*class).collider_radius;
-            let hit = ships.iter().filter(|t| t.slot != slot).find(|t| md(pos.0, t.pos).length() < me_r + t.radius + 6.0);
+            let mine = hulls.get(e).ok();
+            let hit = ships.iter().filter(|t| t.slot != slot).find(|t| {
+                mine.and_then(|m| gap_to(&hulls, m, pos.0, *rot, t))
+                    .map_or(md(pos.0, t.pos).length() < me_r + t.radius + 6.0, |g| g <= 6.0)
+            });
             if let Some(t) = hit {
                 let to = md(pos.0, t.pos);
                 let period = st.timer_a / 6.0;
@@ -1405,10 +1419,12 @@ fn tick_vyrin(
     shots: Query<(Entity, &Projectile, &Position), Without<Ship>>,
     mut q: Query<(Entity, &Ship, &ShipClass, &Position, &Rotation, &mut Sc3State, &mut Battery)>,
     mut crews: Query<(&mut Crew, Option<&ShieldActive>)>,
+    hulls: Query<&Collider, With<Ship>>,
 ) {
     let dt = time.delta_secs();
     let ships = gather(&info);
     const SHIELD_R: f32 = 40.0;
+    let shield_shape = Collider::circle(SHIELD_R);
     for (e, ship, class, pos, rot, mut st, mut batt) in &mut q {
         if *class != ShipClass::Vyrin {
             continue;
@@ -1449,7 +1465,11 @@ fn tick_vyrin(
         st.hits.retain(|h| h.1 > 0.0);
         if st.shield.is_some() {
             for t in ships.iter().filter(|t| t.slot != slot) {
-                if md(pos.0, t.pos).length() < SHIELD_R + t.radius && !st.hits.iter().any(|h| h.0 == t.e) {
+                // The shield (85 px sprite) touches whatever hull comes
+                // within SHIELD_R of the ship's centre.
+                let touching = gap_to(&hulls, &shield_shape, pos.0, *rot, t)
+                    .map_or(md(pos.0, t.pos).length() < SHIELD_R + t.radius, |g| g <= 0.0);
+                if touching && !st.hits.iter().any(|h| h.0 == t.e) {
                     st.hits.push((t.e, rate));
                     if let Ok((mut crew, sh)) = crews.get_mut(t.e) {
                         hurt(&mut crew, sh, 4);
