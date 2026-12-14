@@ -13,6 +13,12 @@ Not to mention that they burn fuel much faster, thus significantly decreasing ef
 Generally, "slow" mode is very good for harassing enemy at long range, and "fast mode" -
 for throwing 'em back out of the "comfort zone".
 
+fire = slow-mode missile: launches at a steady rate, flies slower but
+turns well and reaches far. Good for harassing at long range.
+
+special = fast-mode missile: launches quicker and flies faster, but
+turns poorly and burns its fuel fast, so its reach is short.
+
 Quirk: the missiles do not detonate on contact. Instead, they pierce the target's armour
 and "latch" onto the hull, applying all the thrust of their engine to accelerate and rotate
 (depends on the moment of force) the enemy. The small warhead will detonate only when

@@ -44,6 +44,11 @@ impl Plugin for ShipSelectPlugin {
 
 /// Asset path of a ship's north-facing sprite.
 pub fn ship_art_path(class: ShipClass) -> String {
+    // The Ayron's hull is drawn from parts in play (its hull image is a
+    // 1x1 placeholder); the card uses a picture assembled from them.
+    if class == ShipClass::Ayrbs {
+        return "ships/ayrbs/sprites/card.png".into();
+    }
     if crate::hdart::use_hd(class) {
         return crate::hdart::hd_frame_path(class.code(), 0);
     }
@@ -130,15 +135,62 @@ pub fn weapon_blurbs(description: &str) -> (String, String) {
         }
         found
     }
-    let mut weapon = section(description, &["weapon", "primary", "main weapon"]);
+    // TW-Light notes: "fire = text..." / "special = text..." paragraphs.
+    fn inline(desc: &str, keys: &[&str]) -> String {
+        let lines: Vec<&str> = desc.lines().collect();
+        for (i, l) in lines.iter().enumerate() {
+            let t = l.trim();
+            let low = t.to_ascii_lowercase();
+            let Some(k) = keys.iter().find(|k| low.starts_with(**k)) else { continue };
+            let rest = t[k.len()..].trim_start();
+            // "fire = ...", "Main weapon: ...", "fire - ...", or (for a
+            // "... button" key) straight into the text.
+            let rest = match rest.strip_prefix(['=', ':', '-']) {
+                Some(r) => r,
+                None if k.ends_with("button") => rest,
+                None => continue,
+            };
+            let mut out = rest.trim().to_string();
+            for l2 in lines.iter().skip(i + 1) {
+                let t2 = l2.trim();
+                if t2.is_empty() || out.len() > 220 {
+                    break;
+                }
+                out.push(' ');
+                out.push_str(t2);
+            }
+            if out.len() > 200 {
+                let cut = out.char_indices().take_while(|(i, _)| *i < 197).last().map(|(i, c)| i + c.len_utf8()).unwrap_or(0);
+                out.truncate(cut);
+                out.push_str("...");
+            }
+            if !out.is_empty() {
+                return out;
+            }
+        }
+        String::new()
+    }
+    let mut weapon = inline(description, &["main weapon", "fire button", "fire", "main", "primary", "weapon"]);
+    // Notes run together on one line ("Main weapon: ... Special: ..."):
+    // stop at the special.
+    if let Some(i) = weapon.to_ascii_lowercase().find("special").filter(|i| *i > 12) {
+        weapon.truncate(i);
+        weapon = weapon.trim_end().to_string();
+    }
+    if weapon.is_empty() {
+        weapon = section(description, &["weapon", "primary", "main weapon"]);
+    }
     if weapon.is_empty() {
         weapon = paragraph(
             description,
-            &["main weapon", "primary weapon", "primary", "weapon", "main gun", "gun", "cannon", "fires"],
+            &["main weapon", "primary weapon", "primary", "weapon", "the main", "main gun", "gun", "cannon", "fires"],
             &["special"],
         );
     }
-    let mut special = section(description, &["special", "secondary"]);
+    let mut special = inline(description, &["special weapon", "special button", "special", "secondary"]);
+    if special.is_empty() {
+        special = section(description, &["special", "secondary"]);
+    }
     if special.is_empty() {
         special = paragraph(description, &["special"], &[]);
     }
@@ -224,6 +276,10 @@ pub fn origin_of(class: ShipClass, catalog: &ShipCatalog) -> ShipOrigin {
         return ShipOrigin::Sc3;
     }
     let tag = catalog.stats_of(class).map(|s| s.origin.trim().to_ascii_lowercase()).unwrap_or_default();
+    // Fan ships tagged SC3 in their .ini (the Herald Eradicator).
+    if tag.starts_with("sc3") {
+        return ShipOrigin::Sc3;
+    }
     if tag.starts_with("tw") {
         ShipOrigin::TimeWarp
     } else {
@@ -1474,5 +1530,33 @@ mod author_tests {
         println!("{big:?}");
         assert!(tally.get("Tau").copied().unwrap_or(0) >= 15);
         assert!(tally.get("GeomanNL").copied().unwrap_or(0) >= 20);
+    }
+}
+
+#[cfg(test)]
+mod blurb_tests {
+    use super::weapon_blurbs;
+
+    /// Every ship's notes yield a primary and a special line.
+    #[test]
+    fn every_ship_has_blurbs() {
+        for (code, want) in [("kohma", "blades"), ("umgdr", "antimatter"), ("ulzin", "energy bolt"), ("hubde", "Space Distortion")] {
+            let t = std::fs::read_to_string(format!("assets/ships/{code}.txt")).unwrap();
+            let (w, _) = weapon_blurbs(&t);
+            assert!(w.contains(want), "{code}: {w}");
+        }
+        let mut missing = Vec::new();
+        for e in std::fs::read_dir("assets/ships").unwrap() {
+            let p = e.unwrap().path();
+            if p.extension().is_some_and(|x| x == "txt") {
+                let t = std::fs::read_to_string(&p).unwrap_or_default();
+                let (w, s) = weapon_blurbs(&t);
+                if w.is_empty() || s.is_empty() {
+                    missing.push(format!("{} weapon={} special={}", p.file_stem().unwrap().to_string_lossy(), !w.is_empty(), !s.is_empty()));
+                }
+            }
+        }
+        missing.sort();
+        assert!(missing.is_empty(), "ships without a weapon/special blurb:\n{}", missing.join("\n"));
     }
 }
