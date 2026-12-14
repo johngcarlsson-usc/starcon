@@ -42,7 +42,8 @@ def _table_name(code: str, i: int) -> str | None:
     if code in ("chebr", "orzne"):
         return f"ship_s_{i:02}_tga.png"
     if code == "alabc":
-        return f"ship_s_{i:03}_tga.png"
+        # 128 frames (2.8125 deg steps) for a full turn: take every second
+        return f"ship_s_{2 * i:03}_tga.png"
     if code == "druma":
         return "ship_s00.png" if i == 0 else f"ship_s{i:02}_bmp.png"
     if code == "vuxin":
@@ -70,7 +71,11 @@ PARTS = {
     "orzne@shot_d": ("shot_d_{:02}_tga.png", 0, "turret drawn on top of the hull"),
     "taumc@shot_e": ("shot_e{:02}.png", 0, "swivelling turret drawn on top of the hull"),
     "chmav@shot_b": ("shot_b{:02}.png", 1, "orbiting satellite (three per ship)"),
-    "alabc@shot_t": ("shot_t00.png", None, "turret (rotated at runtime)"),
+    # Alary: three twin-barrel turrets, one per hull corner, 128 frames each
+    # (every second used). t0 = idle, t1 = firing (orange glow). shot_t00.png
+    # is a single copy of the idle turret, not a separate object.
+    "alabc@shot_t0": ("shot_t0_{:03}_tga.png", 0, "corner turret, idle (three per ship)", 2),
+    "alabc@shot_t1": ("shot_t1_{:03}_tga.png", 0, "corner turret, firing (three per ship)", 2),
     "mmrxf@shot_b": ("shot_b{:02}.png", 1, "alternate form (Y-wing)"),
     "andgu@shot_c": ("shot_c{:02}.png", 1, "alternate form (Blazer comet)"),
     "plopl@shot_b": ("shot_b{:02}.png", 1, "alternate look"),
@@ -152,10 +157,11 @@ def rotation_frames(code: str) -> list[Path]:
     ship returns one frame."""
     sprites = SHIPS / base_code(code) / "sprites"
     if code in PARTS:
-        pat, first, _ = PARTS[code]
+        pat, first = PARTS[code][0], PARTS[code][1]
+        step = PARTS[code][3] if len(PARTS[code]) > 3 else 1
         if first is None:
             return [sprites / pat]
-        return [sprites / pat.format(first + i) for i in range(64)]
+        return [sprites / pat.format(first + i * step) for i in range(64)]
     if code in SOURCE_OVERRIDE:
         return [ARTGEN_DIR / SOURCE_OVERRIDE[code]]
     if code in SINGLE_SPRITE:

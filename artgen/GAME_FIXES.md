@@ -19,3 +19,16 @@ has been extracted (with `artgen/tools/read_dat.py`) to
 
 The collision outline comes from the sprite, so these ships' hitboxes
 change too.
+
+## Alary BattleCruiser (alabc): 128-frame sets (2026-12-13)
+
+- **Hull:** the hull has 128 rotation frames (`ship_s_000` to `ship_s_127`,
+  2.8125° steps). `ship.rs` loads `ship_s_{frame:03}` for frames 0–63, so
+  the ship only shows half a turn: at a 180° heading it still faces 90°. Use
+  `ship_s_{2 * frame:03}`, or switch to the HD set, which has 64 frames for a
+  full turn.
+- **Turrets:** the three corner turrets have their own 128-frame sets:
+  `shot_t0_NNN` (idle) and `shot_t1_NNN` (firing, with an orange glow).
+  `tick_alary_turrets` draws its homing bolt with `shot_t00.png`, which is a
+  copy of the idle turret, not a projectile. HD turret sets will be in
+  `assets/ships_hd/alabc/shot_t0/` and `shot_t1/` (64 frames each).

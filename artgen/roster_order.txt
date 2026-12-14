@@ -75,7 +75,8 @@ xxxas	TWa	2	B
 yurpa	TWa	2	B
 aktgu	TWa	3	A
 alabc	TWs	3	A
-alabc@shot_t	part	-	-
+alabc@shot_t0	part	-	-
+alabc@shot_t1	part	-	-
 alckr	TW	3	A
 alhdr	TWa	3	A
 aritr	TWa	3	A
