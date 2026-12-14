@@ -96,5 +96,8 @@
  },
  "strsc": {
   "iou_exempt": "owner-approved 2026-12-14: the original frames bake odd 3D angles into each rotation, so the HD set keeps frame 0's view and rotates the 3D model for the rest"
+ },
+ "taumc@shot_e": {
+  "route": "primitives"
  }
 }
