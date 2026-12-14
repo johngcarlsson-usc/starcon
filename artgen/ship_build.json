@@ -60,5 +60,8 @@
  },
  "dakvi": {
   "route": "primitives"
+ },
+ "leimu": {
+  "clamp": 6
  }
 }
