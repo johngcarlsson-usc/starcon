@@ -32,3 +32,8 @@ change too.
   `tick_alary_turrets` draws its homing bolt with `shot_t00.png`, which is a
   copy of the idle turret, not a projectile. HD turret sets will be in
   `assets/ships_hd/alabc/shot_t0/` and `shot_t1/` (64 frames each).
+
+## Tau Mercury (taume): unused wing-tilt sets
+`ship_sl_04..06` and `ship_sr_14..16` (64 frames each) are left/right wing-tilt
+poses that the game doesn't load. The HD GLB (`artgen/models/taume.glb`) can
+render banked poses directly if banking is added.
