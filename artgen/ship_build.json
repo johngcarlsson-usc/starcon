@@ -84,5 +84,8 @@
  },
  "gahmo": {
   "route": "primitives"
+ },
+ "quasi": {
+  "route": "primitives"
  }
 }
