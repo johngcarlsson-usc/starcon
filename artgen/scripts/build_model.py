@@ -224,6 +224,13 @@ def apply_tweaks(mesh, tweaks):
             ztop = float(np.percentile(v[:, 2], 99.5))
             keep = v[:, 2] >= ztop - t["h"] * wx
             faces = faces[keep[faces].all(axis=1)]
+        elif t["op"] == "clampz":
+            # flatten anything sticking more than h (fraction of width) above
+            # or below the median height onto that limit, instead of
+            # deleting it (clipz leaves a hole where a column ran through the
+            # hull: ktacr)
+            zm = float(np.median(v[:, 2]))
+            v[:, 2] = np.clip(v[:, 2], zm - t["h"] * wx, zm + t["h"] * wx)
         elif t["op"] == "clipz":
             # delete geometry far above/below the hull's main plane (e.g. a
             # second ring Hunyuan crossed through a flat ring): keep faces

@@ -5,7 +5,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 code=$1
-~/miniforge3/envs/comfy/bin/python scripts/cleanup_concept.py "$code" 2>&1 | tail -1
+[ -n "${NO_CLEAN:-}" ] || ~/miniforge3/envs/comfy/bin/python scripts/cleanup_concept.py "$code" 2>&1 | tail -1
 .venv/bin/python - "$code" <<'PY'
 import sys; sys.path.insert(0, "scripts")
 from pathlib import Path
