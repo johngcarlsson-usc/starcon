@@ -529,7 +529,9 @@ impl Plugin for InputPlugin {
             // for that frame.
             .add_systems(
                 FixedUpdate,
-                gather_slot_inputs.in_set(SlotInputProducerSet),
+                gather_slot_inputs
+                    .in_set(SlotInputProducerSet)
+                    .run_if(crate::detcheck::not_scripted),
             );
     }
 }

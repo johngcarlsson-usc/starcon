@@ -207,8 +207,12 @@ impl Plugin for DetCheckPlugin {
             .add_systems(FixedFirst, tick_begin.run_if(in_state(AppState::InMatch)))
             .add_systems(
                 FixedUpdate,
+                // Scripted runs replace the keyboard/network producer
+                // (see `not_scripted`), so the scripted inputs are what
+                // every `.after(SlotInputProducerSet)` reader sees, and
+                // unordered readers never catch a half-written tick.
                 scripted_inputs
-                    .after(crate::input::SlotInputProducerSet)
+                    .in_set(crate::input::SlotInputProducerSet)
                     .before(crate::twl::TwlSimSet)
                     .run_if(in_state(AppState::InMatch)),
             )
@@ -473,6 +477,12 @@ fn shiptest_report(
         sims.iter().count(),
         a.2.x, a.2.y, b.2.x, b.2.y
     );
+}
+
+/// Run condition for the normal input producer: off while a scripted
+/// (detcheck / shiptest) run supplies the inputs instead.
+pub(crate) fn not_scripted(det: Option<Res<DetCheck>>) -> bool {
+    !det.is_some_and(|d| d.active())
 }
 
 pub(crate) fn scripted_inputs(det: Res<DetCheck>, tick: Res<SimTick>, mut inputs: ResMut<SlotInputs>) {

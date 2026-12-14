@@ -5,6 +5,7 @@
 //                                 [--out=DIR] [--dist=DIR] [--humans=2]
 //                                 [--killat=TICK] [--rematch=1]
 //                                 [--leaveAt=SECONDS] [--leaveHow=close|escape]
+//                                 [--ult=SECONDS]
 //
 // Scenarios:
 //   --killat=N     every match ends at sim tick N (last slot destroyed)
@@ -15,6 +16,11 @@
 //   --leaveAt=S    peer1 leaves S seconds into play, by closing its tab
 //                  or pressing Escape; peer0 must show "opponent left"
 //                  and return to the menu without panicking.
+//   --ult=S        every S seconds (default 6 when given bare) each peer
+//                  presses the hyper-combo chord (Left+Right+Backward =
+//                  ArrowLeft+ArrowRight+ArrowDown). Reports each peer's
+//                  distinct "ULTIMATE:" triggers; with rollback both peers
+//                  must log the same set.
 //
 // Each peer joins the same private room via the game's own URL params
 // (`?room=…&join=1`), so this exercises exactly the path a real invite
@@ -67,6 +73,7 @@ const SHIPS = args.ships ?? '';
 const REMATCH = args.rematch === '1';
 const LEAVE_AT = args.leaveAt ? Number(args.leaveAt) : null;
 const LEAVE_HOW = args.leaveHow ?? 'close';
+const ULT_S = args.ult ? (args.ult === '1' ? 6 : Number(args.ult)) : 0;
 // Small default viewport: SwiftShader (CPU) rendering dominates frame time.
 const [VW, VH] = (args.viewport ?? '640x400').split('x').map(Number);
 
@@ -148,6 +155,7 @@ async function openPeer(name) {
       stats.rollstat.push({ fps, ticks, rollbacks, resim, maxrb, stalls, rbms, ping, ahead });
     }
     if (/heist: /.test(t)) (stats.heist ??= []).push(t.replace(/%c/g, '').replace(/^.*heist: /, '').replace(/\s*color:.*$/, '').slice(0, 120));
+    { const u = t.match(/ULTIMATE: (P\d+ \w+ tick=\d+)/); if (u) (stats.ults ??= new Set()).add(u[1]); }
     if (/DESYNC/.test(t)) { stats.desyncs++; (stats.desyncByMatch ??= {})[stats.sessions] = ((stats.desyncByMatch ?? {})[stats.sessions] ?? 0) + 1; }
     // A rollback can re-run the winning tick and log it again: count
     // one end per session.
@@ -214,8 +222,21 @@ async function drive(p, seed) {
   await page.mouse.click(VW / 2, VH / 2); // focus the canvas
   const end = Date.now() + SECONDS * 1000;
   let i = seed;
+  // Stagger the peers' first chord so both cinematics get exercised.
+  let nextUlt = ULT_S ? Date.now() + (1.5 + seed * 0.4) * 1000 : Infinity;
   while (Date.now() < end && !p.stats.left) {
     i++;
+    if (Date.now() >= nextUlt) {
+      nextUlt = Date.now() + ULT_S * 1000;
+      // The chord fires on its rising edge: all three held together.
+      await page.keyboard.down('ArrowDown');
+      await page.keyboard.down('ArrowLeft');
+      await page.keyboard.down('ArrowRight');
+      await new Promise((r) => setTimeout(r, 200));
+      await page.keyboard.up('ArrowRight');
+      await page.keyboard.up('ArrowLeft');
+      await page.keyboard.up('ArrowDown');
+    }
     const turn = i % 3 === 0 ? 'ArrowLeft' : 'ArrowRight';
     await page.keyboard.down('ArrowUp');
     await hold(page, turn, 250 + (i % 4) * 90);
@@ -330,10 +351,11 @@ for (const p of peers) {
     snapshotBytes: b.length ? { n: b.length, min: Math.min(...b), max: Math.max(...b), avg: Math.round(b.reduce((a, c) => a + c, 0) / b.length) } : null,
     feel: feel(p.stats.netstat),
     roll: rollFeel(p.stats.rollstat),
+    ults: p.stats.ults ? [...p.stats.ults].sort() : [],
   });
 }
 fs.writeFileSync(path.join(OUT, 'summary.json'), JSON.stringify(summary, null, 2));
-log('summary', JSON.stringify(summary.peers.map((p) => ({ name: p.name, role: p.role, up: p.sessionUpAt, errors: p.errors, panics: p.panics, mode: p.mode, desyncs: p.desyncs, failedUrls: p.failedUrls.length, snap: p.snapshotBytes, feel: p.feel, roll: p.roll }))));
+log('summary', JSON.stringify(summary.peers.map((p) => ({ name: p.name, role: p.role, up: p.sessionUpAt, errors: p.errors, panics: p.panics, mode: p.mode, desyncs: p.desyncs, ults: p.ults.length, failedUrls: p.failedUrls.length, snap: p.snapshotBytes, feel: p.feel, roll: p.roll }))));
 // Scenario verdicts.
 const verdict = {};
 if (HEIST) {
@@ -355,6 +377,12 @@ if (REMATCH || KILLAT) {
     shipsAgree: matches.every((m) => a[m] === b[m]),
     ships: matches.map((m) => `${m}: ${a[m]}${a[m] === b[m] ? '' : ' VS ' + b[m]}`),
   };
+}
+if (ULT_S) {
+  // A trigger the other peer hadn't confirmed when the run stopped can
+  // be missing there, so only the full sets are compared, not required.
+  const u = peers.map((p) => (p.stats.ults ? [...p.stats.ults].sort() : []));
+  verdict.ult = { perPeer: u, agree: u.every((x) => JSON.stringify(x) === JSON.stringify(u[0])) };
 }
 if (MELEE) {
   verdict.melee = {
