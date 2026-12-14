@@ -17,6 +17,8 @@ pub struct ShipStats {
     pub code: String,
     pub name: String,
     pub origin: String,
+    /// `.ini` `Coders`: who made the ship (fan ships; free text).
+    pub coders: String,
     pub crew_max: i32,
     /// Starting crew (`.ini` `Crew`), which can be below `crew_max` —
     /// the Syreen starts at 12 of 42 and absorbs enemy crew via its
@@ -223,6 +225,7 @@ impl ShipStats {
             code: code.to_string(),
             name,
             origin: info.get("Origin").unwrap_or("").to_string(),
+            coders: info.get("Coders").unwrap_or("").split(';').next().unwrap_or("").trim().to_string(),
             crew_max: g(ship, "CrewMax"),
             crew_start: {
                 let cm: i32 = g(ship, "CrewMax");

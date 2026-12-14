@@ -231,12 +231,81 @@ pub fn origin_of(class: ShipClass, catalog: &ShipCatalog) -> ShipOrigin {
     }
 }
 
-/// Ships grouped by origin, in display order (empty groups left out).
-pub fn ship_groups(catalog: &ShipCatalog) -> Vec<(ShipOrigin, Vec<ShipClass>)> {
+/// Main author of a fan ship, from its `.ini` `Coders` line: the first
+/// name listed ("Tau (and Jad)" -> Tau, "GeomanNL-Jad" -> GeomanNL).
+/// orz and Launchpad co-wrote most of theirs, so they share a group.
+pub fn main_author(coders: &str) -> String {
+    let first = coders
+        .split([',', '(', '+'])
+        .next()
+        .unwrap_or("")
+        .split(" and ")
+        .next()
+        .unwrap_or("")
+        .trim();
+    let first = first.strip_suffix("-Jad").unwrap_or(first).trim();
+    let lower = first.to_ascii_lowercase();
+    if lower.starts_with("orz") || lower.starts_with("launchpad") || lower.starts_with("alstar orz") {
+        return "orz & Launchpad".into();
+    }
+    first.split_whitespace().next().map_or(String::new(), |w| if first.len() <= 16 { first.to_string() } else { w.to_string() })
+}
+
+/// Authors need this many ships for a subgroup of their own; the rest
+/// share "Other authors".
+const AUTHOR_MIN_SHIPS: usize = 3;
+/// Only origins this big get split by author (the fan-made TimeWarp list).
+const SPLIT_ORIGIN_OVER: usize = 20;
+
+/// Ships by origin, and the big fan-made origins split again by author:
+/// (origin, [(author subgroup or None, ships)]). Display order; empty
+/// groups left out. Author subgroups run biggest first, "Other authors"
+/// last.
+pub fn ship_sections(catalog: &ShipCatalog) -> Vec<(ShipOrigin, Vec<(Option<String>, Vec<ShipClass>)>)> {
     ShipOrigin::ALL
         .iter()
-        .map(|&o| (o, ALL_CLASSES.iter().copied().filter(|&c| origin_of(c, catalog) == o).collect::<Vec<_>>()))
-        .filter(|(_, v)| !v.is_empty())
+        .filter_map(|&o| {
+            let ships: Vec<ShipClass> = ALL_CLASSES.iter().copied().filter(|&c| origin_of(c, catalog) == o).collect();
+            if ships.is_empty() {
+                return None;
+            }
+            if matches!(o, ShipOrigin::Sc1 | ShipOrigin::Sc2 | ShipOrigin::Sc3) || ships.len() <= SPLIT_ORIGIN_OVER {
+                return Some((o, vec![(None, ships)]));
+            }
+            let author = |c: ShipClass| catalog.stats_of(c).map(|s| main_author(&s.coders)).unwrap_or_default();
+            let mut by: Vec<(String, Vec<ShipClass>)> = Vec::new();
+            let mut other = Vec::new();
+            for &c in &ships {
+                let a = author(c);
+                match by.iter_mut().find(|(n, _)| *n == a) {
+                    Some((_, v)) => v.push(c),
+                    None => by.push((a, vec![c])),
+                }
+            }
+            by.retain(|(n, v)| {
+                let keep = !n.is_empty() && v.len() >= AUTHOR_MIN_SHIPS;
+                if !keep {
+                    other.extend(v.iter().copied());
+                }
+                keep
+            });
+            by.sort_by(|a, b| b.1.len().cmp(&a.1.len()).then_with(|| a.0.to_lowercase().cmp(&b.0.to_lowercase())));
+            let mut subs: Vec<(Option<String>, Vec<ShipClass>)> = by.into_iter().map(|(n, v)| (Some(n), v)).collect();
+            if !other.is_empty() {
+                // Keep the original order among the leftovers.
+                other.sort_by_key(|c| ships.iter().position(|x| x == c));
+                subs.push((Some("Other authors".into()), other));
+            }
+            Some((o, subs))
+        })
+        .collect()
+}
+
+/// Ships grouped by origin, in display order (empty groups left out).
+pub fn ship_groups(catalog: &ShipCatalog) -> Vec<(ShipOrigin, Vec<ShipClass>)> {
+    ship_sections(catalog)
+        .into_iter()
+        .map(|(o, subs)| (o, subs.into_iter().flat_map(|(_, v)| v).collect()))
         .collect()
 }
 
@@ -254,7 +323,8 @@ pub fn spawn_grouped_cards<B: Bundle>(
     s: f32,
     extra: impl Fn(ShipClass) -> B,
 ) {
-    for (i, (origin, classes)) in ship_groups(catalog).into_iter().enumerate() {
+    for (i, (origin, subs)) in ship_sections(catalog).into_iter().enumerate() {
+        let total: usize = subs.iter().map(|(_, v)| v.len()).sum();
         grid.spawn(Node {
             width: Val::Percent(100.0),
             align_items: AlignItems::Center,
@@ -269,14 +339,39 @@ pub fn spawn_grouped_cards<B: Bundle>(
                 TextColor(ui_theme::ACCENT),
             ));
             h.spawn((
-                Text::new(format!("{}", classes.len())),
+                Text::new(format!("{total}")),
                 fonts.bold(13.0 * s),
                 TextColor(ui_theme::TEXT_FAINT),
             ));
             h.spawn((Node { flex_grow: 1.0, height: Val::Px(1.0), ..default() }, BackgroundColor(ui_theme::LINE)));
         });
-        for class in classes {
-            spawn_ship_card(grid, fonts, assets, catalog, class, s, extra(class));
+        for (author, classes) in subs {
+            if let Some(author) = author {
+                // Author subheading: smaller, indented, under the origin.
+                grid.spawn(Node {
+                    width: Val::Percent(100.0),
+                    align_items: AlignItems::Center,
+                    column_gap: Val::Px(8.0 * s),
+                    padding: UiRect::left(Val::Px(14.0 * s)),
+                    margin: UiRect::top(Val::Px(6.0 * s)),
+                    ..default()
+                })
+                .with_children(|h| {
+                    h.spawn((Text::new(author), fonts.bold(12.0 * s), TextColor(ui_theme::TEXT)));
+                    h.spawn((
+                        Text::new(format!("{}", classes.len())),
+                        fonts.bold(11.0 * s),
+                        TextColor(ui_theme::TEXT_FAINT),
+                    ));
+                    h.spawn((
+                        Node { flex_grow: 1.0, height: Val::Px(1.0), ..default() },
+                        BackgroundColor(ui_theme::LINE.with_alpha(0.4)),
+                    ));
+                });
+            }
+            for class in classes {
+                spawn_ship_card(grid, fonts, assets, catalog, class, s, extra(class));
+            }
         }
     }
 }
@@ -1337,4 +1432,47 @@ fn online_select_sync(
     info!("ship select: {picks:?}");
     commands.remove_resource::<OnlineSelect>();
     next.set(AppState::InMatch);
+}
+
+#[cfg(test)]
+mod author_tests {
+    use super::main_author;
+
+    #[test]
+    fn main_author_takes_the_first_name() {
+        assert_eq!(main_author("Tau (and Jad)"), "Tau");
+        assert_eq!(main_author("GeomanNL-Jad"), "GeomanNL");
+        assert_eq!(main_author("Varith, GeomanNL, +see Syreen"), "Varith");
+        assert_eq!(main_author("GeomanNL  "), "GeomanNL");
+        assert_eq!(main_author("orz Launchpad"), "orz & Launchpad");
+        assert_eq!(main_author("Launchpad"), "orz & Launchpad");
+        assert_eq!(main_author("Alstar orz Launchpad"), "orz & Launchpad");
+        assert_eq!(main_author(""), "");
+    }
+
+    /// The real roster: every fan ship's `Coders` line, tallied.
+    #[test]
+    fn roster_tally() {
+        let mut tally = std::collections::BTreeMap::<String, usize>::new();
+        for e in std::fs::read_dir("assets/ships").unwrap() {
+            let p = e.unwrap().path();
+            if p.extension().is_some_and(|x| x == "ini") {
+                let t = std::fs::read_to_string(&p).unwrap_or_default();
+                let coders = t
+                    .lines()
+                    .find_map(|l| {
+                        let (k, v) = l.split_once('=')?;
+                        (k.trim().eq_ignore_ascii_case("Coders")).then(|| v.split(';').next().unwrap_or("").trim().to_string())
+                    })
+                    .unwrap_or_default();
+                if !coders.is_empty() {
+                    *tally.entry(main_author(&coders)).or_default() += 1;
+                }
+            }
+        }
+        let big: Vec<_> = tally.iter().filter(|(_, n)| **n >= 3).collect();
+        println!("{big:?}");
+        assert!(tally.get("Tau").copied().unwrap_or(0) >= 15);
+        assert!(tally.get("GeomanNL").copied().unwrap_or(0) >= 20);
+    }
 }
