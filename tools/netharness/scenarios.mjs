@@ -38,6 +38,16 @@ export const SCENARIOS = {
   raame: { opt: 'thrust=fire+both,d=300,pulse', expect: { any: ['dmg'] }, note: 'ram with the drill spinning' },
   tulra: { opt: 'thrust=fire,d=200,pulse', expect: { fire: ['batt'], any: ['dmg'] }, note: 'wind the ram plate, slam on release' },
   // ---- short range: park close ----
+  ilwav: { opt: 'd=140', expect: { fire: ['dmg'] }, note: 'hellfire burns out ~200 out' },
+  pkufu: { opt: 'd=140', expect: { fire: ['dmg'] }, note: 'short triple spray' },
+  arkpi: { opt: 'd=70', expect: { fire: ['dmg'] }, note: 'pincers reach about one ship length' },
+  vyrin: { opt: 'thrust=fire+both,d=200', expect: { any: ['dmg'] }, note: 'contact shield: ram with fire held' },
+  dakvi: { opt: 'thrust=fire+both,d=200', expect: { any: ['dmg'] }, note: 'ram with the drill spinning to latch' },
+  // ---- fires backward: turn tail ----
+  vezba: { opt: 'ang=180,d=200', expect: { fire: ['dmg'] }, note: 'twin rear guns' },
+  koapa: { opt: 'ang=180,d=200', expect: { fire: ['dmg'] }, note: 'rear missile' },
+  // ---- charge and release ----
+  gahmo: { expect: { special: ['dmg'] }, note: 'primary fires on release of a charge (the harness holds fire); special dumps the charge' },
   bahbu: { opt: 'd=80', expect: { fire: ['dmg'] }, note: 'free saw-blade spin, 80 range' },
   earcr: [
     { opt: 'd=150', expect: { fire: ['batt'], special: ['batt', 'dmg'] }, note: 'point-defense laser fries the target in range (200)' },

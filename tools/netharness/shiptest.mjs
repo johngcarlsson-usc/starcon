@@ -5,7 +5,7 @@
 // live shot count, distance moved. Screenshots at each phase midpoint.
 //
 //   node tools/netharness/shiptest.mjs --ships=dooco,lk_sa [--target=earcr]
-//        [--par=3] [--rollback=8] [--dist=DIR] [--out=DIR] [--noscen]
+//        [--par=3] [--rollback=8] [--dist=DIR] [--out=DIR] [--noscen] [--opt=d=150]
 //
 // Per-ship setups and expectations live in scenarios.mjs (closer range,
 // thrusting, asteroids, battery refills, a bigger target...). Every run
@@ -29,7 +29,7 @@ const { chromium } = require('playwright');
 
 const args = Object.fromEntries(
   process.argv.slice(2).map((a) => {
-    const [k, v] = a.replace(/^--/, '').split('=');
+    const [k, ...rest] = a.replace(/^--/, '').split('='); const v = rest.length ? rest.join('=') : undefined;
     return [k, v ?? '1'];
   }),
 );
@@ -162,7 +162,8 @@ function jobsFor(code) {
   return list.map((x, i) => ({
     code,
     label: list.length > 1 ? `${code}#${i}` : code,
-    opt: x.opt ?? '',
+    // --opt=k=v,... is appended to every scenario (later keys win).
+    opt: [x.opt, args.opt].filter(Boolean).join(','),
     target: x.target ?? TARGET,
     expect: x.expect ?? DEFAULT_EXPECT,
     note: x.note,
