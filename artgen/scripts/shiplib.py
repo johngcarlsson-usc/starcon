@@ -82,6 +82,8 @@ PARTS = {
     "dakvi@shot_a": ("shot_a{:02}.png", 1, "alternate look"),
     "harra@shot_b": ("shot_b{:02}.png", 1, "alternate look"),
     "bipka@shot_b": ("shot_b{:02}.png", 1, "second (right) hull, tethered to the first"),
+    "sefn2@ship_x": ("ship_x{:02}.png", 1, "left tentacle arm, drawn over the hull"),
+    "sefn2@ship_y": ("ship_y{:02}.png", 1, "right tentacle arm, drawn over the hull"),
 }
 
 

@@ -110,6 +110,8 @@ raame	TWa	3	A
 rekas	TWa	3	A
 samat	TWs	3	A
 sefn2	TWa	3	A
+sefn2@ship_x	part	-	-
+sefn2@ship_y	part	-	-
 sefna	TWa	3	A
 staba	TWs	3	A
 strsc	TWa	3	A
