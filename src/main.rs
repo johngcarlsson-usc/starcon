@@ -22,6 +22,7 @@ mod netplay;
 mod powerhud;
 mod physics;
 mod rng;
+mod rogsq;
 mod settings_menu;
 mod setting_help;
 mod sc3;
@@ -123,6 +124,7 @@ fn main() {
         ))
         .add_plugins(sc3::Sc3Plugin)
         .add_plugins(twl::TwlPlugin)
+        .add_plugins(rogsq::RogsqPlugin)
         .add_plugins(heist::HeistPlugin)
         .add_plugins(hdart::HdArtPlugin)
         .add_plugins(tour::TourPlugin)

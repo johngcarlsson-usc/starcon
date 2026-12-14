@@ -24,7 +24,7 @@ INTENTIONAL (owner-approved: only Chenjesu shard randomness so far).
    (canon 0.49, homing missiles 0); shots never hit shots and shot armour is ignored; legacy-roster
    fire/recharge rates are one frame short; planet gravity 720 vs 288; planet damage model differs.
 2. 14 ships in `ship.rs:10160-10664` (yurpa glacr lyrwa vezba koapa sclfr ulzin alhdr gahmo hydcr
-   rogsq dajem arkpi kolfl) are stand-ins, not ports.
+   rogsq dajem arkpi kolfl) are stand-ins, not ports. (rogsq has since been ported: `src/rogsq.rs`.)
 3. Many legacy-roster ships (SC2 core + alabc..neccr) have wrong numbers or logic; TW-Light batch
    ships b1-b8 and sc3 are mostly close, with smaller issues.
 
@@ -122,7 +122,7 @@ Shared: spawn_bolt (ship.rs:10115) inherits 100% ship vel; canon uses ini Relati
 Shared: muzzle offsets fixed px instead of size.y fractions. Projectile armour unsupported project-wide (ini Armour ignored).
 hydcr: beam angles deg->rad bug (0.53°/1.6° used as rad); beam dmg ~10x (damage_per_tick every 50ms vs total spread over 1250ms w/ attenuation); fighters: 1 crew cost, max 8, speed36 armour3 turn1.5 laser range120, 8 shots then return+refund crew, 60s fuel, explode 3.
 kolfl: primary = 2 persistent stationary flamers nose/tail (6 dmg, armour4, die on ship touch, push ship away accelerate_gravwhip); fire replaces missing. special = held: velocity of everything within 1000px *= exp(-dt/0.5s), no batt. Port = beams + tractor.
-rogsq: ship is invulnerable leader + 11 RogueFighters(2 crew), 5 formations, ram dmg1; weapon all fighters pulse laser; special cycle formation/regroup. Port = single hull.
+rogsq: PORTED (src/rogsq.rs, Dec 2026). Untouchable, non-colliding see-through leader (always moving: Velocity 50 thrusting / VelocityMin 35 coasting) + 11 RogueFighter sub-entities (2 crew each, canon art) holding the 5 ini formations with the 1 s grid relaxation; fighter steering (2π rad/s turn, dist/frame speed capped at VelocityMax), AvoidanceRange/EvadeRotationPerSec swerving, every fighter fires the pulse laser (20 px yellow line, dmg 1, 1.6 s), special = regroup if a fighter died else next formation, ship crew = fighters alive, ram ships/drones = suicide dmg 1, AsteroidsKill rocks, planet ceil(crew/3). ENGINE: weapons that hit a ship by position (not by its collider) hit the leader, and that damage is passed to the fighter flying the leader's slot; enemies aren't re-targeted to fighter[0]; no thrust hotspots.
 gahmo: charge drains 10 batt/s, needs >2.5, freezes recharge, autofires at empty; homing 1.5 (port 2.0); plasma aims at target, dmg max*(1-d/range), range shrinks on damage (0.75), fire+special = twin beams, plasma on death. Special = lock-on tractor toggle (4 + 4/s, 1/s locked, length grows). Port 3-way burst invented.
 alhdr: torpedo dmg 1->4 / armour 5->1 over 3000ms, friction 0->0.00275; 14 flash lasers dmg1 up to 60px; can't fire while special held; special = held sweeping 2 lasers -185..-5 deg over 1200ms, len 120->320, fire reverses.
 sclfr: weapon range 4 (port 10), Multiplicity 2, AngleVariance 30 uniform int deg; special = sting held 44px behind, press +1 dmg/armour to 9 (cost 6), fire+special launches backward v180 r21.5, loses power on non-ship hit.

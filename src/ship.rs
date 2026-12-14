@@ -1080,8 +1080,9 @@ pub enum ShipClass {
     /// Hydra Cruiser (Varith). Primary: a five-beam fan. Special: launch a
     /// station-keeping fighter that lasers nearby enemies.
     Hydcr,
-    /// Rogue Squadron (GeomanNL). Primary: a pulse laser. Special: deploy
-    /// wingmen that fight alongside you.
+    /// Rogue Squadron (GeomanNL). A squadron of eleven microfighters
+    /// flying in formation around an untouchable leader point. Primary:
+    /// every fighter fires a pulse laser. Special: next formation / regroup.
     Rogsq,
     /// Dajielka Cruiser (Varith). Primary: a pulse blaster. Special: a
     /// protective sanctuary (damage-soak shield).
@@ -3788,8 +3789,25 @@ pub struct AlhdrState { pub weapon_cd_s: f32, pub special_cd_s: f32 }
 pub struct GahmoState { pub charge_s: f32, pub last_fire_held: bool, pub special_cd_s: f32 }
 #[derive(Component, Debug, Default, Clone)]
 pub struct HydcrState { pub weapon_cd_s: f32, pub special_cd_s: f32 }
+/// Rogue Squadron leader state (canon `RogueSquadron`, shprogsq.cpp):
+/// the ship entity is the untouchable "virtual" leader the player steers;
+/// the squadron is its `SubEntityAi::RogueFighter` sub-entities. Driven
+/// by `crate::rogsq`.
 #[derive(Component, Debug, Default, Clone)]
-pub struct RogsqState { pub weapon_cd_s: f32, pub special_cd_s: f32 }
+pub struct RogsqState {
+    pub weapon_cd_s: f32,
+    pub special_cd_s: f32,
+    /// Current formation (canon `formation`, 0-based).
+    pub formation: u8,
+    /// A fighter died since the last regroup (canon `regroup`): the next
+    /// special closes the gaps instead of switching formation.
+    pub regroup: bool,
+    /// The fighters have been launched (canon `materialize`).
+    pub materialized: bool,
+    /// The crew value last written to the leader's `Crew` (= fighters
+    /// alive). Anything below it was damage dealt to the leader itself.
+    pub crew_set: i32,
+}
 #[derive(Component, Debug, Default, Clone)]
 pub struct DajemState { pub weapon_cd_s: f32, pub special_cd_s: f32 }
 #[derive(Component, Debug, Default, Clone)]
@@ -4121,8 +4139,6 @@ impl Plugin for ShipPlugin {
                 tick_gahmo_special,
                 tick_hydcr_primary,
                 tick_hydcr_special,
-                tick_rogsq_primary,
-                tick_rogsq_special,
                 tick_dajem_primary,
                 tick_dajem_special,
                 tick_arkpi_primary,
@@ -4937,7 +4953,9 @@ fn spawn_ship(
         entity.insert(HydcrState::default());
     }
     if matches!(class, ShipClass::Rogsq) {
-        entity.insert(RogsqState::default());
+        // The leader is a "virtual" ship: no collisions (canon
+        // collide_flag_anyone = 0, mass 0); the fighters are the bodies.
+        entity.insert((RogsqState::default(), ColliderDisabled));
     }
     if matches!(class, ShipClass::Dajem) {
         entity.insert(DajemState::default());
@@ -6420,7 +6438,7 @@ fn abilities_for(class: ShipClass) -> Option<crate::ability::ShipAbilities> {
         }),
         ShipClass::Rogsq => Some(ShipAbilities {
             primary: AbilitySpec { kind: AbilityKind::ManagedExternally { ident: "rogsq-pulse" }, cooldown_s: 0.0 },
-            special: AbilitySpec { kind: AbilityKind::ManagedExternally { ident: "rogsq-wingmen" }, cooldown_s: 0.0 },
+            special: AbilitySpec { kind: AbilityKind::ManagedExternally { ident: "rogsq-formation" }, cooldown_s: 0.0 },
         }),
         ShipClass::Dajem => Some(ShipAbilities {
             primary: AbilitySpec { kind: AbilityKind::ManagedExternally { ident: "dajem-pulse" }, cooldown_s: 0.0 },
@@ -7919,6 +7937,15 @@ pub enum SubEntityAi {
         /// fighter dies on its birth frame to the parent collider it
         /// spawns inside).
         air_grace_s: f32,
+    },
+    /// Rogue Squadron fighter (`shprogsq.cpp:RogueFighter`). Flies to its
+    /// slot in the leader's formation; `crate::rogsq` drives it (steering,
+    /// evasion, pulse laser) and `hp` is its crew. `idx` is its place in
+    /// the formation list, `ideal_rel` the slowly relaxed world-frame
+    /// offset of that slot from the leader (canon `idealrelpos`).
+    RogueFighter {
+        idx: u8,
+        ideal_rel: Vec2,
     },
 }
 
@@ -11580,46 +11607,6 @@ fn tick_hydcr_special(
     }
 }
 
-/// Rogue Squadron primary — a forward pulse laser (Damage 1). WeaponRate 5.
-fn tick_rogsq_primary(
-    mut commands: Commands, time: Res<Time<Physics>>, slot_inputs: Res<input::SlotInputs>,
-    mut ships: Query<(Entity, &Ship, &Position, &Rotation, &LinearVelocity, &mut RogsqState, &mut Battery)>,
-) {
-    let dt = time.delta_secs();
-    let speed = 100.0 * SC2_VEL_SCALE; let life = (40.0 * SC2_RANGE_SCALE) / speed;
-    for (e, ship, pos, rot, lvel, mut st, mut batt) in &mut ships {
-        st.weapon_cd_s = (st.weapon_cd_s - dt).max(0.0);
-        if !slot_inputs.pressed(ship.player_slot, input::INPUT_FIRE) || st.weapon_cd_s > 0.0 || batt.current < 4 { continue; }
-        batt.current -= 4; st.weapon_cd_s = 5.0 / 20.0;
-        let fwd = Vec2::new(-rot.sin, rot.cos);
-        spawn_bolt(&mut commands, e, pos.0 + fwd * 14.0, fwd, 0.0, lvel.0, speed, 1, life, Vec2::new(3.0, 14.0), Color::srgb(1.0, 0.4, 0.3), None);
-    }
-}
-
-/// Rogue Squadron special — deploy two wingmen that fight alongside you
-/// (KzerZaFighter sub-entities). SpecialRate 10, SpecialDrain 1.
-fn tick_rogsq_special(
-    mut commands: Commands, time: Res<Time<Physics>>, assets: Res<AssetServer>, slot_inputs: Res<input::SlotInputs>,
-    mut ships: Query<(Entity, &Ship, &Position, &Rotation, &mut RogsqState, &mut Battery)>,
-) {
-    let dt = time.delta_secs();
-    for (e, ship, pos, rot, mut st, mut batt) in &mut ships {
-        st.special_cd_s = (st.special_cd_s - dt).max(0.0);
-        if !slot_inputs.pressed(ship.player_slot, input::INPUT_SPECIAL) || st.special_cd_s > 0.0 || batt.current < 1 { continue; }
-        batt.current -= 1; st.special_cd_s = 10.0 / 20.0;
-        for sgn in [-1.0_f32, 1.0] {
-            let f = spawn_sub_entity(
-                &mut commands, &assets, e, pos.0, rot, Vec2::new(sgn * 30.0, 0.0), 0.0, 40.0 * SC2_VEL_SCALE,
-                None, 12.0, Color::srgb(1.0, 0.7, 0.4), 4, 18.0,
-                SubEntityAi::KzerZaFighter { target: None, turn_rate: sc2_turning(4.0), speed: 40.0 * SC2_VEL_SCALE, laser_range: 150.0, laser_damage: 1, recharge_s: 0.6, laser_cooldown_s: 0.0, air_grace_s: 0.3 },
-            );
-            // Canon RogueFighter art: spriteWeapon (shprogsq.cpp:219), one
-            // image rotated, native size (the 12 above sizes the collider).
-            commands.entity(f).try_insert(rot_shot_from(vec![assets.load("ships/rogsq/sprites/shot_a01.png")]));
-        }
-    }
-}
-
 /// Dajielka primary — a forward pulse blaster (Damage 1). WeaponRate 1.6.
 fn tick_dajem_primary(
     mut commands: Commands, time: Res<Time<Physics>>, assets: Res<AssetServer>, slot_inputs: Res<input::SlotInputs>,
@@ -14015,6 +14002,8 @@ fn tick_sub_entities(
                 // No steering. Drift at spawn velocity.
                 *grace_s = (*grace_s - dt).max(0.0);
             }
+            // Steered by `crate::rogsq::tick_rogsq`.
+            SubEntityAi::RogueFighter { .. } => {}
             SubEntityAi::KzerZaFighter {
                 target,
                 turn_rate,
@@ -14147,15 +14136,28 @@ fn handle_sub_entity_collisions(
     sub_positions: Query<&Position, With<SubEntity>>,
     planets: Query<(), With<Planet>>,
     asteroids: Query<(), With<Asteroid>>,
+    (assets, asteroid_pos): (Res<AssetServer>, Query<&Position, (With<Asteroid>, Without<SubEntity>)>),
 ) {
     for event in reader.read() {
-        let (sub_entity, other_entity) = if subs.contains(event.collider1) {
+        // A Rogue Squadron fighter in the pair is handled from its side
+        // (it rams whatever it touches), whichever collider it is.
+        let is_rogue = |e: Entity| matches!(subs.get(e), Ok((_, SubEntityAi::RogueFighter { .. })));
+        let (sub_entity, other_entity) = if is_rogue(event.collider2) && !is_rogue(event.collider1) {
+            (event.collider2, event.collider1)
+        } else if subs.contains(event.collider1) {
             (event.collider1, event.collider2)
         } else if subs.contains(event.collider2) {
             (event.collider2, event.collider1)
         } else {
             continue;
         };
+        if is_rogue(sub_entity) {
+            crate::rogsq::fighter_contact(
+                &mut commands, &assets, sub_entity, other_entity, &mut subs, &mut crews, &ships,
+                &planets, &asteroids, &asteroid_pos, &sub_positions,
+            );
+            continue;
+        }
         let Ok((mut sub, ai)) = subs.get_mut(sub_entity) else {
             continue;
         };
@@ -14261,6 +14263,9 @@ fn handle_sub_entity_collisions(
             SubEntityAi::KzerZaFighter { .. } => {
                 // Handled above (pre-owner-skip dispatch).
             }
+            SubEntityAi::RogueFighter { .. } => {
+                // Handled above (`crate::rogsq::fighter_contact`).
+            }
         }
     }
 }
@@ -14284,15 +14289,19 @@ fn tick_special_cooldown(time: Res<Time<Physics>>, mut q: Query<&mut SpecialCool
 /// frame, managed by `swap_rotation_frame`), only `color`.
 fn tick_invisible_visual(
     mut ships: Query<
-        (&mut Sprite, Option<&Invisible>),
+        (&mut Sprite, Option<&Invisible>, Has<RogsqState>),
         // Pkunk clones get a per-frame magenta-cyan tint from
         // `tick_pkunk_clone_visual`; we'd fight that if we kept
         // writing white here.
         (With<Ship>, Without<crate::ultimate::PkunkClone>),
     >,
 ) {
-    for (mut sprite, invisible) in &mut ships {
-        let target = if invisible.is_some() {
+    for (mut sprite, invisible, rogue_leader) in &mut ships {
+        let target = if rogue_leader && invisible.is_none() {
+            // Rogue Squadron's leader marker is drawn see-through
+            // (shprogsq.cpp `animate`: aa_set_trans(100) of 256).
+            Color::srgba(1.0, 1.0, 1.0, 1.0 - 100.0 / 256.0)
+        } else if invisible.is_some() {
             // Keep alpha 1 so the silhouette stays solid; RGB → 0
             // makes the sprite render as a pure black ship outline,
             // exactly the canonical SC2 cloak look.

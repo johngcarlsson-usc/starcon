@@ -427,7 +427,10 @@ fn update_bar_fills(
 
 fn destroy_zero_crew_ships(
     mut commands: Commands,
-    q: Query<(Entity, &Ship, &Crew), Changed<Crew>>,
+    // A Rogue Squadron's crew is its count of fighters alive; it dies when
+    // the last fighter does (`crate::rogsq::tick_rogsq`), never because
+    // something hit the untouchable leader's crew value.
+    q: Query<(Entity, &Ship, &Crew), (Changed<Crew>, Without<crate::ship::RogsqState>)>,
 ) {
     for (entity, ship, crew) in &q {
         if crew.current <= 0 {
