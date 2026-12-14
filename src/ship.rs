@@ -4043,6 +4043,8 @@ impl Plugin for ShipPlugin {
             )
                 .run_if(crate::netcode::role_is_authoritative),
         );
+        app.init_resource::<PlanetCrashes>()
+            .add_systems(Update, play_planet_crashes.run_if(in_state(crate::AppState::InMatch)));
         // Orz turret + marines own their input handling; must run AFTER
         // apply_player_input so it can clobber the hull's ang_vel when
         // special is held (rotate the turret, not the ship). Slylandro
@@ -12326,7 +12328,7 @@ fn draw_shield_rings(
     camera: Query<&Transform, With<crate::starfield::PrimaryCamera>>,
     colliders: Res<crate::collider::ShipColliders>,
     ships: Query<
-        (&Position, &Rotation, &ShipClass, Has<DamageToBattery>),
+        (&Position, &Rotation, &ShipClass, Has<DamageToBattery>, Option<&ShieldActive>, Has<ShieldFrames>),
         (With<Ship>, Or<(With<ShieldActive>, With<DamageToBattery>)>),
     >,
 ) {
@@ -12335,7 +12337,13 @@ fn draw_shield_rings(
     // actually being protected).
     let focus = camera.single().ok().map(|t| t.translation.truncate());
     let pulse = 0.5 + 0.5 * (time.elapsed_secs() * 6.0).sin();
-    for (pos, rot, class, absorb) in &ships {
+    for (pos, rot, class, absorb, shield, has_art) in &ships {
+        // No outline for a permanent passive shield (the Alary's
+        // damage halving is invisible in canon) or for a shield drawn
+        // with its own canon art (Yehat).
+        if !absorb && (has_art || shield.is_some_and(|s| !s.remaining.is_finite())) {
+            continue;
+        }
         // Utwig's absorbing shield (damage → battery) glows gold; the
         // plain damage-reducing shields are blue.
         let (main, glow) = if absorb {
@@ -15459,6 +15467,8 @@ fn tick_planet_contact(
     mut commands: Commands,
     mut reader: MessageReader<CollisionStart>,
     assets: Res<AssetServer>,
+    tick: Res<crate::rollback::SimTick>,
+    mut crashes: ResMut<PlanetCrashes>,
     planets: Query<(), With<Planet>>,
     asteroids: Query<&Position, With<Asteroid>>,
     mut crews: Query<&mut Crew>,
@@ -15505,10 +15515,41 @@ fn tick_planet_contact(
         let Ok(mut crew) = crews.get_mut(other_e) else { continue; };
         let _ = &shields;
         let dmg = (crew.current as f32 / 3.0).ceil() as i32;
+        crashes.0.push((other_e, tick.0, dmg));
         if dmg > 0 {
             crew.current = (crew.current - dmg).max(0);
             info!("P{} hit the planet: -{} crew", ship.player_slot + 1, dmg);
         }
+    }
+}
+
+/// Ship-vs-planet bumps reported by the sim as (ship, tick, damage).
+/// A rollback re-simulation reports the same (ship, tick) again, so the
+/// sound plays once per pair. Not rollback state.
+#[derive(Resource, Default)]
+pub struct PlanetCrashes(pub Vec<(Entity, u64, i32)>);
+
+/// Canon `Planet::inflict_damage` (mcbodies.cpp) plays MELEE_BOOM +
+/// min(damage / 2, 3): our boom_pl01..04.
+fn play_planet_crashes(
+    mut commands: Commands,
+    assets: Res<AssetServer>,
+    mut crashes: ResMut<PlanetCrashes>,
+    mut played: Local<std::collections::VecDeque<(Entity, u64)>>,
+) {
+    for (e, t, dmg) in crashes.0.drain(..) {
+        if played.iter().any(|p| *p == (e, t)) {
+            continue;
+        }
+        played.push_back((e, t));
+        while played.len() > 64 {
+            played.pop_front();
+        }
+        let i = (dmg.max(1) / 2).clamp(0, 3) + 1;
+        commands.spawn((
+            AudioPlayer::<AudioSource>(assets.load(format!("sfx/boom_pl{i:02}.wav"))),
+            PlaybackSettings::DESPAWN,
+        ));
     }
 }
 

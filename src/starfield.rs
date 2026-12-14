@@ -581,7 +581,15 @@ fn follow_ships_with_camera(
     windows: Query<&Window>,
     config: Res<crate::ship::MatchConfig>,
     mut cameras: Query<(&mut Transform, &mut Projection), With<crate::starfield::PrimaryCamera>>,
+    sim_tick: Res<crate::rollback::SimTick>,
+    mut last_tick: Local<u64>,
 ) {
+    // Ships move only on sim ticks; easing the camera every rendered
+    // frame instead made the ship shuffle against the camera between
+    // ticks (a visible wiggle when zoomed in tight, e.g. on the winner).
+    // Ease per elapsed tick so camera and ships step together.
+    let ticks = sim_tick.0.saturating_sub(*last_tick).min(8) as i32;
+    *last_tick = sim_tick.0;
     if *mode != CameraFollowMode::Auto {
         return;
     }
@@ -816,8 +824,10 @@ fn follow_ships_with_camera(
         let cur = zoom_state.target_scale;
         zoom_state.target_scale = cur + (raw_scale - cur) * blend;
     } else {
-        cam_xf.translation.x += (center.x - cam_xf.translation.x) * blend;
-        cam_xf.translation.y += (center.y - cam_xf.translation.y) * blend;
+        let step = 4.0 * crate::rollback::SIM_DT.as_secs_f32();
+        let follow = 1.0 - (1.0 - step).powi(ticks);
+        cam_xf.translation.x += (center.x - cam_xf.translation.x) * follow;
+        cam_xf.translation.y += (center.y - cam_xf.translation.y) * follow;
         // Continuous zoom: track the exact fit-scale every frame (no
         // hysteresis dead-band) so the view tightens smoothly as the
         // ships close and widens as they separate. The two lerps

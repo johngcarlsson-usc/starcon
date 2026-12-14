@@ -524,6 +524,7 @@ fn local_input(world: &World, slot: usize) -> PlayerInput {
     let keys = world.resource::<ButtonInput<KeyCode>>();
     let virt = world.resource::<crate::input::VirtualInput>();
     let mut input = crate::input::read_local_input_with_virtual(keys, Some(virt), 0);
+    crate::input::apply_pending_pick(&mut input, slot);
     let config = world.resource::<crate::ship::MatchConfig>();
     if let Some(slot_cfg) = config.slots.get(slot) {
         input.class = crate::ship::class_to_index(slot_cfg.first());

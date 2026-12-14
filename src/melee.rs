@@ -74,6 +74,7 @@ impl Plugin for MeleePlugin {
                 (
                     guest_melee_apply,
                     melee_picker_ui,
+                    melee_picker_click,
                     update_melee_hud,
                 )
                     .chain()
@@ -318,7 +319,7 @@ fn spawn_team_builder_ui(
             })
             .with_children(|f| {
                 f.spawn((
-                    Text::new("Tap a ship, tap again to add    Arrows + Space: add    Backspace: remove last    Enter: done"),
+                    Text::new("Tap a ship, tap again to add    Tap a fleet ship to remove it    Arrows + Space: add    Backspace: remove last    Enter: done"),
                     fonts.body(13.0 * s),
                     TextColor(th::TEXT_FAINT),
                 ));
@@ -341,7 +342,12 @@ fn despawn_team_builder_ui(
     }
 }
 
+/// A ship chip in the "YOUR FLEET" strip; clicking it removes that ship.
+#[derive(Component)]
+struct TbFleetChip(usize);
+
 fn tb_handle_buttons(
+    chips: Query<(&Interaction, &TbFleetChip), Changed<Interaction>>,
     picks: Query<(&Interaction, &PickShip), Changed<Interaction>>,
     actions: Query<(&Interaction, &TbAction), Changed<Interaction>>,
     mut tb: ResMut<TeamBuilder>,
@@ -358,6 +364,22 @@ fn tb_handle_buttons(
                 add_ship(&mut tb, pick.0);
             } else {
                 tb.cursor = idx;
+            }
+        }
+    }
+    if !(tb.online && tb.submitted) {
+        let mut remove: Option<usize> = None;
+        for (interaction, chip) in &chips {
+            if matches!(interaction, Interaction::Pressed) {
+                remove = Some(chip.0);
+            }
+        }
+        if let Some(i) = remove {
+            let cur = tb.current;
+            if let Some(f) = tb.fleets.get_mut(cur) {
+                if i < f.len() {
+                    f.remove(i);
+                }
             }
         }
     }
@@ -730,8 +752,10 @@ fn tb_update_ui(
         if let Ok(strip) = strip.single() {
             commands.entity(strip).despawn_children();
             commands.entity(strip).with_children(|row| {
-                for class in &key.1 {
+                for (i, class) in key.1.iter().enumerate() {
                     row.spawn((
+                        Button,
+                        TbFleetChip(i),
                         Node {
                             width: Val::Px(44.0 * s),
                             height: Val::Px(44.0 * s),
@@ -876,6 +900,11 @@ fn melee_pick_input(
         }
         if edge & (INPUT_FIRE | INPUT_SPECIAL) != 0 {
             deploy = Some(fleet.cursor[slot].min(len - 1));
+        }
+        // Mouse pick from the picker overlay (index rides in aim_x).
+        let inp = slot_inputs.held[slot];
+        if inp.flags & crate::input::FLAG_PICK != 0 && inp.aim_x >= 0 && (inp.aim_x as usize) < len {
+            deploy = Some(inp.aim_x as usize);
         }
     }
 
@@ -1087,6 +1116,23 @@ struct MeleePickerRoot;
 /// Rebuild the picker overlay to match the current choosing slot + cursor.
 /// Cheap to rebuild (only happens while paused), so we despawn + respawn
 /// whenever the displayed (slot, cursor, pool-len) changes.
+/// One ship tile in the in-match picker overlay.
+#[derive(Component)]
+struct MeleePickTile {
+    slot: usize,
+    index: usize,
+}
+
+/// A clicked picker tile queues the pick on that slot's input; it is
+/// applied only if that slot is one this machine controls.
+fn melee_picker_click(tiles: Query<(&Interaction, &MeleePickTile), Changed<Interaction>>) {
+    for (i, t) in &tiles {
+        if *i == Interaction::Pressed {
+            crate::input::request_pick(t.slot, t.index);
+        }
+    }
+}
+
 fn melee_picker_ui(
     mut commands: Commands,
     fleet: Res<FleetMatch>,
@@ -1177,6 +1223,8 @@ fn melee_picker_ui(
                         for (i, &class) in pool.iter().enumerate() {
                             let hl = i == cursor;
                             row.spawn((
+                                Button,
+                                MeleePickTile { slot, index: i },
                                 Node {
                                     width: Val::Px(92.0),
                                     flex_direction: FlexDirection::Column,
@@ -1211,7 +1259,7 @@ fn melee_picker_ui(
                         }
                     });
                     root.spawn((
-                        Text::new("Turn keys: select    Fire: deploy"),
+                        Text::new("Click a ship to deploy it    or Turn keys: select, Fire: deploy"),
                         fonts.body(13.0),
                         TextColor(th::TEXT_FAINT),
                     ));

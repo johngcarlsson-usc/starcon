@@ -5125,6 +5125,10 @@ pub struct ChmmrSwarm {
     bursts: Vec<(Entity, f32)>,
     built: bool,
     t: f32,
+    /// Swarm time at the previous frame (edge launches are detected as
+    /// t0 crossing (prev_t, t]) and of the last zap sound.
+    prev_t: f32,
+    last_zap: f32,
 }
 
 fn sunflower(center: Vec2, radius: f32, n: usize, phase: f32) -> Vec<Vec2> {
@@ -5461,6 +5465,8 @@ pub fn tick_chmmr_ultimate(
         }
         swarm.trees = trees;
         swarm.t = 0.0;
+        swarm.prev_t = -1.0;
+        swarm.last_zap = -1.0;
     }
 
     // ---- Pulses race along the trees. ----
@@ -5469,8 +5475,14 @@ pub fn tick_chmmr_ultimate(
     pts.extend(swarm.targets.iter().copied());
     let enemy = swarm.enemy;
     let mut hits: Vec<(usize, Vec2)> = Vec::new();
+    let prev_t = swarm.prev_t;
+    swarm.prev_t = t;
+    let mut launched: Option<usize> = None;
     for (k, tree) in swarm.trees.iter_mut().enumerate() {
         for e in tree.iter_mut() {
+            if e.t0 > prev_t && e.t0 <= t {
+                launched.get_or_insert(k);
+            }
             let (a, b) = (pts[e.a], pts[e.b]);
             let span = (e.t1 - e.t0).max(1e-3);
             let prog = ((t - e.t0) / span).clamp(0.0, 1.0);
@@ -5504,6 +5516,21 @@ pub fn tick_chmmr_ultimate(
                     }
                 }
             }
+        }
+    }
+    // Zap as pulses leap onto new edges: the Chmmr's own laser sample,
+    // pitched per tree, at most every 60 ms so a burst of launches reads
+    // as a crackle rather than one smeared tone.
+    if let Some(k) = launched {
+        if t - swarm.last_zap >= 0.06 || swarm.last_zap > t {
+            swarm.last_zap = t;
+            let jitter = ((t * 977.0).sin() * 0.5 + 0.5) * 0.12;
+            commands.spawn((
+                AudioPlayer::<AudioSource>(assets.load("ships/chmav/sounds/wave_a01.wav")),
+                PlaybackSettings::DESPAWN
+                    .with_speed(0.95 + 0.14 * k as f32 + jitter)
+                    .with_volume(bevy::audio::Volume::Linear(0.55)),
+            ));
         }
     }
     for &(e, t0) in &swarm.bursts {

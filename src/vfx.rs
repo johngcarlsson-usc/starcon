@@ -420,28 +420,44 @@ struct ShotColors {
 }
 
 /// Mean colour of an image, weighted towards its saturated pixels.
+/// Explosion theme for a shot sprite. Each opaque pixel votes for its
+/// own palette (greys and dull pixels vote for fire, the default): an
+/// energy theme wins only when one colour clearly dominates. Averaging
+/// instead turned two-tone art purple (the Earthling missile's red tip
+/// plus blue band read as violet).
 fn image_palette(img: &Image) -> u8 {
     let (w, h) = (img.width(), img.height());
     if w == 0 || h == 0 {
         return 0;
     }
-    let mut acc = Vec3::ZERO;
-    let mut wsum = 0.0;
-    for y in (0..h).step_by((h / 12).max(1) as usize) {
-        for x in (0..w).step_by((w / 12).max(1) as usize) {
+    let mut votes = [0.0_f32; PALETTES.len()];
+    let mut total = 0.0;
+    for y in (0..h).step_by((h / 16).max(1) as usize) {
+        for x in (0..w).step_by((w / 16).max(1) as usize) {
             let Ok(c) = img.get_color_at(x, y) else { return 0 };
-            let s = c.to_srgba();
-            let chroma = s.red.max(s.green).max(s.blue) - s.red.min(s.green).min(s.blue);
-            let wt = s.alpha * (0.05 + chroma);
-            acc += Vec3::new(s.red, s.green, s.blue) * wt;
-            wsum += wt;
+            let a = c.to_srgba().alpha;
+            if a < 0.3 {
+                continue;
+            }
+            let hsv = Hsva::from(c);
+            let p = palette_for_color(c, 0) as usize;
+            // Saturated, bright pixels carry the theme; dull ones count
+            // a little toward plain fire.
+            let wt = a * if p == 0 { 0.35 } else { 0.2 + hsv.saturation * hsv.value };
+            votes[p.min(PALETTES.len() - 1)] += wt;
+            total += wt;
         }
     }
-    if wsum <= 0.0 {
+    if total <= 0.0 {
         return 0;
     }
-    let m = acc / wsum;
-    palette_for_color(Color::srgb(m.x, m.y, m.z), 0)
+    let (best, v) = votes
+        .iter()
+        .enumerate()
+        .max_by(|a, b| a.1.total_cmp(b.1))
+        .map(|(i, v)| (i, *v))
+        .unwrap_or((0, 0.0));
+    if v / total >= 0.6 { best as u8 } else { 0 }
 }
 
 fn track_shot_colors(
@@ -480,15 +496,22 @@ fn explosion_bursts(
     mut recent: ResMut<RecentBooms>,
     colors: Res<ShotColors>,
     mut booms: Query<
-        (&Transform, &mut Sprite, Option<&BoomStyle>),
-        Added<crate::ship::AsteroidExplosion>,
+        (&mut Transform, &mut Sprite, Option<&BoomStyle>),
+        (Added<crate::ship::AsteroidExplosion>, Without<crate::starfield::PrimaryCamera>),
     >,
+    camera: Query<&Transform, With<crate::starfield::PrimaryCamera>>,
 ) {
+    let focus = camera.single().ok().map(|t| t.translation.truncate());
     let Some(vfx) = vfx else { return };
     let now = time.elapsed_secs();
     recent.0.retain(|(_, t)| now - *t < 0.5);
-    for (xf, mut sprite, style) in &mut booms {
+    for (mut xf, mut sprite, style) in &mut booms {
+        // Spawned in arena coordinates: match shot colours there, then
+        // move the KABOOM (and its burst) to the copy nearest the camera.
         let at = xf.translation.truncate();
+        let shown = focus.map_or(at, |f| crate::physics::nearest_image(at, f));
+        xf.translation.x = shown.x;
+        xf.translation.y = shown.y;
         let r = sprite.custom_size.map(|s| s.x / 3.0).unwrap_or(24.0);
         let pal = match style {
             Some(s) => s.0 as usize,
@@ -510,7 +533,7 @@ fn explosion_bursts(
             continue;
         }
         recent.0.push((at, now));
-        spawn_boom(&mut commands, &vfx, at, tier_for_radius(r), pal);
+        spawn_boom(&mut commands, &vfx, shown, tier_for_radius(r), pal);
     }
 }
 
@@ -592,7 +615,12 @@ fn laser_sparks(
     vfx: Option<Res<VfxAssets>>,
     mut lasers: ResMut<LaserHits>,
     bodies: Query<&avian2d::prelude::ColliderAabb>,
+    camera: Query<&Transform, With<crate::starfield::PrimaryCamera>>,
 ) {
+    // Hits arrive in arena coordinates; draw them at the wrapped copy
+    // nearest the camera, like every body (`apply_toroidal_render_offset`).
+    let focus = camera.single().ok().map(|t| t.translation.truncate());
+    let image = |p: Vec2| focus.map_or(p, |f| crate::physics::nearest_image(p, f));
     let Some(vfx) = vfx else {
         lasers.hits.clear();
         return;
@@ -622,7 +650,7 @@ fn laser_sparks(
         let back = crate::physics::min_image(from - to);
         let ang = back.y.atan2(back.x);
         let pal = palette_for_color(color, 5) as usize;
-        let xf = Transform::from_translation(to.extend(0.17)).with_rotation(Quat::from_rotation_z(ang));
+        let xf = Transform::from_translation(image(to).extend(0.17)).with_rotation(Quat::from_rotation_z(ang));
         for h in [&vfx.spark_spray, &vfx.spark_glow] {
             commands.spawn((
                 ParticleSpawner(vfx.boom_mats[pal].clone()),

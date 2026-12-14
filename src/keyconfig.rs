@@ -75,6 +75,7 @@ impl Plugin for KeyConfigPlugin {
                     capture_rebind_key,
                     update_rebind_labels,
                     apply_panel_visibility,
+                    update_key_test,
                 )
                     .run_if(in_state(AppState::MainMenu)),
             );
@@ -145,6 +146,22 @@ fn spawn_key_config_ui(mut commands: Commands, mut open: ResMut<KeyConfigOpen>) 
                     spawn_rebind_row(panel, slot, action);
                 }
             }
+            // Live key test: keyboards can only register some 3-4 key
+            // combinations at once ("ghosting"), and which ones depends
+            // on the keyboard. Hold a combo here to see what arrives.
+            panel.spawn((
+                Text::new("Key test: hold keys to see which ones register together"),
+                TextFont::from_font_size(13.0),
+                TextColor(Color::srgba(0.7, 0.8, 0.95, 0.8)),
+                Node { margin: UiRect::top(Val::Px(12.0)), ..default() },
+            ));
+            panel.spawn((
+                KeyTestLine,
+                Text::new("(no keys held)"),
+                TextFont::from_font_size(14.0),
+                TextColor(Color::srgb(1.0, 0.85, 0.4)),
+                Node { min_height: Val::Px(40.0), max_width: Val::Px(370.0), ..default() },
+            ));
             // Footer buttons.
             panel
                 .spawn(Node {
@@ -157,6 +174,43 @@ fn spawn_key_config_ui(mut commands: Commands, mut open: ResMut<KeyConfigOpen>) 
                     spawn_action_button(row, KeyConfigAction::Close, "Close");
                 });
         });
+}
+
+/// The key-test readout in the bindings panel.
+#[derive(Component)]
+struct KeyTestLine;
+
+/// List every key the game currently sees held, with what it's bound to
+/// (e.g. "Up = P1 Thrust"), so a player can try a combo and spot keys
+/// their keyboard drops.
+fn update_key_test(keys: Res<ButtonInput<KeyCode>>, mut q: Query<&mut Text, With<KeyTestLine>>) {
+    let Ok(mut text) = q.single_mut() else { return };
+    let mut held: Vec<KeyCode> = keys.get_pressed().copied().collect();
+    held.sort_by_key(|k| format!("{k:?}"));
+    let parts: Vec<String> = held
+        .iter()
+        .map(|&k| {
+            let mut roles = Vec::new();
+            for slot in 0..UI_SLOTS {
+                crate::input::for_each_binding(slot, |key, mask| {
+                    if key == k {
+                        if let Some((_, name)) = BINDABLE_ACTIONS.iter().find(|(m, _)| *m == mask) {
+                            roles.push(format!("P{} {}", slot + 1, name));
+                        }
+                    }
+                });
+            }
+            if roles.is_empty() { key_name(k) } else { format!("{} = {}", key_name(k), roles.join(", ")) }
+        })
+        .collect();
+    let s = if parts.is_empty() {
+        "(no keys held)".to_string()
+    } else {
+        format!("{} held: {}", parts.len(), parts.join("   "))
+    };
+    if text.0 != s {
+        text.0 = s;
+    }
 }
 
 fn spawn_rebind_row(parent: &mut ChildSpawnerCommands, slot: usize, action: usize) {

@@ -86,7 +86,7 @@ export const SCENARIOS = {
     { opt: 'ang=180,d=60,skip=fire+both', target: 'kzedr', expect: { special: ['dmg'] }, note: 'afterburner flames drop onto a target parked astern' },
   ],
   arisk: [
-    { opt: '' },
+    { opt: 'd=150', expect: { fire: ['dmg'] }, note: 'auto-aim laser reaches 220' },
     { opt: 'ult=500,nosp,ast=3,d=220,skip=fire+both', expect: { special: ['dmg'] }, note: 'hyper combo: flaming blade cuts asteroids + target; see the -special screenshot' },
   ],
   chmav: [

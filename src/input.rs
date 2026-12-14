@@ -49,6 +49,36 @@ pub const FLAG_READY: u8 = 1 << 1;
 /// the other votes. Consumed by `cycle_homing_targets`.
 pub const FLAG_TARGET_NEXT: u8 = 1 << 2;
 
+/// Fleet melee: the player clicked a ship in the "choose your next
+/// ship" picker. `PlayerInput.aim_x` carries the fleet index (aim is
+/// unused while a player has no ship). Rides the input channel so the
+/// pick is deterministic online; consumed by `melee_pick_input`.
+pub const FLAG_PICK: u8 = 1 << 3;
+
+/// A mouse pick waiting to be folded into a slot's input:
+/// (slot, fleet index, ticks left to send it).
+static PENDING_PICK: std::sync::Mutex<Option<(usize, u8, u8)>> = std::sync::Mutex::new(None);
+
+/// Queue a picker click for `slot` (sent for a few ticks so it can't be
+/// missed between input samples).
+pub fn request_pick(slot: usize, index: usize) {
+    if let Ok(mut p) = PENDING_PICK.lock() {
+        *p = Some((slot, index.min(100) as u8, 6));
+    }
+}
+
+/// Fold a queued picker click into this slot's outgoing input.
+pub fn apply_pending_pick(input: &mut PlayerInput, slot: usize) {
+    let Ok(mut p) = PENDING_PICK.lock() else { return };
+    if let Some((s, idx, left)) = *p {
+        if s == slot {
+            input.flags |= FLAG_PICK;
+            input.aim_x = idx as i8;
+            *p = if left > 1 { Some((s, idx, left - 1)) } else { None };
+        }
+    }
+}
+
 /// Per-slot "cycle homing target" key. Hardcoded (not remappable in v1,
 /// like the inert BACKWARD chord key) and chosen to sit near each slot's
 /// movement cluster without clashing: P1 `,`, P2 `E`, P3 `O`, P4 Numpad5.
@@ -338,7 +368,7 @@ pub fn sync_key_bindings(bindings: Res<KeyBindings>) {
 }
 
 /// Run `f` for each (key, mask) in the live keymap for `slot`.
-fn for_each_binding(slot: usize, mut f: impl FnMut(KeyCode, u8)) {
+pub fn for_each_binding(slot: usize, mut f: impl FnMut(KeyCode, u8)) {
     if let Ok(map) = LIVE_KEYMAP.read() {
         for (key, mask) in map[slot.min(3)].iter() {
             f(*key, *mask);
@@ -619,7 +649,8 @@ pub fn gather_slot_inputs(
             )
         } else {
             // Local hotseat: each slot uses its own keymap.
-            let held = read_local_input_with_virtual(&keys, Some(&virt), slot);
+            let mut held = read_local_input_with_virtual(&keys, Some(&virt), slot);
+            apply_pending_pick(&mut held, slot);
             let pressed = read_local_just_pressed_with_virtual(&keys, Some(&virt), slot);
             let released = read_local_just_released_with_virtual(&keys, Some(&virt), slot);
             (held, pressed, released)

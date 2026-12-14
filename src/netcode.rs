@@ -977,6 +977,7 @@ fn push_local_input_to_netinputs(
 ) {
     let slot = local.0.min(3);
     let mut local_input = crate::input::read_local_input_with_virtual(&keys, Some(&virt), 0);
+    crate::input::apply_pending_pick(&mut local_input, slot);
 
     // Pack the local peer's lobby-vote bits into the input so the
     // remote peer sees them without a separate side channel. Both are
