@@ -84,7 +84,8 @@ pub struct Sc3State {
     /// since then means the weapon fired.
     pub cd_seen: f32,
     pub special_cd: f32,
-    /// Class timer A (Ploxis shield, Harika boost, Daktaklakpak drill).
+    /// Class timer A (Ploxis shield, Harika boost, Daktaklakpak drill,
+    /// Vyro-Ingo shield time left).
     pub timer_a: f32,
     /// Class timer B (Harika crew regeneration).
     pub timer_b: f32,
@@ -1435,9 +1436,16 @@ fn tick_vyrin(
         let s = &ship.stats;
         let rate = frames_s(s.weapon_rate as f32);
         let held = inputs.pressed(slot, input::INPUT_FIRE);
+        // Canon `VyroIngoSheild`: each paid activation keeps the shield
+        // up for `weapon_rate` frames, so on a dry battery it flickers
+        // and drops instead of staying up for free.
+        if st.shield.is_some() {
+            st.timer_a -= dt;
+        }
         if gate(held, st.weapon_cd, &batt, s.weapon_drain) {
             batt.current -= s.weapon_drain;
             st.weapon_cd += rate;
+            st.timer_a = rate;
             if st.shield.is_none() {
                 let fx = commands
                     .spawn((
@@ -1453,7 +1461,7 @@ fn tick_vyrin(
                 st.shield = Some(fx);
             }
         }
-        if !held {
+        if !held || (st.shield.is_some() && st.timer_a <= 0.0) {
             if let Some(fx) = st.shield.take() {
                 commands.entity(fx).sim_despawn();
             }

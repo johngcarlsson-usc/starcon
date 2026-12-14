@@ -35,6 +35,7 @@ mod splash;
 mod ship_select;
 mod ultimate;
 mod vfx;
+mod fxlab;
 mod bladefx;
 mod wakefx;
 
@@ -125,6 +126,7 @@ fn main() {
         .add_plugins(hdart::HdArtPlugin)
         .add_plugins(tour::TourPlugin)
         .add_plugins(vfx::VfxPlugin)
+        .add_plugins(fxlab::FxLabPlugin)
         .add_plugins(bladefx::BladeFxPlugin)
         .add_plugins(wakefx::WakeFxPlugin)
         .add_plugins((

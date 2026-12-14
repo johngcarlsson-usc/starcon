@@ -147,7 +147,7 @@ pub fn palette_for_color(c: Color, fallback: u8) -> u8 {
 }
 
 #[derive(Resource)]
-struct VfxAssets {
+pub(crate) struct VfxAssets {
     fire_mat: Handle<FireParticleMaterial>,
     steam_mat: Handle<SteamParticleMaterial>,
     boom_mats: Vec<Handle<BoomParticleMaterial>>,
@@ -537,7 +537,7 @@ fn explosion_bursts(
     }
 }
 
-fn spawn_boom(commands: &mut Commands, vfx: &VfxAssets, at: Vec2, tier: usize, pal: usize) {
+pub(crate) fn spawn_boom(commands: &mut Commands, vfx: &VfxAssets, at: Vec2, tier: usize, pal: usize) {
     let t = &vfx.tiers[tier];
     // Render-only variety; no sim RNG.
     let h = crate::rng::mix64(((at.x.to_bits() as u64) << 32) | at.y.to_bits() as u64);
