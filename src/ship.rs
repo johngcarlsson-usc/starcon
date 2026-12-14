@@ -3808,12 +3808,6 @@ pub struct RogsqState {
     /// alive). Anything below it was damage dealt to the leader itself.
     pub crew_set: i32,
 }
-#[derive(Component, Debug, Default, Clone)]
-pub struct DajemState { pub weapon_cd_s: f32, pub special_cd_s: f32 }
-#[derive(Component, Debug, Default, Clone)]
-pub struct ArkpiState { pub weapon_cd_s: f32, pub special_cd_s: f32 }
-#[derive(Component, Debug, Default, Clone)]
-pub struct KolflState { pub weapon_cd_s: f32, pub special_cd_s: f32 }
 
 /// A scramble stamped on a ship by an Iceci Confusion dart
 /// (`OverrideControlIceci`). For `remaining` seconds the victim's five
@@ -4139,12 +4133,6 @@ impl Plugin for ShipPlugin {
                 tick_gahmo_special,
                 tick_hydcr_primary,
                 tick_hydcr_special,
-                tick_dajem_primary,
-                tick_dajem_special,
-                tick_arkpi_primary,
-                tick_arkpi_special,
-                tick_kolfl_primary,
-                tick_kolfl_special,
             )
                 .run_if(crate::netcode::role_is_authoritative),
         );
@@ -4956,15 +4944,6 @@ fn spawn_ship(
         // The leader is a "virtual" ship: no collisions (canon
         // collide_flag_anyone = 0, mass 0); the fighters are the bodies.
         entity.insert((RogsqState::default(), ColliderDisabled));
-    }
-    if matches!(class, ShipClass::Dajem) {
-        entity.insert(DajemState::default());
-    }
-    if matches!(class, ShipClass::Arkpi) {
-        entity.insert(ArkpiState::default());
-    }
-    if matches!(class, ShipClass::Kolfl) {
-        entity.insert(KolflState::default());
     }
     crate::sc3::insert_ship_components(&mut entity, class, assets);
     crate::twl::insert_ship_components(&mut entity, class, assets);
@@ -6440,18 +6419,8 @@ fn abilities_for(class: ShipClass) -> Option<crate::ability::ShipAbilities> {
             primary: AbilitySpec { kind: AbilityKind::ManagedExternally { ident: "rogsq-pulse" }, cooldown_s: 0.0 },
             special: AbilitySpec { kind: AbilityKind::ManagedExternally { ident: "rogsq-formation" }, cooldown_s: 0.0 },
         }),
-        ShipClass::Dajem => Some(ShipAbilities {
-            primary: AbilitySpec { kind: AbilityKind::ManagedExternally { ident: "dajem-pulse" }, cooldown_s: 0.0 },
-            special: AbilitySpec { kind: AbilityKind::ManagedExternally { ident: "dajem-sanctuary" }, cooldown_s: 0.0 },
-        }),
-        ShipClass::Arkpi => Some(ShipAbilities {
-            primary: AbilitySpec { kind: AbilityKind::ManagedExternally { ident: "arkpi-pincer" }, cooldown_s: 0.0 },
-            special: AbilitySpec { kind: AbilityKind::ManagedExternally { ident: "arkpi-scuttle" }, cooldown_s: 0.0 },
-        }),
-        ShipClass::Kolfl => Some(ShipAbilities {
-            primary: AbilitySpec { kind: AbilityKind::ManagedExternally { ident: "kolfl-flames" }, cooldown_s: 0.0 },
-            special: AbilitySpec { kind: AbilityKind::ManagedExternally { ident: "kolfl-slow" }, cooldown_s: 0.0 },
-        }),
+        // Ported in `crate::twl::b9` (its systems read input directly).
+        ShipClass::Dajem | ShipClass::Arkpi | ShipClass::Kolfl => crate::twl::abilities_for(class),
         // Star Control 3 ships: all managed by `crate::sc3`.
         ShipClass::Dakvi | ShipClass::Plopl | ShipClass::Ktacr | ShipClass::Vyrin | ShipClass::Exqen | ShipClass::Dooco | ShipClass::Clapi | ShipClass::Xchex | ShipClass::Harra | ShipClass::LkSa | ShipClass::Owavo => Some(ShipAbilities {
             primary: AbilitySpec { kind: AbilityKind::ManagedExternally { ident: "sc3-primary" }, cooldown_s: 0.0 },
@@ -11607,101 +11576,6 @@ fn tick_hydcr_special(
     }
 }
 
-/// Dajielka primary — a forward pulse blaster (Damage 1). WeaponRate 1.6.
-fn tick_dajem_primary(
-    mut commands: Commands, time: Res<Time<Physics>>, assets: Res<AssetServer>, slot_inputs: Res<input::SlotInputs>,
-    mut ships: Query<(Entity, &Ship, &Position, &Rotation, &LinearVelocity, &mut DajemState, &mut Battery)>,
-) {
-    let dt = time.delta_secs();
-    let speed = 90.0 * SC2_VEL_SCALE; let life = (22.5 * SC2_RANGE_SCALE) / speed;
-    for (e, ship, pos, rot, lvel, mut st, mut batt) in &mut ships {
-        st.weapon_cd_s = (st.weapon_cd_s - dt).max(0.0);
-        if !slot_inputs.pressed(ship.player_slot, input::INPUT_FIRE) || st.weapon_cd_s > 0.0 || batt.current < 1 { continue; }
-        batt.current -= 1; st.weapon_cd_s = 1.6 / 20.0;
-        let fwd = Vec2::new(-rot.sin, rot.cos);
-        let b = spawn_bolt(&mut commands, e, pos.0 + fwd * 16.0, fwd, 0.0, lvel.0, speed, 1, life, Vec2::new(4.0, 11.0), Color::srgb(0.8, 0.9, 1.0), None); commands.entity(b).try_insert((anim_shot(&assets, "ships/dajem/sprites/shot_a", 1, 27, 0.015, false), ShotUpright));
-    }
-}
-
-/// Dajielka special — deploy the protective sanctuary: a few seconds of
-/// strong damage-soak. Gated to ~1s.
-fn tick_dajem_special(
-    mut commands: Commands, time: Res<Time<Physics>>, slot_inputs: Res<input::SlotInputs>,
-    mut ships: Query<(Entity, &Ship, &mut DajemState, &mut Battery)>,
-) {
-    let dt = time.delta_secs();
-    for (e, ship, mut st, mut batt) in &mut ships {
-        st.special_cd_s = (st.special_cd_s - dt).max(0.0);
-        if !slot_inputs.pressed(ship.player_slot, input::INPUT_SPECIAL) || st.special_cd_s > 0.0 || batt.current < 4 { continue; }
-        batt.current -= 4; st.special_cd_s = 1.0;
-        commands.entity(e).try_insert(ShieldActive { remaining: 4.0, damage_factor: 0.3 });
-    }
-}
-
-/// Arkanoid primary — a short-range pincer crush (high damage, no energy).
-fn tick_arkpi_primary(
-    mut commands: Commands, time: Res<Time<Physics>>, slot_inputs: Res<input::SlotInputs>,
-    mut ships: Query<(Entity, &Ship, &Position, &Rotation, &LinearVelocity, &mut ArkpiState)>,
-) {
-    let dt = time.delta_secs();
-    let speed = 60.0 * SC2_VEL_SCALE; let life = (3.0 * SC2_RANGE_SCALE) / speed;
-    for (e, ship, pos, rot, lvel, mut st) in &mut ships {
-        st.weapon_cd_s = (st.weapon_cd_s - dt).max(0.0);
-        if !slot_inputs.pressed(ship.player_slot, input::INPUT_FIRE) || st.weapon_cd_s > 0.0 { continue; }
-        st.weapon_cd_s = 5.0 / 20.0;
-        let fwd = Vec2::new(-rot.sin, rot.cos); let right = Vec2::new(rot.cos, rot.sin);
-        for sgn in [-1.0_f32, 1.0] {
-            spawn_bolt(&mut commands, e, pos.0 + right * (sgn * 20.0) + fwd * 24.0, fwd, -sgn * 12.0_f32.to_radians(), lvel.0, speed, 8, life, Vec2::splat(10.0), Color::srgb(0.9, 0.9, 0.95), None);
-        }
-    }
-}
-
-/// Arkanoid special — scuttle mode: a few seconds of strong damage-soak.
-fn tick_arkpi_special(
-    mut commands: Commands, time: Res<Time<Physics>>, slot_inputs: Res<input::SlotInputs>,
-    mut ships: Query<(Entity, &Ship, &mut ArkpiState, &mut Battery)>,
-) {
-    let dt = time.delta_secs();
-    for (e, ship, mut st, mut batt) in &mut ships {
-        st.special_cd_s = (st.special_cd_s - dt).max(0.0);
-        if !slot_inputs.pressed(ship.player_slot, input::INPUT_SPECIAL) || st.special_cd_s > 0.0 || batt.current < 2 { continue; }
-        batt.current -= 2; st.special_cd_s = 1.0;
-        commands.entity(e).try_insert(ShieldActive { remaining: 3.0, damage_factor: 0.25 });
-    }
-}
-
-/// Kolory primary — twin flame beams, one forward, one aft (Damage 6). WeaponRate 6.
-fn tick_kolfl_primary(
-    mut commands: Commands, time: Res<Time<Physics>>, slot_inputs: Res<input::SlotInputs>,
-    mut ships: Query<(Entity, &Ship, &Position, &Rotation, &mut KolflState, &mut Battery)>,
-) {
-    let dt = time.delta_secs();
-    let col = Color::srgb(1.0, 0.6, 0.2);
-    for (e, ship, pos, rot, mut st, mut batt) in &mut ships {
-        st.weapon_cd_s = (st.weapon_cd_s - dt).max(0.0);
-        if !slot_inputs.pressed(ship.player_slot, input::INPUT_FIRE) || st.weapon_cd_s > 0.0 || batt.current < 6 { continue; }
-        batt.current -= 6; st.weapon_cd_s = 6.0 / 20.0;
-        let r = 45.0 * SC2_RANGE_SCALE;
-        spawn_beam(&mut commands, e, pos.0, rot, Vec2::ZERO, Vec2::new(0.0, 1.0), r, 6, col, false, 0.4, 5.0);
-        spawn_beam(&mut commands, e, pos.0, rot, Vec2::ZERO, Vec2::new(0.0, -1.0), r, 6, col, false, 0.4, 5.0);
-    }
-}
-
-/// Kolory special — a tractor field that drags/disrupts nearby ships
-/// (stand-in for the canon hyperspace slow-field). SpecialRate 5.
-fn tick_kolfl_special(
-    mut commands: Commands, time: Res<Time<Physics>>, slot_inputs: Res<input::SlotInputs>,
-    mut ships: Query<(Entity, &Ship, &Position, &Rotation, &mut KolflState, &mut Battery)>,
-) {
-    let dt = time.delta_secs();
-    for (e, ship, pos, rot, mut st, mut batt) in &mut ships {
-        st.special_cd_s = (st.special_cd_s - dt).max(0.0);
-        if !slot_inputs.pressed(ship.player_slot, input::INPUT_SPECIAL) || st.special_cd_s > 0.0 || batt.current < 1 { continue; }
-        batt.current -= 1; st.special_cd_s = 5.0 / 20.0;
-        spawn_tractor(&mut commands, e, pos.0, rot, Vec2::ZERO, 22.0 * SC2_RANGE_SCALE, 40.0, Color::srgba(0.5, 0.4, 1.0, 0.4), 6.0, 0.4);
-    }
-}
-
 /// Tau Gladius special — `shptaugl.cpp:activate_special` /
 /// `TauGladiusMissile`. Launches a homing missile from an alternating
 /// side of the hull (`13*side`, `side *= -1` each press) with
@@ -16003,9 +15877,6 @@ pub(crate) fn register_rollback(app: &mut App) {
         .rollback_component::<GahmoState>()
         .rollback_component::<HydcrState>()
         .rollback_component::<RogsqState>()
-        .rollback_component::<DajemState>()
-        .rollback_component::<ArkpiState>()
-        .rollback_component::<KolflState>()
         .rollback_component::<ControlScramble>()
         .rollback_component::<ConfusionDart>()
         .rollback_component::<BlockingShot>()

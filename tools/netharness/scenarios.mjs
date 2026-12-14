@@ -40,7 +40,18 @@ export const SCENARIOS = {
   // ---- short range: park close ----
   ilwav: { opt: 'd=140', expect: { fire: ['dmg'] }, note: 'hellfire burns out ~200 out' },
   pkufu: { opt: 'd=140', expect: { fire: ['dmg'] }, note: 'short triple spray' },
-  arkpi: { opt: 'd=70', expect: { fire: ['dmg'] }, note: 'pincers reach about one ship length' },
+  arkpi: [
+    { opt: 'd=70', expect: { fire: ['dmg'] }, note: 'pincers snap shut 80 ahead of the hull' },
+    { opt: 'd=300,skip=fire+both,holdsp,turn=special', expect: { special: ['batt', 'moved'] }, note: 'scuttle: held special strafes on the turn keys, 1 battery / 300 ms' },
+  ],
+  kolfl: [
+    { opt: 'thrust=all,d=300', expect: { fire: ['batt'], any: ['dmg'] }, note: 'flamers burn nose and tail; ram the target nose first' },
+    { opt: 'd=300,skip=fire+both,holdsp', expect: { special: ['batt'] }, note: 'held drag field costs 1 battery / 300 ms' },
+  ],
+  dajem: [
+    { expect: { fire: ['batt', 'dmg'] }, note: 'four-muzzle torpedoes' },
+    { opt: 'ang=180,d=150,skip=fire+both', expect: { special: ['dmg'] }, note: 'tail on: the sanctuary drops 40 astern, towards the target; its tendril lasers light up one by one (the hull itself blocks those aimed past it)' },
+  ],
   vyrin: { opt: 'thrust=fire+both,d=200', expect: { any: ['dmg'] }, note: 'contact shield: ram with fire held' },
   dakvi: { opt: 'thrust=fire+both,d=200', expect: { any: ['dmg'] }, note: 'ram with the drill spinning to latch' },
   // ---- fires backward: turn tail ----
