@@ -129,6 +129,11 @@ pub struct AiBrain {
     /// release. The release snaps ω to 0. `brake_pulse_on` is the
     /// "we pressed last tick" flag so the cycle alternates.
     pub brake_pulse_on: bool,
+    /// Seconds left in the current evasive break (low crew only).
+    pub retreat_s: f32,
+    /// Seconds before a low-crew ship may break off again; it fights
+    /// in between instead of running for the rest of its life.
+    pub reengage_s: f32,
 }
 
 pub struct AiPlugin;
@@ -288,13 +293,25 @@ fn tick_ai_pilots(
         // 2) Retreat hysteresis — drop into retreat at the difficulty's
         //    threshold, only leave it when crew is fully restored
         //    (effectively "never" for ships without regen).
+        // A hurt ship breaks off in SHORT evasive bursts when threatened
+        // (a shot inbound or the enemy on top of it), then turns and
+        // fights again — running for the rest of its life was dull and
+        // rarely saved it anyway.
         let crew_frac = (crew.current as f32) / (ship.stats.crew_max.max(1) as f32);
+        brain.reengage_s = (brain.reengage_s - dt).max(0.0);
         if brain.retreating {
-            if crew_frac >= RETREAT_RECOVER_FRACTION {
+            brain.retreat_s -= dt;
+            if brain.retreat_s <= 0.0 || crew_frac >= RETREAT_RECOVER_FRACTION {
                 brain.retreating = false;
+                brain.reengage_s = 4.0;
             }
-        } else if crew_frac <= tuning.retreat_threshold {
-            brain.retreating = true;
+        } else if crew_frac <= tuning.retreat_threshold && brain.reengage_s <= 0.0 {
+            let threatened = incoming_projectile(entity, ship.player_slot, pos.0, &projectiles)
+                || distance < optimal_range(*class) * 0.6;
+            if threatened {
+                brain.retreating = true;
+                brain.retreat_s = 1.4 + 0.8 * (brain.jitter_phase % 7) as f32 / 6.0;
+            }
         }
 
         // 3) Orz takes a fully dedicated control loop (turret tracking,
@@ -409,7 +426,13 @@ fn tick_ai_pilots(
         let in_range = distance <= weapon_range;
         let firing_err = steer_err;
         let want_fire = if brain.retreating {
-            false
+            // Parting shots: anything that bears while breaking off.
+            let rear_err = wrap_pi(firing_err + std::f32::consts::PI);
+            match ship.stats.ai.weapon {
+                AiWeaponTactic::Back => rear_err.abs() < HOMING_CONE && in_range,
+                AiWeaponTactic::Field => true,
+                _ => wrap_pi(aim_bearing - current_heading).abs() < DEFAULT_CONE && in_range,
+            }
         } else if spathi_run && !brain.bursting {
             false
         } else {

@@ -36,9 +36,11 @@ impl Plugin for FxLabPlugin {
         app.add_systems(Startup, setup_kit)
             .add_systems(Update, (tick_shows, tick_bits, tick_glows, tick_lights, tick_flash, draw_arcs).chain())
             .add_systems(Update, (ai_demo_start, demo_crew_cap))
+            .add_systems(PostUpdate, demo_director.before(crate::starfield::apply_toroidal_render_offset))
             .add_systems(
                 PostUpdate,
-                (demo_director.before(crate::starfield::apply_toroidal_render_offset), (death_shows, light_sprites).chain())
+                (death_shows, light_sprites)
+                    .chain()
                     .after(crate::starfield::apply_toroidal_render_offset)
                     .before(bevy::transform::TransformSystems::Propagate),
             );
