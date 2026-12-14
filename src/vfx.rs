@@ -41,6 +41,7 @@ impl Plugin for VfxPlugin {
             (explosion_bursts, laser_sparks, track_shot_colors)
                 .chain()
                 .after(crate::starfield::apply_toroidal_render_offset)
+                .after(crate::fxlab::death_shows)
                 .before(bevy::transform::TransformSystems::Propagate),
         );
     }
@@ -501,25 +502,13 @@ fn explosion_bursts(
         (Added<crate::ship::AsteroidExplosion>, Without<crate::starfield::PrimaryCamera>),
     >,
     camera: Query<&Transform, With<crate::starfield::PrimaryCamera>>,
-    dead: Query<
-        (&crate::ship::Crew, &Transform),
-        (
-            With<crate::ship::Ship>,
-            Without<crate::ship::AsteroidExplosion>,
-            Without<crate::starfield::PrimaryCamera>,
-            bevy::ecs::query::Allow<bevy::ecs::entity_disabling::Disabled>,
-        ),
-    >,
+    wrecks: Res<crate::fxlab::Wrecks>,
 ) {
     let focus = camera.single().ok().map(|t| t.translation.truncate());
     let Some(vfx) = vfx else { return };
     // Ship deaths get their own blast (fxlab::death_shows); don't stack
     // a weapon-impact blast or a plain burst on top.
-    let wrecks: Vec<Vec2> = dead
-        .iter()
-        .filter(|(c, _)| c.current <= 0)
-        .map(|(_, t)| t.translation.truncate())
-        .collect();
+    let wrecks: Vec<Vec2> = wrecks.recent.iter().map(|(p, _)| *p).collect();
     let now = time.elapsed_secs();
     recent.0.retain(|(_, t)| now - *t < 0.5);
     for (mut xf, mut sprite, style) in &mut booms {

@@ -36,10 +36,12 @@ impl Plugin for FxLabPlugin {
         app.add_systems(Startup, setup_kit)
             .add_systems(Update, (tick_shows, tick_bits, tick_glows, tick_lights, tick_flash, draw_arcs).chain())
             .add_systems(Update, (ai_demo_start, demo_crew_cap, hide_hud))
+            .init_resource::<Wrecks>()
+            .add_observer(wreck_removed)
             .add_systems(PostUpdate, demo_director.before(crate::starfield::apply_toroidal_render_offset))
             .add_systems(
                 PostUpdate,
-                (death_shows, light_sprites)
+                (wreck_disabled, death_shows, light_sprites)
                     .chain()
                     .after(crate::starfield::apply_toroidal_render_offset)
                     .before(bevy::transform::TransformSystems::Propagate),
@@ -1372,11 +1374,35 @@ fn tick_shows(
     }
 }
 
-/// A ship whose crew hits zero goes up in its class's style.
-fn death_shows(
-    mut commands: Commands,
-    // A dead ship is disabled (rollback-revivable) the tick it dies, so
-    // look at disabled ones too.
+/// Ships that died since the last frame: (entity, class, arena position).
+/// Filled from two places, since a dead ship is either disabled
+/// (rollback can revive it) or despawned outright.
+#[derive(Resource, Default)]
+pub struct Wrecks {
+    pending: Vec<(Entity, crate::ship::ShipClass, Vec2)>,
+    /// Where recent deaths happened (arena space, real time), so the
+    /// plain hit burst isn't stacked on a death blast.
+    pub recent: Vec<(Vec2, f32)>,
+    done: std::collections::HashSet<Entity>,
+}
+
+fn wreck_removed(
+    ev: On<Remove, crate::ship::Ship>,
+    q: Query<
+        (&crate::ship::Crew, &crate::ship::ShipClass, &Transform),
+        bevy::ecs::query::Allow<bevy::ecs::entity_disabling::Disabled>,
+    >,
+    mut wrecks: ResMut<Wrecks>,
+) {
+    let e = ev.event_target();
+    if let Ok((crew, class, tf)) = q.get(e) {
+        if crew.current <= 0 {
+            wrecks.pending.push((e, *class, tf.translation.truncate()));
+        }
+    }
+}
+
+fn wreck_disabled(
     ships: Query<
         (Entity, &crate::ship::Crew, &crate::ship::ShipClass, &Transform),
         (
@@ -1385,22 +1411,36 @@ fn death_shows(
             bevy::ecs::query::Allow<bevy::ecs::entity_disabling::Disabled>,
         ),
     >,
-    camera: Query<&Transform, (With<crate::starfield::PrimaryCamera>, Without<crate::ship::Ship>)>,
-    mut done: Local<std::collections::HashSet<Entity>>,
+    mut wrecks: ResMut<Wrecks>,
 ) {
-    let focus = camera.single().ok().map(|t| t.translation.truncate());
     for (e, crew, class, tf) in &ships {
         if crew.current > 0 {
-            done.remove(&e);
+            wrecks.done.remove(&e);
+        } else {
+            wrecks.pending.push((e, *class, tf.translation.truncate()));
+        }
+    }
+}
+
+/// A ship whose crew hits zero goes up in its class's style.
+pub fn death_shows(
+    mut commands: Commands,
+    time: Res<Time<Real>>,
+    camera: Query<&Transform, With<crate::starfield::PrimaryCamera>>,
+    mut wrecks: ResMut<Wrecks>,
+) {
+    let now = time.elapsed_secs();
+    let focus = camera.single().ok().map(|t| t.translation.truncate());
+    let w = &mut *wrecks;
+    w.recent.retain(|(_, t)| now - *t < 0.6);
+    for (e, class, at) in std::mem::take(&mut w.pending) {
+        if !w.done.insert(e) {
             continue;
         }
-        if !done.insert(e) {
-            continue;
-        }
-        let (style, scale) = death_style(*class);
-        let at = tf.translation.truncate();
-        let at = focus.map_or(at, |f| crate::physics::nearest_image(at, f));
-        spawn_show(&mut commands, style, at, scale);
+        w.recent.push((at, now));
+        let (style, scale) = death_style(class);
+        let shown = focus.map_or(at, |f| crate::physics::nearest_image(at, f));
+        spawn_show(&mut commands, style, shown, scale);
     }
 }
 
@@ -1445,7 +1485,8 @@ fn ai_demo_start(
 /// (the target in a staged duel), so the attacker survives.
 fn demo_crew_cap(
     mut caps: Local<Option<(Option<i32>, Option<i32>)>>,
-    mut ships: Query<(&crate::ship::Ship, &mut crate::ship::Crew), Added<crate::ship::Ship>>,
+    // Changed, not Added: the ship test tops the target's crew up after spawn.
+    mut ships: Query<(&crate::ship::Ship, &mut crate::ship::Crew), Changed<crate::ship::Crew>>,
 ) {
     let (all, tgt) = *caps.get_or_insert_with(|| {
         let p = |k| crate::physics::url_param(k).and_then(|v| v.parse().ok());
@@ -1453,8 +1494,8 @@ fn demo_crew_cap(
     });
     for (ship, mut crew) in &mut ships {
         let cap = if ship.player_slot >= 1 { tgt.or(all) } else { all };
-        if let Some(n) = cap {
-            crew.current = crew.current.min(n);
+        if let Some(n) = cap.filter(|n| crew.current > *n) {
+            crew.current = n;
         }
     }
 }
