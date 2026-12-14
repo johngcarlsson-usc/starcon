@@ -47,9 +47,13 @@ def parse():
     ap.add_argument("--samples", type=int, default=64)
     ap.add_argument("--frames", default="")
     ap.add_argument("--source", default="")
-    ap.add_argument("--axis", default="z", choices=["z", "y"],
+    ap.add_argument("--tilt", type=float, default=0.0,
+                    help="camera tilt from straight down, degrees, looking from the south")
+    ap.add_argument("--axis", default="z", choices=["z", "y", "zroll"],
                     help="z: turn on screen (normal ships); y: spin about the nose axis "
-                         "(chmav satellite: body stays put, panels roll)")
+                         "(chmav satellite: body stays put, panels roll); zroll: turn on screen "
+                         "while doing one barrel roll per full turn (strsc: the original's frames "
+                         "mirror the ship at the half turn)")
     return ap.parse_args(argv)
 
 
@@ -89,7 +93,7 @@ def world_bbox(meshes):
     return lo, hi
 
 
-def setup_camera(w: int, h: int, height: float):
+def setup_camera(w: int, h: int, height: float, tilt: float = 0.0):
     cam_data = bpy.data.cameras.new("cam")
     cam_data.type = "ORTHO"
     cam_data.ortho_scale = max(w, h)
@@ -98,6 +102,10 @@ def setup_camera(w: int, h: int, height: float):
     cam = bpy.data.objects.new("cam", cam_data)
     cam.location = (0, 0, height * 2)
     cam.rotation_euler = (0, 0, 0)  # looks down -Z, image up = +Y
+    if tilt:  # oblique view from the south (strsc's original was rendered like this)
+        t = math.radians(tilt)
+        cam.location = (0, -height * 2 * math.sin(t), height * 2 * math.cos(t))
+        cam.rotation_euler = (t, 0, 0)
     bpy.context.scene.collection.objects.link(cam)
     bpy.context.scene.camera = cam
 
@@ -194,11 +202,11 @@ def main():
         cy = -((y0 + y1) / 2 - info["orig_h"] / 2) * k
         mc = (lo + hi) / 2
         root.location = (cx - mc.x, cy - mc.y, -hi.z)  # top of hull at z=0
-        if a.axis == "y":  # spin about the body's own centre line
+        if a.axis in ("y", "zroll"):  # spin about the body's own centre line
             root.location = (cx - mc.x, cy - mc.y, -mc.z)
 
     lo, hi = world_bbox(meshes)
-    setup_camera(W, H, max(W, H, hi.z - lo.z) + 10)
+    setup_camera(W, H, max(W, H, hi.z - lo.z) + 10, a.tilt)
     setup_lights()
     setup_render(W, H, a.engine, a.samples)
 
@@ -213,6 +221,8 @@ def main():
     for i in frames:
         if a.axis == "y":
             pivot.rotation_euler = (0, math.radians(i * 360 / 64), 0)
+        elif a.axis == "zroll":  # roll about the nose axis, then turn clockwise
+            pivot.rotation_euler = (0, -math.radians(i * 360 / 64), math.radians(base_yaw - i * 360 / 64))
         else:
             pivot.rotation_euler = (0, 0, math.radians(base_yaw - i * 360 / 64))  # clockwise on screen, like the game's frames
         bpy.context.scene.render.filepath = str(out / f"r{i:02}.png")
