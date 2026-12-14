@@ -1375,9 +1375,20 @@ fn tick_shows(
 /// A ship whose crew hits zero goes up in its class's style.
 fn death_shows(
     mut commands: Commands,
-    ships: Query<(Entity, &crate::ship::Crew, &crate::ship::ShipClass, &Transform), (With<crate::ship::Ship>, Changed<crate::ship::Crew>)>,
+    // A dead ship is disabled (rollback-revivable) the tick it dies, so
+    // look at disabled ones too.
+    ships: Query<
+        (Entity, &crate::ship::Crew, &crate::ship::ShipClass, &Transform),
+        (
+            With<crate::ship::Ship>,
+            Changed<crate::ship::Crew>,
+            bevy::ecs::query::Allow<bevy::ecs::entity_disabling::Disabled>,
+        ),
+    >,
+    camera: Query<&Transform, (With<crate::starfield::PrimaryCamera>, Without<crate::ship::Ship>)>,
     mut done: Local<std::collections::HashSet<Entity>>,
 ) {
+    let focus = camera.single().ok().map(|t| t.translation.truncate());
     for (e, crew, class, tf) in &ships {
         if crew.current > 0 {
             done.remove(&e);
@@ -1387,7 +1398,9 @@ fn death_shows(
             continue;
         }
         let (style, scale) = death_style(*class);
-        spawn_show(&mut commands, style, tf.translation.truncate(), scale);
+        let at = tf.translation.truncate();
+        let at = focus.map_or(at, |f| crate::physics::nearest_image(at, f));
+        spawn_show(&mut commands, style, at, scale);
     }
 }
 

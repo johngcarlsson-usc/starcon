@@ -501,16 +501,36 @@ fn explosion_bursts(
         (Added<crate::ship::AsteroidExplosion>, Without<crate::starfield::PrimaryCamera>),
     >,
     camera: Query<&Transform, With<crate::starfield::PrimaryCamera>>,
+    dead: Query<
+        (&crate::ship::Crew, &Transform),
+        (
+            With<crate::ship::Ship>,
+            Without<crate::ship::AsteroidExplosion>,
+            Without<crate::starfield::PrimaryCamera>,
+            bevy::ecs::query::Allow<bevy::ecs::entity_disabling::Disabled>,
+        ),
+    >,
 ) {
     let focus = camera.single().ok().map(|t| t.translation.truncate());
     let Some(vfx) = vfx else { return };
+    // Ship deaths get their own blast (fxlab::death_shows); don't stack
+    // a weapon-impact blast or a plain burst on top.
+    let wrecks: Vec<Vec2> = dead
+        .iter()
+        .filter(|(c, _)| c.current <= 0)
+        .map(|(_, t)| t.translation.truncate())
+        .collect();
     let now = time.elapsed_secs();
     recent.0.retain(|(_, t)| now - *t < 0.5);
     for (mut xf, mut sprite, style) in &mut booms {
         // Spawned in arena coordinates: match shot colours there, then
         // move the KABOOM (and its burst) to the copy nearest the camera.
         let at = xf.translation.truncate();
-        let shown = focus.map_or(at, |f| crate::physics::nearest_image(at, f));
+        if wrecks.iter().any(|w| crate::physics::min_image(*w - at).length() < 60.0) {
+            sprite.color = Color::NONE;
+            continue;
+        }
+        let shown =focus.map_or(at, |f| crate::physics::nearest_image(at, f));
         xf.translation.x = shown.x;
         xf.translation.y = shown.y;
         let r = sprite.custom_size.map(|s| s.x / 3.0).unwrap_or(24.0);
