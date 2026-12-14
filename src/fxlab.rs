@@ -34,7 +34,7 @@ impl Plugin for FxLabPlugin {
             Material2dPlugin::<FxLitMaterial>::default(),
         ));
         app.add_systems(Startup, setup_kit)
-            .add_systems(Update, (tick_shows, tick_bits, tick_glows, tick_lights, tick_flash, draw_arcs).chain())
+            .add_systems(Update, (shot_fx, tick_shows, tick_bits, tick_glows, tick_lights, tick_flash, draw_arcs).chain())
             .add_systems(Update, (ai_demo_start, demo_crew_cap, hide_hud))
             .init_resource::<Wrecks>()
             .init_resource::<Shake>()
@@ -1548,6 +1548,101 @@ fn apply_shake(
     shake.applied = off;
     shake.applied_rot = rot;
     shake.trauma = (shake.trauma - dt * 0.9).max(0.0);
+}
+
+/// Render-only dressing for a projectile: a muzzle flash where it
+/// appears, then a glowing tracer streak or a smoke trail behind it.
+/// Safe to put on sim entities: nothing in the sim reads it.
+#[derive(Component, Clone, Copy)]
+pub struct ShotFx {
+    /// Hot colour of flash and tracer (linear RGB).
+    pub color: Vec3,
+    /// Muzzle-flash size (0 = none).
+    pub flash: f32,
+    /// Tracer glow size (0 = none).
+    pub tracer: f32,
+    /// Leave a missile's smoke trail.
+    pub smoke: bool,
+}
+
+fn spawn_bit(commands: &mut Commands, kit: &FxKit, pos: Vec2, vel: Vec2, spec: BitSpec) {
+    commands.spawn((
+        Sprite { image: kit.img(spec.img), color: Color::NONE, custom_size: Some(Vec2::splat(spec.size0)), ..default() },
+        Transform::from_translation(pos.extend(spec.z)),
+        FxBit { spec, vel, age: 0.0, trail_acc: 0.0, angle: 0.0 },
+    ));
+}
+
+fn shot_fx(
+    mut commands: Commands,
+    time: Res<Time<Real>>,
+    kit: Option<Res<FxKit>>,
+    camera: Query<&Transform, With<crate::starfield::PrimaryCamera>>,
+    shots: Query<(Entity, &ShotFx, &avian2d::prelude::Position, &avian2d::prelude::LinearVelocity)>,
+    mut seen: Local<std::collections::HashMap<Entity, f32>>,
+    mut n: Local<u32>,
+) {
+    let Some(kit) = kit else { return };
+    let dt = time.delta_secs().min(0.05);
+    let focus = camera.single().ok().map(|t| t.translation.truncate());
+    let mut alive = std::collections::HashSet::new();
+    for (e, fx, pos, vel) in &shots {
+        alive.insert(e);
+        let at = focus.map_or(pos.0, |f| crate::physics::nearest_image(pos.0, f));
+        let hot = LinearRgba::new(fx.color.x, fx.color.y, fx.color.z, 1.0);
+        let dir = vel.0.normalize_or(Vec2::Y);
+        let acc = match seen.get_mut(&e) {
+            Some(a) => a,
+            None => {
+                // First sight: muzzle flash plus a few sparks out the barrel.
+                if fx.flash > 0.0 {
+                    spawn_bit(&mut commands, &kit, at, vel.0 * 0.3, BitSpec {
+                        life: 0.09, size0: fx.flash * 2.2, size1: fx.flash * 0.6,
+                        col0: hot * 2.5, col1: LinearRgba::new(fx.color.x, fx.color.y * 0.6, fx.color.z * 0.3, 0.0),
+                        damp: 4.0, z: 0.36, ..default()
+                    });
+                    for k in 0..3 {
+                        *n = n.wrapping_add(1);
+                        let a = (hash2(*n as f32, k as f32, 3.1) - 0.5) * 0.9;
+                        let v = Vec2::from_angle(a).rotate(dir) * (220.0 + 160.0 * hash2(k as f32, *n as f32, 7.7));
+                        spawn_bit(&mut commands, &kit, at, v, BitSpec {
+                            life: 0.16, size0: 5.0, size1: 1.0, col0: hot * 2.0, col1: LinearRgba::new(1.0, 0.3, 0.1, 0.0),
+                            damp: 3.0, stretch: 0.02, z: 0.35, ..default()
+                        });
+                    }
+                }
+                seen.insert(e, 0.0);
+                seen.get_mut(&e).unwrap()
+            }
+        };
+        *acc += dt;
+        let every = if fx.smoke { 0.02 } else { 0.016 };
+        while *acc >= every {
+            *acc -= every;
+            *n = n.wrapping_add(1);
+            let j = hash2(*n as f32, 1.3, 9.1);
+            if fx.tracer > 0.0 {
+                spawn_bit(&mut commands, &kit, at - dir * j * 6.0, Vec2::ZERO, BitSpec {
+                    life: 0.12, size0: fx.tracer, size1: fx.tracer * 0.3, col0: hot * 1.6,
+                    col1: LinearRgba::new(fx.color.x, fx.color.y * 0.5, fx.color.z * 0.3, 0.0), z: 0.31, ..default()
+                });
+            }
+            if fx.smoke {
+                let k = (j * 4.0) as u8;
+                let side = Vec2::new(-dir.y, dir.x) * (j - 0.5) * 18.0;
+                spawn_bit(&mut commands, &kit, at - dir * 8.0, -dir * 30.0 + side, BitSpec {
+                    img: Img::Smoke(k), life: 0.6, size0: 7.0, size1: 20.0,
+                    col0: LinearRgba::new(0.55, 0.53, 0.5, 0.55), col1: LinearRgba::new(0.3, 0.3, 0.3, 0.0),
+                    fade_in: 0.1, damp: 2.0, spin: (j - 0.5) * 3.0, z: 0.29, ..default()
+                });
+                spawn_bit(&mut commands, &kit, at - dir * 7.0, -dir * 60.0, BitSpec {
+                    life: 0.08, size0: 9.0, size1: 3.0, col0: LinearRgba::new(2.0, 1.2, 0.4, 1.0),
+                    col1: LinearRgba::new(1.0, 0.3, 0.1, 0.0), z: 0.33, ..default()
+                });
+            }
+        }
+    }
+    seen.retain(|e, _| alive.contains(e));
 }
 
 /// Plain blast light for big generic explosions, so heavy hits light up

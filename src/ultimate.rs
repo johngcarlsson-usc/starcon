@@ -1148,7 +1148,7 @@ const MMRXF_LASER_RANGE: f32 = 2.0 * 8.0 * crate::ship::SC2_VEL_SCALE * 5.0; // 
 const MMRXF_LASER_DAMAGE: i32 = 1;
 /// Refire interval for the tangled beam tick (damage application
 /// rate cap, in SC2 frames).
-const MMRXF_LASER_FIRE_INTERVAL_S: f32 = 0.05;
+const MMRXF_LASER_FIRE_INTERVAL_S: f32 = 0.08;
 /// Special: spawn the parent missile this often (max 1 in flight
 /// from this firer).
 const MMRXF_MISSILE_COOLDOWN_S: f32 = 0.55;
@@ -3877,45 +3877,93 @@ pub fn tick_mmrxf_piece_hits(
     }
 }
 
-const MEGA_GUN_SPEED: f32 = 110.0 * crate::ship::SC2_VEL_SCALE;
-const MEGA_GUN_LIFE_S: f32 = 0.9;
-/// Bow + hammerhead guns, broadsides, main turret.
-const MEGA_GUN_INTERVAL_S: [f32; 3] = [0.18, 0.5, 0.45];
+/// One of the mega ship's guns: the sprite its shells use (reused from
+/// the SC2 roster, frame 01 = pointing north), size, speed and dressing.
+struct MegaShell {
+    image: &'static str,
+    size: f32,
+    speed: f32,
+    life: f32,
+    damage: i32,
+    fx: crate::fxlab::ShotFx,
+}
 
-fn spawn_mega_bullet(commands: &mut Commands, assets: &AssetServer, owner: Entity, at: Vec2, dir: Vec2, base_vel: Vec2, damage: i32, tint: Color, size: f32) {
+/// Bow and hammerhead guns: rapid fusion-flame tracers.
+const TRACER: MegaShell = MegaShell {
+    image: "ships/kzedr/sprites/shot_a01.png",
+    size: 12.0,
+    speed: 130.0 * crate::ship::SC2_VEL_SCALE,
+    life: 0.8,
+    damage: 1,
+    fx: crate::fxlab::ShotFx { color: Vec3::new(1.0, 0.7, 0.25), flash: 9.0, tracer: 7.0, smoke: false },
+};
+/// Broadside batteries: red cannon shells.
+const BROADSIDE: MegaShell = MegaShell {
+    image: "ships/druma/sprites/shot_a01.png",
+    size: 13.0,
+    speed: 105.0 * crate::ship::SC2_VEL_SCALE,
+    life: 0.9,
+    damage: 1,
+    fx: crate::fxlab::ShotFx { color: Vec3::new(1.0, 0.45, 0.2), flash: 12.0, tracer: 0.0, smoke: false },
+};
+/// Main turret: heavy shells.
+const MAIN_SHELL: MegaShell = MegaShell {
+    image: "ships/kzedr/sprites/shot_c01.png",
+    size: 20.0,
+    speed: 115.0 * crate::ship::SC2_VEL_SCALE,
+    life: 1.0,
+    damage: 2,
+    fx: crate::fxlab::ShotFx { color: Vec3::new(1.0, 0.35, 0.2), flash: 18.0, tracer: 9.0, smoke: false },
+};
+/// Missile cells: homing mini-nukes with smoke trails.
+const VLS_MISSILE: MegaShell = MegaShell {
+    image: "ships/earcr/sprites/shot_a01.png",
+    size: 15.0,
+    speed: 75.0 * crate::ship::SC2_VEL_SCALE,
+    life: 2.4,
+    damage: 2,
+    fx: crate::fxlab::ShotFx { color: Vec3::new(1.0, 0.8, 0.5), flash: 8.0, tracer: 0.0, smoke: true },
+};
+
+/// Gun cooldowns (s): bow + hammerhead guns, broadsides, main turret.
+const MEGA_GUN_INTERVAL_S: [f32; 3] = [0.12, 0.4, 0.16];
+
+fn spawn_mega_shell(commands: &mut Commands, assets: &AssetServer, owner: Entity, shell: &MegaShell, at: Vec2, dir: Vec2, base_vel: Vec2, homing: bool) -> Entity {
     let angle = dir.y.atan2(dir.x) - std::f32::consts::FRAC_PI_2;
-    commands.spawn((
+    let mut ec = commands.spawn((
         (
-            crate::ship::Projectile { owner, damage, lifetime: MEGA_GUN_LIFE_S },
-            Sprite {
-                image: assets.load("ships/mmrxf/sprites/shot_a01.png"),
-                color: tint,
-                custom_size: Some(Vec2::splat(size)),
-                ..default()
-            },
-            Transform::from_translation(at.extend(0.5)),
+            crate::ship::Projectile { owner, damage: shell.damage, lifetime: shell.life },
+            shell.fx,
+            Sprite { image: assets.load(shell.image), custom_size: Some(Vec2::splat(shell.size)), ..default() },
+            Transform::from_translation(at.extend(0.5)).with_rotation(Quat::from_rotation_z(angle)),
         ),
         (
             RigidBody::Dynamic,
-            Collider::circle(size * 0.35),
+            Collider::circle(shell.size * 0.3),
             Sensor,
             Mass(0.3),
             Position(at),
             Rotation::radians(angle),
-            LinearVelocity(base_vel + dir * MEGA_GUN_SPEED),
+            LinearVelocity(base_vel + dir * shell.speed),
             AngularVelocity::ZERO,
             LinearDamping(0.0),
             AngularDamping(0.0),
             CollisionEventsEnabled,
         ),
     ));
+    if homing {
+        ec.insert(crate::ship::Homing { target: None, turn_rate: crate::ship::sc2_turning(4.0) });
+    }
+    ec.id()
 }
 
-/// FIRE during the unleash: every gun still attached fires. The bow and
-/// hammerhead guns cycle their three barrels forward, the broadside
-/// batteries fire outward, and the main turret throws a three-shell
-/// spread at the nearest enemy. (The rear laser turret is
-/// `tick_mmrxf_tangled_laser`; the missile cells are on SPECIAL.)
+/// FIRE during the unleash: every gun still attached fires.
+/// - Bow and hammerhead guns: fusion tracers, walking across their three
+///   barrels.
+/// - Broadside batteries: four-gun ripples straight out each side.
+/// - Main turret: heavy shells at the nearest enemy, one barrel at a time.
+/// - Rear turret: the twin laser (`tick_mmrxf_tangled_laser`).
+/// Missile cells are on SPECIAL (`tick_mmrxf_split_launcher`).
 #[allow(clippy::too_many_arguments)]
 pub fn tick_mmrxf_mega_guns(
     time: Res<Time>,
@@ -3941,15 +3989,14 @@ pub fn tick_mmrxf_mega_guns(
     let fwd = Vec2::new(-rot.sin, rot.cos);
     let right = Vec2::new(rot.cos, rot.sin);
     let at = |local: [f32; 2]| to_world(pos.0, rot.cos, rot.sin, local);
-    let gold = Color::srgb(1.0, 0.85, 0.45);
     if state.mmrxf_gun_cd_s[0] <= 0.0 {
         state.mmrxf_gun_cd_s[0] = MEGA_GUN_INTERVAL_S[0];
         state.mmrxf_volley = state.mmrxf_volley.wrapping_add(1);
-        let bx = [-6.0, 0.0, 6.0][(state.mmrxf_volley % 3) as usize];
+        let bx = [-7.0, 0.0, 7.0][(state.mmrxf_volley % 3) as usize];
         for (i, piece) in PIECES.iter().enumerate() {
             if matches!(piece.gun, Some(MegaGun::Bow | MegaGun::Forward)) && mega_alive(&state, i) {
-                let m = at([piece.attach[0] + bx, piece.attach[1] + 16.0]);
-                spawn_mega_bullet(&mut commands, &assets, p1, m, fwd, vel.0, 1, gold, 9.0);
+                let m = at([piece.attach[0] + bx, piece.attach[1] + 18.0]);
+                spawn_mega_shell(&mut commands, &assets, p1, &TRACER, m, fwd, vel.0, false);
             }
         }
     }
@@ -3958,9 +4005,9 @@ pub fn tick_mmrxf_mega_guns(
         for (i, piece) in PIECES.iter().enumerate() {
             if piece.gun == Some(MegaGun::Broadside) && mega_alive(&state, i) {
                 let side = piece.attach[0].signum();
-                for k in [-6.0, 6.0] {
-                    let m = at([piece.attach[0] + side * 12.0, piece.attach[1] + k]);
-                    spawn_mega_bullet(&mut commands, &assets, p1, m, right * side, vel.0, 1, gold, 9.0);
+                for k in [-10.5, -3.5, 3.5, 10.5] {
+                    let m = at([piece.attach[0] + side * 14.0, piece.attach[1] + k]);
+                    spawn_mega_shell(&mut commands, &assets, p1, &BROADSIDE, m, right * side, vel.0, false);
                 }
             }
         }
@@ -3980,10 +4027,10 @@ pub fn tick_mmrxf_mega_guns(
             .min_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)).then(a.2.cmp(&b.2)))
             .map(|t| t.3.normalize_or(fwd))
             .unwrap_or(fwd);
-        for a in [-0.12_f32, 0.0, 0.12] {
-            let dir = Vec2::from_angle(a).rotate(aim);
-            spawn_mega_bullet(&mut commands, &assets, p1, m + aim * 18.0, dir, vel.0, 2, Color::srgb(1.0, 0.6, 0.3), 12.0);
-        }
+        // Three barrels side by side, fired in turn.
+        let barrel = (state.mmrxf_volley % 3) as f32 - 1.0;
+        let side = Vec2::new(-aim.y, aim.x);
+        spawn_mega_shell(&mut commands, &assets, p1, &MAIN_SHELL, m + aim * 20.0 + side * barrel * 6.0, aim, vel.0, false);
     }
 }
 
@@ -4292,10 +4339,10 @@ pub fn tick_mmrxf_tangled_laser(
     }
 }
 
-/// Draw the Mmrnmhrm laser's chaotic lightning (render only): each
-/// bolt is a random walk biased toward its end, in three colours, with
-/// short dead-end forks. Deduped by (firer, tick) so a rollback that
-/// re-fires a tick doesn't draw it twice.
+/// Draw the mega ship's rear twin laser (render only): two parallel
+/// beams, a soft glow under a hot core, from the turret to the target.
+/// Deduped by (firer, tick) so a rollback that re-fires a tick doesn't
+/// draw it twice.
 fn draw_mmrxf_bolts(
     mut bolts: ResMut<MmrxfBolts>,
     mut drawn: Local<std::collections::VecDeque<(Entity, u64)>>,
@@ -4306,21 +4353,6 @@ fn draw_mmrxf_bolts(
         return;
     }
     let focus = camera.single().ok().map(|c| c.translation.truncate());
-    /// Steps in each main bolt. More = more jaggedness.
-    const STEPS: usize = 18;
-    /// Max angular deviation per step (radians).
-    const STEP_ANGLE_DEV: f32 = 1.0;
-    /// Probability per main-bolt step of forking a dead-end branch.
-    const FORK_PROB: f32 = 0.18;
-    const FORK_STEPS: usize = 5;
-    /// Step length as fraction of remaining distance, floored.
-    const STEP_FRAC: f32 = 0.10;
-    const STEP_MIN: f32 = 20.0;
-    let colors = [
-        Color::srgba(0.55, 0.95, 1.00, 0.95), // cyan-white core
-        Color::srgba(1.00, 0.35, 1.00, 0.85), // magenta arc
-        Color::srgba(1.00, 1.00, 0.55, 0.80), // yellow arc
-    ];
     for (e, t, start_w, end_w) in bolts.0.drain(..) {
         if drawn.contains(&(e, t)) {
             continue;
@@ -4331,34 +4363,13 @@ fn draw_mmrxf_bolts(
         }
         let start = render_pos(start_w, focus);
         let end = start + (end_w - start_w);
-        for color in colors {
-            let mut cursor = start;
-            for _ in 0..STEPS {
-                let remaining = end - cursor;
-                let remaining_len = remaining.length();
-                if remaining_len < 4.0 {
-                    break;
-                }
-                let dir = remaining / remaining_len;
-                let base_angle = dir.y.atan2(dir.x);
-                let step_angle = base_angle + (fastrand::f32() - 0.5) * 2.0 * STEP_ANGLE_DEV;
-                let step_len = (remaining_len * STEP_FRAC).max(STEP_MIN).min(remaining_len);
-                let next = cursor + Vec2::new(step_angle.cos(), step_angle.sin()) * step_len;
-                spawn_lightning_segment(&mut commands, cursor, next, color, 5.0, 0.10);
-                if fastrand::f32() < FORK_PROB {
-                    let mut fork_cursor = cursor;
-                    let sign = if fastrand::bool() { 1.0 } else { -1.0 };
-                    let mut fork_angle = base_angle + sign * std::f32::consts::FRAC_PI_2;
-                    for _ in 0..FORK_STEPS {
-                        fork_angle += (fastrand::f32() - 0.5) * 2.0 * STEP_ANGLE_DEV;
-                        let fork_next =
-                            fork_cursor + Vec2::new(fork_angle.cos(), fork_angle.sin()) * (step_len * 0.6);
-                        spawn_lightning_segment(&mut commands, fork_cursor, fork_next, color, 3.5, 0.07);
-                        fork_cursor = fork_next;
-                    }
-                }
-                cursor = next;
-            }
+        let dir = (end - start).normalize_or(Vec2::Y);
+        let side = Vec2::new(-dir.y, dir.x);
+        for k in [-4.0, 4.0] {
+            let (a, b) = (start + side * k + dir * 6.0, end + side * k * 0.4);
+            spawn_lightning_segment(&mut commands, a, b, Color::srgba(1.0, 0.15, 0.3, 0.35), 8.0, 0.09);
+            spawn_lightning_segment(&mut commands, a, b, Color::srgba(1.0, 0.55, 0.65, 0.9), 3.0, 0.09);
+            spawn_lightning_segment(&mut commands, a, b, Color::srgba(1.0, 0.95, 0.95, 1.0), 1.2, 0.07);
         }
     }
 }
@@ -4446,54 +4457,18 @@ pub fn tick_mmrxf_split_launcher(
     let cell = cells[(state.mmrxf_volley as usize / 2) % cells.len()];
     state.mmrxf_volley = state.mmrxf_volley.wrapping_add(2);
 
-    // Spawn the parent missile from the ship's nose, inheriting
-    // its velocity. The Homing component steers it toward the
-    // nearest enemy; the MmrxfSplitMissile marker tells the tick
-    // system to split it after `split_at_s`.
+    // A salvo of four from the cell block: the missiles pop out of their
+    // vertical tubes sideways, away from the hull, then the homing
+    // swings them round onto the nearest enemy.
     let forward = Vec2::new(-firer_rot.sin, firer_rot.cos);
-    let muzzle = to_world(firer_pos.0, firer_rot.cos, firer_rot.sin, PIECES[cell].attach) + forward * 8.0;
-    let parent_speed = 80.0 * crate::ship::SC2_VEL_SCALE;
-    let proj_vel = firer_vel.0 + forward * parent_speed;
-    let init_angle = forward.y.atan2(forward.x) - std::f32::consts::FRAC_PI_2;
-    commands.spawn((
-        (
-            crate::ship::Projectile {
-                owner: p1,
-                damage: 5,
-                lifetime: MMRXF_MISSILE_SPLIT_AT_S + 1.5,
-            },
-            crate::ship::Homing {
-                target: None,
-                turn_rate: crate::ship::sc2_turning(3.0),
-            },
-            MmrxfSplitMissile {
-                timer_s: 0.0,
-                split_at_s: MMRXF_MISSILE_SPLIT_AT_S,
-                child_count: MMRXF_MISSILE_CHILD_COUNT,
-                owner: p1,
-            },
-            Sprite {
-                image: assets.load("ships/mmrxf/sprites/shot_a01.png"),
-                color: Color::srgb(0.85, 0.9, 1.0),
-                custom_size: Some(Vec2::splat(14.0)),
-                ..default()
-            },
-            Transform::from_translation(muzzle.extend(0.5)),
-        ),
-        (
-            RigidBody::Dynamic,
-            Collider::circle(7.0),
-            Sensor,
-            Mass(1.2),
-            Position(muzzle),
-            Rotation::radians(init_angle),
-            LinearVelocity(proj_vel),
-            AngularVelocity::ZERO,
-            LinearDamping(0.0),
-            AngularDamping(0.0),
-            CollisionEventsEnabled,
-        ),
-    ));
+    let right = Vec2::new(firer_rot.cos, firer_rot.sin);
+    let piece = &PIECES[cell];
+    let side = piece.attach[0].signum();
+    for (k, (cx, cy)) in [(-3.0, 6.0), (3.0, 2.0), (-3.0, -2.0), (3.0, -6.0)].into_iter().enumerate() {
+        let tube = to_world(firer_pos.0, firer_rot.cos, firer_rot.sin, [piece.attach[0] + cx, piece.attach[1] + cy]);
+        let dir = (right * side * 0.9 + forward * (0.45 - 0.15 * k as f32)).normalize();
+        spawn_mega_shell(&mut commands, &assets, p1, &VLS_MISSILE, tube, dir, firer_vel.0, true);
+    }
 }
 
 /// Each FixedUpdate, tick every MmrxfSplitMissile; when its
