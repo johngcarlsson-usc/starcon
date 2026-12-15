@@ -56,6 +56,7 @@ use crate::starfield::ZoomState;
 
 mod hypers;
 mod orz;
+mod druuge;
 
 /// One sim tick in seconds (`crate::rollback::SIM_DT`, 1/64 s).
 const DT: f32 = 1.0 / 64.0;
@@ -169,10 +170,12 @@ pub struct UltimateState {
     pub mmrxf_gun_cd_s: [f32; 3],
     /// Volleys fired (cycles barrels and missile cells).
     pub mmrxf_volley: u32,
-    /// Number of supershots fired so far in the current Druuge
-    /// barrage. Used by `tick_druuge_barrage` to gate the
-    /// per-shot interval.
+    /// Druuge wheel volleys fired so far (`druuge`).
     pub druuge_shots_fired: usize,
+    /// Druuge wheel: fixed centre, angle (rad) and spin (rad/s).
+    pub druuge_center: Vec2,
+    pub druuge_angle: f32,
+    pub druuge_omega: f32,
     /// Snapshot of the Thraddash ship's pre-ultimate `speed_max`
     /// in `ShipPhysicsDerived`. Restored on cinematic exit.
     pub thraddash_orig_speed_max: Option<f32>,
@@ -433,10 +436,9 @@ pub enum UltimateVariant {
     /// missiles that split into smaller guided missiles
     /// mid-flight (Owa-style cluster).
     Mmrnmhrm,
-    /// Druuge: Wrath of the Crimson Corporation. Six oversized
-    /// cannon shots fired forward in rapid succession with
-    /// extreme recoil — the Mauler's signature kickback amplified
-    /// to "fling the ship halfway across the arena" levels.
+    /// Druuge: Catherine wheel — four Maulers on a spinning ring, all
+    /// cannons firing along the rim, the recoil spinning it faster
+    /// (see `druuge`).
     Druuge,
     /// Kohr-Ah: Sanctified Slaughter. Every spinning blade mine the
     /// Marauder has laid, plus eight more that burst out of its hull,
@@ -580,13 +582,15 @@ pub enum UltimatePhase {
     /// splitting guided missiles. Normal Mmrxf abilities are
     /// suppressed for the duration via the MmrxfActive marker.
     MmrxfUnleashing,
-    // ---- Druuge wrath ----
-    /// Paused. Cannon glows red, recoil charges. Camera tight.
+    // ---- Druuge Catherine wheel ----
+    /// Paused. Three copies swing out of the Mauler; the four settle on
+    /// a ring round where it stood, each facing along the rim.
     DruugeCharging,
-    /// Unpaused. Six super-sized cannon shots emit forward over
-    /// the phase; each fires with an oversized recoil impulse on
-    /// the ship.
+    /// Unpaused. The wheel spins and every volley fires all four
+    /// cannons along the rim; the recoil spins it faster.
     DruugeBarrage,
+    /// Unpaused. The copies fly back into the ship.
+    DruugeCollapse,
     // ---- Kohr-Ah sanctified slaughter ----
     /// Paused. Every laid blade mine is swept up, eight more are
     /// burst out of the Marauder and fan around it, and they all glow hot.
@@ -836,6 +840,7 @@ impl Plugin for UltimatePlugin {
         install_time_freeze(app);
         hypers::build(app);
         orz::build(app);
+        druuge::build(app);
         app.add_plugins((
             Material2dPlugin::<PortraitMaterial>::default(),
             Material2dPlugin::<GlowMaterial>::default(),
@@ -897,7 +902,6 @@ impl Plugin for UltimatePlugin {
                 handle_slylandro_asteroid_hits,
                 tick_slylandro_launched,
                 tick_mycon_release,
-                tick_druuge_barrage,
                 tick_yehat_orb,
             )
                 .run_if(crate::netcode::role_is_authoritative),
@@ -1188,16 +1192,6 @@ const MMRXF_MISSILE_SPLIT_AT_S: f32 = 0.7;
 /// Number of children produced when a split missile splits.
 const MMRXF_MISSILE_CHILD_COUNT: usize = 5;
 
-// -- Druuge Wrath --
-const DRUUGE_CHARGE_S: f32 = 0.55;
-const DRUUGE_BARRAGE_S: f32 = 1.6;
-/// Number of supershots fired across the barrage.
-const DRUUGE_SHOT_COUNT: usize = 6;
-/// Time between successive supershots.
-const DRUUGE_SHOT_INTERVAL_S: f32 = 0.22;
-/// Backward kick (impulse) applied to the ship per supershot.
-const DRUUGE_RECOIL_IMPULSE: f32 = 220.0;
-
 // -- Kohr-Ah Sanctified Slaughter --
 const KOHRAH_SHARPEN_S: f32 = hypers::KOHRAH_SHARPEN_S;
 const KOHRAH_SLAUGHTER_S: f32 = hypers::KOHRAH_SLAUGHTER_S;
@@ -1460,8 +1454,9 @@ fn phase_total_s(phase: UltimatePhase) -> f32 {
         SlylandroStorm => SLYP_STORM_S,
         MmrxfTransform => MMRXF_TRANSFORM_S,
         MmrxfUnleashing => MMRXF_UNLEASH_S,
-        DruugeCharging => DRUUGE_CHARGE_S,
-        DruugeBarrage => DRUUGE_BARRAGE_S,
+        DruugeCharging => druuge::DRUUGE_CHARGE_S,
+        DruugeBarrage => druuge::DRUUGE_SPIN_S,
+        DruugeCollapse => druuge::DRUUGE_COLLAPSE_S,
         KohrAhSharpening => KOHRAH_SHARPEN_S,
         KohrAhSlaughter => KOHRAH_SLAUGHTER_S,
         KzerZaCharging => hypers::KZER.charge_s,
@@ -1541,6 +1536,7 @@ fn next_phase(phase: UltimatePhase, variant: UltimateVariant) -> Option<Ultimate
         (P::SlylandroPullback, _) => P::SlylandroStorm,
         (P::MmrxfTransform, _) => P::MmrxfUnleashing,
         (P::DruugeCharging, _) => P::DruugeBarrage,
+        (P::DruugeBarrage, _) => P::DruugeCollapse,
         (P::KohrAhSharpening, _) => P::KohrAhSlaughter,
         (P::KzerZaCharging, _) => P::KzerZaBeam,
         (P::UmgahCharging, _) => P::UmgahBlast,
@@ -1748,12 +1744,10 @@ fn advance_ultimate(
         // Arilou spins; everyone else is pinned (Earthling locks its
         // heading so the blast goes straight).
         // The Umgah cone spins the Drone up while it fires.
-        let spin = hypers::forced_spin(&state).unwrap_or(spin);
-        av.0 = if state.variant == UltimateVariant::Arilou || state.variant == UltimateVariant::Umgah {
-            spin
-        } else {
-            0.0
-        };
+        // and the Druuge spins on the spot as its wheel collapses.
+        let forced = hypers::forced_spin(&state).or_else(|| druuge::forced_spin(&state));
+        let spin = forced.unwrap_or(spin);
+        av.0 = if state.variant == UltimateVariant::Arilou || forced.is_some() { spin } else { 0.0 };
         let want = HyperActive {
             forced_ang_vel: spin,
             beam_width_mult: if unleashing { 1.0 } else { 0.0 },
@@ -1792,6 +1786,10 @@ fn exit_cinematic(state: &mut UltimateState, commands: &mut Commands) {
                 // The Umgah's spin dies away rather than snapping off.
                 UltimateVariant::Umgah if state.phase == UltimatePhase::UmgahBlast => {
                     e.try_insert(hypers::SpinDown { w: hypers::UMGAH_SPIN_MAX });
+                }
+                // So does what's left of the Druuge wheel's.
+                UltimateVariant::Druuge if state.phase == UltimatePhase::DruugeCollapse => {
+                    e.try_insert(hypers::SpinDown { w: state.druuge_omega });
                 }
                 _ => {}
             }
@@ -4599,81 +4597,7 @@ pub fn tick_mmrxf_split_missiles(
 }
 
 
-// ----------------------------------------------------------------
-// Druuge — Wrath of the Crimson Corporation
-// ----------------------------------------------------------------
-
-/// During DruugeBarrage, fire DRUUGE_SHOT_COUNT oversized cannon
-/// shots forward in series, each at DRUUGE_SHOT_INTERVAL_S
-/// intervals. Every shot applies a substantial backward recoil
-/// impulse to the firer — the canonical Druuge kickback amped
-/// up to "fling the ship across the arena" intensity.
-fn tick_druuge_barrage(
-    mut state: ResMut<UltimateState>,
-    mut commands: Commands,
-    assets: Res<AssetServer>,
-    mut ships: Query<(&Position, &Rotation, &mut LinearVelocity), With<crate::ship::Ship>>,
-) {
-    if state.variant != UltimateVariant::Druuge
-        || state.phase != UltimatePhase::DruugeBarrage
-    {
-        return;
-    }
-    let due_at = state.druuge_shots_fired as f32 * DRUUGE_SHOT_INTERVAL_S;
-    if state.druuge_shots_fired >= DRUUGE_SHOT_COUNT || state.phase_timer_s < due_at {
-        return;
-    }
-    let Some(p1) = state.player_entity else {
-        debug!("Druuge: no player_entity, skipping shot");
-        return;
-    };
-    let Ok((pos, rot, mut vel)) = ships.get_mut(p1) else {
-        debug!(
-            "Druuge: ships.get_mut({p1:?}) failed (ship despawned?), skipping shot"
-        );
-        return;
-    };
-    debug!(
-        "Druuge: firing shot {} at t={:.2}s (due_at={:.2}s)",
-        state.druuge_shots_fired,
-        state.phase_timer_s,
-        due_at
-    );
-    let fwd = Vec2::new(-rot.sin, rot.cos);
-    let back = -fwd;
-    let world = pos.0;
-    let speed = 130.0 * crate::ship::SC2_VEL_SCALE;
-    let init_angle = fwd.y.atan2(fwd.x) - std::f32::consts::FRAC_PI_2;
-    commands.spawn((
-        crate::ship::Projectile {
-            owner: p1,
-            damage: 8,
-            lifetime: 2.2,
-        },
-        Sprite {
-            image: assets.load("ships/druma/sprites/shot_a01.png"),
-            color: Color::srgb(1.0, 0.65, 0.20),
-            custom_size: Some(Vec2::splat(28.0)),
-            ..default()
-        },
-        Transform::from_translation(world.extend(0.5)),
-        RigidBody::Dynamic,
-        Collider::circle(14.0),
-        Sensor,
-        Mass(1.4),
-        Position(world + fwd * 28.0),
-        Rotation::radians(init_angle),
-        LinearVelocity(fwd * speed),
-        AngularVelocity::ZERO,
-        LinearDamping(0.0),
-        AngularDamping(0.0),
-        CollisionEventsEnabled,
-    ));
-    // Recoil: write directly to LinearVelocity so we get a clean
-    // hard kick even with damping on the ship.
-    vel.0 += back * DRUUGE_RECOIL_IMPULSE;
-    state.druuge_shots_fired += 1;
-}
+// The Druuge combo (Catherine wheel) lives in `druuge`.
 
 // ----------------------------------------------------------------
 // Kohr-Ah — Sanctified Slaughter

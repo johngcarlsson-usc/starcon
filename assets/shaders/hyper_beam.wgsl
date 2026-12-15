@@ -8,6 +8,8 @@
 //            strands, rings of energy racing outward, violet haze.
 //   style 2  radial flare / muzzle bloom (any colours).
 //   style 3  targeting line (Kohr-Ah).
+//   style 5  spinning hub ring (Druuge wheel): a glowing band with
+//            sparks running round it; params2.w = the wheel angle.
 //   style 4  antimatter cone (Umgah): the Drone's primary cone grown huge —
 //            opening from params2.w (muzzle) to params2.y (far end) of the
 //            quad half-width, glittering static like the primary, violet
@@ -171,6 +173,20 @@ fn amcone(along: f32, x: f32) -> vec3<f32> {
     return (col + b.core.rgb * b.params2.z * exp(-d * d * 3.0)) * tip;
 }
 
+fn ring(uv: vec2<f32>) -> vec3<f32> {
+    let t = b.params.x;
+    let p = uv - vec2<f32>(0.5, 0.5);
+    let d = length(p) * 2.0;
+    let dir = p / max(length(p), 1e-4);
+    let ang = atan2(p.y, p.x) - b.params2.w;
+    let band = exp(-pow((d - 0.8) / 0.07, 2.0));
+    let glow = exp(-pow((d - 0.8) / 0.25, 2.0)) * 0.35;
+    // Sparks streaking round the ring (7 of them, never a cross).
+    let sparks = pow(max(0.0, sin(ang * 7.0)), 18.0);
+    let n = noise(dir * 4.0 + vec2<f32>(t * 3.0, 0.0));
+    return b.edge.rgb * (glow + band * (0.4 + 0.6 * n)) + b.core.rgb * band * sparks * 1.6;
+}
+
 @fragment
 fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let style = b.params.z;
@@ -189,6 +205,8 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         col = flare(in.uv);
     } else if (style < 3.5) {
         col = lockline(along, x);
+    } else if (style > 4.5) {
+        col = ring(in.uv);
     } else {
         col = amcone(along, x) * smoothstep(1.0, 0.85, abs(x)) * smoothstep(0.0, 0.03, along);
     }

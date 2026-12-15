@@ -567,7 +567,13 @@ pub struct HyperBeamUniform {
 #[derive(Asset, TypePath, AsBindGroup, Debug, Clone)]
 pub struct HyperBeamMaterial {
     #[uniform(0)]
-    u: HyperBeamUniform,
+    pub(super) u: HyperBeamUniform,
+}
+
+impl HyperBeamMaterial {
+    pub(super) fn new(u: HyperBeamUniform) -> Self {
+        Self { u }
+    }
 }
 
 impl Material2d for HyperBeamMaterial {
@@ -587,7 +593,7 @@ impl Material2d for HyperBeamMaterial {
     }
 }
 
-fn beam_uniform(spec: &BeamSpec, style: f32, t: f32, intensity: f32, aspect: f32, seed: f32, flash: f32) -> HyperBeamUniform {
+pub(super) fn beam_uniform(spec: &BeamSpec, style: f32, t: f32, intensity: f32, aspect: f32, seed: f32, flash: f32) -> HyperBeamUniform {
     HyperBeamUniform {
         core: spec.core.extend(1.0),
         mid: spec.mid.extend(1.0),
@@ -616,7 +622,7 @@ struct HyperBeamFx {
 }
 
 /// Tiny render-side hash (never used by the sim).
-fn h01(n: u32, k: u32) -> f32 {
+pub(super) fn h01(n: u32, k: u32) -> f32 {
     (crate::rng::mix64(((n as u64) << 32) ^ k as u64) >> 40) as f32 / (1u64 << 24) as f32
 }
 
@@ -934,7 +940,7 @@ struct KohrAhFx {
     n: u32,
 }
 
-const KOHRAH_LOOK: BeamSpec = BeamSpec {
+pub(super) const KOHRAH_LOOK: BeamSpec = BeamSpec {
     core: Vec3::new(1.0, 0.95, 0.8),
     mid: Vec3::new(1.0, 0.55, 0.12),
     edge: Vec3::new(0.9, 0.18, 0.04),
