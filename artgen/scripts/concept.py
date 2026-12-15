@@ -107,9 +107,9 @@ def prep(code: str, smooth: bool = True, median: bool = False) -> Image.Image:
     return Image.fromarray(out.clip(0, 255).astype(np.uint8), "RGB")
 
 
-def graph(img: str, prompt: str, ckpt: str, seed: int) -> dict:
+def graph(img: str, prompt: str, ckpt: str, seed: int, ref: str = "") -> dict:
     neg = "blurry, low quality, pixelated, jpeg artifacts, text, watermark, perspective view, shadow"
-    return {
+    g = {
         "1": {"class_type": "CheckpointLoaderSimple", "inputs": {"ckpt_name": ckpt}},
         "2": {"class_type": "LoadImage", "inputs": {"image": img}},
         "4": {"class_type": "TextEncodeQwenImageEditPlus",
@@ -124,6 +124,11 @@ def graph(img: str, prompt: str, ckpt: str, seed: int) -> dict:
         "8": {"class_type": "VAEDecode", "inputs": {"samples": ["7", 0], "vae": ["1", 2]}},
         "9": {"class_type": "SaveImage", "inputs": {"images": ["8", 0], "filename_prefix": "artgen_concept"}},
     }
+    if ref:  # style reference as image2 (same faction's ship): look, not layout
+        g["3"] = {"class_type": "LoadImage", "inputs": {"image": ref}}
+        g["4"]["inputs"]["image2"] = ["3", 0]
+        g["5"]["inputs"]["image2"] = ["3", 0]
+    return g
 
 
 def run(wf: dict) -> Path:
@@ -172,9 +177,24 @@ def main():
     name = f"artgen_{a.code}.png"
     p.save(COMFY / "input" / name)
     (out / "prompt.txt").write_text(f"mode {mode}\nckpt {a.ckpt}\n{prompt}\n")
+    # ship_build.json "style_ref": another ship's picked concept, passed as a
+    # second image so a variant matches its sibling's look (earc2 is an
+    # upgraded earcr). Layout still comes from this ship's own sprite.
+    ref = ""
+    build = json.loads((ARTGEN / "ship_build.json").read_text()).get(a.code, {})
+    if build.get("style_ref"):
+        rc = build["style_ref"]
+        pick = (WORK / "concepts" / rc / "pick.txt").read_text().split()[0]
+        ref = f"artgen_ref_{rc}.png"
+        Image.open(WORK / "concepts" / rc / f"{pick}.png").convert("RGB").save(COMFY / "input" / ref)
+        prompt += (" Image 1 is the sprite to redraw (its outline and layout are the authority). "
+                   "Image 2 is the same faction's earlier ship: match its materials, colours, "
+                   "surface finish, canopy, strut and detail style exactly, so the two clearly "
+                   "belong to the same family, but keep image 1's layout.")
+        (out / "prompt.txt").write_text(f"mode {mode}\nckpt {a.ckpt}\nstyle_ref {rc}\n{prompt}\n")
     for s in range(a.seed, a.seed + a.seeds):
         t = time.time()
-        res = run(graph(name, prompt, a.ckpt, s))
+        res = run(graph(name, prompt, a.ckpt, s, ref))
         shutil.copy(res, out / f"s{s}.png")
         print(f"{a.code} seed {s}: {out / f's{s}.png'} ({time.time() - t:.0f}s)", flush=True)
 
