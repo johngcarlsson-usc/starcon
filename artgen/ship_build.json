@@ -127,5 +127,11 @@
  },
  "kolfl": {
   "route": "primitives"
+ },
+ "deees": {
+  "route": "inflate",
+  "inflate": {
+   "height": 0.5
+  }
  }
 }

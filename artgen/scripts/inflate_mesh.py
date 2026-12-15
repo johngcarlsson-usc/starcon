@@ -99,7 +99,7 @@ def main():
         Zg, Yg, Xg = np.meshgrid(zz, np.arange(N), np.arange(N), indexing="ij")
         cav = r - np.sqrt((Xg - cx) ** 2 + (Yg - cy) ** 2 + Zg ** 2)
         vol = np.minimum(vol, -cav)
-        verts, faces, _, _ = measure.marching_cubes(vol, 0.0)
+    verts, faces, _, _ = measure.marching_cubes(vol, 0.0)
     # verts: (z, y, x) grid coords -> Hunyuan frame: x right, y up (=height), z toward tail
     z_, y_, x_ = verts[:, 0] - Z, verts[:, 1], verts[:, 2]
     v = np.c_[x_ - N / 2, z_, y_ - N / 2] / (N / 2)
