@@ -160,5 +160,26 @@
    "height": 0.45
   },
   "orient": "fixed"
+ },
+ "artem": {
+  "route": "inflate",
+  "inflate": {
+   "height": 0.6
+  },
+  "orient": "fixed"
+ },
+ "estgu": {
+  "route": "inflate",
+  "inflate": {
+   "height": 0.6
+  },
+  "orient": "fixed"
+ },
+ "xxxma": {
+  "route": "inflate",
+  "inflate": {
+   "height": 0.6
+  },
+  "orient": "fixed"
  }
 }
