@@ -117,5 +117,8 @@
  },
  "ostor": {
   "route": "primitives"
+ },
+ "lyrwa": {
+  "route": "primitives"
  }
 }
