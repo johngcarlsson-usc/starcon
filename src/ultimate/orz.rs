@@ -35,6 +35,9 @@ use crate::ship::{OrzTurret, Ship, SC2_RANGE_SCALE, SC2_VEL_SCALE};
 
 /// Frozen half roll (the art's 19 frames at 60 Hz).
 pub(super) const ORZ_ROLL_S: f32 = 0.3;
+/// The OrzRoll phase itself: one tick (the roll now plays during the
+/// zoom-in). Kept as a phase so the turret aim is seeded on its first tick.
+pub(super) const ORZ_ROLL_PHASE_S: f32 = 1.0 / 64.0;
 /// Gunner phase, time running; the last `ORZ_ROLL_S` of it rolls back.
 pub(super) const ORZ_GUN_S: f32 = 5.0;
 /// One round every this many ticks: 64/5 = 12.8 rounds per second.
@@ -215,7 +218,14 @@ fn draw_orz_hyper(
     mut overlays: Query<(Entity, &crate::ship::OverlaySprite, &mut Sprite), (Without<Ship>, Without<OrzHyperSprite>)>,
     mut drawn: Query<(&mut Sprite, &mut Transform, &mut Visibility), (With<OrzHyperSprite>, Without<Ship>)>,
 ) {
-    let roll = state.variant == UltimateVariant::Orz && state.phase == UltimatePhase::OrzRoll;
+    // The half roll plays during the camera's zoom-in (finishing as it
+    // peaks); the ship stays flipped through the zoom-out and the
+    // one-tick OrzRoll phase.
+    let roll = state.variant == UltimateVariant::Orz
+        && matches!(
+            state.phase,
+            UltimatePhase::DramaticZoomIn | UltimatePhase::DramaticZoomOut | UltimatePhase::OrzRoll
+        );
     let gun = state.variant == UltimateVariant::Orz && state.phase == UltimatePhase::OrzGunner;
     let ship_e = state.player_entity.filter(|_| roll || gun);
     // Put back whatever we hid that isn't the current gunner any more.
@@ -268,8 +278,10 @@ fn draw_orz_hyper(
 
     // Roll progress 0 (upright) .. 1 (upside down).
     let t = render_phase_t(&state, &clock);
-    let roll_k = if roll {
-        (t / ORZ_ROLL_S).clamp(0.0, 1.0)
+    let roll_k = if state.phase == UltimatePhase::DramaticZoomIn {
+        ((t - (super::PHASE_ZOOM_IN_S - ORZ_ROLL_S)) / ORZ_ROLL_S).clamp(0.0, 1.0)
+    } else if roll {
+        1.0
     } else {
         ((ORZ_GUN_S - t) / ORZ_ROLL_S).clamp(0.0, 1.0)
     };

@@ -1057,7 +1057,7 @@ fn render_pos(p: Vec2, focus: Option<Vec2>) -> Vec2 {
 /// the held breath. The portrait reaches full opacity early (see the
 /// `DramaticZoomIn` arm) and then holds for the rest of this window, so
 /// most of this duration is a clear freeze-frame of the captain.
-const PHASE_ZOOM_IN_S: f32 = 0.95;
+pub(crate) const PHASE_ZOOM_IN_S: f32 = 0.95;
 /// Time STILL paused. Camera pulls back from the close-up to the
 /// original framing (and untilts the 90° flourish) across this
 /// duration. Time only resumes once this finishes.
@@ -1472,7 +1472,7 @@ fn phase_total_s(phase: UltimatePhase) -> f32 {
         KzerZaBeam => hypers::KZER.beam_s,
         UmgahCharging => hypers::UMGAH.charge_s,
         UmgahBlast => hypers::UMGAH.beam_s,
-        OrzRoll => orz::ORZ_ROLL_S,
+        OrzRoll => orz::ORZ_ROLL_PHASE_S,
         OrzGunner => orz::ORZ_GUN_S,
         MyconGathering => MYCON_GATHER_S,
         MyconHurricane => MYCON_HURRICANE_S,
