@@ -492,7 +492,11 @@ impl Fx<'_, '_, '_> {
 
     #[allow(clippy::too_many_arguments)]
     fn glow(&mut self, pos: Vec2, color: Vec3, size0: f32, size1: f32, grow: f32, mut env: Env, ring: f32, z: f32) {
-        let (pos, size0, size1) = (self.at(pos), size0 * self.scale, size1 * self.scale);
+        // Screen-filling glows and shock rings (hundreds of px at full
+        // size) shrink faster than the rest at small scales, so a weapon
+        // hit doesn't throw a ring the size of a ship's death.
+        let big = |sz: f32| if sz > 400.0 { sz * self.scale * self.scale.sqrt() } else { sz * self.scale };
+        let (pos, size0, size1) = (self.at(pos), big(size0), big(size1));
         env.peak *= self.scale.sqrt().max(0.5);
         let mat = self.glows.add(FxGlowMaterial {
             u: GlowUniform { color: Vec4::ZERO, params: Vec4::new(1.6, ring, 0.6, self.rng.f() * 100.0) },
