@@ -40,6 +40,8 @@ mod vfx;
 mod fxlab;
 mod bladefx;
 mod wakefx;
+#[cfg(all(feature = "train", not(target_arch = "wasm32")))]
+mod train_env;
 
 use bevy::prelude::*;
 
@@ -70,8 +72,13 @@ pub enum AppState {
 }
 
 fn main() {
-    App::new()
-        .add_plugins(
+    // `train_env` binary (or `--train-env`): headless RL environment.
+    #[cfg(all(feature = "train", not(target_arch = "wasm32")))]
+    if train_env::requested() {
+        return train_env::run();
+    }
+    let mut app = App::new();
+    app.add_plugins(
             DefaultPlugins
                 .set(WindowPlugin {
                     primary_window: Some(Window {
@@ -106,8 +113,17 @@ fn main() {
                     filter: "warn,starcon=info,matchbox_socket=info".into(),
                     ..default()
                 }),
-        )
-        .init_state::<AppState>()
+    );
+    add_game(&mut app);
+    app.run();
+}
+
+/// Everything above the engine's `DefaultPlugins`: app state, the game's
+/// plugins and the match lifecycle systems. Shared with the headless
+/// training environment (`train_env`), which supplies its own windowless
+/// engine plugins.
+pub(crate) fn add_game(app: &mut App) {
+    app.init_state::<AppState>()
         .insert_resource(ClearColor(Color::srgb(0.02, 0.02, 0.05)))
         // Downgrade unhandled ECS command errors from a hard panic to a
         // logged warning. The default handler is `panic`, which is
@@ -183,8 +199,7 @@ fn main() {
                 resume_from_reset.run_if(in_state(AppState::Resetting)),
                 request_rematch.run_if(in_state(AppState::InMatch)),
             ),
-        )
-        .run();
+        );
 }
 
 fn setup_camera(mut commands: Commands) {

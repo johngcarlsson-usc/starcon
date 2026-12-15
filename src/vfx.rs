@@ -24,14 +24,25 @@ pub struct VfxPlugin;
 
 impl Plugin for VfxPlugin {
     fn build(&self, app: &mut App) {
-        app.add_plugins((
-            EnokiPlugin,
-            Particle2dMaterialPlugin::<FireParticleMaterial>::default(),
-            Particle2dMaterialPlugin::<SteamParticleMaterial>::default(),
-            Particle2dMaterialPlugin::<BoomParticleMaterial>::default(),
-            Particle2dMaterialPlugin::<RingParticleMaterial>::default(),
-        ))
-        .add_systems(Startup, setup_vfx)
+        if app.get_sub_app(bevy::render::RenderApp).is_some() {
+            app.add_plugins((
+                EnokiPlugin,
+                Particle2dMaterialPlugin::<FireParticleMaterial>::default(),
+                Particle2dMaterialPlugin::<SteamParticleMaterial>::default(),
+                Particle2dMaterialPlugin::<BoomParticleMaterial>::default(),
+                Particle2dMaterialPlugin::<RingParticleMaterial>::default(),
+            ));
+        } else {
+            // Headless (no renderer, e.g. the `train_env` binary): enoki's
+            // plugins need the render sub-app, so only register the asset
+            // types `setup_vfx` fills in.
+            app.init_asset::<Particle2dEffect>()
+                .init_asset::<FireParticleMaterial>()
+                .init_asset::<SteamParticleMaterial>()
+                .init_asset::<BoomParticleMaterial>()
+                .init_asset::<RingParticleMaterial>();
+        }
+        app.add_systems(Startup, setup_vfx)
         .init_resource::<RecentBooms>()
         .init_resource::<ShotColors>()
         .init_resource::<LaserHits>()

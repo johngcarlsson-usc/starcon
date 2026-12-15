@@ -66,6 +66,9 @@ virtual_joystick = "2.7"
 [features]
 default = []
 tools = ["dep:image", "dep:serde_json"]
+# Headless reinforcement-learning environment (`train_env` binary, see
+# docs/AI_TRAINING.md). Native only; the normal game build ignores it.
+train = ["dep:serde_json"]
 
 [[bin]]
 name = "starcon"
@@ -75,6 +78,13 @@ path = "src/main.rs"
 name = "extract_dat"
 path = "tools/extract_dat.rs"
 required-features = ["tools"]
+
+# Same sources as the game, built with `--features train`: a windowless
+# match driven step by step over stdin/stdout (src/train_env.rs).
+[[bin]]
+name = "train_env"
+path = "src/main.rs"
+required-features = ["train"]
 
 # Browser-only deps used by netplay.rs to read the `?signal=`
 # query param from the URL bar so users can point at their own
