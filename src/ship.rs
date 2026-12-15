@@ -3769,16 +3769,6 @@ pub struct HubdeState {
 }
 #[derive(Component, Debug, Default, Clone)]
 pub struct NeccrState { pub weapon_cd_s: f32, pub special_cd_s: f32, pub last_special_held: bool }
-#[derive(Component, Debug, Default, Clone)]
-pub struct SclfrState { pub weapon_cd_s: f32, pub special_cd_s: f32, pub side: f32 }
-#[derive(Component, Debug, Default, Clone)]
-pub struct UlzinState { pub weapon_cd_s: f32, pub special_cd_s: f32 }
-#[derive(Component, Debug, Default, Clone)]
-pub struct AlhdrState { pub weapon_cd_s: f32, pub special_cd_s: f32 }
-#[derive(Component, Debug, Default, Clone)]
-pub struct GahmoState { pub charge_s: f32, pub last_fire_held: bool, pub special_cd_s: f32 }
-#[derive(Component, Debug, Default, Clone)]
-pub struct HydcrState { pub weapon_cd_s: f32, pub special_cd_s: f32 }
 /// Rogue Squadron leader state (canon `RogueSquadron`, shprogsq.cpp):
 /// the ship entity is the untouchable "virtual" leader the player steers;
 /// the squadron is its `SubEntityAi::RogueFighter` sub-entities. Driven
@@ -4095,23 +4085,6 @@ impl Plugin for ShipPlugin {
             (
                 tick_neccr_primary,
                 tick_neccr_special,
-                tick_sclfr_primary,
-                tick_sclfr_special,
-                tick_ulzin_primary,
-                tick_ulzin_special,
-            )
-                .run_if(crate::netcode::role_is_authoritative),
-        );
-        // Varith/GeomanNL fan-ship weapons, batch 2 (host-authoritative).
-        app.add_systems(
-            FixedUpdate,
-            (
-                tick_alhdr_primary,
-                tick_alhdr_special,
-                tick_gahmo_primary,
-                tick_gahmo_special,
-                tick_hydcr_primary,
-                tick_hydcr_special,
             )
                 .run_if(crate::netcode::role_is_authoritative),
         );
@@ -4888,21 +4861,6 @@ fn spawn_ship(
     }
     if matches!(class, ShipClass::Neccr) {
         entity.insert(NeccrState::default());
-    }
-    if matches!(class, ShipClass::Sclfr) {
-        entity.insert(SclfrState::default());
-    }
-    if matches!(class, ShipClass::Ulzin) {
-        entity.insert(UlzinState::default());
-    }
-    if matches!(class, ShipClass::Alhdr) {
-        entity.insert(AlhdrState::default());
-    }
-    if matches!(class, ShipClass::Gahmo) {
-        entity.insert(GahmoState::default());
-    }
-    if matches!(class, ShipClass::Hydcr) {
-        entity.insert(HydcrState::default());
     }
     if matches!(class, ShipClass::Rogsq) {
         // The leader is a "virtual" ship: no collisions (canon
@@ -6360,26 +6318,8 @@ fn abilities_for(class: ShipClass) -> Option<crate::ability::ShipAbilities> {
         }),
         // Ported in `crate::twl::b10` (its systems read input directly).
         ShipClass::Yurpa | ShipClass::Glacr | ShipClass::Lyrwa | ShipClass::Vezba | ShipClass::Koapa => crate::twl::abilities_for(class),
-        ShipClass::Sclfr => Some(ShipAbilities {
-            primary: AbilitySpec { kind: AbilityKind::ManagedExternally { ident: "sclfr-twin" }, cooldown_s: 0.0 },
-            special: AbilitySpec { kind: AbilityKind::ManagedExternally { ident: "sclfr-rear" }, cooldown_s: 0.0 },
-        }),
-        ShipClass::Ulzin => Some(ShipAbilities {
-            primary: AbilitySpec { kind: AbilityKind::ManagedExternally { ident: "ulzin-missile" }, cooldown_s: 0.0 },
-            special: AbilitySpec { kind: AbilityKind::ManagedExternally { ident: "ulzin-zoom" }, cooldown_s: 0.0 },
-        }),
-        ShipClass::Alhdr => Some(ShipAbilities {
-            primary: AbilitySpec { kind: AbilityKind::ManagedExternally { ident: "alhdr-torpedo" }, cooldown_s: 0.0 },
-            special: AbilitySpec { kind: AbilityKind::ManagedExternally { ident: "alhdr-lasers" }, cooldown_s: 0.0 },
-        }),
-        ShipClass::Gahmo => Some(ShipAbilities {
-            primary: AbilitySpec { kind: AbilityKind::ManagedExternally { ident: "gahmo-charge" }, cooldown_s: 0.0 },
-            special: AbilitySpec { kind: AbilityKind::ManagedExternally { ident: "gahmo-burst" }, cooldown_s: 0.0 },
-        }),
-        ShipClass::Hydcr => Some(ShipAbilities {
-            primary: AbilitySpec { kind: AbilityKind::ManagedExternally { ident: "hydcr-beams" }, cooldown_s: 0.0 },
-            special: AbilitySpec { kind: AbilityKind::ManagedExternally { ident: "hydcr-fighter" }, cooldown_s: 0.0 },
-        }),
+        // Ported in `crate::twl::b11` (its systems read input directly).
+        ShipClass::Sclfr | ShipClass::Ulzin | ShipClass::Alhdr | ShipClass::Gahmo | ShipClass::Hydcr => crate::twl::abilities_for(class),
         ShipClass::Rogsq => Some(ShipAbilities {
             primary: AbilitySpec { kind: AbilityKind::ManagedExternally { ident: "rogsq-pulse" }, cooldown_s: 0.0 },
             special: AbilitySpec { kind: AbilityKind::ManagedExternally { ident: "rogsq-formation" }, cooldown_s: 0.0 },
@@ -7312,9 +7252,8 @@ pub(crate) fn physics_spec(class: ShipClass) -> PhysicsSpec {
         | ShipClass::Neodr
         | ShipClass::Iceco => 14.0,
         ShipClass::Vioge | ShipClass::Neccr | ShipClass::Yurpa | ShipClass::Glacr | ShipClass::Vezba => 22.0,
-        ShipClass::Koapa | ShipClass::Ulzin => 16.0,
-        ShipClass::Sclfr | ShipClass::Alhdr => 26.0,
-        ShipClass::Gahmo | ShipClass::Hydcr | ShipClass::Dajem => 26.0,
+        ShipClass::Koapa => 16.0,
+        ShipClass::Dajem => 26.0,
         ShipClass::Rogsq => 14.0,
         ShipClass::Arkpi => 26.0,
         ShipClass::Kolfl => 30.0,
@@ -11094,218 +11033,6 @@ fn tick_neccr_special(
         for a in [-15.0_f32, -5.0, 5.0, 15.0] {
             spawn_bolt(&mut commands, e, pos.0 + fwd * 18.0, fwd, a.to_radians(), lvel.0, speed, 2, life, Vec2::new(4.0, 12.0), Color::srgb(0.9, 0.95, 0.6), Some(assets.load("ships/neccr/sprites/shot_c02.png")));
         }
-    }
-}
-
-/// Sclore primary — rapid twin short-range bolts from alternating points.
-fn tick_sclfr_primary(
-    mut commands: Commands, time: Res<Time<Physics>>, assets: Res<AssetServer>, slot_inputs: Res<input::SlotInputs>,
-    rand: crate::rng::SimRand,
-    mut ships: Query<(Entity, &Ship, &Position, &Rotation, &LinearVelocity, &mut SclfrState, &mut Battery)>,
-) {
-    let dt = time.delta_secs();
-    let speed = 90.0 * SC2_VEL_SCALE; let life = (10.0 * SC2_RANGE_SCALE) / speed;
-    for (e, ship, pos, rot, lvel, mut st, mut batt) in &mut ships {
-        let mut rng = rand.keyed(crate::rng::salt("tick_sclfr_primary"), crate::rng::ship_key(ship.player_slot, pos.0));
-        st.weapon_cd_s = (st.weapon_cd_s - dt).max(0.0);
-        if !slot_inputs.pressed(ship.player_slot, input::INPUT_FIRE) || st.weapon_cd_s > 0.0 || batt.current < 1 { continue; }
-        batt.current -= 1; st.weapon_cd_s = 0.5 / 20.0;
-        if st.side == 0.0 { st.side = 1.0; }
-        let fwd = Vec2::new(-rot.sin, rot.cos); let right = Vec2::new(rot.cos, rot.sin);
-        let defl = rng.signed_unit() * 4.0_f32.to_radians();
-        spawn_bolt(&mut commands, e, pos.0 + right * (st.side * 14.0) + fwd * 12.0, fwd, defl, lvel.0, speed, 1, life, Vec2::new(3.0, 12.0), Color::srgb(1.0, 0.9, 0.7), Some(assets.load("ships/sclfr/sprites/shot_a00.png")));
-        st.side = -st.side;
-    }
-}
-
-/// Sclore special — a rear-firing energy field (fast backward bolt fan).
-fn tick_sclfr_special(
-    mut commands: Commands, time: Res<Time<Physics>>, slot_inputs: Res<input::SlotInputs>,
-    mut ships: Query<(Entity, &Ship, &Position, &Rotation, &LinearVelocity, &mut SclfrState, &mut Battery)>,
-) {
-    let dt = time.delta_secs();
-    let speed = 180.0 * SC2_VEL_SCALE; let life = (21.5 * SC2_RANGE_SCALE) / speed;
-    for (e, ship, pos, rot, lvel, mut st, mut batt) in &mut ships {
-        st.special_cd_s = (st.special_cd_s - dt).max(0.0);
-        if !slot_inputs.pressed(ship.player_slot, input::INPUT_SPECIAL) || st.special_cd_s > 0.0 || batt.current < 6 { continue; }
-        batt.current -= 6; st.special_cd_s = 5.0 / 20.0;
-        let back = -Vec2::new(-rot.sin, rot.cos);
-        for a in [-8.0_f32, 0.0, 8.0] {
-            spawn_bolt(&mut commands, e, pos.0 + back * 16.0, back, a.to_radians(), lvel.0, speed, 2, life, Vec2::new(4.0, 12.0), Color::srgb(0.9, 0.5, 1.0), None);
-        }
-    }
-}
-
-/// Ulzrak primary — a fast forward missile (Damage 1). WeaponRate 1.6.
-fn tick_ulzin_primary(
-    mut commands: Commands, time: Res<Time<Physics>>, assets: Res<AssetServer>, slot_inputs: Res<input::SlotInputs>,
-    mut ships: Query<(Entity, &Ship, &Position, &Rotation, &LinearVelocity, &mut UlzinState, &mut Battery)>,
-) {
-    let dt = time.delta_secs();
-    let speed = 85.0 * SC2_VEL_SCALE; let life = (8.5 * SC2_RANGE_SCALE) / speed;
-    for (e, ship, pos, rot, lvel, mut st, mut batt) in &mut ships {
-        st.weapon_cd_s = (st.weapon_cd_s - dt).max(0.0);
-        if !slot_inputs.pressed(ship.player_slot, input::INPUT_FIRE) || st.weapon_cd_s > 0.0 || batt.current < 1 { continue; }
-        batt.current -= 1; st.weapon_cd_s = 1.6 / 20.0;
-        let fwd = Vec2::new(-rot.sin, rot.cos);
-        spawn_bolt(&mut commands, e, pos.0 + fwd * 16.0, fwd, 0.0, lvel.0, speed, 1, life, Vec2::new(4.0, 12.0), Color::srgb(0.8, 1.0, 0.7), Some(assets.load("ships/ulzin/sprites/shot_a01.png")));
-    }
-}
-
-/// Ulzrak special — zoom drive: a ramming speed dash (nitrous cap-lift +
-/// hard forward kick). SpecialRate 20, SpecialDrain 4.
-fn tick_ulzin_special(
-    mut commands: Commands, time: Res<Time<Physics>>, slot_inputs: Res<input::SlotInputs>,
-    mut ships: Query<(Entity, &Ship, &Rotation, &mut LinearVelocity, &mut UlzinState, &mut Battery, &ShipPhysicsDerived)>,
-) {
-    let dt = time.delta_secs();
-    for (e, ship, rot, mut vel, mut st, mut batt, derived) in &mut ships {
-        st.special_cd_s = (st.special_cd_s - dt).max(0.0);
-        if !slot_inputs.pressed(ship.player_slot, input::INPUT_SPECIAL) || st.special_cd_s > 0.0 || batt.current < 4 { continue; }
-        batt.current -= 4; st.special_cd_s = 20.0 / 20.0;
-        commands.entity(e).try_insert(NitrousActive { remaining: 1.6 });
-        let fwd = Vec2::new(-rot.sin, rot.cos);
-        vel.0 = fwd * (derived.speed_max.max(120.0) * NITROUS_CAP_MULT);
-    }
-}
-
-/// Alhordian primary — a long-range torpedo (Damage 3). WeaponRate 5.
-fn tick_alhdr_primary(
-    mut commands: Commands, time: Res<Time<Physics>>, assets: Res<AssetServer>, slot_inputs: Res<input::SlotInputs>,
-    mut ships: Query<(Entity, &Ship, &Position, &Rotation, &LinearVelocity, &mut AlhdrState, &mut Battery)>,
-) {
-    let dt = time.delta_secs();
-    let speed = 102.5 * SC2_VEL_SCALE; let life = 3.0;
-    for (e, ship, pos, rot, lvel, mut st, mut batt) in &mut ships {
-        st.weapon_cd_s = (st.weapon_cd_s - dt).max(0.0);
-        if !slot_inputs.pressed(ship.player_slot, input::INPUT_FIRE) || st.weapon_cd_s > 0.0 || batt.current < 8 { continue; }
-        batt.current -= 8; st.weapon_cd_s = 5.0 / 20.0;
-        let fwd = Vec2::new(-rot.sin, rot.cos);
-        let b = spawn_bolt(&mut commands, e, pos.0 + fwd * 22.0, fwd, 0.0, lvel.0, speed, 3, life, Vec2::new(7.0, 20.0), Color::srgb(0.7, 0.9, 1.0), None); commands.entity(b).try_insert((anim_shot(&assets, "ships/alhdr/sprites/shot_a", 0, 16, life / 16.0, true), ShotUpright));
-    }
-}
-
-/// Alhordian special — a sweep of two side lasers (perpendicular bolt
-/// bursts). SpecialRate 0 (rapid), SpecialDrain 1.
-fn tick_alhdr_special(
-    mut commands: Commands, time: Res<Time<Physics>>, slot_inputs: Res<input::SlotInputs>,
-    mut ships: Query<(Entity, &Ship, &Position, &Rotation, &LinearVelocity, &mut AlhdrState, &mut Battery)>,
-) {
-    let dt = time.delta_secs();
-    let speed = 220.0 * SC2_VEL_SCALE; let life = (8.0 * SC2_RANGE_SCALE) / speed;
-    for (e, ship, pos, rot, lvel, mut st, mut batt) in &mut ships {
-        st.special_cd_s = (st.special_cd_s - dt).max(0.0);
-        if !slot_inputs.pressed(ship.player_slot, input::INPUT_SPECIAL) || st.special_cd_s > 0.0 || batt.current < 1 { continue; }
-        batt.current -= 1; st.special_cd_s = 2.0 / 20.0;
-        let right = Vec2::new(rot.cos, rot.sin); let left = -right;
-        spawn_bolt(&mut commands, e, pos.0 + right * 18.0, right, 0.0, lvel.0, speed, 1, life, Vec2::new(3.0, 10.0), Color::srgb(1.0, 0.5, 0.4), None);
-        spawn_bolt(&mut commands, e, pos.0 + left * 18.0, left, 0.0, lvel.0, speed, 1, life, Vec2::new(3.0, 10.0), Color::srgb(1.0, 0.5, 0.4), None);
-    }
-}
-
-/// Gahmur primary — a charge-up homing plasma. Hold fire to charge
-/// (0.2–2.0s); release to launch a plasma whose damage/range/speed scale
-/// with the charge (Damage 3→16). `shpgahmo.cpp` (charge in calculate()).
-fn tick_gahmo_primary(
-    mut commands: Commands, time: Res<Time<Physics>>, assets: Res<AssetServer>, slot_inputs: Res<input::SlotInputs>,
-    mut ships: Query<(Entity, &Ship, &Position, &Rotation, &LinearVelocity, &mut GahmoState, &mut Battery)>,
-) {
-    let dt = time.delta_secs();
-    for (e, ship, pos, rot, lvel, mut st, mut batt) in &mut ships {
-        let held = slot_inputs.pressed(ship.player_slot, input::INPUT_FIRE);
-        let was = st.last_fire_held; st.last_fire_held = held;
-        if held && batt.current > 0 {
-            st.charge_s = (st.charge_s + dt).min(2.0);
-        }
-        if was && !held {
-            let c = st.charge_s; st.charge_s = 0.0;
-            if c < 0.2 { continue; }
-            let frac = ((c - 0.2) / 1.8).clamp(0.0, 1.0);
-            let cost = (2 + (frac * 6.0) as i32).min(batt.current.max(0));
-            batt.current -= cost;
-            let damage = (3.0 + frac * 13.0).round() as i32;
-            let speed = (25.0 + frac * 40.0) * SC2_VEL_SCALE;
-            let range = (10.0 + frac * 75.0) * SC2_RANGE_SCALE;
-            let life = range / speed;
-            let fwd = Vec2::new(-rot.sin, rot.cos);
-            let sz = 6.0 + frac * 10.0;
-            commands.spawn((
-                Projectile { owner: e, damage, lifetime: life },
-                Homing { target: None, turn_rate: sc2_turning(2.0) },
-                // Canon spriteWeapon (shpgahmo.cpp:456/697): 15 plasma
-                // sizes, frame = damage factor (0..14), rotated.
-                shot_sprite(&assets, &format!("ships/gahmo/sprites/shot_a{:02}.png", damage.clamp(0, 14) + 1)),
-                Transform::from_translation((pos.0 + fwd * 20.0).extend(0.5)),
-                (
-                    RigidBody::Dynamic, Collider::circle(sz * 0.5), Sensor, Mass(0.4),
-                    Position(pos.0 + fwd * 20.0),
-                    Rotation::radians(fwd.y.atan2(fwd.x) - std::f32::consts::FRAC_PI_2),
-                    LinearVelocity(lvel.0 + fwd * speed),
-                    AngularVelocity::ZERO, LinearDamping(0.0), AngularDamping(0.0), CollisionEventsEnabled,
-                ),
-            ));
-        }
-    }
-}
-
-/// Gahmur special — dump the current charge as a three-way plasma burst.
-fn tick_gahmo_special(
-    mut commands: Commands, time: Res<Time<Physics>>, assets: Res<AssetServer>, slot_inputs: Res<input::SlotInputs>,
-    mut ships: Query<(Entity, &Ship, &Position, &Rotation, &LinearVelocity, &mut GahmoState, &mut Battery)>,
-) {
-    let dt = time.delta_secs();
-    let speed = 55.0 * SC2_VEL_SCALE; let life = (40.0 * SC2_RANGE_SCALE) / speed;
-    for (e, ship, pos, rot, lvel, mut st, mut batt) in &mut ships {
-        st.special_cd_s = (st.special_cd_s - dt).max(0.0);
-        if !slot_inputs.pressed(ship.player_slot, input::INPUT_SPECIAL) || st.special_cd_s > 0.0 || batt.current < 4 { continue; }
-        batt.current -= 4; st.special_cd_s = 6.0 / 20.0; st.charge_s = 0.0;
-        let fwd = Vec2::new(-rot.sin, rot.cos);
-        for a in [-18.0_f32, 0.0, 18.0] {
-            spawn_bolt(&mut commands, e, pos.0 + fwd * 20.0, fwd, a.to_radians(), lvel.0, speed, 3, life, Vec2::splat(8.0), Color::srgb(0.5, 1.0, 0.6), Some(assets.load("ships/gahmo/sprites/shot_a04.png")));
-        }
-    }
-}
-
-/// Hydra primary — a five-beam fan (centre + ±0.53 + ±1.6 rad). WeaponRate 50.
-fn tick_hydcr_primary(
-    mut commands: Commands, time: Res<Time<Physics>>, slot_inputs: Res<input::SlotInputs>,
-    mut ships: Query<(Entity, &Ship, &Position, &Rotation, &mut HydcrState, &mut Battery)>,
-) {
-    let dt = time.delta_secs();
-    let col = Color::srgb(0.5, 1.0, 0.9);
-    let beams = [(0.0_f32, 12.0, 12), (-0.53, 8.0, 10), (0.53, 8.0, 10), (-1.6, 4.0, 8), (1.6, 4.0, 8)];
-    for (e, ship, pos, rot, mut st, mut batt) in &mut ships {
-        st.weapon_cd_s = (st.weapon_cd_s - dt).max(0.0);
-        if !slot_inputs.pressed(ship.player_slot, input::INPUT_FIRE) || st.weapon_cd_s > 0.0 || batt.current < 12 { continue; }
-        batt.current -= 12; st.weapon_cd_s = 50.0 / 20.0;
-        for (a, r, dmg) in beams {
-            let local_dir = Vec2::new(-a.sin(), a.cos());
-            spawn_beam(&mut commands, e, pos.0, rot, Vec2::ZERO, local_dir, r * SC2_RANGE_SCALE, dmg, col, false, 0.5, 3.0);
-        }
-    }
-}
-
-/// Hydra special — launch a station-keeping fighter that lasers nearby
-/// enemies (reuses the KzerZaFighter sub-entity AI). SpecialRate 10.
-fn tick_hydcr_special(
-    mut commands: Commands, time: Res<Time<Physics>>, assets: Res<AssetServer>, slot_inputs: Res<input::SlotInputs>,
-    mut ships: Query<(Entity, &Ship, &Position, &Rotation, &mut HydcrState, &mut Battery)>,
-) {
-    let dt = time.delta_secs();
-    for (e, ship, pos, rot, mut st, mut batt) in &mut ships {
-        st.special_cd_s = (st.special_cd_s - dt).max(0.0);
-        if !slot_inputs.pressed(ship.player_slot, input::INPUT_SPECIAL) || st.special_cd_s > 0.0 || batt.current < 8 { continue; }
-        batt.current -= 8; st.special_cd_s = 10.0 / 20.0;
-        let f = spawn_sub_entity(
-            &mut commands, &assets, e, pos.0, rot, Vec2::new(0.0, 22.0), 0.0, 35.0 * SC2_VEL_SCALE,
-            None, 14.0, Color::srgb(0.6, 1.0, 0.9), 5, 14.0,
-            SubEntityAi::KzerZaFighter { target: None, turn_rate: sc2_turning(4.0), speed: 35.0 * SC2_VEL_SCALE, laser_range: 160.0, laser_damage: 1, recharge_s: 0.5, laser_cooldown_s: 0.0, air_grace_s: 0.3 },
-        );
-        // Canon fighter art: spriteSpecial (shphydcr.cpp:265), 64
-        // rotation frames, native size (the 14 above sizes the collider).
-        commands.entity(f).try_insert(rot_shot_from(
-            (0..64).map(|i| assets.load(format!("ships/hydcr/sprites/shot_c_{i:04}.png"))).collect(),
-        ));
     }
 }
 
@@ -15585,11 +15312,6 @@ pub(crate) fn register_rollback(app: &mut App) {
         .rollback_component::<ViogeState>()
         .rollback_component::<HubdeState>()
         .rollback_component::<NeccrState>()
-        .rollback_component::<SclfrState>()
-        .rollback_component::<UlzinState>()
-        .rollback_component::<AlhdrState>()
-        .rollback_component::<GahmoState>()
-        .rollback_component::<HydcrState>()
         .rollback_component::<RogsqState>()
         .rollback_component::<ControlScramble>()
         .rollback_component::<ConfusionDart>()

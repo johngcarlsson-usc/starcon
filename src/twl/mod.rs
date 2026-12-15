@@ -1,4 +1,4 @@
-//! TW-Light ship ports, one batch module per file (`b1.rs` .. `b10.rs`).
+//! TW-Light ship ports, one batch module per file (`b1.rs` .. `b11.rs`).
 //! Each batch module owns a fixed set of `ShipClass`es and exposes the same
 //! small API; this file only dispatches to them, so batches never touch
 //! shared code. See `crate::sc3` for the reference implementation style.
@@ -18,10 +18,11 @@ pub mod b7;
 pub mod b8;
 pub mod b9;
 pub mod b10;
+pub mod b11;
 
 /// True for every class owned by one of the batch modules.
 pub fn owns(class: ShipClass) -> bool {
-    b1::CLASSES.contains(&class) || b2::CLASSES.contains(&class) || b3::CLASSES.contains(&class) || b4::CLASSES.contains(&class) || b5::CLASSES.contains(&class) || b6::CLASSES.contains(&class) || b7::CLASSES.contains(&class) || b8::CLASSES.contains(&class) || b9::CLASSES.contains(&class) || b10::CLASSES.contains(&class)
+    b1::CLASSES.contains(&class) || b2::CLASSES.contains(&class) || b3::CLASSES.contains(&class) || b4::CLASSES.contains(&class) || b5::CLASSES.contains(&class) || b6::CLASSES.contains(&class) || b7::CLASSES.contains(&class) || b8::CLASSES.contains(&class) || b9::CLASSES.contains(&class) || b10::CLASSES.contains(&class) || b11::CLASSES.contains(&class)
 }
 
 /// Collider radius for the circle fallback before the sprite polygon loads.
@@ -54,6 +55,9 @@ pub fn collider_radius(class: ShipClass) -> f32 {
         return v;
     }
     if let Some(v) = b10::collider_radius(class) {
+        return v;
+    }
+    if let Some(v) = b11::collider_radius(class) {
         return v;
     }
     22.0
@@ -90,6 +94,9 @@ pub fn abilities_for(class: ShipClass) -> Option<ShipAbilities> {
         return Some(v);
     }
     if let Some(v) = b10::abilities_for(class) {
+        return Some(v);
+    }
+    if let Some(v) = b11::abilities_for(class) {
         return Some(v);
     }
     Some(managed())
@@ -153,6 +160,9 @@ pub fn rotation_frame_filename(class: ShipClass, frame: usize) -> Option<String>
     if let Some(v) = b10::rotation_frame_filename(class, frame) {
         return Some(v);
     }
+    if let Some(v) = b11::rotation_frame_filename(class, frame) {
+        return Some(v);
+    }
     single_sprite_file(class).map(str::to_string)
 }
 
@@ -167,6 +177,7 @@ pub fn insert_ship_components(ec: &mut EntityCommands, class: ShipClass, assets:
     b8::insert_ship_components(ec, class, assets);
     b9::insert_ship_components(ec, class, assets);
     b10::insert_ship_components(ec, class, assets);
+    b11::insert_ship_components(ec, class, assets);
 }
 
 /// Every TW-Light batch's simulation systems live in this set, which runs
@@ -201,6 +212,7 @@ impl Plugin for TwlPlugin {
         app.add_plugins(b8::BatchPlugin);
         app.add_plugins(b9::BatchPlugin);
         app.add_plugins(b10::BatchPlugin);
+        app.add_plugins(b11::BatchPlugin);
     }
 }
 
@@ -219,6 +231,7 @@ pub(crate) fn register_rollback(app: &mut App) {
     b8::register_rollback(app);
     b9::register_rollback(app);
     b10::register_rollback(app);
+    b11::register_rollback(app);
 }
 
 // ---------------------------------------------------------------------
