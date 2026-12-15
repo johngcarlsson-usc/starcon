@@ -9,5 +9,6 @@
   "source": "concept: Qwen-Image-Edit Rapid AIO v23 (s4c); mesh: Hunyuan3D-2.1 shape; texture: top-down projection of the concept; render: Blender 4.5 EEVEE",
   "model": "artgen/models/neodr.glb",
   "notes": "Mode B (reinterpreted from placeholder art; silhouette, colours and features kept)",
-  "palette": 192
+  "palette": 192,
+  "check": "pass"
 }
