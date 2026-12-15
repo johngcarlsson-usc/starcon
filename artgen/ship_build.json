@@ -121,5 +121,8 @@
  },
  "lyrwa": {
   "route": "primitives"
+ },
+ "rogsq@shot_a01": {
+  "route": "primitives"
  }
 }
