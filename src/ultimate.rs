@@ -55,6 +55,7 @@ use crate::ship::{Crew, Ship, ShipClass};
 use crate::starfield::ZoomState;
 
 mod hypers;
+mod orz;
 
 /// One sim tick in seconds (`crate::rollback::SIM_DT`, 1/64 s).
 const DT: f32 = 1.0 / 64.0;
@@ -181,6 +182,8 @@ pub struct UltimateState {
     pub mycon_orbs: Vec<Entity>,
     /// Opponent targeted by the Chmmr swarm.
     pub chmmr_opponent: Option<Entity>,
+    /// Orz gunner: the silver turret's world heading (rad).
+    pub orz_aim: f32,
 }
 
 impl UltimateState {
@@ -477,6 +480,9 @@ pub enum UltimateVariant {
     Androsynth,
     Utwig,
     ZoqFotPik,
+    /// Orz: half barrel roll to a silver underside whose turret tracks
+    /// the nearest opponent and fires as a machine gun while the pilot
+    /// keeps flying (see `orz`).
     Orz,
     /// Umgah: a forward antimatter blast — narrower, shorter and
     /// weaker than the Kzer-Za column (see `hypers`).
@@ -598,6 +604,12 @@ pub enum UltimatePhase {
     UmgahCharging,
     /// Unpaused. The antimatter beam fires straight ahead.
     UmgahBlast,
+    // ---- Orz silver gunner ----
+    /// Paused. Half barrel roll to the silver underside.
+    OrzRoll,
+    /// Unpaused. Free flight; the silver turret auto-fires. Rolls back
+    /// upright at the end.
+    OrzGunner,
     // ---- Mycon plasma hurricane ----
     /// Paused. Eight plasmoids spawn orbiting the ship in a
     /// tightening spiral, glowing brighter as they close in.
@@ -633,7 +645,7 @@ pub enum UltimatePhase {
     AlaryGrowing,
     /// Unpaused. Cinematic-only finale shared by the placeholder
     /// variants (`Ilwrath`, `Vux`, `Supox`, `Syreen`, `Androsynth`,
-    /// `Utwig`, `ZoqFotPik`, `Orz`, `Melnorme`). No spawns, no damage — the portrait has
+    /// `Utwig`, `ZoqFotPik`, `Melnorme`). No spawns, no damage — the portrait has
     /// already faded out at the end of zoom-out, so this is just
     /// a short tail where time has resumed and the cinematic
     /// settles back into normal play before exiting.
@@ -823,6 +835,7 @@ impl Plugin for UltimatePlugin {
     fn build(&self, app: &mut App) {
         install_time_freeze(app);
         hypers::build(app);
+        orz::build(app);
         app.add_plugins((
             Material2dPlugin::<PortraitMaterial>::default(),
             Material2dPlugin::<GlowMaterial>::default(),
@@ -1410,6 +1423,7 @@ pub fn phase_freezes(phase: UltimatePhase) -> bool {
             | KohrAhSharpening
             | KzerZaCharging
             | UmgahCharging
+            | OrzRoll
             | MyconGathering
             | ThraddashIgniting
             | ChmmrCharging
@@ -1454,6 +1468,8 @@ fn phase_total_s(phase: UltimatePhase) -> f32 {
         KzerZaBeam => hypers::KZER.beam_s,
         UmgahCharging => hypers::UMGAH.charge_s,
         UmgahBlast => hypers::UMGAH.beam_s,
+        OrzRoll => orz::ORZ_ROLL_S,
+        OrzGunner => orz::ORZ_GUN_S,
         MyconGathering => MYCON_GATHER_S,
         MyconHurricane => MYCON_HURRICANE_S,
         ThraddashIgniting => THRADDASH_IGNITE_S,
@@ -1499,6 +1515,7 @@ fn next_phase(phase: UltimatePhase, variant: UltimateVariant) -> Option<Ultimate
         (P::DramaticZoomOut, V::Alary) => P::AlaryGrowing,
         (P::DramaticZoomOut, V::KzerZa) => P::KzerZaCharging,
         (P::DramaticZoomOut, V::Umgah) => P::UmgahCharging,
+        (P::DramaticZoomOut, V::Orz) => P::OrzRoll,
         // Placeholder variants: hand off to the shared
         // cinematic-only finale.
         (
@@ -1510,7 +1527,6 @@ fn next_phase(phase: UltimatePhase, variant: UltimateVariant) -> Option<Ultimate
             | V::Androsynth
             | V::Utwig
             | V::ZoqFotPik
-            | V::Orz
             | V::Melnorme,
         ) => P::GenericFlourish,
         (P::EarthlingCharging, _) => P::EarthlingStretching,
@@ -1528,6 +1544,7 @@ fn next_phase(phase: UltimatePhase, variant: UltimateVariant) -> Option<Ultimate
         (P::KohrAhSharpening, _) => P::KohrAhSlaughter,
         (P::KzerZaCharging, _) => P::KzerZaBeam,
         (P::UmgahCharging, _) => P::UmgahBlast,
+        (P::OrzRoll, _) => P::OrzGunner,
         (P::MyconGathering, _) => P::MyconHurricane,
         (P::ThraddashIgniting, _) => P::ThraddashBurning,
         (P::ChmmrCharging, _) => P::ChmmrVolley,
@@ -1549,6 +1566,7 @@ fn needs_lock(variant: UltimateVariant) -> bool {
             | UltimateVariant::Slylandro
             | UltimateVariant::Mmrnmhrm
             | UltimateVariant::Thraddash
+            | UltimateVariant::Orz
     )
 }
 
