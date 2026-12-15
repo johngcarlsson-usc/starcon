@@ -371,17 +371,18 @@ pub struct MyconOrbit {
 }
 
 /// A Kohr-Ah spinning blade mine swept up by the Kohr-Ah hyper combo
-/// (one the Marauder had already laid, or one of the extra blades the
-/// combo plants across the arena). While the combo charges it glows in
-/// place; on release it is flung at `speed` toward the enemy and steers
-/// onto it (`hypers::tick_kohrah_blades`).
+/// (one the Marauder had already laid, or one of the extra blades that
+/// burst out of its hull). While the combo charges it glows in place (the
+/// extra ones fan out around the ship); on release it is flung at `speed`
+/// toward the enemy and steers onto it (`hypers::tick_kohrah_blades`).
 #[derive(Component, Debug, Clone)]
 pub struct KohrAhBlade {
     pub owner: Entity,
     /// Launch speed (wu/s); 0 until launched.
     pub speed: f32,
-    /// Planted by the combo (true) rather than laid by the primary.
-    pub planted: bool,
+    /// Born from the hull by the combo: its fan angle around the ship
+    /// (world radians). `None` for a blade the primary laid.
+    pub fan: Option<f32>,
 }
 
 /// Which captain's ultimate is currently playing. Drives portrait /
@@ -435,8 +436,8 @@ pub enum UltimateVariant {
     /// to "fling the ship halfway across the arena" levels.
     Druuge,
     /// Kohr-Ah: Sanctified Slaughter. Every spinning blade mine the
-    /// Marauder has laid, plus eight more planted evenly across the
-    /// arena, glows hot and is then flung at the enemy at high speed.
+    /// Marauder has laid, plus eight more that burst out of its hull,
+    /// glows hot and is then flung at the enemy at high speed.
     KohrAh,
     /// Mycon: Plasma Hurricane. Eight plasmoids orbit the Podship
     /// in a tightening spiral during the buildup, then launch as
@@ -582,7 +583,7 @@ pub enum UltimatePhase {
     DruugeBarrage,
     // ---- Kohr-Ah sanctified slaughter ----
     /// Paused. Every laid blade mine is swept up, eight more are
-    /// planted across the arena, and they all glow hot in place.
+    /// burst out of the Marauder and fan around it, and they all glow hot.
     KohrAhSharpening,
     /// Unpaused. The blades are flung at the enemy at high speed and
     /// steer onto it.
@@ -1728,7 +1729,13 @@ fn advance_ultimate(
     if needs_lock(state.variant) {
         // Arilou spins; everyone else is pinned (Earthling locks its
         // heading so the blast goes straight).
-        av.0 = if state.variant == UltimateVariant::Arilou { spin } else { 0.0 };
+        // The Umgah cone spins the Drone up while it fires.
+        let spin = hypers::forced_spin(&state).unwrap_or(spin);
+        av.0 = if state.variant == UltimateVariant::Arilou || state.variant == UltimateVariant::Umgah {
+            spin
+        } else {
+            0.0
+        };
         let want = HyperActive {
             forced_ang_vel: spin,
             beam_width_mult: if unleashing { 1.0 } else { 0.0 },
@@ -1763,6 +1770,10 @@ fn exit_cinematic(state: &mut UltimateState, commands: &mut Commands) {
                 }
                 UltimateVariant::Mmrnmhrm => {
                     e.try_remove::<MmrxfActive>();
+                }
+                // The Umgah's spin dies away rather than snapping off.
+                UltimateVariant::Umgah if state.phase == UltimatePhase::UmgahBlast => {
+                    e.try_insert(hypers::SpinDown { w: hypers::UMGAH_SPIN_MAX });
                 }
                 _ => {}
             }
@@ -5563,6 +5574,7 @@ pub(crate) fn register_rollback(app: &mut App) {
         .rollback_component::<YehatOrb>()
         .rollback_component::<MyconOrbit>()
         .rollback_component::<KohrAhBlade>()
+        .rollback_component::<hypers::SpinDown>()
         .rollback_component::<HyperActive>()
         .rollback_component::<PostUltimateCoasting>();
 }

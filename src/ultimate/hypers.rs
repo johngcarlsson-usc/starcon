@@ -5,13 +5,13 @@
 //!   straight out of the Dreadnought's nose. The strongest of the three:
 //!   heavy damage to anything in the column, enemy shots and asteroids in
 //!   it are burnt away, and the target is shoved down the column.
-//! - **Umgah** — a forward antimatter beam: narrower, shorter, briefer and
-//!   weaker than the Kzer-Za column (the Drone's own special backs it off;
-//!   the combo blasts forward instead).
-//! - **Kohr-Ah** — every spinning blade mine the Marauder has laid, plus
-//!   eight more planted evenly across the arena, glows hot while time is
-//!   stopped and is then flung at the enemy at high speed (like the
-//!   Slylandro asteroid storm).
+//! - **Umgah** — the Drone's antimatter cone grown huge: wider and much
+//!   weaker than the Kzer-Za column, and the Drone spins faster and faster
+//!   while it fires, sweeping the cone round like a lawn sprinkler.
+//! - **Kohr-Ah** — every spinning blade mine the Marauder has laid
+//!   glows hot where it lies, eight more burst out of the Marauder's hull
+//!   and fan out around it while time is stopped, then they are all flung
+//!   at the enemy at high speed (like the Slylandro asteroid storm).
 //!
 //! Sim side (rolled back): the beams' damage is a fixed per-tick amount
 //! derived from the phase tick counter, the column test is a wrap-aware
@@ -49,8 +49,11 @@ pub(super) struct BeamSpec {
     pub beam_s: f32,
     /// Column length from the muzzle (wu).
     pub len: f32,
-    /// Half-width of the damaging column (wu).
+    /// Half-width of the damaging shape at the muzzle (wu).
     pub half_w: f32,
+    /// Widening of the shape per unit of length: 0 = a straight column,
+    /// > 0 = a cone (tan of its half-angle).
+    pub cone_tan: f32,
     /// Crew damage per second to a ship in the column.
     pub dps: f32,
     /// Push down the column on a ship in it (wu/s²) ...
@@ -70,8 +73,11 @@ pub(super) struct BeamSpec {
     /// Drawn width of the beam quad (wu); flame tongues and the halo
     /// spill past the damaging column.
     pub quad_w: f32,
-    /// Body radius as a fraction of the quad's half-width.
+    /// Body radius as a fraction of the quad's half-width (for a cone:
+    /// at the far end).
     pub body_r: f32,
+    /// The drawn beam starts this far behind the muzzle (wu).
+    pub back: f32,
     /// Muzzle flare size (wu).
     pub bloom: f32,
     /// Camera trauma scale.
@@ -87,6 +93,7 @@ pub(super) const KZER: BeamSpec = BeamSpec {
     beam_s: 2.6,
     len: 1500.0,
     half_w: 62.0,
+    cone_tan: 0.0,
     dps: 30.0,
     knock: 1400.0,
     push_speed: 260.0,
@@ -98,33 +105,82 @@ pub(super) const KZER: BeamSpec = BeamSpec {
     edge: Vec3::new(0.95, 0.24, 0.03),
     quad_w: 360.0,
     body_r: 0.42,
+    back: 30.0,
     bloom: 280.0,
     shake: 0.6,
     embers: 170.0,
 };
 
-/// Umgah antimatter beam: about a third of the Kzer-Za column's damage,
-/// in a narrower, shorter beam that fires for less time.
+/// Umgah antimatter cone: the Drone's primary cone grown huge — 480
+/// long, opening at 30° either side of the nose (about 570 across at the
+/// far end). 14 crew/s, but only while the sweep is on the target (~10 in practice), and the Drone spins faster and faster while
+/// it fires (`umgah_spin`), sweeping the cone round like a lawn
+/// sprinkler, so a target only takes part of it.
 pub(super) const UMGAH: BeamSpec = BeamSpec {
     charge_s: 0.5,
-    beam_s: 1.6,
-    len: 850.0,
-    half_w: 30.0,
-    dps: 16.0,
-    knock: 600.0,
-    push_speed: 160.0,
-    recoil: 15.0,
-    nose: 26.0,
-    style: 1.0,
+    beam_s: 2.4,
+    len: 480.0,
+    half_w: 10.0,
+    cone_tan: 0.577,
+    dps: 14.0,
+    knock: 400.0,
+    push_speed: 110.0,
+    recoil: 0.0,
+    nose: 22.0,
+    style: 4.0,
     core: Vec3::new(0.85, 1.0, 0.95),
     mid: Vec3::new(0.12, 0.95, 0.7),
     edge: Vec3::new(0.6, 0.16, 1.0),
-    quad_w: 180.0,
-    body_r: 0.36,
-    bloom: 140.0,
+    quad_w: 720.0,
+    body_r: 0.8,
+    back: 0.0,
+    bloom: 150.0,
     shake: 0.25,
-    embers: 90.0,
+    embers: 110.0,
 };
+
+/// Umgah spin while the cone fires (rad/s): starts lazy and accelerates
+/// to `UMGAH_SPIN_MAX` by the end (the Arilou blade spins at 14).
+const UMGAH_SPIN_MIN: f32 = 0.25;
+pub(super) const UMGAH_SPIN_MAX: f32 = 9.0;
+/// After the combo the spin dies away at this rate (1/s, exponential).
+const UMGAH_SPIN_DECAY: f32 = 3.5;
+
+/// The forced spin for the current phase of the cinematic, if any.
+pub(super) fn forced_spin(state: &UltimateState) -> Option<f32> {
+    if state.variant != UltimateVariant::Umgah || state.phase != UltimatePhase::UmgahBlast {
+        return None;
+    }
+    Some(umgah_spin(state.phase_timer_s))
+}
+
+/// Umgah spin `t` seconds into the blast: 0.25 → 9 rad/s, ramping on a
+/// t² curve so the last second is the wild part.
+fn umgah_spin(t: f32) -> f32 {
+    let k = (t / UMGAH.beam_s).clamp(0.0, 1.0);
+    UMGAH_SPIN_MIN + (UMGAH_SPIN_MAX - UMGAH_SPIN_MIN) * k * k
+}
+
+/// Left on the Umgah when its combo ends: the leftover spin, dying away
+/// (`tick_spin_down`) instead of snapping to a stop.
+#[derive(Component, Debug, Clone)]
+pub struct SpinDown {
+    pub w: f32,
+}
+
+/// Spin the Drone down after its combo (sim). Runs after the player-input
+/// system, which would otherwise zero the spin; the pilot gets the helm
+/// back once it has died away.
+fn tick_spin_down(mut commands: Commands, mut q: Query<(Entity, &mut SpinDown, &mut AngularVelocity)>) {
+    for (e, mut s, mut av) in &mut q {
+        s.w *= (-UMGAH_SPIN_DECAY * DT).exp();
+        if s.w.abs() < 0.3 {
+            commands.entity(e).try_remove::<SpinDown>();
+            continue;
+        }
+        av.0 = s.w;
+    }
+}
 
 /// Hull radius used by the column test (ships vary; this is generous).
 const BEAM_SHIP_R: f32 = 26.0;
@@ -135,7 +191,10 @@ const BEAM_FADE_S: f32 = 0.3;
 
 pub(super) const KOHRAH_SHARPEN_S: f32 = 0.9;
 pub(super) const KOHRAH_SLAUGHTER_S: f32 = 2.6;
-/// Extra blades planted across the arena by the combo.
+/// Extra blades that burst out of the Marauder's hull.
+/// Fan radius the hull blades end up at (wu), and how long they take.
+const KOHRAH_FAN_R: f32 = 95.0;
+const KOHRAH_FAN_S: f32 = 0.4;
 const KOHRAH_PLANTED: usize = 8;
 const KOHRAH_SPEED_MIN: f32 = 1700.0;
 const KOHRAH_SPEED_MAX: f32 = 2300.0;
@@ -170,7 +229,14 @@ fn beam_tick_damage(dps: f32, k: u32) -> i32 {
 fn in_column(spec: &BeamSpec, origin: Vec2, dir: Vec2, p: Vec2, r: f32) -> bool {
     let d = crate::physics::min_image(p - origin);
     let along = d.dot(dir);
-    along > -r && along < spec.len + r && d.perp_dot(dir).abs() < spec.half_w + r
+    along > -r
+        && along < spec.len + r
+        && d.perp_dot(dir).abs() < half_width(spec, along.max(0.0)) + r
+}
+
+/// Half-width of the damaging shape `along` units from the muzzle.
+fn half_width(spec: &BeamSpec, along: f32) -> f32 {
+    spec.half_w + along * spec.cone_tan
 }
 
 fn forward(rot: &Rotation) -> Vec2 {
@@ -194,8 +260,14 @@ pub(super) fn build(app: &mut App) {
                 .run_if(crate::netcode::role_is_authoritative),
         )
         .add_systems(
+            FixedUpdate,
+            tick_spin_down
+                .after(crate::ship::apply_player_input)
+                .run_if(crate::netcode::role_is_authoritative),
+        )
+        .add_systems(
             Update,
-            (drive_hyper_beams, drive_kohrah_fx).after(super::sync_ultimate_fx),
+            (drive_hyper_beams, drive_kohrah_fx, play_phase_sounds).after(super::sync_ultimate_fx),
         );
 }
 
@@ -203,8 +275,9 @@ pub(super) fn build(app: &mut App) {
 // Beams (sim).
 // ----------------------------------------------------------------
 
-/// Kzer-Za / Umgah firing phase: hold the firer's heading (the parent's
-/// lock does that) with a slow recoil drift, and burn everything in the
+/// Kzer-Za / Umgah firing phase: the parent's lock holds the firer's
+/// heading (Kzer-Za) or spins it (Umgah, `forced_spin`); it drifts back
+/// slowly (or holds still), and everything in the shape burns:
 /// column: enemy crew (a fixed amount per tick, shield-scaled), enemy
 /// shots and asteroids. Ships in the column are shoved down it.
 #[allow(clippy::too_many_arguments)]
@@ -249,9 +322,14 @@ fn tick_hyper_beam(
                 crew.current = (crew.current - d).max(0);
             }
         }
-        let along = v.0.dot(dir);
+        let push_dir = if spec.cone_tan > 0.0 {
+            crate::physics::min_image(p.0 - origin).normalize_or(dir)
+        } else {
+            dir
+        };
+        let along = v.0.dot(push_dir);
         if along < spec.push_speed {
-            v.0 += dir * (spec.knock * DT).min(spec.push_speed - along);
+            v.0 += push_dir * (spec.knock * DT).min(spec.push_speed - along);
         }
     }
     for (e, p) in &asteroids {
@@ -301,9 +379,11 @@ fn wrap_pos(p: Vec2) -> Vec2 {
 }
 
 /// First tick of KohrAhSharpening (frozen): sweep up every blade mine the
-/// Marauder has out (dropped passive blades and the one it is carrying),
-/// and plant `KOHRAH_PLANTED` more on a 3×3 grid across the arena around
-/// it. They sit still, glowing, until the release.
+/// Marauder has out (dropped passive blades and the one it is carrying;
+/// they stay where they are), and spawn `KOHRAH_PLANTED` more inside the
+/// hull. For the rest of the frozen beat those burst out and fan round the
+/// ship (ease-out to `KOHRAH_FAN_R`), then everything waits, glowing, for
+/// the release.
 #[allow(clippy::type_complexity)]
 fn tick_kohrah_gather(
     state: Res<UltimateState>,
@@ -320,15 +400,25 @@ fn tick_kohrah_gather(
         ),
         Without<Ship>,
     >,
+    mut fans: Query<(&KohrAhBlade, &mut Position), Without<Ship>>,
+    rotations: Query<&Rotation, With<Ship>>,
 ) {
-    if state.variant != UltimateVariant::KohrAh
-        || state.phase != UltimatePhase::KohrAhSharpening
-        || state.phase_ticks != 0
-    {
+    if state.variant != UltimateVariant::KohrAh || state.phase != UltimatePhase::KohrAhSharpening {
         return;
     }
     let Some(p1) = state.player_entity else { return };
     let Ok((ship, pos)) = ships.get(p1) else { return };
+    if state.phase_ticks > 0 {
+        // Burst out of the hull and fan round it.
+        let k = (state.phase_timer_s / KOHRAH_FAN_S).min(1.0);
+        let r = 14.0 + (KOHRAH_FAN_R - 14.0) * (1.0 - (1.0 - k).powi(3));
+        for (blade, mut bp) in &mut fans {
+            if let (true, Some(a)) = (blade.owner == p1, blade.fan) {
+                bp.0 = wrap_pos(pos.0 + Vec2::from_angle(a) * r);
+            }
+        }
+        return;
+    }
     // The carried blade is handed over to the combo: forget it so the
     // release of FIRE doesn't turn it back into a passive mine.
     let carried = carriers.get_mut(p1).ok().and_then(|mut c| c.current.take());
@@ -343,34 +433,28 @@ fn tick_kohrah_gather(
         commands
             .entity(e)
             .try_remove::<crate::ship::KohrAhBladePassive>()
-            .try_insert(KohrAhBlade { owner: p1, speed: 0.0, planted: false });
+            .try_insert(KohrAhBlade { owner: p1, speed: 0.0, fan: None });
         swept += 1;
     }
-    let step = crate::physics::arena_size() / 3.0;
-    let mut planted = 0;
-    for j in -1i32..=1 {
-        for i in -1i32..=1 {
-            if (i, j) == (0, 0) || planted >= KOHRAH_PLANTED {
-                continue;
-            }
-            let at = wrap_pos(pos.0 + Vec2::new(i as f32, j as f32) * step);
-            spawn_blade(&mut commands, &assets, p1, at);
-            planted += 1;
-        }
+    // Fan slots evenly round the hull, starting at the nose.
+    let heading = rotations.get(p1).map(|r| r.sin.atan2(r.cos)).unwrap_or(0.0) + std::f32::consts::FRAC_PI_2;
+    for i in 0..KOHRAH_PLANTED {
+        let a = heading + i as f32 * std::f32::consts::TAU / KOHRAH_PLANTED as f32;
+        spawn_blade(&mut commands, &assets, p1, wrap_pos(pos.0 + Vec2::from_angle(a) * 14.0), a);
     }
-    debug!("Kohr-Ah combo: P{} swept {} blades, planted {}", ship.player_slot + 1, swept, planted);
+    debug!("Kohr-Ah combo: P{} swept {} blades, {} from the hull", ship.player_slot + 1, swept, KOHRAH_PLANTED);
 }
 
 /// A Kohr-Ah blade mine like the primary's (`ship::tick_kohma_blade`),
 /// parked at `at` for the combo.
-fn spawn_blade(commands: &mut Commands, assets: &AssetServer, owner: Entity, at: Vec2) {
+fn spawn_blade(commands: &mut Commands, assets: &AssetServer, owner: Entity, at: Vec2, fan: f32) {
     commands.spawn((
         crate::ship::Projectile {
             owner,
             damage: KOHRAH_BLADE_DAMAGE,
             lifetime: KOHRAH_SLAUGHTER_S + 0.4,
         },
-        KohrAhBlade { owner, speed: 0.0, planted: true },
+        KohrAhBlade { owner, speed: 0.0, fan: Some(fan) },
         Sprite {
             image: assets.load("ships/kohma/sprites/shot_a01.png"),
             color: Color::srgb(1.0, 0.85, 0.4),
@@ -509,7 +593,7 @@ fn beam_uniform(spec: &BeamSpec, style: f32, t: f32, intensity: f32, aspect: f32
         mid: spec.mid.extend(1.0),
         edge: spec.edge.extend(1.0),
         params: Vec4::new(t, intensity, style, aspect),
-        params2: Vec4::new(seed, spec.body_r, flash, 0.0),
+        params2: Vec4::new(seed, spec.body_r, flash, spec.half_w / (spec.quad_w * 0.5)),
     }
 }
 
@@ -640,11 +724,12 @@ fn drive_hyper_beams(
         *vis = if show { Visibility::Visible } else { Visibility::Hidden };
         if show {
             let w = spec.quad_w * width_k;
-            xf.translation = (origin + dir * (spec.len * 0.5 - 30.0)).extend(0.62);
+            let qlen = spec.len + 2.0 * spec.back;
+            xf.translation = (origin + dir * (spec.len * 0.5 - spec.back)).extend(0.62);
             xf.rotation = Quat::from_rotation_z(angle);
-            xf.scale = Vec3::new(w, spec.len + 60.0, 1.0);
+            xf.scale = Vec3::new(w, qlen, 1.0);
             if let Some(m) = mats.get_mut(&beam_m) {
-                m.u = beam_uniform(spec, spec.style, now, beam_i, (spec.len + 60.0) / w.max(1.0), seed, flash);
+                m.u = beam_uniform(spec, spec.style, now, beam_i, qlen / w.max(1.0), seed, flash);
             }
         }
     }
@@ -730,9 +815,10 @@ fn drive_hyper_beams(
         fx.emit -= 1.0;
         fx.n = fx.n.wrapping_add(1);
         let along = spec.len * 0.85 * h01(fx.n, 1).powf(1.4);
-        let off = (h01(fx.n, 2) - 0.5) * 2.0 * spec.half_w * 1.1;
+        let off = (h01(fx.n, 2) - 0.5) * 2.0 * half_width(spec, along) * 1.1;
         let at = origin + dir * along + side * off;
-        let v = dir * (450.0 + 900.0 * h01(fx.n, 3)) + side * off.signum() * (40.0 + 220.0 * h01(fx.n, 4));
+        let out = (dir * along.max(1.0) + side * off * spec.cone_tan.min(1.0)).normalize_or(dir);
+        let v = out * (450.0 + 900.0 * h01(fx.n, 3)) + side * off.signum() * (40.0 + 220.0 * h01(fx.n, 4));
         let c0 = if h01(fx.n, 5) < 0.4 { hot } else { warm };
         spawn_ember(&mut commands, &kit, at, v, Ember {
             life: 0.25 + 0.3 * h01(fx.n, 6),
@@ -753,7 +839,7 @@ fn drive_hyper_beams(
         fx.n = fx.n.wrapping_add(1);
         let along = spec.len * 0.8 * h01(fx.n, 1);
         let sgn = if h01(fx.n, 2) < 0.5 { -1.0 } else { 1.0 };
-        let at = origin + dir * along + side * sgn * spec.half_w * (1.0 + 0.5 * h01(fx.n, 3));
+        let at = origin + dir * along + side * sgn * half_width(spec, along) * (1.0 + 0.5 * h01(fx.n, 3));
         let v = side * sgn * (30.0 + 60.0 * h01(fx.n, 4)) + dir * 90.0;
         let ember = if spec.style < 0.5 {
             Ember {
@@ -789,7 +875,8 @@ fn drive_hyper_beams(
         fx.light = 0.0;
         for k in 0..4 {
             let at = origin + dir * spec.len * (0.08 + 0.25 * k as f32);
-            crate::fxlab::spawn_light_decay(&mut commands, at, spec.mid, spec.half_w * 4.5, 1.3 * p, 0.06);
+            let r = half_width(spec, spec.len * (0.08 + 0.25 * k as f32)) * 4.5;
+            crate::fxlab::spawn_light_decay(&mut commands, at, spec.mid, r.min(400.0), 1.3 * p, 0.06);
         }
     }
     // Splash where it hits a ship.
@@ -919,7 +1006,7 @@ fn drive_kohrah_fx(
         if !has_fx {
             commands.entity(e).try_insert(ShotFx {
                 color: Vec3::new(2.0, 0.8, 0.25),
-                flash: if blade.planted { 46.0 } else { 26.0 },
+                flash: if blade.fan.is_some() { 46.0 } else { 26.0 },
                 tracer: 24.0,
                 smoke: false,
             });
@@ -1020,4 +1107,46 @@ fn drive_kohrah_fx(
             ..default()
         });
     }
+}
+
+// ----------------------------------------------------------------
+// Render: per-phase sound effects.
+// ----------------------------------------------------------------
+
+/// The sound that starts with a cinematic phase, timed to it: the
+/// Kzer-Za charge whine whose boom lands on ignition, the Umgah cone hum
+/// rising with the spin, the Kohr-Ah charge ring and blade launches, and
+/// the Mmrnmhrm mega-ship's assembly clanks.
+fn phase_sound(variant: UltimateVariant, phase: UltimatePhase) -> Option<&'static str> {
+    use UltimatePhase as P;
+    use UltimateVariant as V;
+    match (variant, phase) {
+        (V::KzerZa, P::KzerZaCharging) => Some("ultimate/kzedr_cannon.wav"),
+        (V::Umgah, P::UmgahCharging) => Some("ultimate/umgdr_cone.wav"),
+        (V::KohrAh, P::KohrAhSharpening) => Some("ultimate/kohma_blades.wav"),
+        (V::Mmrnmhrm, P::MmrxfTransform) => Some("ultimate/mmrxf_assemble.wav"),
+        _ => None,
+    }
+}
+
+/// Play a phase's sound once when the sim enters it. Deduped on
+/// (ship, trigger tick, phase), so a rollback that re-simulates the phase
+/// start doesn't play it again.
+fn play_phase_sounds(
+    state: Res<UltimateState>,
+    mut commands: Commands,
+    assets: Res<AssetServer>,
+    mut played: Local<std::collections::VecDeque<(Entity, u64, UltimatePhase)>>,
+) {
+    let Some((ship, start)) = state.key() else { return };
+    let Some(path) = phase_sound(state.variant, state.phase) else { return };
+    let key = (ship, start, state.phase);
+    if played.contains(&key) {
+        return;
+    }
+    played.push_back(key);
+    while played.len() > 16 {
+        played.pop_front();
+    }
+    commands.spawn((AudioPlayer::<AudioSource>(assets.load(path)), PlaybackSettings::DESPAWN));
 }

@@ -7,6 +7,11 @@
 //   style 1  antimatter beam (Umgah): a cyan-white core, twin helix
 //            strands, rings of energy racing outward, violet haze.
 //   style 2  radial flare / muzzle bloom (any colours).
+//   style 3  targeting line (Kohr-Ah).
+//   style 4  antimatter cone (Umgah): the Drone's primary cone grown huge —
+//            opening from params2.w (muzzle) to params2.y (far end) of the
+//            quad half-width, glittering static like the primary, violet
+//            body, cyan core and arcs of energy racing outward.
 //
 // Output is premultiplied and added to the frame (see fxlab::additive).
 #import bevy_sprite::mesh2d_vertex_output::VertexOutput
@@ -141,6 +146,31 @@ fn lockline(along: f32, x: f32) -> vec3<f32> {
     return (b.edge.rgb * thread * (0.35 + 0.65 * dash) + b.core.rgb * core * (0.4 + dash)) * ends;
 }
 
+fn amcone(along: f32, x: f32) -> vec3<f32> {
+    let t = b.params.x;
+    let seed = b.params2.x;
+    let s = along * b.params.w;
+    let r = mix(b.params2.w, b.params2.y, along) * (0.93 + 0.08 * sin(along * 14.0 - t * 18.0));
+    let d = abs(x) / max(r, 1e-3);
+    let n = fbm(vec2<f32>(x * 4.0 + seed, along * 6.0 - t * 9.0));
+    let body = smoothstep(1.15, 0.45, d + (n - 0.5) * 0.6);
+    let core = exp(-d * d * 7.0) * (1.0 - 0.55 * along);
+    // Arcs of energy racing out from the nose.
+    let arcs = pow(max(0.0, sin(along * 22.0 - t * 26.0)), 10.0) * smoothstep(1.1, 0.2, d);
+    // Glittering static, like the primary's noise cone.
+    let cell = vec2<f32>(floor(x * 70.0), floor(along * 70.0 / max(b.params.w, 0.2)));
+    let flick = floor(t * 24.0);
+    let sp = step(0.8, hash(cell + vec2<f32>(flick, seed))) * body;
+    let spc = mix(b.mid.rgb, b.edge.rgb * 1.6, hash(cell + vec2<f32>(3.1, flick)));
+    let tipn = fbm(vec2<f32>(x * 3.0 + seed, t * 5.0));
+    let tip = 1.0 - smoothstep(0.7 + 0.2 * tipn, 1.0, along);
+    let col = b.edge.rgb * body * (0.45 + 0.5 * n)
+        + b.mid.rgb * (core * 0.8 + arcs * 0.9)
+        + b.core.rgb * core * core * 1.4
+        + spc * sp * 1.3;
+    return (col + b.core.rgb * b.params2.z * exp(-d * d * 3.0)) * tip;
+}
+
 @fragment
 fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let style = b.params.z;
@@ -157,8 +187,10 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         col = col * smoothstep(1.0, 0.6, abs(x)) * smoothstep(0.0, 0.02, along);
     } else if (style < 2.5) {
         col = flare(in.uv);
+    } else if (style < 3.5) {
+        col = lockline(along, x);
     } else {
-        col = lockline(1.0 - in.uv.y, (in.uv.x - 0.5) * 2.0);
+        col = amcone(along, x) * smoothstep(1.0, 0.85, abs(x)) * smoothstep(0.0, 0.03, along);
     }
     return vec4<f32>(col * b.params.y, 0.0);
 }
