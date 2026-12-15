@@ -187,10 +187,11 @@ def main():
         pick = (WORK / "concepts" / rc / "pick.txt").read_text().split()[0]
         ref = f"artgen_ref_{rc}.png"
         Image.open(WORK / "concepts" / rc / f"{pick}.png").convert("RGB").save(COMFY / "input" / ref)
-        prompt += (" Image 1 is the sprite to redraw (its outline and layout are the authority). "
-                   "Image 2 is the same faction's earlier ship: match its materials, colours, "
-                   "surface finish, canopy, strut and detail style exactly, so the two clearly "
-                   "belong to the same family, but keep image 1's layout.")
+        prompt += (" Redraw image 1 only: its outline, parts, part sizes and positions are the "
+                   "authority and must not change. Image 2 is only a material and finish sample "
+                   "from the same faction: copy its paint colour, metal finish and the style of "
+                   "its canopy glass and accent bands onto image 1's parts. Do NOT copy image 2's "
+                   "shape, layout or parts.")
         (out / "prompt.txt").write_text(f"mode {mode}\nckpt {a.ckpt}\nstyle_ref {rc}\n{prompt}\n")
     for s in range(a.seed, a.seed + a.seeds):
         t = time.time()
