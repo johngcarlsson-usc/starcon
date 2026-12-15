@@ -15,13 +15,10 @@ material. The turret (models/orzne@shot_d.glb) is mounted on top and, turned
     blender -b -P scripts/orz_hyper.py -- --mode video    # cine frames (work/orz_hyper/video)
 
 Game frames (assets/ships_hd/orzne/hyper, 120x120 like the hull):
-  roll/rNN/fKK.png  heading NN (0-63, same convention as the hull frames),
-                    roll step KK (0-12: 0..180 degrees, right wing down).
-                    Both turrets are drawn, aimed forward.
-  inverted/rNN.png  rolled 180 degrees, silver side up, no turret.
-  turret/rNN.png    the silver underside turret, drawn over inverted/ like
-                    the normal shot_d overlay (same canvas, pivot, frame order).
-  manifest.json     angles, suggested timing, notes for the game session.
+  roll/fNN.png      ship-local half roll at 60 Hz (0.3 s), both turrets drawn
+  under/rNN.png     silver underside, 64 rotations, hull convention
+  turret/rNN.png    silver turret, 64 rotations (like orzne/shot_d)
+  manifest.json, README.md
 """
 import json
 import math
@@ -313,44 +310,85 @@ def render(path):
 
 
 # ----------------------------------------------------------------- modes
+ROLL_S = 0.3   # half roll duration
+ROLL_FPS = 60
+
+
 def mode_frames(s):
+    """Game export in the layout the game session asked for (2026-12-14):
+    roll/ ship-local 60 Hz frames, under/ and turret/ 64 rotations each."""
+    import shutil
     W, H = s["W"], s["H"]
     rt.setup_camera(W, H, 60)
     rt.setup_lights()
     rt.setup_render(W, H, "eevee", 32)
     out = HD / "hyper"
+    shutil.rmtree(out, ignore_errors=True)
+    n = round(ROLL_S * ROLL_FPS)
+    angles = [180 * smoothstep(k / n) for k in range(n + 1)]
+    for k, ang in enumerate(angles):  # ship-local: heading 0, both turrets forward
+        pose(s, 0, ang)
+        render(out / "roll" / f"f{k:02}.png")
     for i in range(64):
         hdg = i * 360 / 64
-        s["ttop"].hide_render = s["tbot"].hide_render = False
-        for k in range(ROLL_STEPS):
-            pose(s, hdg, 180 * k / (ROLL_STEPS - 1))
-            render(out / "roll" / f"r{i:02}" / f"f{k:02}.png")
-        s["ttop"].hide_render = s["tbot"].hide_render = True
         pose(s, hdg, 180)
-        render(out / "inverted" / f"r{i:02}.png")
-        # silver turret overlay for the inverted state: same canvas, pivot
-        # and frame order as orzne/shot_d (frame NN = barrel at heading NN)
+        s["ttop"].hide_render = s["tbot"].hide_render = True
+        render(out / "under" / f"r{i:02}.png")
         s["hull"].hide_render = s["ring"].hide_render = True
         s["tbot"].hide_render = False
         render(out / "turret" / f"r{i:02}.png")
         s["hull"].hide_render = s["ring"].hide_render = False
+        s["ttop"].hide_render = False
         print(f"heading {i}", flush=True)
     manifest = {
-        "ship": "orzne", "effect": "hyper combo: half barrel roll to a silver underside with an auto-aiming machine-gun turret",
-        "frame_size": [W, H], "scale": 2,
-        "roll": {"path": "roll/rNN/fKK.png", "headings": 64, "steps": ROLL_STEPS,
-                 "angles_deg": [round(180 * k / (ROLL_STEPS - 1), 2) for k in range(ROLL_STEPS)],
-                 "direction": "right wing down (clockwise seen from behind)",
-                 "suggested_duration_s": 0.3, "easing": "ease-in-out (smoothstep) over the steps",
-                 "turrets": "both drawn, aimed straight ahead; hide the turret overlay while the roll plays"},
-        "inverted": {"path": "inverted/rNN.png", "headings": 64,
-                     "turret": "draw turret/rNN.png (the silver underside turret) at the ship centre on top, exactly like the normal shot_d overlay; NN = barrel heading; aim it at the target"},
+        "ship": "orzne",
+        "effect": "hyper combo: half barrel roll to a silver underside; the underside turret auto-aims and fires as a machine gun",
+        "units": "ship-local sprite units: 1 unit = 1 px of the original sprite = 2 px in these HD frames; +x right, +y forward (north)",
+        "frame_size_px": [W, H], "px_per_unit": 2,
+        "roll": {
+            "path": "roll/fNN.png", "frames": n + 1, "fps": ROLL_FPS, "duration_s": ROLL_S,
+            "orientation": "ship-local: drawn nose-up (heading 0); rotate the sprite to the ship's heading",
+            "angles_deg": [round(a, 2) for a in angles],
+            "easing": "smoothstep (baked into the frames)",
+            "direction": "right wing down (clockwise seen from behind)",
+            "turrets": "both turrets are drawn in these frames, aimed straight ahead: hide the turret overlay while the roll plays",
+            "roll_back": "play the frames in reverse",
+        },
+        "under": {"path": "under/rNN.png", "frames": 64,
+                  "convention": "same as the HD hull sets: frame 0 = north, clockwise in 5.625 degree steps, 2 px per unit",
+                  "contents": "the silver underside, no turret"},
         "turret": {"path": "turret/rNN.png", "frames": 64,
-                   "notes": "silver turret seen from above, same 120x120 canvas, pivot (canvas centre) and frame order as orzne/shot_d"},
-        "undo": "play the roll frames backwards to return to the normal hull",
-        "silhouette": "the Orz is left-right symmetric, so the inverted outline (and hitbox) matches the normal one",
+                   "convention": "frame NN = barrel pointing at heading NN (same as orzne/shot_d)",
+                   "pivot_ship_local": [0.0, 0.0],
+                   "pivot_note": "the turret turns about the centre of its 120x120 canvas, which sits on the ship centre (same as the normal shot_d overlay)",
+                   "draw_order": "above under/"},
+        "silhouette": "the Orz is left-right symmetric, so the flipped outline (and hitbox) matches the normal one",
     }
     (out / "manifest.json").write_text(json.dumps(manifest, indent=1))
+    (out / "README.md").write_text(README)
+
+
+README = """# Orz Nemesis hyper combo art
+
+Owner's design: the Orz snaps a quick half barrel roll and shows its sleek,
+polished silver underside. A silver copy of its turret sits there (a thin
+glowing teal ring marks its base), auto-tracks the opponent and fires as a
+machine gun while the pilot just flies.
+
+Made by `artgen/scripts/orz_hyper.py` from the HD Orz model
+(`artgen/models/orzne.glb`) and turret (`artgen/models/orzne@shot_d.glb`).
+Same lighting rig and fit as the normal HD frames, so `roll/f00.png` matches
+the normal hull (plus turret aimed forward) at heading 0.
+
+| folder | frames | use |
+|---|---|---|
+| `roll/fNN.png` | 19 at 60 Hz (0.3 s) | upright to upside-down, ship-local (nose up); rotate to the heading; play backwards to roll back. Both turrets drawn, aimed ahead: hide the turret overlay while it plays |
+| `under/rNN.png` | 64 | the silver underside, hull convention (frame 0 north, clockwise) |
+| `turret/rNN.png` | 64 | silver turret overlay; frame NN = barrel at heading NN; pivot = canvas centre = ship centre (0, 0) |
+
+`manifest.json` has the exact angles, timing and conventions.
+The video preview is `artgen/videos/orzne_hyper.mp4`.
+"""
 
 
 def mode_still(s):
