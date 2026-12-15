@@ -57,6 +57,7 @@ use crate::starfield::ZoomState;
 mod hypers;
 mod orz;
 mod druuge;
+mod shofixti;
 
 /// One sim tick in seconds (`crate::rollback::SIM_DT`, 1/64 s).
 const DT: f32 = 1.0 / 64.0;
@@ -176,6 +177,13 @@ pub struct UltimateState {
     pub druuge_center: Vec2,
     pub druuge_angle: f32,
     pub druuge_omega: f32,
+    /// Shofixti comet: start, Bézier control point and end of its arc
+    /// (sim positions; the arc is built from minimum-image offsets),
+    /// and the planet it is diving into.
+    pub shosc_from: Vec2,
+    pub shosc_ctrl: Vec2,
+    pub shosc_to: Vec2,
+    pub shosc_planet: Option<Entity>,
     /// Snapshot of the Thraddash ship's pre-ultimate `speed_max`
     /// in `ShipPhysicsDerived`. Restored on cinematic exit.
     pub thraddash_orig_speed_max: Option<f32>,
@@ -414,9 +422,9 @@ pub enum UltimateVariant {
     /// Chenjesu: crystal tempest — emits ring after ring of
     /// crystal shards radiating outward.
     Chenjesu,
-    /// Shofixti: nova sacrifice — supercharged Glory Device that
-    /// detonates with a vast lethal radius and destroys the
-    /// firer.
+    /// Shofixti: Glory comet — overloads, flies into the planet as a
+    /// comet and shatters it into deadly shards, dying in the impact
+    /// (see `shofixti`).
     Shofixti,
     /// Pkunk: two ephemeral clones spawn alongside the Fury in
     /// an equilateral formation; all three share the same input
@@ -541,12 +549,14 @@ pub enum UltimatePhase {
     /// Unpaused. Concentric rings of crystal shards emit from the
     /// ship every few hundred ms.
     ChenjesuTempest,
-    // ---- Shofixti nova ----
-    /// Paused. Scout glows hot-white pulsing — final pre-detonation
-    /// beat.
+    // ---- Shofixti Glory comet ----
+    /// Paused. System overload: the Scout glows red- to white-hot.
     ShofixtiCharging,
-    /// Unpaused single moment: massive damage zone detonates and
-    /// the firer's crew goes to zero.
+    /// Unpaused. The Scout flies into the planet as a comet.
+    ShofixtiComet,
+    /// Paused. Freeze-frame flash at the moment of impact.
+    ShofixtiImpact,
+    /// Unpaused. The planet shatters; the Scout is gone.
     ShofixtiNova,
     // ---- Pkunk clone formation ----
     /// Paused. Two clones spawn at the trailing vertices of an
@@ -841,6 +851,7 @@ impl Plugin for UltimatePlugin {
         hypers::build(app);
         orz::build(app);
         druuge::build(app);
+        shofixti::build(app);
         app.add_plugins((
             Material2dPlugin::<PortraitMaterial>::default(),
             Material2dPlugin::<GlowMaterial>::default(),
@@ -897,7 +908,6 @@ impl Plugin for UltimatePlugin {
                 tick_earthling_blast,
                 tick_spathi_barrage,
                 tick_chenjesu_tempest,
-                tick_shofixti_nova,
                 tick_pkunk_clones,
                 handle_slylandro_asteroid_hits,
                 tick_slylandro_launched,
@@ -1127,10 +1137,6 @@ const CHEBR_TEMPEST_S: f32 = 2.5;
 const CHEBR_RING_INTERVAL_S: f32 = 0.22;
 const CHEBR_RING_SIZE: usize = 16;
 
-// -- Shofixti nova --
-const SHOSC_CHARGE_S: f32 = 0.8;
-const SHOSC_NOVA_S: f32 = 0.5;
-const SHOSC_NOVA_RADIUS: f32 = 1500.0;
 
 // -- Pkunk formation --
 const PKUNK_SUMMON_S: f32 = 0.5;
@@ -1408,6 +1414,7 @@ pub fn phase_freezes(phase: UltimatePhase) -> bool {
             | SpathiLockOn
             | ChenjesuCharging
             | ShofixtiCharging
+            | ShofixtiImpact
             | PkunkSummoning
             | PkunkPan
             | SlylandroCharging
@@ -1444,8 +1451,10 @@ fn phase_total_s(phase: UltimatePhase) -> f32 {
         SpathiBarrage => SPATHI_BARRAGE_S,
         ChenjesuCharging => CHEBR_CHARGE_S,
         ChenjesuTempest => CHEBR_TEMPEST_S,
-        ShofixtiCharging => SHOSC_CHARGE_S,
-        ShofixtiNova => SHOSC_NOVA_S,
+        ShofixtiCharging => shofixti::SHOSC_OVERLOAD_S,
+        ShofixtiComet => shofixti::SHOSC_COMET_S,
+        ShofixtiImpact => shofixti::SHOSC_IMPACT_S,
+        ShofixtiNova => shofixti::SHOSC_BURST_S,
         PkunkSummoning => PKUNK_SUMMON_S,
         PkunkPan => PKUNK_PAN_S,
         PkunkFormation => PKUNK_FORMATION_S,
@@ -1529,7 +1538,9 @@ fn next_phase(phase: UltimatePhase, variant: UltimateVariant) -> Option<Ultimate
         (P::YehatSummoning, _) => P::YehatBattle,
         (P::SpathiLockOn, _) => P::SpathiBarrage,
         (P::ChenjesuCharging, _) => P::ChenjesuTempest,
-        (P::ShofixtiCharging, _) => P::ShofixtiNova,
+        (P::ShofixtiCharging, _) => P::ShofixtiComet,
+        (P::ShofixtiComet, _) => P::ShofixtiImpact,
+        (P::ShofixtiImpact, _) => P::ShofixtiNova,
         (P::PkunkSummoning, _) => P::PkunkPan,
         (P::PkunkPan, _) => P::PkunkFormation,
         (P::SlylandroCharging, _) => P::SlylandroPullback,
@@ -2783,67 +2794,7 @@ fn tick_chenjesu_tempest(
     }
 }
 
-// ----------------------------------------------------------------
-// Shofixti — nova sacrifice ultimate
-// ----------------------------------------------------------------
-
-/// At entry to ShofixtiNova: spawn a DamageZone with a huge radius
-/// that wipes everything within blast distance, including the
-/// firer (set its crew to 0). Standard tick_damage_zones handles
-/// per-tick damage application + lifetime decay.
-fn tick_shofixti_nova(
-    state: Res<UltimateState>,
-    mut commands: Commands,
-    assets: Res<AssetServer>,
-    mut crews: Query<&mut crate::ship::Crew>,
-    ships: Query<&Position, With<Ship>>,
-) {
-    if state.variant != UltimateVariant::Shofixti
-        || state.phase != UltimatePhase::ShofixtiNova
-        // Detonate once, on the phase's first tick.
-        || state.phase_ticks != 0
-    {
-        return;
-    }
-    let Some(p1) = state.player_entity else { return };
-    let Ok(ship_pos) = ships.get(p1) else { return };
-    let world = ship_pos.0;
-
-    // The nova damage zone — covers a huge radius, ticks for a
-    // brief moment. damage_per_sec is enormous so anything caught
-    // in the radius dies within the half-second lifetime.
-    // Reuse the existing spawn_damage_zone helper so the bundle
-    // shape matches what tick_damage_zones expects (manual spawns
-    // ran into Bevy `#[require]` conflicts with Avian).
-    crate::ship::spawn_damage_zone(
-        &mut commands,
-        None, // friendly-fire ON — canon Glory kills self
-        world,
-        SHOSC_NOVA_RADIUS,
-        2000.0,
-        SHOSC_NOVA_S,
-        // The zone itself is invisible; the canon Glory Device blast
-        // (shosc spriteSpecial, 30 frames × 50 ms) is drawn over it.
-        Color::NONE,
-        None,
-    );
-    crate::ship::spawn_anim_fx(
-        &mut commands,
-        &assets,
-        "ships/shosc/sprites/shot_b",
-        1,
-        30,
-        0.05,
-        world,
-        SHOSC_NOVA_RADIUS * 2.0,
-    );
-
-    // The Scout sacrifices itself in canon — set crew to 0 so the
-    // post-match flow picks up the loss.
-    if let Ok(mut crew) = crews.get_mut(p1) {
-        crew.current = 0;
-    }
-}
+// The Shofixti combo (Glory comet) lives in `shofixti`.
 
 // ----------------------------------------------------------------
 // Pkunk — clone-formation ultimate
@@ -5505,6 +5456,7 @@ mod split_conflict_tests {
 /// they live outside the sim and never carry `SimEntity`.
 pub(crate) fn register_rollback(app: &mut App) {
     use crate::rollback::RollbackAppExt;
+    shofixti::register_rollback(app);
     app
         .rollback_resource::<UltimateState>()
         .rollback_resource::<ChmmrSwarm>()

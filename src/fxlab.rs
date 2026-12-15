@@ -1434,6 +1434,11 @@ pub struct Wrecks {
 }
 
 impl Wrecks {
+    /// Never stage a death show for `e` (its death is already part of a
+    /// bigger blast).
+    pub fn suppress(&mut self, e: Entity) {
+        self.done.insert(e);
+    }
     pub fn note_hit(&mut self, at: Vec2, r: f32, now: f32) {
         self.hits.retain(|(_, _, t)| now - *t < 0.5);
         self.hits.push((at, r, now));
@@ -1534,6 +1539,12 @@ pub struct Shake {
 impl Shake {
     pub fn add(&mut self, amount: f32) {
         self.trauma = (self.trauma + amount).min(1.0);
+    }
+    /// Hold the trauma at least at `level` — past the usual 1.0 cap (up
+    /// to 1.8) for the one effect allowed to out-shake everything else
+    /// (the Shofixti comet).
+    pub fn pin(&mut self, level: f32) {
+        self.trauma = self.trauma.max(level.min(1.8));
     }
 }
 
