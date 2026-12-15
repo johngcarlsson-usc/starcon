@@ -369,6 +369,18 @@ const YURPA_RAM_ANGLE: f32 = 30.0 * PI / 180.0;
 /// Half extents of the opaque ellipse in `shot_f01` (100×100).
 const YURPA_RAM_HALF: Vec2 = Vec2::new(22.0, 48.0);
 
+/// The ram's ellipse as a 16-sided convex polygon (an `Ellipse` collider
+/// never reports contacts with the polygon hulls).
+fn ram_collider() -> Collider {
+    let pts: Vec<Vec2> = (0..16)
+        .map(|i| {
+            let a = i as f32 * std::f32::consts::TAU / 16.0;
+            Vec2::new(a.cos() * YURPA_RAM_HALF.x, a.sin() * YURPA_RAM_HALF.y)
+        })
+        .collect();
+    Collider::convex_hull(pts).unwrap_or_else(|| Collider::circle(YURPA_RAM_HALF.x))
+}
+
 // Gla'vria Cruiser
 const GLACR_V: [f32; 5] = [50.0 * VEL, 52.0 * VEL, 52.0 * VEL, 48.0 * VEL, 48.0 * VEL];
 /// `Angle1..5` (TW degrees).
@@ -563,7 +575,7 @@ fn tick_b10(
                                 plain_sprite(&assets, "yurpa", "shot_f01"),
                                 Transform::from_translation(at.extend(0.45)),
                                 RigidBody::Dynamic,
-                                Collider::ellipse(YURPA_RAM_HALF.x, YURPA_RAM_HALF.y),
+                                ram_collider(),
                                 (Sensor, crate::ship::projectile_layers(slot)),
                                 Mass(0.3),
                                 Position(at),

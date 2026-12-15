@@ -55,8 +55,26 @@ export const SCENARIOS = {
   vyrin: { opt: 'thrust=fire+both,d=200', expect: { any: ['dmg'] }, note: 'contact shield: ram with fire held' },
   dakvi: { opt: 'thrust=fire+both,d=200', expect: { any: ['dmg'] }, note: 'ram with the drill spinning to latch' },
   // ---- fires backward: turn tail ----
-  vezba: { opt: 'd=250', expect: { fire: ['dmg'] }, note: 'missiles launch astern, loop 183 deg and converge ahead' },
-  koapa: { opt: 'ang=180,d=200', expect: { fire: ['dmg'] }, note: 'rear missile' },
+  vezba: [
+    { opt: 'd=250', expect: { fire: ['dmg'] }, note: 'missiles launch astern, loop 183 deg and converge ahead' },
+    { opt: 'd=250,tfire,skip=fire+both', expect: { special: ['batt'] }, note: 'the target shoots the nose bulkhead, the special repairs it (no battery while undamaged)' },
+  ],
+  koapa: [
+    { opt: 'd=320', expect: { fire: ['dmg'] }, note: 'missiles drop astern, ignite after 400 ms and burn forward past the hull' },
+    { opt: 'd=320,skip=fire+both', expect: { special: ['batt', 'moved'] }, note: 'turbo: the whole battery buys 1.8 s each of forced thrust at speed 60' },
+  ],
+  yurpa: [
+    { expect: { fire: ['batt', 'dmg'] }, note: 'unguided missile' },
+    { opt: 'd=130,dx=60,skip=fire+both', expect: { special: ['batt', 'dmg'] }, note: 'ion cones ride ahead-left and ahead-right of the hull (a target dead ahead sits between them)' },
+  ],
+  glacr: [
+    { expect: { fire: ['batt', 'dmg'] }, note: 'five-torpedo spread' },
+    { opt: 'ang=180,d=150,skip=fire+both', expect: { special: ['batt', 'dmg'] }, note: 'short-range torpedo astern' },
+  ],
+  lyrwa: [
+    { expect: { fire: ['batt', 'dmg'] }, note: 'centre bolt and two splayed side bolts' },
+    { opt: 'd=95,skip=fire+both', expect: { special: ['batt', 'dmg'] }, note: 'the ring grows 2 per press and hurts the target it overlaps' },
+  ],
   // ---- charge and release ----
   gahmo: [
     { expect: { fire: ['batt', 'dmg'], both: ['dmg'] }, note: 'held fire charges 10 battery/s and fires the homing plasma at full charge; with special held it fires the twin lasers instead' },
