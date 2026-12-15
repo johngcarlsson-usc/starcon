@@ -52,10 +52,7 @@ fn main() {
     }
 
     for dat in &dats {
-        let stem = dat
-            .file_stem()
-            .and_then(|s| s.to_str())
-            .expect("dat stem");
+        let stem = dat.file_stem().and_then(|s| s.to_str()).expect("dat stem");
         let code = stem.strip_prefix("shp").unwrap_or(stem);
         match extract_ship(dat, &out_root.join(code)) {
             Ok(stats) => println!(
