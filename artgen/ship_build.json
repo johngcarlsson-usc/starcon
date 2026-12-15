@@ -111,5 +111,8 @@
  },
  "earc2": {
   "style_ref": "earcr"
+ },
+ "geror": {
+  "route": "primitives"
  }
 }
