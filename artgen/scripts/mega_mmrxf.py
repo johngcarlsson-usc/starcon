@@ -40,16 +40,50 @@ WORK = ART / "work" / "mega_mmrxf"
 # ---------------------------------------------------------------- materials
 MATS = {
     # name: (rgb, metallic, roughness, emission strength)
-    "hull": ((0.82, 0.83, 0.86), 0.35, 0.32, 0.0),
-    "hull_dark": ((0.55, 0.57, 0.62), 0.45, 0.35, 0.0),
-    "blue": ((0.16, 0.30, 0.62), 0.55, 0.30, 0.0),
-    "gold": ((0.95, 0.72, 0.18), 0.85, 0.28, 0.0),
-    "gun": ((0.20, 0.22, 0.26), 0.85, 0.30, 0.0),
-    "red": ((0.85, 0.12, 0.08), 0.30, 0.35, 0.0),
+    # Metal pieces get a procedural finish in make_materials (roughness that
+    # varies across the surface + a fine hammered bump), so they read as
+    # worked metal rather than plastic. The owner asked for "shiny but rough".
+    "hull": ((0.90, 0.91, 0.93), 0.78, 0.34, 0.0),
+    "hull_dark": ((0.64, 0.66, 0.71), 0.82, 0.38, 0.0),
+    "blue": ((0.16, 0.31, 0.66), 0.70, 0.34, 0.0),
+    "gold": ((0.95, 0.70, 0.18), 1.00, 0.30, 0.0),
+    "gun": ((0.17, 0.18, 0.21), 0.95, 0.40, 0.0),
+    "red": ((0.80, 0.11, 0.07), 0.70, 0.38, 0.0),
     "glass": ((0.15, 0.45, 1.00), 0.10, 0.08, 0.6),
     "glow": ((0.35, 0.75, 1.00), 0.00, 0.40, 6.0),
     "redglow": ((1.00, 0.25, 0.10), 0.00, 0.40, 4.0),
 }
+METAL_FINISH = {"hull", "hull_dark", "blue", "gold", "gun", "red"}
+
+
+def _metal_finish(m, rough):
+    """Roughness that wanders +-0.08 over large patches (wear) and a fine
+    noise bump (hammered plate). Object-space coordinates, so each piece
+    keeps its pattern while it flies and tumbles. glTF export keeps only
+    the base factors; the sprites carry the full finish."""
+    nt = m.node_tree
+    b = nt.nodes["Principled BSDF"]
+    tc = nt.nodes.new("ShaderNodeTexCoord")
+    wear = nt.nodes.new("ShaderNodeTexNoise")
+    wear.inputs["Scale"].default_value = 0.09
+    wear.inputs["Detail"].default_value = 6.0
+    nt.links.new(tc.outputs["Object"], wear.inputs["Vector"])
+    ramp = nt.nodes.new("ShaderNodeMapRange")
+    ramp.inputs["From Min"].default_value = 0.3
+    ramp.inputs["From Max"].default_value = 0.7
+    ramp.inputs["To Min"].default_value = max(0.05, rough - 0.08)
+    ramp.inputs["To Max"].default_value = rough + 0.08
+    nt.links.new(wear.outputs["Fac"], ramp.inputs["Value"])
+    nt.links.new(ramp.outputs["Result"], b.inputs["Roughness"])
+    fine = nt.nodes.new("ShaderNodeTexNoise")
+    fine.inputs["Scale"].default_value = 1.6
+    fine.inputs["Detail"].default_value = 4.0
+    nt.links.new(tc.outputs["Object"], fine.inputs["Vector"])
+    bump = nt.nodes.new("ShaderNodeBump")
+    bump.inputs["Strength"].default_value = 0.22
+    bump.inputs["Distance"].default_value = 0.25
+    nt.links.new(fine.outputs["Fac"], bump.inputs["Height"])
+    nt.links.new(bump.outputs["Normal"], b.inputs["Normal"])
 
 
 def make_materials():
@@ -64,6 +98,8 @@ def make_materials():
         if emit:
             b.inputs["Emission Color"].default_value = (*rgb, 1)
             b.inputs["Emission Strength"].default_value = emit
+        if name in METAL_FINISH:
+            _metal_finish(m, rough)
         out[name] = m
     return out
 
