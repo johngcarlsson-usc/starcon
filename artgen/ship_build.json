@@ -68,7 +68,8 @@
   "route": "primitives"
  },
  "vioge": {
-  "clamp": 6
+  "clamp": 6,
+  "route": "primitives"
  },
  "xilcr": {
   "route": "primitives"
