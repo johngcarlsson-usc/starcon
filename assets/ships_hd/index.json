@@ -22,6 +22,7 @@
     "clofl",
     "conca",
     "conho",
+    "crapl",
     "crore",
     "dajem",
     "dakvi",
@@ -31,6 +32,7 @@
     "druma",
     "ducla",
     "earc2",
+    "earc3",
     "earcr",
     "exqen",
     "fiear",
@@ -49,6 +51,7 @@
     "hydcr",
     "iceco",
     "ilwav",
+    "ilwsp",
     "impka",
     "jnkla",
     "jurcu",
@@ -58,10 +61,12 @@
     "koaja",
     "koapa",
     "kohma",
+    "kolfl",
     "korsn",
     "ktacr",
     "ktesa",
     "kzedr",
+    "leimu",
     "lk_sa",
     "lyrwa",
     "mekpi",
@@ -102,6 +107,7 @@
     "tauar",
     "taubo",
     "tauda",
+    "tauem",
     "taufi",
     "taugl",
     "tauhu",
@@ -109,6 +115,7 @@
     "taumc",
     "taume",
     "tausl",
+    "taust",
     "tauto",
     "tautu",
     "telno",
@@ -116,18 +123,23 @@
     "tougr",
     "trige",
     "tulra",
+    "ulzin",
     "umgdr",
     "uosli",
     "utwde",
     "utwju",
+    "uxjba",
     "velcr",
     "venke",
+    "vezba",
+    "vioge",
     "virli",
     "vuvji",
     "vuxin",
     "vyrin",
     "xchex",
     "xilcr",
+    "xxxas",
     "yehte",
     "yevme",
     "yurpa",
@@ -135,8 +147,15 @@
     "zfpst"
   ],
   "parts": {
+    "alabc": [
+      "shot_t0",
+      "shot_t1"
+    ],
     "andgu": [
       "shot_c"
+    ],
+    "bipka": [
+      "shot_b"
     ],
     "chmav": [
       "shot_b"
@@ -155,6 +174,9 @@
     ],
     "plopl": [
       "shot_b"
+    ],
+    "rogsq": [
+      "shot_a01"
     ],
     "taumc": [
       "shot_e"
