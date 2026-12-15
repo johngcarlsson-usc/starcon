@@ -155,5 +155,11 @@
    "op": "flattail",
    "v": 0.8
   }
+ ],
+ "jnkla": [
+  {
+   "op": "flattail",
+   "v": 0.84
+  }
  ]
 }
