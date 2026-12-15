@@ -5460,8 +5460,10 @@ fn abilities_for(class: ShipClass) -> Option<crate::ability::ShipAbilities> {
                             initial_angle_offset: 7.0 * std::f32::consts::PI / 8.0,
                             // .ini Special Velocity=35.
                             initial_speed: 35.0 * SC2_VEL_SCALE,
-                            sprite_path: Some("ships/kzedr/sprites/shot_b01.png".into()),
-                            sprite_size: 36.0,
+                            // shot_b01 cropped to its 24 px centre: the
+                            // fighter is ~11 px, drawn at native size.
+                            sprite_path: Some("ships/kzedr/sprites/fighter01.png".into()),
+                            sprite_size: 24.0,
                             color: Color::srgb(1.0, 1.0, 1.0),
                             // .ini Special Armour = 1.
                             hp: 1,
@@ -5485,8 +5487,10 @@ fn abilities_for(class: ShipClass) -> Option<crate::ability::ShipAbilities> {
                             initial_angle_offset: -7.0 * std::f32::consts::PI / 8.0,
                             // .ini Special Velocity=35.
                             initial_speed: 35.0 * SC2_VEL_SCALE,
-                            sprite_path: Some("ships/kzedr/sprites/shot_b01.png".into()),
-                            sprite_size: 36.0,
+                            // shot_b01 cropped to its 24 px centre: the
+                            // fighter is ~11 px, drawn at native size.
+                            sprite_path: Some("ships/kzedr/sprites/fighter01.png".into()),
+                            sprite_size: 24.0,
                             color: Color::srgb(1.0, 1.0, 1.0),
                             // .ini Special Armour = 1.
                             hp: 1,
