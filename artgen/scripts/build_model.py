@@ -224,6 +224,15 @@ def apply_tweaks(mesh, tweaks):
             ztop = float(np.percentile(v[:, 2], 99.5))
             keep = v[:, 2] >= ztop - t["h"] * wx
             faces = faces[keep[faces].all(axis=1)]
+        elif t["op"] == "flattail":
+            # squash everything behind v (0 nose .. 1 tail) to a thin sheet
+            # at the hull's mid height: an exhaust plume baked into the
+            # sprite otherwise becomes a solid lump (chmba). Deleting it
+            # instead would change the fit scale (the renderer fits the
+            # model to the sprite's bbox). Blends in over 0.04.
+            zm = float(np.median(v[:, 2]))
+            f = np.clip((vv - t["v"]) / 0.04, 0, 1)
+            v[:, 2] = v[:, 2] + (zm + (v[:, 2] - zm) * t.get("s", 0.08) - v[:, 2]) * f
         elif t["op"] == "clampz":
             # flatten anything sticking more than h (fraction of width) above
             # or below the median height onto that limit, instead of
