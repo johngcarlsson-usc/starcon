@@ -2,12 +2,13 @@
   "code": "lyrwa",
   "frames": 64,
   "scale": 2,
-  "orig_w": 200,
-  "orig_h": 200,
-  "hd_w": 352,
-  "hd_h": 352,
-  "source": "concept: Qwen-Image-Edit Rapid AIO v23 (s34c); mesh: Hunyuan3D-2.1 shape; texture: top-down projection of the concept; render: Blender 4.5 EEVEE",
+  "orig_w": 84,
+  "orig_h": 84,
+  "hd_w": 196,
+  "hd_h": 196,
+  "source": "concept: Qwen-Image-Edit Rapid AIO v23 (s8c); mesh: Hunyuan3D-2.1 shape; texture: top-down projection of the concept; render: Blender 4.5 EEVEE",
   "model": "artgen/models/lyrwa.glb",
   "notes": "Mode B (reinterpreted from placeholder art; silhouette, colours and features kept)",
-  "palette": 192
+  "palette": 256,
+  "check": "pass"
 }
