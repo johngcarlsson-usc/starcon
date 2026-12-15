@@ -58,7 +58,26 @@ export const SCENARIOS = {
   vezba: { opt: 'd=250', expect: { fire: ['dmg'] }, note: 'missiles launch astern, loop 183 deg and converge ahead' },
   koapa: { opt: 'ang=180,d=200', expect: { fire: ['dmg'] }, note: 'rear missile' },
   // ---- charge and release ----
-  gahmo: { expect: { special: ['dmg'] }, note: 'primary fires on release of a charge (the harness holds fire); special dumps the charge' },
+  gahmo: [
+    { expect: { fire: ['batt', 'dmg'], both: ['dmg'] }, note: 'held fire charges 10 battery/s and fires the homing plasma at full charge; with special held it fires the twin lasers instead' },
+    { opt: 'skip=fire+both', expect: { special: ['batt'] }, note: 'special toggles the tractor beam, which grows to the target and locks on (no damage)' },
+  ],
+  sclfr: [
+    { opt: 'd=120', expect: { fire: ['batt', 'dmg'] }, note: 'twin bolts, range 160, +-30 deg scatter' },
+    { opt: 'ang=180,d=200,skip=fire', expect: { special: ['batt'], both: ['dmg'] }, note: 'tail on: special grows and powers the sting astern; fire + special shoots it backwards at the target' },
+  ],
+  ulzin: [
+    { expect: { fire: ['batt', 'dmg'] }, note: 'missile slows what it hits' },
+    { opt: 'skip=fire+both', expect: { special: ['batt', 'moved', 'dmg'] }, note: 'zoom: 300 ms spool, 600 ms at 1200 along the facing, ramming the target for 5' },
+  ],
+  alhdr: [
+    { expect: { fire: ['batt', 'dmg'] }, note: 'torpedo plus the 14-laser muzzle flash' },
+    { opt: 'd=60,dx=180,skip=fire+both,holdsp', expect: { special: ['batt', 'dmg'] }, note: 'held special sweeps the two rear lasers from astern round the beam to the bow (they splay outwards, so a target dead ahead is missed: canon AI uses it No_Front)' },
+  ],
+  hydcr: [
+    { expect: { fire: ['batt', 'dmg'] }, note: 'five 1.25 s beams' },
+    { opt: 'skip=fire+both', expect: { special: ['batt', 'crew-'], all: ['dmg'] }, note: 'escort fighters (1 crew each) fly out and laser the target' },
+  ],
   bahbu: { opt: 'd=80', expect: { fire: ['dmg'] }, note: 'free saw-blade spin, 80 range' },
   earcr: [
     { opt: 'd=150', expect: { fire: ['batt'], special: ['batt', 'dmg'] }, note: 'point-defense laser fries the target in range (200)' },
