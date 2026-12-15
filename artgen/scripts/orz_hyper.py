@@ -454,11 +454,11 @@ def mode_video(s):
     for j in range(48):
         bpy.ops.mesh.primitive_uv_sphere_add(radius=1, segments=12, ring_count=6)
         o = bpy.context.active_object
-        o.scale = (0.9, 7.0, 0.9)
+        o.scale = (1.5, 9.0, 1.5)
         o.data.materials.append(hot)
         o.hide_render = True
         tracers.append(o)
-    bpy.ops.mesh.primitive_uv_sphere_add(radius=4.5, segments=16, ring_count=8)
+    bpy.ops.mesh.primitive_uv_sphere_add(radius=6.5, segments=16, ring_count=8)
     flash = bpy.context.active_object
     flash.data.materials.append(flash_m)
     bpy.ops.mesh.primitive_uv_sphere_add(radius=6, segments=16, ring_count=8)
@@ -473,8 +473,8 @@ def mode_video(s):
     SPEED = 1100.0
 
     def drone_pos(t):
-        a = math.radians(70 - 32 * t)
-        return Vector((260 * math.cos(a), 260 * math.sin(a) + 40, s["zmid"] + 25 + 10 * math.sin(2 * t)))
+        a = math.radians(62 - 28 * t)
+        return Vector((175 * math.cos(a), 175 * math.sin(a) + 10, s["zmid"] + 14 + 8 * math.sin(2 * t)))
 
     def roll_at(t):
         return 180 * smoothstep((t - T_ROLL) / D_ROLL)
@@ -528,12 +528,12 @@ def mode_video(s):
             flash.scale = [0.7 + 0.6 * ((t * 53) % 1)] * 3
             flash.hide_render = False
         # camera: low 3/4 from behind-left, drifting
+        # camera: 3/4 from behind-left, framing the ship and the drone
         u = t / T_END
-        ang = math.radians(-145 + 25 * u)
-        r = 240 - 30 * u
-        cam.location = (r * math.cos(ang), r * math.sin(ang), s["zmid"] + 95 - 25 * u)
-        look = Vector((30 * u, 25, s["zmid"]))
-        cam.rotation_euler = (look - cam.location).to_track_quat("-Z", "Y").to_euler()
+        mid = Vector((0, 0, s["zmid"])).lerp(drone_pos(t), 0.42)
+        off = Vector((-150 + 40 * u, -255 + 25 * u, 175 - 30 * u))
+        cam.location = mid + off
+        cam.rotation_euler = (mid - cam.location).to_track_quat("-Z", "Y").to_euler()
 
     n = int(T_END * 60)
     for i in range(n + 1):
