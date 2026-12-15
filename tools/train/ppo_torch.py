@@ -178,6 +178,10 @@ def parse():
     p.add_argument("--max-grad", type=float, default=0.5)
     p.add_argument("--hidden", type=int, default=128)
     p.add_argument("--max-seconds", type=float, default=300.0)
+    p.add_argument("--ticks-per-step", type=int, default=4,
+                   help="sim ticks (1/64 s) each action is held: the agent decides every N ticks")
+    p.add_argument("--arena-half", type=float, default=0.0,
+                   help="training-only smaller arena, wraps at +-this (world units); 0 = normal (1920)")
     p.add_argument("--draw-penalty", type=float, default=0.8, help="reward for a timeout / double kill is -this")
     p.add_argument("--shaping", type=float, default=0.5, help="initial enemy-crew-lost shaping coefficient")
     p.add_argument("--shaping-until", type=float, default=0.5,
@@ -238,8 +242,8 @@ def main():
         shaping = args.shaping * max(0.0, 1.0 - progress["total"] / max(args.shaping_until * args.steps, 1.0))
         return {"cmd": "reset", "ship_a": random.choice(ships_a), "ship_b": random.choice(ships_b),
                 "seed": random.getrandbits(32), "opponent": "builtin_ai" if opp[i] is None else "external",
-                "difficulty": args.difficulty, "ticks_per_step": 4,
-                "max_ticks": int(args.max_seconds * 64), "draw_penalty": args.draw_penalty,
+                "difficulty": args.difficulty, "ticks_per_step": args.ticks_per_step,
+                "arena_half": args.arena_half, "max_ticks": int(args.max_seconds * 64), "draw_penalty": args.draw_penalty,
                 "shaping": shaping, "step_penalty": args.step_penalty}
 
     replies = pool.call({i: reset_msg(i) for i in range(N)})
@@ -269,7 +273,7 @@ def main():
     log_f = open(os.path.join(args.out, "log.csv"), "a", newline="")
     log = csv.writer(log_f)
     log.writerow(["update", "env_steps", "episodes", "ret", "win_builtin", "n_builtin", "win_self", "n_self",
-                  "pg", "v", "ent", "kl", "sps"])
+                  "pg", "v", "ent", "kl", "sps", "draw_builtin", "loss_builtin"])
     total, update, episodes, t0 = 0, 0, 0, time.time()
     n_updates = args.steps // (N * T)
     while total < args.steps:
@@ -369,9 +373,10 @@ def main():
         sps = total / (time.time() - t0)
         rb = [x for x in recent if x[2]]
         rs = [x for x in recent if not x[2]]
-        wr = lambda xs: sum(x[1] == "win" for x in xs) / max(len(xs), 1)  # noqa: E731
+        wr = lambda xs, k="win": sum(x[1] == k for x in xs) / max(len(xs), 1)  # noqa: E731
         row = [update, total, episodes, float(np.mean([x[0] for x in recent])) if recent else 0.0,
-               wr(rb), len(rb), wr(rs), len(rs), *[float(np.mean(st[k])) for k in ("pg", "v", "ent", "kl")], sps]
+               wr(rb), len(rb), wr(rs), len(rs), *[float(np.mean(st[k])) for k in ("pg", "v", "ent", "kl")], sps,
+               wr(rb, "draw"), wr(rb, "loss")]
         log.writerow([f"{x:.4g}" if isinstance(x, float) else x for x in row])
         log_f.flush()
         print(f"upd {update} steps {total} eps {episodes} ret {row[3]:+.3f} "

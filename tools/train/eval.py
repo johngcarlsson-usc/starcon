@@ -41,6 +41,7 @@ def run_worker(args, worker, episodes):
         opponent="external" if opp else "builtin_ai", opponent_policy=opp,
         difficulty=args.difficulty, max_seconds=args.max_seconds, seed=args.seed * 100 + worker,
         draw_penalty=args.draw_penalty, shaping=0.0,
+        ticks_per_step=args.ticks_per_step, arena_half=args.arena_half,
     )
     out = []
     for _ in range(episodes):
@@ -82,6 +83,8 @@ def main():
     p.add_argument("--workers", type=int, default=4)
     p.add_argument("--max-seconds", type=float, default=300.0)
     p.add_argument("--draw-penalty", type=float, default=0.8)
+    p.add_argument("--ticks-per-step", type=int, default=4, help="match the training run's value")
+    p.add_argument("--arena-half", type=float, default=0.0, help="match the training run's value; 0 = normal")
     p.add_argument("--greedy", action="store_true", help="threshold probabilities instead of sampling")
     p.add_argument("--seed", type=int, default=12345)
     args = p.parse_args()
@@ -93,7 +96,7 @@ def main():
     print(f"{args.policy} vs {args.opponent} ({args.ship_a} vs {args.ship_b}, {args.difficulty}): "
           f"{n} episodes  win {res.count('win') / n:.2f}  draw {res.count('draw') / n:.2f}  "
           f"loss {res.count('loss') / n:.2f}  mean return {np.mean([r[1] for r in results]):+.3f}  "
-          f"mean length {np.mean([r[2] for r in results]) / 16:.1f} s  timeouts {np.mean([r[6] for r in results]):.2f}")
+          f"mean length {np.mean([r[2] for r in results]) * args.ticks_per_step / 64:.1f} s  timeouts {np.mean([r[6] for r in results]):.2f}")
     pr = np.mean([r[4] for r in results], axis=0)
     print(f"  button duty [left right thrust fire special] = {np.round(pr, 3).tolist()}  "
           f"mean enemy distance {np.mean([r[5] for r in results]):.0f} wu  "
