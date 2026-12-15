@@ -88,8 +88,8 @@ impl Plugin for HudPlugin {
             // permanent and the remote peer's later despawn produced
             // a divergent world.
             // Both run on every peer in netplay. Crew is reconciled
-            // from the host's snapshot, so the guest's `Changed<Crew>`
-            // listener fires the same tick as the host's ship dies —
+            // from the host's snapshot, so the guest's crew-0 check
+            // fires the same tick as the host's ship dies —
             // both peers reach the same despawn + winner decision
             // independently from the same authoritative data. No
             // `role_is_authoritative` gate: gating despawn would leave
@@ -430,7 +430,17 @@ fn destroy_zero_crew_ships(
     // A Rogue Squadron's crew is its count of fighters alive; it dies when
     // the last fighter does (`crate::rogsq::tick_rogsq`), never because
     // something hit the untouchable leader's crew value.
-    q: Query<(Entity, &Ship, &Crew), (Changed<Crew>, Without<crate::ship::RogsqState>)>,
+    //
+    // Level-triggered (every live ship, every tick), NOT `Changed<Crew>`:
+    // change ticks aren't part of a rollback snapshot. This system isn't
+    // ordered after every damage system, so a lethal hit can land after
+    // it in tick T and the death happens in T+1 — leaving a snapshot of
+    // tick T with a crew-0 ship still alive. Restoring that snapshot
+    // keeps the old change tick, so on re-simulation `Changed<Crew>`
+    // never fired again and the ship lived on at 0 crew (a SyncTest
+    // mismatch that only showed when a rollback happened to land on
+    // exactly that tick, i.e. depended on frame pacing).
+    q: Query<(Entity, &Ship, &Crew), Without<crate::ship::RogsqState>>,
 ) {
     for (entity, ship, crew) in &q {
         if crew.current <= 0 {

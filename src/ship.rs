@@ -7970,9 +7970,15 @@ pub struct ShotArmour(pub i32);
 
 /// Give shots spawned by code that doesn't set an armour (the TW-Light
 /// and SC3 ports) their ship's `[Weapon] Armour`.
+///
+/// Checks every armourless shot each tick rather than `Added<Projectile>`:
+/// a shot spawned after this system ran in tick T is only armoured in
+/// T+1, and a rollback to the snapshot of tick T restores the shot with
+/// its old "added" tick, so an `Added<>` filter would never see it again
+/// on re-simulation.
 fn assign_shot_armour(
     mut commands: Commands,
-    new: Query<(Entity, &Projectile), (Added<Projectile>, Without<ShotArmour>)>,
+    new: Query<(Entity, &Projectile), Without<ShotArmour>>,
     ships: Query<&Ship>,
 ) {
     for (e, p) in &new {
@@ -13884,11 +13890,13 @@ fn tick_mycon_plasma(
 
 /// Watches for new projectiles owned by Mycon ships and attaches
 /// the `MyconPlasmaPulse` animator. Runs every FixedUpdate; the
-/// `Added<Projectile>` filter means a projectile only ever gets
-/// stamped once.
+/// `Without<MyconPlasmaPulse>` filter means a projectile only ever
+/// gets stamped once. (Not `Added<Projectile>`: change ticks aren't
+/// rolled back, so a shot spawned late in tick T and restored from
+/// T's snapshot would never be seen as added again on re-simulation.)
 fn tick_mycon_plasma_birth(
     mut commands: Commands,
-    new_projectiles: Query<(Entity, &Projectile, &Position, &Sprite), Added<Projectile>>,
+    new_projectiles: Query<(Entity, &Projectile, &Position, &Sprite), Without<MyconPlasmaPulse>>,
     shooters: Query<(), With<MyconPlasmaShooter>>,
     assets: Res<AssetServer>,
 ) {

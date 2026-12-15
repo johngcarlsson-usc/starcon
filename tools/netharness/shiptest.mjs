@@ -6,6 +6,7 @@
 //
 //   node tools/netharness/shiptest.mjs --ships=dooco,lk_sa [--target=earcr]
 //        [--par=3] [--rollback=8] [--dist=DIR] [--out=DIR] [--noscen] [--opt=d=150]
+//        [--throttle=4] [--fxdt=0.015625]
 //
 // Per-ship setups and expectations live in scenarios.mjs (closer range,
 // thrusting, asteroids, battery refills, a bigger target...). Every run
@@ -42,6 +43,12 @@ const PAR = Number(args.par ?? 3);
 const ROLLBACK = args.rollback ? Number(args.rollback) : 0;
 const HTTP_PORT = Number(args.httpPort ?? 8092);
 const TIMEOUT_S = Number(args.timeout ?? 180);
+// --throttle=N: CPU-throttle each page N× (CDP), so frames run several
+// fixed ticks each and SyncTest rollbacks land on uneven ticks.
+// --fxdt=S: advance a fixed S seconds per frame (src/fxlab.rs), e.g.
+// 0.015625 = exactly one tick per frame, 0.03125 = two.
+const THROTTLE = Number(args.throttle ?? 0);
+const FXDT = args.fxdt;
 // Phase windows (ticks) — keep in sync with SHIPTEST_PHASES in detcheck.rs.
 const PHASES = [
   ['fire', 40, 340],
@@ -73,6 +80,10 @@ async function runShip(job) {
   const { code, label, opt, target } = job;
   const ctx = await browser.newContext({ viewport: { width: 900, height: 600 } });
   const page = await ctx.newPage();
+  if (THROTTLE > 1) {
+    const cdp = await ctx.newCDPSession(page);
+    await cdp.send('Emulation.setCPUThrottlingRate', { rate: THROTTLE });
+  }
   const rows = [];
   const panics = [];
   const synctest = [];
@@ -84,7 +95,7 @@ async function runShip(job) {
     const t = m.text();
     log.write(t + '\n');
     if (/panicked at/.test(t)) panics.push(t.slice(0, 400));
-    if (/synctest: (checked|MISMATCH)/.test(t)) synctest.push(t.replace(/%c/g, '').replace(/\s*color:.*$/, ''));
+    if (/synctest: (checked|MISMATCH|  orig|  resim)/.test(t)) synctest.push(t.replace(/%c/g, '').replace(/\s*color:.*$/, ''));
     if (/detcheck: done/.test(t)) done = true;
     const r = t.match(/shiptest: tick=(\d+) phase=(\w+) a_crew=(-?\d+) a_batt=(-?\d+) b_crew=(-?\d+) b_batt=(-?\d+) shots=(\d+) sim=(\d+) a_pos=\((-?\d+),(-?\d+)\) b_pos=\((-?\d+),(-?\d+)\)/);
     if (r) {
@@ -101,6 +112,7 @@ async function runShip(job) {
   const q = new URLSearchParams({ shiptest: `${code},${target}`, detcheck: '1000', seed: '7' });
   if (opt) q.set('stopt', opt);
   if (ROLLBACK) q.set('detrollback', String(ROLLBACK));
+  if (FXDT) q.set('fxdt', FXDT);
   await page.goto(`http://127.0.0.1:${HTTP_PORT}/?${q}`);
   const deadline = Date.now() + TIMEOUT_S * 1000;
   while (Date.now() < deadline && !done && panics.length === 0) await new Promise((r) => setTimeout(r, 500));
@@ -127,7 +139,17 @@ async function runShip(job) {
     };
   }
   const mism = synctest.filter((l) => /MISMATCH/.test(l)).length + synctest.reduce((n, l) => n + Number((l.match(/mismatches=(\d+)/) ?? [0, 0])[1]), 0);
-  return { ...job, done, panics, phases, synctestMismatches: ROLLBACK ? mism : null, last: rows[rows.length - 1] ?? null };
+  // The first mismatch and its per-body diff (`synctest:   orig/resim`).
+  const firstMism = synctest.findIndex((l) => /MISMATCH/.test(l));
+  const syncDiff = [];
+  if (firstMism >= 0) {
+    syncDiff.push(synctest[firstMism]);
+    for (const l of synctest.slice(firstMism + 1)) {
+      if (!/  (orig|resim) /.test(l) || syncDiff.length > 8) break;
+      syncDiff.push(l);
+    }
+  }
+  return { ...job, done, panics, phases, synctestMismatches: ROLLBACK ? mism : null, syncDiff, last: rows[rows.length - 1] ?? null };
 }
 
 const CHECKS = {
@@ -183,6 +205,7 @@ await Promise.all(
       const v = r.expect ? (r.fails.length ? `FAIL(${r.fails.join(' ')})` : 'PASS') : '';
       console.log(`${r.label.padEnd(8)} ${r.done ? 'ok  ' : 'DNF '} ${r.panics.length ? 'PANIC ' : ''}${ROLLBACK ? `sync=${r.synctestMismatches} ` : ''}${v} | ${p('fire')} | ${p('special')} | ${p('both')}${r.opt ? `  [${r.opt}${r.target !== 'earcr' ? ` vs ${r.target}` : ''}]` : r.target !== 'earcr' ? `  [vs ${r.target}]` : ''}`);
       for (const pn of r.panics) console.log('   ', pn.slice(0, 300));
+      for (const l of r.syncDiff) console.log('   ', l.replace(/^.*?synctest:/, 'synctest:').slice(0, 300));
     }
   }),
 );
