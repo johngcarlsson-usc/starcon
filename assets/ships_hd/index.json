@@ -22,6 +22,7 @@
     "clofl",
     "conca",
     "conho",
+    "crapl",
     "crore",
     "dajem",
     "dakvi",
@@ -103,6 +104,7 @@
     "tauar",
     "taubo",
     "tauda",
+    "tauem",
     "taufi",
     "taugl",
     "tauhu",
@@ -130,6 +132,7 @@
     "vyrin",
     "xchex",
     "xilcr",
+    "xxxas",
     "yehte",
     "yevme",
     "yurpa",
@@ -137,8 +140,15 @@
     "zfpst"
   ],
   "parts": {
+    "alabc": [
+      "shot_t0",
+      "shot_t1"
+    ],
     "andgu": [
       "shot_c"
+    ],
+    "bipka": [
+      "shot_b"
     ],
     "chmav": [
       "shot_b"
