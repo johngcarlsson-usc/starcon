@@ -277,3 +277,14 @@ Both pilots still pass after the tweaks: earcr IoU 0.90, kahbo 0.84.
 - **clampz** (model_tweaks): flattens anything sticking out more than h × width above or below the median height. It replaces clipz for columns that run through a hull: clipz left a hole in ktacr.
 - **Index lists only passing sets (2026-12-13):** `build_index.py` used to list every folder with 64 frames, so failed builds left on disk (hubde, kolfl, leimu, vioge, xxxas) were pushed in index.json without their folders. Commit 9ab73079 fixed this. `check_frames.py` now writes `"check": "pass"/"fail"` into meta.json, and build_index lists only `pass`. `render_ship.sh` runs the check before the index.
 - **alabc:** the hull has 128 rotation frames (every second is used), and the corner turrets are the `shot_t0` (idle) and `shot_t1` (firing) sets, each with 128 frames. PARTS entries take an optional frame step.
+
+## Inflate route for organic ships Hunyuan can't do (2026-12-15)
+
+deees, samat, raame, artem, estgu, xxxma: `inflate_mesh.py` (exact sprite outline, round height profile) +
+the ship's best-matching cleaned concept as texture, IoU 0.95-0.99. Needs `"orient": "fixed"` in
+ship_build.json (the mesh is already in the sprite's frame; the orientation search rotated samat and the
+tentacles). If the concept was made rotated (`concept_rot`, or drawn upside down), rotate
+`work/concepts/<code>/rgba.png` back to the sprite's frame before `build_model.py` (samat -90, xxxma 180).
+Fixed a bug: marching cubes ran only inside the mouths loop.
+Not fixable with any rigid model (original frames are not rotations of frame 0): yusra, sefn2@ship_x,
+sefn2@ship_y; they need an owner-approved `iou_exempt` like strsc.
