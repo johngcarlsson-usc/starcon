@@ -149,3 +149,4 @@ tauar	TWa	4	A
 tauhu	TWa	4	A
 utwde	TWa	4	A
 yusra	TWa	4	A
+rogsq@shot_a01

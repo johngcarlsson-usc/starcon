@@ -84,6 +84,10 @@ PARTS = {
     "bipka@shot_b": ("shot_b{:02}.png", 1, "second (right) hull, tethered to the first"),
     "sefn2@ship_x": ("ship_x{:02}.png", 1, "left tentacle arm, drawn over the hull"),
     "sefn2@ship_y": ("ship_y{:02}.png", 1, "right tentacle arm, drawn over the hull"),
+    # Rogue Squadron: the game draws an invisible leader plus 11 fighters with
+    # SHOT_A01, which is the sprite staged here as ship_base.png (one image,
+    # rotated at runtime). The fighter is what shows in play.
+    "rogsq@shot_a01": ("ship_base.png", None, "squadron fighter (11 per ship), single sprite"),
 }
 
 
