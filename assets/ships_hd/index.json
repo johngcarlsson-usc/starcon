@@ -149,6 +149,7 @@
     "yehte",
     "yevme",
     "yurpa",
+    "yusra",
     "zeksh",
     "zfpst"
   ],
@@ -183,6 +184,10 @@
     ],
     "rogsq": [
       "shot_a01"
+    ],
+    "sefn2": [
+      "ship_x",
+      "ship_y"
     ],
     "taumc": [
       "shot_e"

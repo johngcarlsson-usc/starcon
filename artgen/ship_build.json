@@ -145,14 +145,16 @@
   "inflate": {
    "height": 0.45
   },
-  "orient": "fixed"
+  "orient": "fixed",
+  "iou_exempt": "owner-approved 2026-12-15: the original arm frames are not rotations of frame 0 (the arm swings as the ship turns)"
  },
  "sefn2@ship_y": {
   "route": "inflate",
   "inflate": {
    "height": 0.45
   },
-  "orient": "fixed"
+  "orient": "fixed",
+  "iou_exempt": "owner-approved 2026-12-15: the original arm frames are not rotations of frame 0 (the arm swings as the ship turns)"
  },
  "raame": {
   "route": "inflate",
@@ -181,5 +183,8 @@
    "height": 0.6
   },
   "orient": "fixed"
+ },
+ "yusra": {
+  "iou_exempt": "owner-approved 2026-12-15: the original's side-facing frames are not rotations of frame 0 (frame 0 rotated scores 0.59 against frame 16)"
  }
 }
