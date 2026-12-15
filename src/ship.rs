@@ -6356,9 +6356,10 @@ pub fn rotation_frame_filename(class: ShipClass, frame: usize) -> String {
         // chebr & orzne: 0-indexed `ship_s_NN_tga.png`. Frame 0 is north.
         ShipClass::Chebr | ShipClass::Orzne => format!("ship_s_{:02}_tga.png", frame),
 
-        // alabc: 0-indexed 3-digit `ship_s_NNN_tga.png` (the TW-Light
-        // Alary dat ships 64 frames as SHIP_S_000_TGA … SHIP_S_063_TGA).
-        ShipClass::Alabc => format!("ship_s_{:03}_tga.png", frame),
+        // alabc: 0-indexed 3-digit `ship_s_NNN_tga.png`. The Alary dat has
+        // 128 frames (2.8125 deg steps, SHIP_S_000..127_TGA): take every
+        // second one for our 64 (frames 0-63 alone were only half a turn).
+        ShipClass::Alabc => format!("ship_s_{:03}_tga.png", frame * 2),
 
         // druma: frame 0 is `ship_s00.png` (no suffix), frames 1-63
         // are `ship_sNN_bmp.png`.
@@ -11517,13 +11518,10 @@ fn tick_alary_turrets(
     let turret_lifetime = turret_range / turret_speed;
     let recharge_after = 6.0 / 20.0;
     let special_drain = 2;
-    // Three hull turret mounts in local space (+Y forward): nose plus
-    // two aft quarters.
-    let mounts = [
-        Vec2::new(0.0, 34.0),
-        Vec2::new(-30.0, -18.0),
-        Vec2::new(30.0, -18.0),
-    ];
+    // Three hull turret mounts in local space (+Y forward): canon
+    // shpalabc.cpp puts them 70.7 out at 0/120/240 deg: the nose and the
+    // two rear corners (shared with the turret drawing in alary_fx.rs).
+    let mounts = crate::alary_fx::TURRET_MOUNTS;
 
     for (entity, ship, pos, rot, vel, mut turrets, mut batt) in &mut turret_ships {
         let special_held = slot_inputs.pressed(ship.player_slot, input::INPUT_SPECIAL);

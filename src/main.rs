@@ -1,5 +1,6 @@
 mod ability;
 mod ai;
+mod alary_fx;
 mod audio;
 mod collider;
 mod detcheck;
@@ -146,6 +147,7 @@ pub(crate) fn add_game(app: &mut App) {
         .add_plugins(tour::TourPlugin)
         .add_plugins(vfx::VfxPlugin)
         .add_plugins(fxlab::FxLabPlugin)
+        .add_plugins(alary_fx::AlaryFxPlugin)
         .add_plugins(bladefx::BladeFxPlugin)
         .add_plugins(wakefx::WakeFxPlugin)
         .add_plugins((

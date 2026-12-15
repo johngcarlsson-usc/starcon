@@ -39,6 +39,20 @@ use crate::ship::{
 
 const INI: &str = include_str!("../assets/ships/rogsq.ini");
 const FIGHTER_SPRITE: &str = "ships/rogsq/sprites/shot_a01.png";
+
+/// The fighter's sprite: the HD rotation set (64 frames at 2x, from the art
+/// session: assets/ships_hd/rogsq/shot_a01/) when HD art is on, else the
+/// classic single image rotated at runtime.
+fn fighter_sprite(assets: &AssetServer) -> (Sprite, crate::ship::ShotRotFrames) {
+    if crate::hdart::use_hd(ShipClass::Rogsq) {
+        let frames: Vec<Handle<Image>> =
+            (0..64).map(|i| assets.load(format!("ships_hd/rogsq/shot_a01/r{i:02}.png"))).collect();
+        // Original 32x32 canvas, drawn at 2x in HD.
+        let sprite = Sprite { image: frames[0].clone(), custom_size: Some(Vec2::splat(32.0)), ..default() };
+        return (sprite, crate::ship::ShotRotFrames(frames));
+    }
+    rot_shot_from(vec![assets.load(FIGHTER_SPRITE)])
+}
 /// Fighter contact radius: the 32×32 art's hull is ~19×29 px.
 const FIGHTER_RADIUS: f32 = 11.0;
 /// Collision membership of the fighters. They're one ship in canon
@@ -402,7 +416,7 @@ fn spawn_fighter(
     commands.spawn((
         SubEntity { owner, remaining_s: f32::MAX, hp: crew },
         SubEntityAi::RogueFighter { idx, ideal_rel },
-        rot_shot_from(vec![assets.load(FIGHTER_SPRITE)]),
+        fighter_sprite(assets),
         Transform::from_translation(pos.extend(0.4)),
         (
             RigidBody::Dynamic,
