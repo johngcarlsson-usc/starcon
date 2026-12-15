@@ -229,8 +229,10 @@ fn beam_tick_damage(dps: f32, k: u32) -> i32 {
 fn in_column(spec: &BeamSpec, origin: Vec2, dir: Vec2, p: Vec2, r: f32) -> bool {
     let d = crate::physics::min_image(p - origin);
     let along = d.dot(dir);
+    // A cone ends in an arc round the muzzle (as drawn), a beam square.
+    let reach = if spec.cone_tan > 0.0 { d.length() } else { along };
     along > -r
-        && along < spec.len + r
+        && reach < spec.len + r
         && d.perp_dot(dir).abs() < half_width(spec, along.max(0.0)) + r
 }
 

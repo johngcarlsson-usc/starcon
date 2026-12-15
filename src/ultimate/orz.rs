@@ -214,6 +214,8 @@ fn draw_orz_hyper(
     mut commands: Commands,
     mut ours: Local<Option<(Entity, Entity)>>,
     mut hidden: Local<Vec<(Entity, Color)>>,
+    mut shimmered: Local<Option<(Entity, u64)>>,
+    mut shimmer: ResMut<crate::fxlab::ShimmerRequests>,
     mut ships: Query<(&Rotation, &crate::ship::ShipFrames, &mut Sprite, &Transform), (With<Ship>, Without<OrzHyperSprite>)>,
     mut overlays: Query<(Entity, &crate::ship::OverlaySprite, &mut Sprite), (Without<Ship>, Without<OrzHyperSprite>)>,
     mut drawn: Query<(&mut Sprite, &mut Transform, &mut Visibility), (With<OrzHyperSprite>, Without<Ship>)>,
@@ -286,6 +288,12 @@ fn draw_orz_hyper(
         ((ORZ_GUN_S - t) / ORZ_ROLL_S).clamp(0.0, 1.0)
     };
     let rolling = roll_k < 1.0;
+    // A shimmer sweeps over the hull as the roll begins (once per combo).
+    if roll_k > 0.0 && *shimmered != state.key() {
+        *shimmered = state.key();
+        let hull = 120.0 / crate::hdart::HD_SCALE * scale.x;
+        shimmer.0.push((at, heading, hull));
+    }
     let hd_size = Some(Vec2::splat(120.0 / crate::hdart::HD_SCALE));
 
     if let Ok((mut s, mut xf, mut vis)) = drawn.get_mut(hull_e) {

@@ -165,7 +165,11 @@ fn amcone(along: f32, x: f32) -> vec3<f32> {
     let sp = step(0.8, hash(cell + vec2<f32>(flick, seed))) * body;
     let spc = mix(b.mid.rgb, b.edge.rgb * 1.6, hash(cell + vec2<f32>(3.1, flick)));
     let tipn = fbm(vec2<f32>(x * 3.0 + seed, t * 5.0));
-    let tip = 1.0 - smoothstep(0.7 + 0.2 * tipn, 1.0, along);
+    // The far end is an arc round the muzzle, like the primary's cone:
+    // fade by distance from the nose, not by distance straight ahead.
+    // (x * half-width / length = x / (2 * aspect).)
+    let rr = length(vec2<f32>(along, x / (2.0 * max(b.params.w, 0.05))));
+    let tip = 1.0 - smoothstep(0.7 + 0.2 * tipn, 1.0, rr);
     let col = b.edge.rgb * body * (0.45 + 0.5 * n)
         + b.mid.rgb * (core * 0.8 + arcs * 0.9)
         + b.core.rgb * core * core * 1.4

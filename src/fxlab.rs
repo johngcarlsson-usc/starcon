@@ -34,7 +34,8 @@ impl Plugin for FxLabPlugin {
             Material2dPlugin::<FxLitMaterial>::default(),
         ));
         app.add_systems(Startup, setup_kit)
-            .add_systems(Update, (shot_fx, tick_shows, tick_bits, tick_glows, tick_lights, tick_flash, draw_arcs).chain())
+            .init_resource::<ShimmerRequests>()
+            .add_systems(Update, (spawn_shimmers, shot_fx, tick_shows, tick_bits, tick_glows, tick_lights, tick_flash, draw_arcs).chain())
             .add_systems(Update, (ai_demo_start, demo_crew_cap, hide_hud))
             .init_resource::<Wrecks>()
             .init_resource::<Shake>()
@@ -1755,6 +1756,49 @@ pub fn spawn_ember(commands: &mut Commands, kit: &FxKit, pos: Vec2, vel: Vec2, e
 /// A point light that lights up nearby hulls, with its own decay time.
 pub fn spawn_light_decay(commands: &mut Commands, at: Vec2, color: Vec3, radius: f32, peak: f32, decay: f32) {
     commands.spawn(FxLight { env: Env { peak, rise: 0.01, decay }, age: 0.0, pos: at, color, radius });
+}
+
+/// Requests for a "shimmer": a sleek sheen sweeping across a hull with
+/// twinkling sparkles (render space: position, heading, hull size). Used
+/// by the Orz hyper roll to show something special is happening.
+#[derive(Resource, Default)]
+pub struct ShimmerRequests(pub Vec<(Vec2, f32, f32)>);
+
+fn spawn_shimmers(mut commands: Commands, kit: Option<Res<FxKit>>, mut req: ResMut<ShimmerRequests>, mut n: Local<u32>) {
+    let Some(kit) = kit else { return };
+    for (at, heading, size) in std::mem::take(&mut req.0) {
+        let fwd = Vec2::new(-heading.sin(), heading.cos());
+        let side = Vec2::new(fwd.y, -fwd.x);
+        let cool = LinearRgba::new(0.75, 0.95, 1.0, 0.0);
+        // The sheen: a long bright streak sliding across the hull, front
+        // to back, with a softer wide band behind it.
+        for (k, (w, life, b)) in [(0.18, 0.32, 3.0), (0.5, 0.38, 1.1)].into_iter().enumerate() {
+            spawn_bit(&mut commands, &kit, at + fwd * size * 0.55, -fwd * size * 3.2, BitSpec {
+                life, size0: size * w, size1: size * w * 0.8,
+                col0: LinearRgba::new(b, b, b * 1.05, 1.0), col1: cool,
+                fade_in: 0.15, stretch: 0.0055 + 0.002 * k as f32, damp: 0.0, z: 0.52, ..default()
+            });
+        }
+        let _ = side;
+        // Twinkles scattered over the hull, popping in and out.
+        for i in 0..14 {
+            *n = n.wrapping_add(1);
+            let a = hash2(*n as f32, i as f32, 1.7) * std::f32::consts::TAU;
+            let r = hash2(i as f32, *n as f32, 5.3).sqrt() * size * 0.55;
+            let p = at + Vec2::from_angle(a) * r;
+            let s = size * (0.08 + 0.12 * hash2(*n as f32, 2.0, i as f32));
+            spawn_bit(&mut commands, &kit, p, Vec2::ZERO, BitSpec {
+                life: 0.25 + 0.3 * hash2(i as f32, 9.0, *n as f32), size0: s, size1: s * 0.2,
+                col0: LinearRgba::new(2.6, 2.8, 3.0, 1.0), col1: cool, fade_in: 0.35, z: 0.53, ..default()
+            });
+        }
+        // A brief soft glow over the whole hull.
+        spawn_bit(&mut commands, &kit, at, Vec2::ZERO, BitSpec {
+            life: 0.45, size0: size * 1.3, size1: size * 1.6,
+            col0: LinearRgba::new(0.6, 0.85, 1.0, 0.7), col1: LinearRgba::new(0.3, 0.6, 1.0, 0.0),
+            fade_in: 0.3, z: 0.47, ..default()
+        });
+    }
 }
 
 /// Plain blast light for big generic explosions, so heavy hits light up
