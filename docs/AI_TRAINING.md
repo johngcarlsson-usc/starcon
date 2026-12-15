@@ -73,7 +73,8 @@ stderr; `STARCON_TRAIN_LOG=info` turns them up).
 {"cmd":"info"}
   -> {"obs_dim":80,"k_proj":8,"n_classes":153,"classes":["earcr",...],"tick_hz":64,"buttons":[...]}
 {"cmd":"reset","ship_a":"kzedr","ship_b":"spael","seed":1,"opponent":"builtin_ai",
- "difficulty":"medium","ticks_per_step":4,"max_ticks":11520,"step_penalty":0.0001}
+ "difficulty":"medium","ticks_per_step":4,"max_ticks":19200,
+ "draw_penalty":0.8,"shaping":0.5,"step_penalty":0.0}
   -> {"obs":[[...slot 0...],[...slot 1...]],"info":{...}}
 {"cmd":"step","a":[0,1,1,1,0],"b":[0,0,1,0,0]}
   -> {"obs":[[..],[..]],"reward":[r0,r1],"done":false,"truncated":false,"info":{...}}
@@ -87,9 +88,14 @@ stderr; `STARCON_TRAIN_LOG=info` turns them up).
 * Observations and rewards are returned for both slots (symmetric), so
   self-play needs no second call.
 * `info`: `tick`, `crew [a,b]`, `crew_max`, `battery`, `winner` (0, 1 or
-  null), `ships`.
-* `done` = the match ended (a ship died); `truncated` = `max_ticks` hit
-  (default 3 minutes of sim). After either, send `reset`.
+  null), `ships`, `timeout`.
+* Reward options (per episode, at `reset`): `draw_penalty` (default 0.8),
+  `shaping` (default 0), `step_penalty` (default 0), `max_ticks` (default
+  19200 = 5 minutes of sim). See section 2.
+* `done` = the episode is over: a ship died, or the `max_ticks` cap was
+  hit with a non-zero `draw_penalty` (a penalised timeout is a real
+  outcome). With `draw_penalty: 0` the cap is reported as `truncated`
+  instead (trainers then bootstrap). After either, send `reset`.
 * Errors come back as `{"error":"..."}`.
 
 ### Speed
@@ -154,15 +160,26 @@ later still fit.
 
 Action: `MultiBinary(5)` — left, right, thrust, fire, special.
 
-Reward per step (for each slot):
+Reward (for each slot), designed so the outcome dominates:
 
 ```
-r = (enemy crew lost / enemy max crew) - (own crew lost / own max crew) - step_penalty
-    + 1 on win, -1 on loss, 0 on draw (on the final step)
+final step:  +1 win, -1 loss, -draw_penalty on a timeout or a double kill
+every step:  + shaping * (enemy crew lost this step / enemy max crew)
+             - step_penalty
 ```
 
-`step_penalty` defaults to 1e-4 (−0.29 over a full 3-minute episode).
-Timeouts are truncations: the trainers bootstrap from the value estimate.
+* `draw_penalty` (default 0.8) punishes both sides for running out the
+  clock, so neither can farm a draw by kiting; the cap is 5 minutes.
+* There is no term for own crew lost: spending crew (Ur-Quan fighters,
+  Shofixti glory device, ...) is free, and a win pays for it. Losing
+  crew to the enemy still hurts through the higher chance of losing.
+* `shaping` is an optional dense bonus for damage dealt (enemy crew
+  decreases only; it can't tell our hits from the enemy spending its own
+  crew, which is rare among the builtin AI's moves). The trainers anneal
+  it linearly from `--shaping` (0.5) to 0 over the first
+  `--shaping-until` (0.5) of the run, so the final policy optimises the
+  outcome alone.
+* `step_penalty` defaults to 0 (the draw penalty already does that job).
 
 ## 3. Python side
 
@@ -180,11 +197,80 @@ self-play pass `opponent="external"` and `opponent_policy=callable`).
 ### Smoke training (CPU, numpy)
 
 ```
-python tools/train/ppo_np.py --ship-a kzedr --ship-b spael --envs 4 --steps 300000 --out runs/smoke
-python tools/train/eval.py runs/smoke/latest.npz --ship-a kzedr --ship-b spael -n 40
+python tools/train/ppo_np.py --ship-a kzedr --ship-b spael --envs 4 --steps 1000000 \
+    --lr 1e-3 --epochs 8 --gamma 0.997 --out runs/smoke
+python tools/train/eval.py runs/smoke/latest.npz --ship-a kzedr --ship-b spael -n 100
 ```
 
-Results of the smoke run done while setting this up (Ur-Quan `kzedr`
+`eval.py` also prints the button duty cycle (how often each button is
+held), the mean distance to the enemy, and the crew lost while special is
+held (for the Ur-Quan, roughly the crew spent on fighters).
+
+Results with the current reward (Ur-Quan `kzedr` agent vs Spathi `spael`
+builtin AI on Medium; 4 envs; dev build; a busy 4-core container, load
+average 7-15 from other jobs; `--lr 1e-3 --epochs 8 --gamma 0.997`,
+draw penalty 0.8, 5-minute cap, shaping 0.5 annealed to 0 by 500k steps;
+stopped at 492k agent steps ≈ 8.5 hours of game time, ~65 min wall
+clock at 110-230 agent steps/s):
+
+| update | agent steps | episodes | shaping | win / draw / loss (last 50 episodes) | entropy | special held |
+|---|---|---|---|---|---|---|
+| 25 | 26k | 7 | 0.48 | 0.57 / 0.00 / 0.43 | 3.14 | 0.46 |
+| 50 | 51k | 17 | 0.45 | 0.71 / 0.00 / 0.29 | 2.86 | 0.47 |
+| 100 | 102k | 36 | 0.40 | 0.61 / 0.03 / 0.36 | 2.62 | 0.54 |
+| 150 | 154k | 53 | 0.35 | 0.62 / 0.06 / 0.32 | 2.51 | 0.46 |
+| 200 | 205k | 70 | 0.30 | 0.52 / 0.08 / 0.40 | 2.57 | 0.65 |
+| 250 | 256k | 84 | 0.25 | 0.44 / 0.14 / 0.42 | 2.49 | 0.59 |
+| 300 | 307k | 100 | 0.19 | 0.46 / 0.14 / 0.40 | 2.53 | 0.63 |
+| 400 | 410k | 133 | 0.09 | 0.50 / 0.10 / 0.40 | 2.60 | 0.53 |
+| 480 | 492k | 160 | 0.01 | 0.56 / 0.10 / 0.34 | 2.68 | 0.51 |
+
+Evaluation, 100 episodes each (`eval.py`, sampled actions, 5-minute cap,
+draw penalty 0.8). "Duty" = fraction of steps each button is held;
+"crew spent" = own crew lost on steps with special held (≈ fighters
+launched); distance = mean distance to the enemy in world units:
+
+| policy | win | draw | loss | mean return | duty L/R/thrust/fire/special | distance | crew spent |
+|---|---|---|---|---|---|---|---|
+| idle (no buttons) | 0.07 | 0.56 | 0.37 | -0.75 | 0 / 0 / 0 / 0 / 0 | 1252 | 0 |
+| hold thrust + fire | 0.34 | 0.22 | 0.44 | -0.28 | 0 / 0 / 1 / 1 / 0 | 1213 | 0 |
+| uniform random | **0.55** | 0.25 | 0.20 | +0.15 | .50 / .50 / .50 / .50 / .50 | 1213 | 18.9 |
+| PPO @ 61k | 0.50 | 0.11 | 0.39 | +0.02 | .46 / .49 / .50 / .52 / .49 | 1224 | 21.1 |
+| PPO @ 246k | 0.37 | 0.16 | 0.47 | -0.23 | .43 / .46 / .54 / .58 / .61 | 1299 | 28.7 |
+| PPO @ 492k | 0.50 | 0.13 | 0.37 | +0.03 | .48 / .50 / .49 / .55 / .53 | 1282 | 23.1 |
+
+What this shows:
+
+* The new reward changes the game a lot: with timeouts penalised and 5
+  minutes on the clock, even random button presses win 55% (random
+  presses launch Ur-Quan fighters constantly, ~19 crew per episode, and
+  the fighters chase the Spathi down). Draws dropped from 65% to 25% for
+  the random policy.
+* The trained policy has **not** learned to beat random yet. It does use
+  fighters (it spends a little more crew on them than random and holds
+  special slightly more), and it draws less than random, but it loses
+  more, and its button probabilities are still close to 0.5 (entropy
+  2.7 of a maximum 3.47). It does not chase: mean distance to the Spathi
+  is no smaller than random's. Win rate during training peaked early
+  (while the damage shaping was strong) and dipped mid-run, then
+  partly recovered as shaping went to 0.
+* The limiting factor is samples of the outcome: 492k steps were only
+  160 episodes (≈3,100 steps each at 16 decisions/s), so the policy saw
+  the terminal reward 160 times. This needs to be one to two orders of
+  magnitude larger: tens of millions of steps, i.e. the GPU machine with
+  many env processes and the release build.
+
+Things to try on the GPU machine besides more steps: `--gamma 0.999`
+(the outcome is thousands of steps away), `ticks_per_step: 8` (halves the
+decisions per episode), keeping a small shaping coefficient longer
+(e.g. `--shaping-until 0.8`), a larger network, and checking that the
+value loss tracks the outcome (log.csv `v`).
+
+#### First smoke run (old reward, kept for comparison)
+
+The first reward was damage dealt minus damage taken (crew deltas), ±1
+for win/loss, 0 for a timeout, 1e-4 per-step penalty, 3-minute cap.
+Results of that run (Ur-Quan `kzedr`
 agent vs Spathi `spael` builtin AI on Medium, 4 envs, dev build on a
 busy 4-core container, `--lr 1e-3 --epochs 8 --max-seconds 120`,
 stopped at 257k agent steps ≈ 4.5 hours of game time, ~25 min):
@@ -215,17 +301,13 @@ is far too little for this matchup. An earlier run at `--lr 3e-4
 --epochs 4` (150k steps) barely moved at all (KL ~0.001). Gradients of
 the numpy PPO were checked numerically against finite differences.
 
-Why this matchup is hard, and what to try first on the GPU machine:
+Why that matchup was hard under the old reward (and why it changed):
 
 * The Spathi AI kites and the Ur-Quan Dreadnought is slow, so most games
-  end in a timeout draw: the win signal is rare.
-* Ur-Quan fighters (the special) cost crew to launch, and crew loss is
-  counted as damage taken, so the reward discourages the very weapon that
-  catches a Spathi. Worth fixing before long runs: count only crew lost
-  to enemy damage (e.g. a per-ship "damage taken" counter in the sim, or
-  crediting crew that boards fighters back).
-* Budget: expect millions of steps per matchup, i.e. many more processes
-  and the release build.
+  ended in a timeout draw, which cost nothing: the win signal was rare.
+* Ur-Quan fighters (the special) cost crew to launch, and own crew loss
+  was counted as damage taken, so the reward discouraged the very weapon
+  that catches a Spathi.
 
 ## 4. Long training on the GPU machine
 
