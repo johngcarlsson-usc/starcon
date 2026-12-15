@@ -114,5 +114,8 @@
  },
  "geror": {
   "route": "primitives"
+ },
+ "ostor": {
+  "route": "primitives"
  }
 }
