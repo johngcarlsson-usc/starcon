@@ -56,9 +56,26 @@ pub fn arena_canon() -> bool {
     ARENA_CANON.load(Ordering::Relaxed)
 }
 
+/// Training-only arena half-extent override; 0 = use the normal layout.
+#[cfg(feature = "train")]
+static TRAIN_ARENA_HALF_BITS: AtomicU32 = AtomicU32::new(0);
+
+/// Set the training arena override (applied at the next `set_arena`).
+#[cfg(feature = "train")]
+pub fn set_train_arena_half(half: f32) {
+    TRAIN_ARENA_HALF_BITS.store(half.max(0.0).to_bits(), Ordering::Relaxed);
+}
+
 /// Choose the arena layout for the match about to start.
 pub fn set_arena(canon: bool) {
     let half = if canon { CANON_ARENA_HALF } else { CLASSIC_ARENA_HALF };
+    // Training-only override (train_env `reset` `"arena_half"`): a smaller
+    // canon-layout arena. Not compiled into the game.
+    #[cfg(feature = "train")]
+    let (canon, half) = match f32::from_bits(TRAIN_ARENA_HALF_BITS.load(Ordering::Relaxed)) {
+        o if o > 0.0 => (true, o),
+        _ => (canon, half),
+    };
     ARENA_HALF_BITS.store(half.to_bits(), Ordering::Relaxed);
     ARENA_CANON.store(canon, Ordering::Relaxed);
 }

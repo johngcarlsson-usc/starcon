@@ -20,7 +20,8 @@
 //!   {"cmd":"reset","ship_a":"kzedr","ship_b":"spael","seed":1,
 //!    "opponent":"builtin_ai"|"external","ticks_per_step":4,
 //!    "max_ticks":19200,"difficulty":"easy"|"medium"|"hard",
-//!    "draw_penalty":0.8,"shaping":0.0,"step_penalty":0.0,"update_every":0}
+//!    "draw_penalty":0.8,"shaping":0.0,"step_penalty":0.0,"update_every":0,
+//!    "arena_half":0 (training-only smaller arena; 0 = normal)}
 //!   {"cmd":"step","a":[l,r,thrust,fire,special],"b":[...]}
 //!   {"cmd":"close"}
 //! Responses (stdout), one line each:
@@ -292,6 +293,8 @@ fn reset(app: &mut App, req: &Value) -> Result<(Episode, Value), String> {
         world.insert_resource(crate::netcode::NetRole::Solo);
         world.insert_resource(crate::netcode::LocalHandle(0));
         *world.resource_mut::<TrainInputs>() = TrainInputs { external: [true, !builtin], ..default() };
+        // Optional smaller arena (canon layout, wraps at ±arena_half); 0 = normal.
+        crate::physics::set_train_arena_half(req["arena_half"].as_f64().unwrap_or(0.0) as f32);
         let in_match = *world.resource::<State<AppState>>().get() == AppState::InMatch;
         world
             .resource_mut::<NextState<AppState>>()

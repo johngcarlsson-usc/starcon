@@ -98,6 +98,7 @@ class StarconEnv(gym.Env):
         draw_penalty: float = 0.8,
         shaping: float = 0.0,
         step_penalty: float = 0.0,
+        arena_half: float = 0.0,
         seed: Optional[int] = None,
         binary: Optional[str] = None,
     ):
@@ -120,6 +121,7 @@ class StarconEnv(gym.Env):
         # `vec_env.set_attr("shaping", x)` (takes effect at the next reset).
         self.shaping = shaping
         self.step_penalty = step_penalty
+        self.arena_half = arena_half
         self.rng = random.Random(seed)
         self._opp_obs = None
 
@@ -142,6 +144,7 @@ class StarconEnv(gym.Env):
             "step_penalty": self.step_penalty,
             "draw_penalty": self.draw_penalty,
             "shaping": self.shaping,
+            "arena_half": self.arena_half,
         }
         r = self.p.request(msg)
         obs = np.asarray(r["obs"], dtype=np.float32)
