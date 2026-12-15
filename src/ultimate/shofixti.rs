@@ -12,8 +12,9 @@
 //! 3. **Impact** (frozen freeze-frame, 0.45 s): a blinding flash swells
 //!    over the planet while everything holds still.
 //! 4. **Burst** (time running): the planet shatters into 50 shards cut
-//!    from its own texture that fly out at varied speeds and spins; ten
-//!    are thrown toward nearby enemies. Each shard that touches an enemy
+//!    from its own texture that fly out at varied speeds and spins; 35
+//!    are flung toward the enemy (wherever it is), scattered around it,
+//!    the rest everywhere. Each shard that touches an enemy
 //!    ship deals 2-3 damage and explodes; shards and asteroids destroy
 //!    each other. The Scout dies in the impact (one combined spectacle:
 //!    its own death blast is suppressed).
@@ -43,10 +44,10 @@ pub(super) const SHOSC_BURST_S: f32 = 0.6;
 
 const SHARDS: usize = 50;
 /// Of which this many are thrown toward nearby enemies.
-const AIMED_SHARDS: usize = 10;
+const AIMED_SHARDS: usize = 35;
 /// Enemies within this range of the impact draw aimed shards.
-const AIM_RANGE: f32 = 1100.0;
-const AIM_JITTER: f32 = 0.3;
+const AIM_RANGE: f32 = 4000.0;
+const AIM_JITTER: f32 = 0.6;
 const SHARD_SPEED_MIN: f32 = 350.0;
 const SHARD_SPEED_MAX: f32 = 1250.0;
 const SHARD_LIFE_S: f32 = 2.8;
@@ -237,13 +238,17 @@ fn tick_shosc_burst(
     let image = image.map(|p| assets.load::<Image>(p));
     for i in 0..SHARDS {
         let base = if i < AIMED_SHARDS && !enemies.is_empty() {
+            // Toward the enemy, scattered: the sum of two uniforms gives a
+            // spread that clusters on the target and thins out to the sides.
             let d = enemies[i % enemies.len()].2;
-            d.y.atan2(d.x) + rng.signed_unit() * AIM_JITTER
+            d.y.atan2(d.x) + (rng.signed_unit() + rng.signed_unit()) * 0.5 * AIM_JITTER
         } else {
             rng.f32() * std::f32::consts::TAU
         };
         let dir = Vec2::from_angle(base);
-        let speed = SHARD_SPEED_MIN + rng.f32() * (SHARD_SPEED_MAX - SHARD_SPEED_MIN);
+        // Aimed shards fly fast enough to reach the enemy in their lifetime.
+        let speed_min = if i < AIMED_SHARDS && !enemies.is_empty() { 750.0 } else { SHARD_SPEED_MIN };
+        let speed = speed_min + rng.f32() * (SHARD_SPEED_MAX - speed_min);
         let size = 12.0 + rng.f32() * 18.0;
         let spin = (2.0 + rng.f32() * 9.0) * if rng.bool() { 1.0 } else { -1.0 };
         let at = wrap_pos(centre + dir * radius * (0.2 + 0.6 * rng.f32()));
@@ -559,7 +564,7 @@ fn drive_shosc_fx(
             let Some(at) = ship_at else { return };
             let k = (t / SHOSC_OVERLOAD_S).clamp(0.0, 1.0);
             if let Some(s) = shake.as_mut() {
-                s.pin(0.45 + 1.35 * k * k);
+                s.pin(0.3 + 0.6 * k * k);
             }
             let look = BeamSpec {
                 core: Vec3::new(1.0, 0.6 + 0.4 * k, 0.4 + 0.6 * k),
@@ -608,7 +613,7 @@ fn drive_shosc_fx(
         UltimatePhase::ShofixtiComet => {
             let Some(at) = ship_at else { return };
             if let Some(s) = shake.as_mut() {
-                s.pin(1.0);
+                s.pin(0.7);
             }
             let (_, d) = bezier(&state, comet_u(t));
             let dir = d.normalize_or(Vec2::Y);
@@ -683,7 +688,7 @@ fn drive_shosc_fx(
             fx.impact_at = at;
             let k = (t / SHOSC_IMPACT_S).clamp(0.0, 1.0);
             if let Some(s) = shake.as_mut() {
-                s.pin(1.8);
+                s.pin(1.1);
             }
             hide(tail_e, &mut quads);
             hide(glow_e, &mut quads);
@@ -708,7 +713,7 @@ fn drive_shosc_fx(
             if once(4, &mut fx) {
                 let at = fx.impact_at;
                 if let Some(s) = shake.as_mut() {
-                    s.pin(1.8);
+                    s.pin(1.1);
                 }
                 spawn_shock(&mut commands, &meshes, &mut mats, at, 2.0, (1100.0, 1900.0), 0.6, 2.6, 0.7);
                 spawn_shock(&mut commands, &meshes, &mut mats, at, 5.0, (250.0, 4200.0), 1.1, 3.0, 0.69);
