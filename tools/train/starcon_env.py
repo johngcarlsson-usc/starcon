@@ -94,8 +94,10 @@ class StarconEnv(gym.Env):
         opponent_policy: Optional[Callable[[np.ndarray], np.ndarray]] = None,
         difficulty: str = "medium",
         ticks_per_step: int = 4,
-        max_seconds: float = 180.0,
-        step_penalty: float = 1e-4,
+        max_seconds: float = 300.0,
+        draw_penalty: float = 0.8,
+        shaping: float = 0.0,
+        step_penalty: float = 0.0,
         seed: Optional[int] = None,
         binary: Optional[str] = None,
     ):
@@ -113,6 +115,10 @@ class StarconEnv(gym.Env):
         self.difficulty = difficulty
         self.ticks_per_step = ticks_per_step
         self.max_ticks = int(max_seconds * 64)
+        self.draw_penalty = draw_penalty
+        # Enemy-crew-lost shaping coefficient; trainers anneal it with
+        # `vec_env.set_attr("shaping", x)` (takes effect at the next reset).
+        self.shaping = shaping
         self.step_penalty = step_penalty
         self.rng = random.Random(seed)
         self._opp_obs = None
@@ -134,6 +140,8 @@ class StarconEnv(gym.Env):
             "ticks_per_step": self.ticks_per_step,
             "max_ticks": self.max_ticks,
             "step_penalty": self.step_penalty,
+            "draw_penalty": self.draw_penalty,
+            "shaping": self.shaping,
         }
         r = self.p.request(msg)
         obs = np.asarray(r["obs"], dtype=np.float32)

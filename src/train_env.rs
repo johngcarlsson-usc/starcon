@@ -19,14 +19,18 @@
 //!   {"cmd":"info"}
 //!   {"cmd":"reset","ship_a":"kzedr","ship_b":"spael","seed":1,
 //!    "opponent":"builtin_ai"|"external","ticks_per_step":4,
-//!    "max_ticks":11520,"difficulty":"easy"|"medium"|"hard",
-//!    "step_penalty":0.0001,"update_every":0}
+//!    "max_ticks":19200,"difficulty":"easy"|"medium"|"hard",
+//!    "draw_penalty":0.8,"shaping":0.0,"step_penalty":0.0,"update_every":0}
 //!   {"cmd":"step","a":[l,r,thrust,fire,special],"b":[...]}
 //!   {"cmd":"close"}
 //! Responses (stdout), one line each:
 //!   reset -> {"obs":[[..slot0..],[..slot1..]],"info":{..}}
 //!   step  -> {"obs":[..],"reward":[r0,r1],"done":bool,"truncated":bool,"info":{..}}
-//! `info` = {"tick","crew":[a,b],"crew_max":[a,b],"battery":[a,b],"winner":0|1|null}.
+//! Reward per slot: +1 win / -1 loss / -draw_penalty on a timeout or
+//! double kill, plus `shaping` x (enemy crew lost / enemy max crew) each
+//! step, minus `step_penalty`. With draw_penalty 0 a timeout is reported
+//! as `truncated` instead of `done`.
+//! `info` = {"tick","crew":[a,b],"crew_max":[a,b],"battery":[a,b],"winner":0|1|null,"timeout"}.
 //! Errors -> {"error":"..."}.
 
 use std::io::{BufRead, Write};
@@ -105,6 +109,10 @@ struct Episode {
     ticks_per_step: u32,
     max_ticks: u64,
     step_penalty: f32,
+    /// Penalty for a timeout or a double kill, applied to both sides.
+    draw_penalty: f32,
+    /// Coefficient of the enemy-crew-lost shaping reward.
+    shaping: f32,
     update_every: u32,
     steps: u64,
     /// Crew at the end of the previous step (for the damage reward).
@@ -308,8 +316,10 @@ fn reset(app: &mut App, req: &Value) -> Result<(Episode, Value), String> {
     let ep = Episode {
         classes: [a, b],
         ticks_per_step: req["ticks_per_step"].as_u64().unwrap_or(4).max(1) as u32,
-        max_ticks: req["max_ticks"].as_u64().unwrap_or(64 * 180),
-        step_penalty: req["step_penalty"].as_f64().unwrap_or(1e-4) as f32,
+        max_ticks: req["max_ticks"].as_u64().unwrap_or(64 * 300),
+        step_penalty: req["step_penalty"].as_f64().unwrap_or(0.0) as f32,
+        draw_penalty: req["draw_penalty"].as_f64().unwrap_or(0.8) as f32,
+        shaping: req["shaping"].as_f64().unwrap_or(0.0) as f32,
         update_every: req["update_every"].as_u64().unwrap_or(0) as u32,
         steps: 0,
         prev_crew: [snap[0].map_or(0, |s| s.crew), snap[1].map_or(0, |s| s.crew)],
@@ -346,30 +356,38 @@ fn step(app: &mut App, ep: &mut Episode, req: &Value) -> Result<Value, String> {
     let tick = world.resource::<crate::rollback::SimTick>().0;
     let snap = ships(world);
     let crew = [snap[0].map_or(0, |s| s.crew), snap[1].map_or(0, |s| s.crew)];
-    let truncated = !finished && tick >= ep.max_ticks;
+    let timeout = !finished && tick >= ep.max_ticks;
+    // A penalised timeout is a real outcome (terminal); with no draw
+    // penalty it is just the episode cap (truncation, bootstrap).
+    let timeout_terminal = timeout && ep.draw_penalty != 0.0;
     let winner = if finished { world.resource::<crate::hud::MatchOutcome>().winner } else { None };
     let mut reward = [0.0f32; 2];
     for s in 0..2 {
         let o = 1 - s;
-        let dealt = (ep.prev_crew[o] - crew[o]) as f32 / ep.crew_max[o].max(1) as f32;
-        let taken = (ep.prev_crew[s] - crew[s]) as f32 / ep.crew_max[s].max(1) as f32;
-        reward[s] = dealt - taken - ep.step_penalty;
+        // Shaping: enemy crew lost (never own crew spent, and healing
+        // doesn't count against us), as a fraction of its max.
+        let dealt = (ep.prev_crew[o] - crew[o]).max(0) as f32 / ep.crew_max[o].max(1) as f32;
+        reward[s] = ep.shaping * dealt - ep.step_penalty;
         if finished {
             reward[s] += match winner {
                 Some(w) if w == s => 1.0,
                 Some(_) => -1.0,
-                None => 0.0,
+                None => -ep.draw_penalty,
             };
+        } else if timeout_terminal {
+            reward[s] -= ep.draw_penalty;
         }
     }
     ep.prev_crew = crew;
-    ep.done = finished || truncated;
+    ep.done = finished || timeout;
+    let mut inf = info(world, ep);
+    inf["timeout"] = json!(timeout);
     Ok(json!({
         "obs": [observe(world, ep, 0), observe(world, ep, 1)],
         "reward": reward,
-        "done": finished,
-        "truncated": truncated,
-        "info": info(world, ep),
+        "done": finished || timeout_terminal,
+        "truncated": timeout && !timeout_terminal,
+        "info": inf,
     }))
 }
 

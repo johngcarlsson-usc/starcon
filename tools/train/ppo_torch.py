@@ -177,7 +177,12 @@ def parse():
     p.add_argument("--vf", type=float, default=0.5)
     p.add_argument("--max-grad", type=float, default=0.5)
     p.add_argument("--hidden", type=int, default=128)
-    p.add_argument("--max-seconds", type=float, default=180.0)
+    p.add_argument("--max-seconds", type=float, default=300.0)
+    p.add_argument("--draw-penalty", type=float, default=0.8, help="reward for a timeout / double kill is -this")
+    p.add_argument("--shaping", type=float, default=0.5, help="initial enemy-crew-lost shaping coefficient")
+    p.add_argument("--shaping-until", type=float, default=0.5,
+                   help="fraction of --steps over which shaping anneals linearly to 0")
+    p.add_argument("--step-penalty", type=float, default=0.0)
     p.add_argument("--seed", type=int, default=0)
     p.add_argument("--save-every", type=int, default=50)
     p.add_argument("--resume", default=None, help=".npz or .pt checkpoint")
@@ -226,12 +231,16 @@ def main():
             opp_cache[f] = TorchAC.from_npz(f).to(dev).eval()
         return f
 
+    progress = {"total": 0}
+
     def reset_msg(i):
         opp[i] = pick_opponent()
+        shaping = args.shaping * max(0.0, 1.0 - progress["total"] / max(args.shaping_until * args.steps, 1.0))
         return {"cmd": "reset", "ship_a": random.choice(ships_a), "ship_b": random.choice(ships_b),
                 "seed": random.getrandbits(32), "opponent": "builtin_ai" if opp[i] is None else "external",
                 "difficulty": args.difficulty, "ticks_per_step": 4,
-                "max_ticks": int(args.max_seconds * 64)}
+                "max_ticks": int(args.max_seconds * 64), "draw_penalty": args.draw_penalty,
+                "shaping": shaping, "step_penalty": args.step_penalty}
 
     replies = pool.call({i: reset_msg(i) for i in range(N)})
     obs = np.stack([np.asarray(replies[i]["obs"], np.float32) for i in range(N)])  # [N, 2, D]
@@ -318,6 +327,7 @@ def main():
             b_done[t] = torch.as_tensor(done, device=dev)
             obs = new_obs
         total += N * T
+        progress["total"] = total
         with torch.no_grad():
             _, last_v = model(torch.as_tensor(obs[:, 0], device=dev))
             adv = torch.zeros_like(b_rew)

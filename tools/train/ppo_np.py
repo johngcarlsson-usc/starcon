@@ -1,7 +1,12 @@
 """PPO in plain numpy: CPU smoke training against the builtin AI.
 
   python tools/train/ppo_np.py --ship-a kzedr --ship-b spael --envs 4 \
-      --steps 300000 --out runs/smoke
+      --steps 1000000 --out runs/smoke
+
+Reward (see docs/AI_TRAINING.md): +1 win, -1 loss, -draw_penalty on a
+timeout or double kill, plus an enemy-crew-lost shaping term whose
+coefficient anneals from --shaping to 0 over the first --shaping-until of
+the run.
 
 Writes `<out>/ckpt_<N>.npz` checkpoints (format: policy_np.py) and
 `<out>/log.csv` (one row per update: env steps, episodes, mean episode
@@ -45,7 +50,12 @@ def parse():
     p.add_argument("--vf", type=float, default=0.5)
     p.add_argument("--max-grad", type=float, default=0.5)
     p.add_argument("--hidden", type=int, default=128)
-    p.add_argument("--max-seconds", type=float, default=180.0, help="episode cap (sim seconds)")
+    p.add_argument("--max-seconds", type=float, default=300.0, help="episode cap (sim seconds)")
+    p.add_argument("--draw-penalty", type=float, default=0.8, help="reward for a timeout / double kill is -this")
+    p.add_argument("--shaping", type=float, default=0.5, help="initial enemy-crew-lost shaping coefficient")
+    p.add_argument("--shaping-until", type=float, default=0.5,
+                   help="fraction of --steps over which shaping anneals linearly to 0")
+    p.add_argument("--step-penalty", type=float, default=0.0)
     p.add_argument("--seed", type=int, default=0)
     p.add_argument("--save-every", type=int, default=20, help="updates between checkpoints")
     p.add_argument("--resume", default=None)
@@ -96,6 +106,7 @@ def main():
     envs = make_vec_env(
         args.envs, seed=args.seed, ship_a=ships_a, ship_b=ships_b,
         opponent="builtin_ai", difficulty=args.difficulty, max_seconds=args.max_seconds,
+        draw_penalty=args.draw_penalty, shaping=args.shaping, step_penalty=args.step_penalty,
     )
     obs_dim = envs.single_observation_space.shape[0]
     if args.resume:
@@ -113,11 +124,13 @@ def main():
     log_f = open(os.path.join(args.out, "log.csv"), "w", newline="")
     log = csv.writer(log_f)
     log.writerow(["update", "env_steps", "episodes", "ret50", "win50", "draw50", "loss50",
-                  "len50", "pg", "v", "ent", "kl", "clipfrac", "sps"])
+                  "len50", "pg", "v", "ent", "kl", "clipfrac", "sps", "shaping", "special_frac"])
     total, episodes, update = 0, 0, 0
     t0 = time.time()
     while total < args.steps:
         update += 1
+        shaping = args.shaping * max(0.0, 1.0 - total / max(args.shaping_until * args.steps, 1.0))
+        envs.set_attr("shaping", shaping)
         b_obs = np.zeros((T, N, obs_dim), np.float32)
         b_act = np.zeros((T, N, 5), np.float32)
         b_logp = np.zeros((T, N), np.float32)
@@ -186,12 +199,14 @@ def main():
                float(np.mean(rets)) if rets else 0.0,
                res.count("win") / n, res.count("draw") / n, res.count("loss") / n,
                float(np.mean([x[2] for x in recent])) if recent else 0.0,
-               *[float(np.mean(stats[k])) for k in ("pg", "v", "ent", "kl", "clipfrac")], sps]
+               *[float(np.mean(stats[k])) for k in ("pg", "v", "ent", "kl", "clipfrac")], sps,
+               shaping, float(b_act[:, :, 4].mean())]
         log.writerow([f"{x:.4g}" if isinstance(x, float) else x for x in row])
         log_f.flush()
         print(f"upd {update} steps {total} eps {episodes} ret50 {row[3]:+.3f} "
               f"W/D/L {row[4]:.2f}/{row[5]:.2f}/{row[6]:.2f} len {row[7]:.0f} "
-              f"ent {row[10]:.2f} kl {row[11]:.4f} sps {sps:.0f}", flush=True)
+              f"ent {row[10]:.2f} kl {row[11]:.4f} sps {sps:.0f} shaping {shaping:.3f} "
+              f"special {row[15]:.2f}", flush=True)
         if update % args.save_every == 0 or total >= args.steps:
             ac.save(os.path.join(args.out, f"ckpt_{total}.npz"), meta={"steps": total, "args": vars(args)})
             ac.save(os.path.join(args.out, "latest.npz"), meta={"steps": total, "args": vars(args)})
