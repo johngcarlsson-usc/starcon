@@ -90,7 +90,12 @@
   "route": "primitives"
  },
  "samat": {
-  "concept_rot": 90
+  "concept_rot": 90,
+  "route": "inflate",
+  "inflate": {
+   "height": 0.45
+  },
+  "orient": "fixed"
  },
  "staba": {
   "route": "primitives"
@@ -132,6 +137,28 @@
   "route": "inflate",
   "inflate": {
    "height": 0.5
-  }
+  },
+  "orient": "fixed"
+ },
+ "sefn2@ship_x": {
+  "route": "inflate",
+  "inflate": {
+   "height": 0.45
+  },
+  "orient": "fixed"
+ },
+ "sefn2@ship_y": {
+  "route": "inflate",
+  "inflate": {
+   "height": 0.45
+  },
+  "orient": "fixed"
+ },
+ "raame": {
+  "route": "inflate",
+  "inflate": {
+   "height": 0.45
+  },
+  "orient": "fixed"
  }
 }
