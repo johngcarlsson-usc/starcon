@@ -11592,11 +11592,9 @@ fn tick_alary_turrets(
                     target: None,
                     turn_rate: turret_turn,
                 },
-                Sprite {
-                    image: assets.load("ships/alabc/sprites/shot_t00.png"),
-                    custom_size: Some(Vec2::splat(18.0)),
-                    ..default()
-                },
+                // The turret round: shot_c (canon spriteSpecial), a 12 px pink
+                // bolt in 64 rotations (shot_t00 is the turret itself).
+                rot_shot_from((0..64).map(|i| assets.load(format!("ships/alabc/sprites/shot_c_{i:02}_tga.png"))).collect()),
                 Transform::from_translation(muzzle.extend(0.5)),
                 RigidBody::Dynamic,
                 Collider::circle(6.0),
