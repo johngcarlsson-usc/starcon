@@ -64,6 +64,7 @@ mod supox;
 mod utwig;
 mod syreen;
 mod vux;
+mod melnorme;
 
 /// One sim tick in seconds (`crate::rollback::SIM_DT`, 1/64 s).
 const DT: f32 = 1.0 / 64.0;
@@ -212,6 +213,14 @@ pub struct UltimateState {
     pub syr_target: Option<Entity>,
     /// VUX infestation: the ship the giant limpet latched onto.
     pub vux_victim: Option<Entity>,
+    /// Melnorme billiard ball: position, velocity, table centre, bounces,
+    /// enemy hits and the hit cool-down (ticks).
+    pub mel_pos: Vec2,
+    pub mel_vel: Vec2,
+    pub mel_box: Vec2,
+    pub mel_bounces: u32,
+    pub mel_hits: u32,
+    pub mel_cd: u32,
     /// Snapshot of the Thraddash ship's pre-ultimate `speed_max`
     /// in `ShipPhysicsDerived`. Restored on cinematic exit.
     pub thraddash_orig_speed_max: Option<f32>,
@@ -537,6 +546,8 @@ pub enum UltimateVariant {
     /// Umgah: a forward antimatter blast — narrower, shorter and
     /// weaker than the Kzer-Za column (see `hypers`).
     Umgah,
+    /// Melnorme: Cosmic Billiards — a ricocheting rainbow energy ball
+    /// (see `melnorme`).
     Melnorme,
 }
 
@@ -704,6 +715,11 @@ pub enum UltimatePhase {
     VuxChase,
     /// Unpaused. Little limpets breed over the enemy hull.
     VuxInfest,
+    // ---- Melnorme cosmic billiards ----
+    /// Paused. The energy ball charges at the nose.
+    MelCharge,
+    /// Unpaused. The ball ricochets round the battle.
+    MelBall,
     // ---- Mycon plasma hurricane ----
     /// Paused. Eight plasmoids spawn orbiting the ship in a
     /// tightening spiral, glowing brighter as they close in.
@@ -738,8 +754,7 @@ pub enum UltimatePhase {
     /// again. The 2× scale is permanent (not restored on exit).
     AlaryGrowing,
     /// Unpaused. Cinematic-only finale shared by the placeholder
-    /// variants (`Androsynth`,
-    /// `Melnorme`). No spawns, no damage — the portrait has
+    /// variants (`Androsynth`). No spawns, no damage — the portrait has
     /// already faded out at the end of zoom-out, so this is just
     /// a short tail where time has resumed and the cinematic
     /// settles back into normal play before exiting.
@@ -938,6 +953,7 @@ impl Plugin for UltimatePlugin {
         utwig::build(app);
         syreen::build(app);
         vux::build(app);
+        melnorme::build(app);
         app.add_plugins((
             Material2dPlugin::<PortraitMaterial>::default(),
             Material2dPlugin::<GlowMaterial>::default(),
@@ -1507,6 +1523,7 @@ pub fn phase_freezes(phase: UltimatePhase) -> bool {
             | SlylandroPullback
             | MmrxfTransform
             | DruugeCharging
+            | MelCharge
             | KohrAhSharpening
             | KzerZaCharging
             | UmgahCharging
@@ -1577,6 +1594,8 @@ fn phase_total_s(phase: UltimatePhase) -> f32 {
         SyrHurl => syreen::SYR_HURL_S,
         VuxChase => vux::VUX_CHASE_S,
         VuxInfest => vux::VUX_INFEST_S,
+        MelCharge => melnorme::MEL_CHARGE_S,
+        MelBall => melnorme::MEL_BALL_S,
         MyconGathering => MYCON_GATHER_S,
         MyconHurricane => MYCON_HURRICANE_S,
         ThraddashIgniting => THRADDASH_IGNITE_S,
@@ -1629,12 +1648,12 @@ fn next_phase(phase: UltimatePhase, variant: UltimateVariant) -> Option<Ultimate
         (P::DramaticZoomOut, V::Utwig) => P::UtwShield,
         (P::DramaticZoomOut, V::Syreen) => P::SyrWave,
         (P::DramaticZoomOut, V::Vux) => P::VuxChase,
+        (P::DramaticZoomOut, V::Melnorme) => P::MelCharge,
         // Placeholder variants: hand off to the shared
         // cinematic-only finale.
         (
             P::DramaticZoomOut,
-            V::Androsynth
-            | V::Melnorme,
+            V::Androsynth,
         ) => P::GenericFlourish,
         (P::EarthlingCharging, _) => P::EarthlingStretching,
         (P::EarthlingStretching, _) => P::EarthlingBlasting,
@@ -1666,6 +1685,7 @@ fn next_phase(phase: UltimatePhase, variant: UltimateVariant) -> Option<Ultimate
         (P::SyrWave, _) => P::SyrVortex,
         (P::SyrVortex, _) => P::SyrHurl,
         (P::VuxChase, _) => P::VuxInfest,
+        (P::MelCharge, _) => P::MelBall,
         (P::MyconGathering, _) => P::MyconHurricane,
         (P::ThraddashIgniting, _) => P::ThraddashBurning,
         (P::ChmmrCharging, _) => P::ChmmrVolley,
@@ -1691,6 +1711,7 @@ fn needs_lock(variant: UltimateVariant) -> bool {
             | UltimateVariant::ZoqFotPik
             | UltimateVariant::Supox
             | UltimateVariant::Vux
+            | UltimateVariant::Melnorme
     )
 }
 
