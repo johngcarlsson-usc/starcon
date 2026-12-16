@@ -1092,7 +1092,7 @@ fn tick_b10_guards(
             // Enemy ships touching the ring take its full damage
             // (`Shot::inflict_damage`); one with less crew than that
             // only costs the sphere what it had.
-            for t in infos.iter().filter(|t| t.slot != me.slot) {
+            for t in infos.iter().filter(|t| crate::ship::hostile(t.slot, me.slot)) {
                 if !ring_touch(p.0, out, t.pos, t.radius) {
                     continue;
                 }
@@ -1110,7 +1110,7 @@ fn tick_b10_guards(
             }
             // Enemy shots: the sphere strips their armour (and that much of
             // their damage), they hit it with what's left, and die.
-            for s in shot_l.iter_mut().filter(|s| s.alive && s.slot != me.slot) {
+            for s in shot_l.iter_mut().filter(|s| s.alive && crate::ship::hostile(s.slot, me.slot)) {
                 if sp.damage < 1 || !ring_touch(p.0, out, s.pos, s.r) {
                     continue;
                 }
@@ -1176,7 +1176,7 @@ fn tick_b10_guards(
         let rot = *sp_rot;
         // Enemy shots that crossed the bulkhead this tick stop on it
         // (`isblockingweapons`) and add their damage to `damageAbsorbed`.
-        for s in shot_l.iter_mut().filter(|s| s.alive && s.slot != me.slot) {
+        for s in shot_l.iter_mut().filter(|s| s.alive && crate::ship::hostile(s.slot, me.slot)) {
             // Swept in the bulkhead's frame (it moved with the hull).
             let a = s.pos - (s.vel - sv.0) * dt;
             if bulkhead_swept(b.frame(), p.0, &rot, a, s.pos, s.r) {
@@ -1188,7 +1188,7 @@ fn tick_b10_guards(
         let n = tw_frames(&mut b.acc, dt);
         let mut lost = false;
         for _ in 0..n {
-            for t in infos.iter().filter(|t| t.slot != me.slot) {
+            for t in infos.iter().filter(|t| crate::ship::hostile(t.slot, me.slot)) {
                 if bulkhead_dist(b.frame(), p.0, &rot, t.pos) > t.radius {
                     continue;
                 }

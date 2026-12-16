@@ -179,7 +179,7 @@ fn tick_zfp(
             // Nearest enemy within reach (wrap-aware; ties by slot, key).
             let target = ships
                 .iter()
-                .filter(|(e, s, ..)| *e != p1 && s.player_slot != slot)
+                .filter(|(e, s, ..)| *e != p1 && crate::ship::hostile(s.player_slot, slot))
                 .map(|(e, s, p, ..)| (crate::physics::min_image(p.0 - mouth), s.player_slot, crate::rng::ship_key(s.player_slot, p.0), e))
                 .filter(|t| t.0.length() <= LASH_RANGE + GRAB_SLACK)
                 .min_by(|a, b| a.0.length_squared().total_cmp(&b.0.length_squared()).then(a.1.cmp(&b.1)).then(a.2.cmp(&b.2)));

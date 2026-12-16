@@ -350,7 +350,7 @@ fn pick_target(ships: &[ShipInfo], me: &Ship, my_pos: Vec2) -> Option<ShipInfo> 
 fn nearest_enemy(ships: &[ShipInfo], slot: usize, from: Vec2, within: f32) -> Option<ShipInfo> {
     let mut best: Option<(ShipInfo, f32)> = None;
     for s in ships {
-        if s.slot == slot || s.invisible {
+        if !crate::ship::hostile(s.slot, slot) || s.invisible {
             continue;
         }
         let d = md(from, s.pos).length();
@@ -863,7 +863,7 @@ fn tick_dakvi(
         if latch.is_none() {
             let me_r = crate::ship::physics_spec(*class).collider_radius;
             let mine = hulls.get(e).ok();
-            let hit = ships.iter().filter(|t| t.slot != slot).find(|t| {
+            let hit = ships.iter().filter(|t| crate::ship::hostile(t.slot, slot)).find(|t| {
                 mine.and_then(|m| gap_to(&hulls, m, pos.0, *rot, t))
                     .map_or(md(pos.0, t.pos).length() < me_r + t.radius + 6.0, |g| g <= 6.0)
             });
@@ -1033,7 +1033,7 @@ fn handle_disable_hits(
         for (a, b) in [(ev.collider1, ev.collider2), (ev.collider2, ev.collider1)] {
             let Ok((p, kind)) = darts.get(a) else { continue };
             let (Ok(victim), Ok(firer)) = (ships.get(b), ships.get(p.owner)) else { continue };
-            if victim.player_slot == firer.player_slot {
+            if !crate::ship::hostile(victim.player_slot, firer.player_slot) {
                 continue;
             }
             match kind {
@@ -1187,7 +1187,7 @@ fn tick_lassos(
             Err(_) => true,
             Ok(pp) => {
                 let ab = md(pos.0, pp.0);
-                ships.iter().filter(|s| s.slot != l.owner_slot).any(|s| {
+                ships.iter().filter(|s| crate::ship::hostile(s.slot, l.owner_slot)).any(|s| {
                     let ap = md(pos.0, s.pos);
                     let t = (ap.dot(ab) / ab.length_squared().max(1e-3)).clamp(0.0, 1.0);
                     (ap - ab * t).length() < s.radius
@@ -1261,7 +1261,7 @@ fn tick_exqen(
             let multi = (rng.0.u32(0..20) + 10) as f32 / 10.0;
             let hit: Vec<Entity> = others
                 .iter()
-                .filter(|(_, vs, vp)| *vs != slot && md(pos.0, *vp).length() < range)
+                .filter(|(_, vs, vp)| crate::ship::hostile(*vs, slot) && md(pos.0, *vp).length() < range)
                 .map(|(ve, ..)| *ve)
                 .collect();
             if !hit.is_empty() {
@@ -1379,7 +1379,7 @@ fn tick_barriers(
     let mut contacts: Vec<([u32; 2], Entity, Entity, i32)> = Vec::new();
     for (be, b, bp, ..) in barriers.iter() {
         for (se, sl, sp, dmg) in &enemy_shots {
-            if *sl != b.slot && md(bp.0, *sp).length() < 13.0 + 5.0 {
+            if crate::ship::hostile(*sl, b.slot) && md(bp.0, *sp).length() < 13.0 + 5.0 {
                 contacts.push(([sp.x.to_bits(), sp.y.to_bits()], *se, be, *dmg));
             }
         }
@@ -1472,7 +1472,7 @@ fn tick_vyrin(
         }
         st.hits.retain(|h| h.1 > 0.0);
         if st.shield.is_some() {
-            for t in ships.iter().filter(|t| t.slot != slot) {
+            for t in ships.iter().filter(|t| crate::ship::hostile(t.slot, slot)) {
                 // The shield (85 px sprite) touches whatever hull comes
                 // within SHIELD_R of the ship's centre.
                 let touching = gap_to(&hulls, &shield_shape, pos.0, *rot, t)
@@ -1485,7 +1485,7 @@ fn tick_vyrin(
                 }
             }
             for (se, p, sp) in &shots {
-                let theirs = owners.get(p.owner).map(|o| o.player_slot != slot).unwrap_or(true);
+                let theirs = owners.get(p.owner).map(|o| crate::ship::hostile(o.player_slot, slot)).unwrap_or(true);
                 if theirs && md(pos.0, sp.0).length() < SHIELD_R {
                     commands.entity(se).sim_despawn();
                 }
@@ -1534,7 +1534,7 @@ fn tick_wakes(
         }
         w.hits.retain(|h| h.1 > 0.0);
         let wslot = w.slot;
-        for t in ships.iter().filter(|t| t.slot != wslot) {
+        for t in ships.iter().filter(|t| crate::ship::hostile(t.slot, wslot)) {
             let to = md(wp.0, t.pos);
             let d = to.length();
             if d >= WAKE_RADIUS + t.radius || d <= 0.0 {

@@ -81,7 +81,7 @@ fn tick_chain(
     let (slot, at) = (me.player_slot, mpos.0);
     let enemies: Vec<(Entity, Vec2)> = ships
         .iter()
-        .filter(|(e, s, ..)| *e != p1 && s.player_slot != slot)
+        .filter(|(e, s, ..)| *e != p1 && crate::ship::hostile(s.player_slot, slot))
         .map(|(e, _, p, ..)| (e, p.0))
         .collect();
     match state.phase {

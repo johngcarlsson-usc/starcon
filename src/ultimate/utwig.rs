@@ -79,7 +79,7 @@ fn tick_utwig(
             }
             let mut soaked = 0;
             for (e, p, proj) in &projectiles {
-                let friendly = proj.owner == p1 || ships.get(proj.owner).is_ok_and(|o| o.1.player_slot == slot);
+                let friendly = proj.owner == p1 || ships.get(proj.owner).is_ok_and(|o| !crate::ship::hostile(o.1.player_slot, slot));
                 if friendly || crate::physics::min_image(p.0 - at).length() > SHIELD_R {
                     continue;
                 }
@@ -109,7 +109,7 @@ fn tick_utwig(
             let origin = at + fwd * NOSE;
             let hw = half_width(&state);
             for (e, s, p, _) in &ships {
-                if e == p1 || s.player_slot == slot {
+                if e == p1 || !crate::ship::hostile(s.player_slot, slot) {
                     continue;
                 }
                 let d = crate::physics::min_image(p.0 - origin);

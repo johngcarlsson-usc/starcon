@@ -498,7 +498,7 @@ struct World3 {
 fn ray_hit(origin: Vec2, dir: Vec2, len: f32, slot: usize, w: &World3, lw: &super::LaserWorld) -> Option<(f32, Hit)> {
     let mut best: Option<(f32, u64, Hit)> = None;
     for s in &w.ships {
-        if s.slot != slot {
+        if crate::ship::hostile(s.slot, slot) {
             if let Some(d) = ray_circle(origin, dir, len, s.pos, s.radius) {
                 let key = pos_key(s.pos);
                 if best.map_or(true, |(bd, bk, _)| d < bd || (d == bd && key < bk)) {
@@ -697,7 +697,7 @@ fn tick_ilw_mines(
         pos.0 += vel.0 * dt;
         // First contact: the nearest enemy ship or shot.
         let mut best: Option<(f32, Entity, bool, Vec2)> = None;
-        for s in ships.iter().filter(|s| s.slot != m.slot) {
+        for s in ships.iter().filter(|s| crate::ship::hostile(s.slot, m.slot)) {
             let d = md(pos.0, s.pos).length() - s.radius;
             if d < 12.0 && best.map_or(true, |b| d < b.0) {
                 best = Some((d, s.e, true, s.vel));
@@ -705,7 +705,7 @@ fn tick_ilw_mines(
         }
         for (se, sl, sp, sv, _) in &shot_list {
             let d = md(pos.0, *sp).length() - 5.0;
-            if *sl != m.slot && d < 12.0 && best.map_or(true, |b| d < b.0) {
+            if crate::ship::hostile(*sl, m.slot) && d < 12.0 && best.map_or(true, |b| d < b.0) {
                 best = Some((d, *se, false, *sv));
             }
         }
@@ -1008,13 +1008,13 @@ fn tick_jnkla(
             let facing = right(rot) * side;
             // Candidates: (score, key, entity, position)
             let mut cands: Vec<(u64, Entity, Vec2, f32)> = Vec::new();
-            for t in w.ships.iter().filter(|t| t.slot != slot) {
+            for t in w.ships.iter().filter(|t| crate::ship::hostile(t.slot, slot)) {
                 let m = marks.get(t.e).map_or(0.0, |m| m.0 as f32);
                 let m = if t.invisible { m * 0.5 } else { m + 1.0 };
                 cands.push((pos_key(t.pos), t.e, t.pos, m));
             }
             for (se, sl, sp) in &w.shots {
-                if *sl != slot {
+                if crate::ship::hostile(*sl, slot) {
                     cands.push((pos_key(*sp), *se, *sp, 1.0));
                 }
             }
@@ -1152,7 +1152,7 @@ fn handle_lazel_marks(
         for (a, b) in [(ev.collider1, ev.collider2), (ev.collider2, ev.collider1)] {
             let Ok(p) = missiles.get(a) else { continue };
             let (Ok(v), Ok(f)) = (ships.get(b), ships.get(p.owner)) else { continue };
-            if v.player_slot != f.player_slot && seen.insert(a) {
+            if crate::ship::hostile(v.player_slot, f.player_slot) && seen.insert(a) {
                 *add.entry(b).or_insert(0) += 1;
             }
         }
@@ -1288,7 +1288,7 @@ fn tick_portals(
         p.acc += dt;
         while p.acc >= TW_FRAME {
             p.acc -= TW_FRAME;
-            for t in ships.iter().filter(|t| t.slot != p.slot) {
+            for t in ships.iter().filter(|t| crate::ship::hostile(t.slot, p.slot)) {
                 if md(pos.0, t.pos).length() < R + t.radius * 0.5 {
                     if let Ok((mut c, sh)) = crews.get_mut(t.e) {
                         hurt(&mut c, sh, 1);
@@ -1297,7 +1297,7 @@ fn tick_portals(
             }
         }
         for (se, sl, sp) in &shot_list {
-            if *sl != p.slot && md(pos.0, *sp).length() < R {
+            if crate::ship::hostile(*sl, p.slot) && md(pos.0, *sp).length() < R {
                 commands.entity(*se).sim_despawn();
             }
         }
@@ -1389,7 +1389,7 @@ fn handle_jyg_hits(
         for (a, b) in [(ev.collider1, ev.collider2), (ev.collider2, ev.collider1)] {
             let Ok((p, n, np)) = notes.get(a) else { continue };
             let (Ok(v), Ok(f)) = (ships.get(b), ships.get(p.owner)) else { continue };
-            if v.player_slot == f.player_slot || !seen.insert(a) {
+            if !crate::ship::hostile(v.player_slot, f.player_slot) || !seen.insert(a) {
                 continue;
             }
             let Ok(vp) = set.p0().get(b).map(|p| p.0) else { continue };
@@ -1436,7 +1436,7 @@ fn tick_bubbles(
             }
         }
         for (se, sl, sp) in &shot_list {
-            if *sl != b.slot && md(pos.0, *sp).length() < 14.0 + 5.0 {
+            if crate::ship::hostile(*sl, b.slot) && md(pos.0, *sp).length() < 14.0 + 5.0 {
                 contacts.push((pos_key(*sp) ^ pos_key(pos.0).rotate_left(13), be, *se));
             }
         }
@@ -1614,7 +1614,7 @@ fn tick_boomers(
         }
         let mut now: Vec<Entity> = Vec::new();
         let mut bounce = false;
-        for t in ships.iter().filter(|t| t.slot != b.slot) {
+        for t in ships.iter().filter(|t| crate::ship::hostile(t.slot, b.slot)) {
             if md(pos.0, t.pos).length() < r + t.radius {
                 now.push(t.e);
                 if !b.touching.contains(&t.e) {
@@ -1697,11 +1697,11 @@ fn tick_klidr(
                         best = Some((d, k, ce, cp));
                     }
                 };
-                for t in w.ships.iter().filter(|t| t.slot != slot && !t.invisible) {
+                for t in w.ships.iter().filter(|t| crate::ship::hostile(t.slot, slot) && !t.invisible) {
                     consider(t.e, t.pos);
                 }
                 for (se, sl, sp) in &w.shots {
-                    if *sl != slot {
+                    if crate::ship::hostile(*sl, slot) {
                         consider(*se, *sp);
                     }
                 }
@@ -1931,7 +1931,7 @@ fn sweep_fast_shots(
         let from = pos.0 - step;
         let dir = step / len;
         let mut best: Option<(f32, u64, Entity)> = None;
-        for s in ships.iter().filter(|s| s.slot != slot) {
+        for s in ships.iter().filter(|s| crate::ship::hostile(s.slot, slot)) {
             if let Some(d) = ray_circle(from, dir, len, s.pos, s.radius) {
                 let k = pos_key(s.pos);
                 if best.map_or(true, |b| d < b.0 || (d == b.0 && k < b.1)) {

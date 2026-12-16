@@ -489,7 +489,7 @@ fn pick_target(ships: &[ShipInfo], me: &Ship, my_pos: Vec2) -> Option<ShipInfo> 
 fn nearest_enemy(ships: &[ShipInfo], slot: usize, from: Vec2, within: f32) -> Option<ShipInfo> {
     let mut best: Option<(ShipInfo, f32)> = None;
     for s in ships {
-        if s.slot == slot || s.invisible {
+        if !crate::ship::hostile(s.slot, slot) || s.invisible {
             continue;
         }
         let d = md(from, s.pos).length();
@@ -536,7 +536,7 @@ fn point_lasers(
     crews: &mut Query<(&mut Crew, Option<&ShieldActive>)>,
 ) -> bool {
     let mut any = false;
-    for t in ships.iter().filter(|t| t.slot != slot && !t.invisible) {
+    for t in ships.iter().filter(|t| crate::ship::hostile(t.slot, slot) && !t.invisible) {
         if md(origin, t.pos).length() < range + t.radius {
             any = true;
             if let Ok((mut c, sh)) = crews.get_mut(t.e) {
@@ -546,7 +546,7 @@ fn point_lasers(
         }
     }
     for (se, sl, sp, _) in shots {
-        if *sl != slot && md(origin, *sp).length() < range {
+        if crate::ship::hostile(*sl, slot) && md(origin, *sp).length() < range {
             any = true;
             commands.entity(*se).sim_despawn();
             st.fx.push(LineFx { a: origin, b: origin + md(origin, *sp), life: 0.1, color });
@@ -708,7 +708,7 @@ fn tick_choex(
                                 }
                             }
                         };
-                        for t in ships.iter().filter(|t| t.slot != slot) {
+                        for t in ships.iter().filter(|t| crate::ship::hostile(t.slot, slot)) {
                             consider(ray_circle(pos.0, dir, tractor_range, t.pos, t.radius), Hit::Ship(*t));
                         }
                         for (re, ra, rp, _, rm) in rocks.iter() {
@@ -720,7 +720,7 @@ fn tick_choex(
                         // Shots: pick the closest by distance then position so the pick is order-free.
                         let mut cands: Vec<(f32, (u32, u32))> = Vec::new();
                         for (p, sp, _) in shots.iter() {
-                            if owners.get(p.owner).map_or(false, |o| o.player_slot == slot) {
+                            if owners.get(p.owner).map_or(false, |o| !crate::ship::hostile(o.player_slot, slot)) {
                                 continue;
                             }
                             if let Some(d) = ray_circle(pos.0, dir, tractor_range, sp.0, 5.0) {
@@ -792,7 +792,7 @@ fn tick_choex(
                     }
                 }
                 // Grab whatever the hull touches.
-                if let Some(t) = ships.iter().filter(|t| t.slot != slot).find(|t| md(pos.0, t.pos).length() < me_r + t.radius + 4.0) {
+                if let Some(t) = ships.iter().filter(|t| crate::ship::hostile(t.slot, slot)).find(|t| md(pos.0, t.pos).length() < me_r + t.radius + 4.0) {
                     st.ent = Some(t.e);
                     st.grab_ship = true;
                     st.grab_dist = md(pos.0, t.pos).length() * 1.1;
@@ -1211,7 +1211,7 @@ fn tick_conca(
                 Blocked,
             }
             let mut best: Option<(f32, Hit)> = None;
-            for t in ships.iter().filter(|t| t.slot != slot) {
+            for t in ships.iter().filter(|t| crate::ship::hostile(t.slot, slot)) {
                 if let Some(d) = ray_circle(origin, dir, range, t.pos, t.radius) {
                     if best.as_ref().map_or(true, |b| d < b.0) {
                         best = Some((d, Hit::Ship(t.e)));
@@ -1817,7 +1817,7 @@ fn tick_crome_shots(
                 continue;
             }
             let shooter = ships.iter().find(|s| s.e == p.owner).map(|s| s.slot);
-            let enemy_ship = ships.iter().any(|s| s.e == b && Some(s.slot) != shooter);
+            let enemy_ship = ships.iter().any(|s| s.e == b && shooter.is_none_or(|sh| crate::ship::hostile(s.slot, sh)));
             if enemy_ship || rocks.get(b).is_ok() {
                 blasts.push((bits(sp.0), a, Some(b)));
             }
@@ -1848,7 +1848,7 @@ fn tick_crome_shots(
                 continue;
             }
             let mut r = md(at, t.pos).length() / range;
-            if Some(t.slot) == my_slot {
+            if my_slot.is_some_and(|m| !crate::ship::hostile(t.slot, m)) {
                 r *= 2.0;
             }
             if r > 1.0 {
@@ -1958,7 +1958,7 @@ fn tick_deees(
         }
         // Contact drain.
         let me_r = my_radius(*class);
-        for t in ships.iter().filter(|t| t.slot != slot && drainable(t.class)) {
+        for t in ships.iter().filter(|t| crate::ship::hostile(t.slot, slot) && drainable(t.class)) {
             if md(pos.0, t.pos).length() >= me_r + t.radius + 2.0 {
                 continue;
             }
@@ -2021,7 +2021,7 @@ fn tick_warriors(
         }
         let mut contact = false;
         let wslot = w.slot;
-        for t in ships.iter().filter(|t| t.slot != wslot) {
+        for t in ships.iter().filter(|t| crate::ship::hostile(t.slot, wslot)) {
             if md(pos.0, t.pos).length() < t.radius + 12.0 {
                 contact = true;
                 w.drain += 0.0025 * 1000.0 * dt;
@@ -2090,7 +2090,7 @@ fn tick_djila(
                 let origin = local(pos.0, rot, Vec2::new(x, 2.0));
                 let dir = turn(fwd(rot), a);
                 let mut best: Option<(f32, usize)> = None;
-                for (i, t) in ships.iter().enumerate().filter(|(_, t)| t.slot != slot) {
+                for (i, t) in ships.iter().enumerate().filter(|(_, t)| crate::ship::hostile(t.slot, slot)) {
                     if let Some(d) = ray_circle(origin, dir, range, t.pos, t.radius) {
                         if best.map_or(true, |b| d < b.0) {
                             best = Some((d, i));
@@ -2229,7 +2229,7 @@ fn tick_drax_mines(
         let slot = m.slot;
         // Lure enemy homing missiles.
         for (se, sl, sp, _, _, h, lured) in &list {
-            if *sl != slot && !*lured && !used.contains(se) && md(*mpos, *sp).length() < 8.0 * RANGE {
+            if crate::ship::hostile(*sl, slot) && !*lured && !used.contains(se) && md(*mpos, *sp).length() < 8.0 * RANGE {
                 if let Some(turn_rate) = h {
                     commands.entity(*se).try_remove::<Homing>().try_insert(MineLure { mine: *me, turn: *turn_rate });
                     used.push(*se);
@@ -2239,7 +2239,7 @@ fn tick_drax_mines(
         // Seek the closest enemy shot.
         let seek = list
             .iter()
-            .filter(|s| s.1 != slot)
+            .filter(|s| crate::ship::hostile(s.1, slot))
             .map(|s| (s, md(*mpos, s.2).length()))
             .filter(|(_, d)| *d < 5.5 * RANGE)
             .min_by(|a, b| a.1.total_cmp(&b.1).then(bits(a.0 .2).cmp(&bits(b.0 .2))));
@@ -2255,7 +2255,7 @@ fn tick_drax_mines(
         }
         // Ram enemy shots.
         for (se, sl, sp, _, dmg, _, _) in &list {
-            if *sl == slot || md(*mpos, *sp).length() >= 10.0 + 5.0 {
+            if !crate::ship::hostile(*sl, slot) || md(*mpos, *sp).length() >= 10.0 + 5.0 {
                 continue;
             }
             commands.entity(*se).sim_despawn();
@@ -2366,7 +2366,7 @@ fn tick_ducla(
                 st.timer_a += dt;
                 st.arm = (0.5 - 0.5 * (st.timer_a * TAU / 10.0).cos()) * 100.0_f32.to_radians();
                 let segs = ducla_segments(pos.0, rot, st.arm, st.timer_a);
-                for t in ships.iter().filter(|t| t.slot != slot) {
+                for t in ships.iter().filter(|t| crate::ship::hostile(t.slot, slot)) {
                     let mut dmg = 0.0;
                     for (a, b) in &segs {
                         let ab = md(*a, *b);
@@ -2404,7 +2404,7 @@ fn tick_ducla(
         st.hits2.retain(|h| h.1 > 0.0);
         for x in [-10.0, 10.0] {
             let jaw = local(pos.0, rot, Vec2::new(x, 45.0));
-            for t in ships.iter().filter(|t| t.slot != slot) {
+            for t in ships.iter().filter(|t| crate::ship::hostile(t.slot, slot)) {
                 if md(jaw, t.pos).length() < 12.0 + t.radius && !st.hits2.iter().any(|h| h.0 == t.e) {
                     st.hits2.push((t.e, 0.5));
                     if let Ok((mut c, sh)) = crews.get_mut(t.e) {

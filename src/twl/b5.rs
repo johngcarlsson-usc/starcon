@@ -538,7 +538,7 @@ fn pick_target(ships: &[ShipInfo], me: &Ship, my_pos: Vec2) -> Option<ShipInfo> 
 fn nearest_enemy(ships: &[ShipInfo], slot: usize, from: Vec2, within: f32) -> Option<ShipInfo> {
     let mut best: Option<(ShipInfo, f32)> = None;
     for s in ships {
-        if s.slot == slot || s.invisible {
+        if !crate::ship::hostile(s.slot, slot) || s.invisible {
             continue;
         }
         let d = md(from, s.pos).length();
@@ -594,7 +594,7 @@ enum LaserHit {
 fn laser_trace(origin: Vec2, dir: Vec2, range: f32, slot: usize, ships: &[ShipInfo], lw: &super::LaserWorld) -> (f32, Option<LaserHit>) {
     let mut best: Option<(f32, LaserHit)> = None;
     for (i, t) in ships.iter().enumerate() {
-        if t.slot != slot {
+        if crate::ship::hostile(t.slot, slot) {
             if let Some(d) = ray_circle(origin, dir, range, t.pos, t.radius) {
                 if best.map_or(true, |b| d < b.0) {
                     best = Some((d, LaserHit::Ship(i)));
@@ -788,7 +788,7 @@ fn tick_mek_saws(
         *srot = rotation_for(Vec2::from_angle(beta));
         let mut hit_any = false;
         let my_slot = saw.slot;
-        for t in ships.iter().filter(|t| t.slot != my_slot) {
+        for t in ships.iter().filter(|t| crate::ship::hostile(t.slot, my_slot)) {
             if md(sp.0, t.pos).length() < SAW_R + t.radius {
                 hit_any = true;
                 saw.inflict += dt;
@@ -811,7 +811,7 @@ fn tick_mek_saws(
         }
         let _ = hit_any;
         for (she, sl, shp, _) in &shots {
-            if *sl != saw.slot && !gone.contains(she) && md(sp.0, *shp).length() < SAW_R + 5.0 {
+            if crate::ship::hostile(*sl, saw.slot) && !gone.contains(she) && md(sp.0, *shp).length() < SAW_R + 5.0 {
                 gone.push(*she);
                 commands.entity(*she).sim_despawn();
             }
@@ -943,7 +943,7 @@ fn tick_moisp_missiles(
         }
         *rot = rotation_for(vel.0);
         // Latch onto the first enemy ship or asteroid touched.
-        let hit_ship = ships.iter().find(|s| s.slot != m.slot && md(pos.0, s.pos).length() < 12.0 + s.radius).map(|s| s.e);
+        let hit_ship = ships.iter().find(|s| crate::ship::hostile(s.slot, m.slot) && md(pos.0, s.pos).length() < 12.0 + s.radius).map(|s| s.e);
         let hit = hit_ship.or_else(|| {
             let mut v: Vec<(Entity, Vec2, f32)> = rocks.iter().map(|(e, p, _, a)| (e, p.0, a.radius)).collect();
             v.sort_by_key(|r| bits(r.1));
@@ -1073,7 +1073,7 @@ fn handle_narlu_contacts(
         for (a, b) in [(ev.collider1, ev.collider2), (ev.collider2, ev.collider1)] {
             if let Ok(p) = gas.get(a) {
                 if let (Ok((victim, _)), Ok((firer, _))) = (ships.get(b), ships.get(p.owner)) {
-                    if victim.player_slot != firer.player_slot {
+                    if crate::ship::hostile(victim.player_slot, firer.player_slot) {
                         commands.entity(b).try_insert(NarluPoison { remaining: 10.0, acc: 0.0 });
                         spawn_fx(
                             &mut commands,
@@ -1322,12 +1322,12 @@ fn tick_habitats(
             }
         };
         for (i, t) in ships.iter().enumerate() {
-            if t.slot != h.slot && !t.invisible {
+            if crate::ship::hostile(t.slot, h.slot) && !t.invisible {
                 consider(md(hp.0, t.pos).length(), LaserHit::Ship(i));
             }
         }
         for (i, (se, sl, sp, _)) in shots.iter().enumerate() {
-            if *sl != h.slot && !gone.contains(se) {
+            if crate::ship::hostile(*sl, h.slot) && !gone.contains(se) {
                 consider(md(hp.0, *sp).length(), LaserHit::Shot(i));
             }
         }
@@ -1397,7 +1397,7 @@ fn tick_habitats(
         }
         // Enemy shots: each costs the habitat its damage plus one.
         for (se, sl, sp, dmg) in &shots {
-            if *sl != h.slot && !gone.contains(se) && md(hp.0, *sp).length() < 8.0 + 5.0 {
+            if crate::ship::hostile(*sl, h.slot) && !gone.contains(se) && md(hp.0, *sp).length() < 8.0 + 5.0 {
                 gone.push(*se);
                 commands.entity(*se).sim_despawn();
                 h.armour -= *dmg as f32 + 1.0;
@@ -1405,7 +1405,7 @@ fn tick_habitats(
         }
         // Enemy ships: one damage each way per TW frame of contact.
         let touching: Vec<Entity> =
-            ships.iter().filter(|t| t.slot != h.slot && md(hp.0, t.pos).length() < 8.0 + t.radius).map(|t| t.e).collect();
+            ships.iter().filter(|t| crate::ship::hostile(t.slot, h.slot) && md(hp.0, t.pos).length() < 8.0 + t.radius).map(|t| t.e).collect();
         if touching.is_empty() {
             h.contact = 0.0;
         } else {
@@ -1491,7 +1491,7 @@ fn tick_ostdi(
         if let Ok((mut p, _)) = bodies.get_mut(te) {
             p.0 = mp;
         }
-        let my_r = ships.iter().find(|s| s.slot == slot && s.e == me).map_or(24.0, |s| s.radius);
+        let my_r = ships.iter().find(|s| !crate::ship::hostile(s.slot, slot) && s.e == me).map_or(24.0, |s| s.radius);
         if let Ok((mut p, mut crew)) = bodies.get_mut(me) {
             p.0 = tp;
             let telefrag = planets.iter().any(|(pp, pl)| md(tp, pp.0).length() < pl.radius + my_r)
@@ -1666,11 +1666,11 @@ fn tick_orion_bombs(
             None => true,
             Some(o) => md(bp.0, o.pos).length() > 2.0 * RANGE && !inputs.pressed(b.slot, input::INPUT_SPECIAL),
         };
-        if ships.iter().any(|s| s.slot != b.slot && md(bp.0, s.pos).length() < 12.0 + s.radius) {
+        if ships.iter().any(|s| crate::ship::hostile(s.slot, b.slot) && md(bp.0, s.pos).length() < 12.0 + s.radius) {
             boom = true;
         }
         for (se, sl, sp, dmg) in &shots {
-            if *sl != b.slot && !gone.contains(se) && md(bp.0, *sp).length() < 12.0 + 5.0 {
+            if crate::ship::hostile(*sl, b.slot) && !gone.contains(se) && md(bp.0, *sp).length() < 12.0 + 5.0 {
                 gone.push(*se);
                 commands.entity(*se).sim_despawn();
                 b.armour -= *dmg;
@@ -1824,7 +1824,7 @@ fn tick_panav_crystals(
             commands.entity(ce).sim_despawn();
             continue;
         }
-        for t in ships.iter().filter(|t| t.slot != c.slot) {
+        for t in ships.iter().filter(|t| crate::ship::hostile(t.slot, c.slot)) {
             let to = md(t.pos, cp.0);
             let d = to.length();
             if d < R + t.radius && d > 1e-3 {
@@ -1858,7 +1858,7 @@ fn tick_panav_crystals(
             }
         }
         for (se, sl, sp, _) in &shots {
-            if *sl != c.slot && !gone.contains(se) && md(cp.0, *sp).length() < R + 5.0 {
+            if crate::ship::hostile(*sl, c.slot) && !gone.contains(se) && md(cp.0, *sp).length() < R + 5.0 {
                 gone.push(*se);
                 commands.entity(*se).sim_despawn();
                 commands.entity(ce).sim_despawn();
@@ -1987,7 +1987,7 @@ fn tick_phepa_pods(
         }
         // Destroyed by asteroids and enemy shots (the shot flies on).
         let hit_rock = rocks.iter().any(|(rp, a)| md(pp.0, rp.0).length() < 4.0 + a.radius);
-        let hit_shot = shots.iter().any(|(_, sl, sp, _)| *sl != mother.slot && md(pp.0, *sp).length() < 4.0 + 5.0);
+        let hit_shot = shots.iter().any(|(_, sl, sp, _)| crate::ship::hostile(*sl, mother.slot) && md(pp.0, *sp).length() < 4.0 + 5.0);
         if hit_rock || hit_shot {
             commands.entity(pe).sim_despawn();
         }
@@ -2065,7 +2065,7 @@ fn tick_qlore(
             let range = 5.0 * RANGE;
             let life = 0.1;
             let mut any = false;
-            for t in ships.iter().filter(|t| t.slot != slot && !t.invisible) {
+            for t in ships.iter().filter(|t| crate::ship::hostile(t.slot, slot) && !t.invisible) {
                 if md(origin, t.pos).length() < range + t.radius {
                     any = true;
                     if let Ok((mut c, sh)) = crews.get_mut(t.e) {
@@ -2075,7 +2075,7 @@ fn tick_qlore(
                 }
             }
             for (se, sl, sp, _) in &shots {
-                if *sl != slot && md(origin, *sp).length() < range {
+                if crate::ship::hostile(*sl, slot) && md(origin, *sp).length() < range {
                     any = true;
                     commands.entity(*se).sim_despawn();
                     st.fx.push(LineFx { a: origin, b: origin + md(origin, *sp), life, color: COL_PAL9 });

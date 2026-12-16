@@ -2399,7 +2399,7 @@ fn tick_ultimate_beams(
 
     if let Some(ref h) = hit {
         if let (Ok(target_ship), Ok(owner_ship)) = (ship_lookup.get(h.entity), ship_lookup.get(p1)) {
-            if target_ship.player_slot != owner_ship.player_slot {
+            if crate::ship::hostile(target_ship.player_slot, owner_ship.player_slot) {
                 if let Ok(mut crew) = crews.get_mut(h.entity) {
                     let dmg = (HYPER_DAMAGE_PER_SEC * time.delta_secs()).round() as i32;
                     if dmg > 0 {
@@ -2673,7 +2673,7 @@ fn tick_earthling_blast(
             if let (Ok(target_ship), Ok(owner_ship)) =
                 (ship_lookup.get(hit_entity), ship_lookup.get(p1))
             {
-                if target_ship.player_slot != owner_ship.player_slot {
+                if crate::ship::hostile(target_ship.player_slot, owner_ship.player_slot) {
                     if let Ok(mut crew) = crews.get_mut(hit_entity) {
                         crew.current = (crew.current - dmg).max(0);
                     }
@@ -3154,7 +3154,7 @@ fn tick_slylandro_storm(
     // go to the lowest slot / ship key, never query order).
     let target_state = ships
         .iter()
-        .filter(|(e, s, ..)| *e != firer && s.player_slot != firer_slot)
+        .filter(|(e, s, ..)| *e != firer && crate::ship::hostile(s.player_slot, firer_slot))
         .map(|(_, s, p, v)| {
             let d2 = crate::physics::min_image(p.0 - firer_pos.0).length_squared();
             (d2, s.player_slot, crate::rng::ship_key(s.player_slot, p.0), p.0, v.0)
@@ -3892,7 +3892,7 @@ pub fn tick_pkunk_aggressive_clones(
         // its image nearest this clone.
         let best = enemies
             .iter()
-            .filter(|(e, s, _)| *e != clone_e && s.player_slot != clone_ship.player_slot)
+            .filter(|(e, s, _)| *e != clone_e && crate::ship::hostile(s.player_slot, clone_ship.player_slot))
             .map(|(_, s, p)| {
                 let d = crate::physics::min_image(p.0 - pos.0);
                 (d.length_squared(), s.player_slot, crate::rng::ship_key(s.player_slot, p.0), pos.0 + d)
@@ -4153,7 +4153,7 @@ pub fn tick_mmrxf_mega_guns(
         // Nearest enemy (wrap-aware; ties by slot, then ship key).
         let aim = targets
             .iter()
-            .filter(|(e, s, _)| *e != p1 && s.player_slot != ship.player_slot)
+            .filter(|(e, s, _)| *e != p1 && crate::ship::hostile(s.player_slot, ship.player_slot))
             .map(|(_, s, p)| {
                 let d = crate::physics::min_image(p.0 - m);
                 (d.length_squared(), s.player_slot, crate::rng::ship_key(s.player_slot, p.0), d)
@@ -4443,7 +4443,7 @@ pub fn tick_mmrxf_tangled_laser(
     let firer_slot = firer_ship.player_slot;
     let best = target_ships
         .iter()
-        .filter(|(e, s, _)| *e != p1 && s.player_slot != firer_slot)
+        .filter(|(e, s, _)| *e != p1 && crate::ship::hostile(s.player_slot, firer_slot))
         .filter_map(|(e, s, p)| {
             let d = crate::physics::min_image(p.0 - muzzle);
             let d2 = d.length_squared();
@@ -4963,7 +4963,7 @@ fn tick_chmmr_swarm(
         // ship key, never query order.
         let enemy = ships
             .iter()
-            .filter(|(e, s, _)| *e != p1 && s.player_slot != chmmr_ship.player_slot)
+            .filter(|(e, s, _)| *e != p1 && crate::ship::hostile(s.player_slot, chmmr_ship.player_slot))
             .map(|(e, s, p)| {
                 let ep = origin + crate::physics::min_image(p.0 - origin);
                 (ep.distance_squared(origin), s.player_slot, crate::rng::ship_key(s.player_slot, p.0), e, ep)

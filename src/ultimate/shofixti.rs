@@ -160,7 +160,7 @@ fn tick_shosc_comet(
             None => {
                 let enemy = ships
                     .iter()
-                    .filter(|(e, s, ..)| *e != p1 && s.player_slot != slot)
+                    .filter(|(e, s, ..)| *e != p1 && crate::ship::hostile(s.player_slot, slot))
                     .map(|(_, s, p, ..)| (crate::physics::min_image(p.0 - from), s.player_slot, crate::rng::ship_key(s.player_slot, p.0)))
                     .min_by(|a, b| a.0.length_squared().total_cmp(&b.0.length_squared()).then(a.1.cmp(&b.1)).then(a.2.cmp(&b.2)))
                     .map(|t| t.0);
@@ -232,7 +232,7 @@ fn tick_shosc_burst(
     // Enemies near enough to draw aimed shards, in a stable order.
     let mut enemies: Vec<(usize, u64, Vec2)> = ships
         .iter()
-        .filter(|(e, s, _)| *e != p1 && s.player_slot != slot)
+        .filter(|(e, s, _)| *e != p1 && crate::ship::hostile(s.player_slot, slot))
         .map(|(_, s, p)| (s.player_slot, crate::rng::ship_key(s.player_slot, p.0), crate::physics::min_image(p.0 - centre)))
         .filter(|t| t.2.length() < AIM_RANGE)
         .collect();
@@ -337,7 +337,7 @@ fn handle_shard_hits(
         }
         let Ok((shard, spos)) = shards.get(shard_e) else { continue };
         if let Ok(ship) = ships.get(other) {
-            if ship.player_slot == shard.owner_slot {
+            if !crate::ship::hostile(ship.player_slot, shard.owner_slot) {
                 continue;
             }
             let factor = shields.get(other).map(|s| s.damage_factor).unwrap_or(1.0);

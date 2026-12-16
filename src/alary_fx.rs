@@ -120,7 +120,7 @@ fn draw_turrets(
         if st.is_some_and(|s| s.on) {
             let enemy = ships
                 .iter()
-                .filter(|(_, s, ..)| s.player_slot != ship.player_slot)
+                .filter(|(_, s, ..)| crate::ship::hostile(s.player_slot, ship.player_slot))
                 .map(|(_, _, _, etf, _, _)| crate::physics::min_image(etf.translation.truncate() - at))
                 .min_by(|a, b| a.length_squared().total_cmp(&b.length_squared()));
             if let Some(d) = enemy {

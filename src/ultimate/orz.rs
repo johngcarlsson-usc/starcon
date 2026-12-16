@@ -118,7 +118,7 @@ fn tick_orz_gunner(
     // Nearest opponent (wrap-aware; ties by slot then ship key).
     let target = ships
         .iter()
-        .filter(|(e, s, ..)| *e != p1 && s.player_slot != slot)
+        .filter(|(e, s, ..)| *e != p1 && crate::ship::hostile(s.player_slot, slot))
         .map(|(_, s, p, _, v, _)| {
             let d = crate::physics::min_image(p.0 - pos);
             (d.length_squared(), s.player_slot, crate::rng::ship_key(s.player_slot, p.0), d, v.0)

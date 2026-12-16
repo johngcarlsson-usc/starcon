@@ -497,7 +497,7 @@ fn pick_target(ships: &[ShipInfo], me: &Ship, my_pos: Vec2) -> Option<ShipInfo> 
     }
     let mut best: Option<(ShipInfo, f32)> = None;
     for s in ships {
-        if s.slot == me.player_slot || s.invisible {
+        if !crate::ship::hostile(s.slot, me.player_slot) || s.invisible {
             continue;
         }
         let d = md(my_pos, s.pos).length();
@@ -541,7 +541,7 @@ struct World3 {
 fn ray_hit(origin: Vec2, dir: Vec2, len: f32, slot: usize, w: &World3, lw: &super::LaserWorld) -> Option<(f32, Hit)> {
     let mut best: Option<(f32, u64, Hit)> = None;
     for s in &w.ships {
-        if s.slot != slot {
+        if crate::ship::hostile(s.slot, slot) {
             if let Some(d) = ray_circle(origin, dir, len, s.pos, s.radius) {
                 let key = pos_key(s.pos);
                 if best.map_or(true, |(bd, bk, _)| d < bd || (d == bd && key < bk)) {
@@ -848,7 +848,7 @@ fn tick_fiend_waves(
         }
         let hit = ships
             .iter()
-            .filter(|s| s.slot != w.slot && md(pos.0, s.pos).length() < s.radius + 10.0)
+            .filter(|s| crate::ship::hostile(s.slot, w.slot) && md(pos.0, s.pos).length() < s.radius + 10.0)
             .min_by_key(|s| pos_key(s.pos));
         if let Some(t) = hit {
             commands.entity(we).sim_despawn();
@@ -1400,9 +1400,9 @@ fn handle_tautu_hits(
                 continue;
             }
             let hostile = if let Ok(p) = projectiles.get(b) {
-                p.owner != a && others.get(p.owner).map_or(true, |o| o.player_slot != me.player_slot)
+                p.owner != a && others.get(p.owner).map_or(true, |o| crate::ship::hostile(o.player_slot, me.player_slot))
             } else {
-                others.get(b).is_ok_and(|o| o.player_slot != me.player_slot)
+                others.get(b).is_ok_and(|o| crate::ship::hostile(o.player_slot, me.player_slot))
             };
             if hostile && !struck.contains(&a) {
                 struck.push(a);
@@ -1533,7 +1533,7 @@ fn tick_telno(
         if st.count >= 1 {
             let r = NOVA_RADII[st.count.clamp(0, 5) as usize];
             let mut inside: Vec<&(Entity, usize, Vec2, i32)> =
-                shot_list.iter().filter(|(se, sl, sp, _)| *sl != slot && !eaten.contains(se) && md(me.pos, *sp).length() < r + 3.0).collect();
+                shot_list.iter().filter(|(se, sl, sp, _)| crate::ship::hostile(*sl, slot) && !eaten.contains(se) && md(me.pos, *sp).length() < r + 3.0).collect();
             inside.sort_by_key(|(_, _, p, _)| pos_key(*p));
             for (se, _, _, dmg) in inside {
                 if st.count <= 0 {
@@ -1550,7 +1550,7 @@ fn tick_telno(
         if st.count >= 1 && st.timer <= 0.0 {
             let r = NOVA_RADII[st.count.clamp(0, 5) as usize];
             let mut hit = false;
-            for t in ships.iter().filter(|t| t.slot != slot && md(me.pos, t.pos).length() < r + t.radius) {
+            for t in ships.iter().filter(|t| crate::ship::hostile(t.slot, slot) && md(me.pos, t.pos).length() < r + t.radius) {
                 if let Ok((mut c, sh)) = crews.get_mut(t.e) {
                     hurt(&mut c, sh, 2);
                     hit = true;
@@ -1592,14 +1592,14 @@ fn tick_nova_missiles(
         }
         let ship_hit = ships
             .iter()
-            .filter(|s| s.slot != m.slot && md(pos.0, s.pos).length() < s.radius + 10.0)
+            .filter(|s| crate::ship::hostile(s.slot, m.slot) && md(pos.0, s.pos).length() < s.radius + 10.0)
             .min_by_key(|s| pos_key(s.pos));
         if let Some(t) = ship_hit {
             m.used = true;
             if let Ok((mut c, sh)) = crews.get_mut(t.e) {
                 hurt(&mut c, sh, 10);
             }
-        } else if shot_list.iter().any(|(_, sl, sp, _)| *sl != m.slot && md(pos.0, *sp).length() < 14.0) {
+        } else if shot_list.iter().any(|(_, sl, sp, _)| crate::ship::hostile(*sl, m.slot) && md(pos.0, *sp).length() < 14.0) {
             // An enemy shot soaked up the strike (it dies on the missile).
             m.used = true;
         }
@@ -1757,7 +1757,7 @@ fn handle_turret_hits(
         for (a, b) in [(ev.collider1, ev.collider2), (ev.collider2, ev.collider1)] {
             let (Ok(t), Ok(p)) = (turrets.get(a), projectiles.get(b)) else { continue };
             let (Ok(me), firer) = (ships.get(t.owner), ships.get(p.owner)) else { continue };
-            if firer.is_ok_and(|f| f.player_slot == me.player_slot) || p.owner == t.owner {
+            if firer.is_ok_and(|f| !crate::ship::hostile(f.player_slot, me.player_slot)) || p.owner == t.owner {
                 continue;
             }
             if seen.insert(b) {
@@ -1839,7 +1839,7 @@ fn tick_tulra(
         st.dist = st.dist.clamp(TULKON_MIN, TULKON_MAX);
         let f = fwd(rot);
         let touching = |at: Vec2| -> bool {
-            ships.iter().any(|t| t.slot != slot && md(at, t.pos).length() < TULKON_R + t.radius)
+            ships.iter().any(|t| crate::ship::hostile(t.slot, slot) && md(at, t.pos).length() < TULKON_R + t.radius)
                 || rock_list.iter().any(|(_, rp, rr)| md(at, *rp).length() < TULKON_R + rr)
                 || bomb_list.iter().any(|(_, o, _, bp, _)| *o == e && md(at, *bp).length() < TULKON_R + 10.0)
         };
@@ -1855,7 +1855,7 @@ fn tick_tulra(
         }
         if ram > 0.0 {
             let dev_vel = vel.0 + f * ram * TULKON_FORCE;
-            for t in ships.iter().filter(|t| t.slot != slot) {
+            for t in ships.iter().filter(|t| crate::ship::hostile(t.slot, slot)) {
                 let d = md(at, t.pos);
                 if d.length() < TULKON_R + t.radius {
                     let n = d.normalize_or(f);
@@ -1952,8 +1952,8 @@ fn tick_tulkon_bombs(
     let blast = 3.0 * RANGE;
     let mut queue: Vec<usize> = Vec::new();
     for (i, (_, _, _, slot, p, _)) in list.iter().enumerate() {
-        let near = ships.iter().any(|s| s.slot != *slot && md(*p, s.pos).length() < sense)
-            || shot_list.iter().any(|(_, sl, sp, _)| sl != slot && md(*p, *sp).length() < sense)
+        let near = ships.iter().any(|s| crate::ship::hostile(s.slot, *slot) && md(*p, s.pos).length() < sense)
+            || shot_list.iter().any(|(_, sl, sp, _)| crate::ship::hostile(*sl, *slot) && md(*p, *sp).length() < sense)
             || rock_list.iter().any(|(_, rp, _)| md(*p, *rp).length() < sense);
         if near {
             queue.push(i);

@@ -670,7 +670,7 @@ fn gather(q: &ShipInfoQuery) -> Vec<ShipInfo> {
 
 fn pick_target(ships: &[ShipInfo], me: &Ship, my_pos: Vec2) -> Option<ShipInfo> {
     if let Some(t) = me.target {
-        if let Some(s) = ships.iter().find(|s| s.e == t && !s.invisible && s.slot != me.player_slot) {
+        if let Some(s) = ships.iter().find(|s| s.e == t && !s.invisible && crate::ship::hostile(s.slot, me.player_slot)) {
             return Some(*s);
         }
     }
@@ -680,7 +680,7 @@ fn pick_target(ships: &[ShipInfo], me: &Ship, my_pos: Vec2) -> Option<ShipInfo> 
 fn nearest_enemy(ships: &[ShipInfo], slot: usize, from: Vec2, within: f32, include_invisible: bool) -> Option<ShipInfo> {
     let mut best: Option<(ShipInfo, f32)> = None;
     for s in ships {
-        if s.slot == slot || (s.invisible && !include_invisible) {
+        if !crate::ship::hostile(s.slot, slot) || (s.invisible && !include_invisible) {
             continue;
         }
         let d = md(from, s.pos).length();
@@ -798,7 +798,7 @@ fn tick_quasi(
                 commands.entity(e).try_insert(Invisible);
                 // Whatever was aimed at the ship now chases the engine.
                 for (he, p, h) in &homers {
-                    if h.target == Some(e) && owners.get(p.owner).map_or(true, |o| o.player_slot != slot) {
+                    if h.target == Some(e) && owners.get(p.owner).map_or(true, |o| crate::ship::hostile(o.player_slot, slot)) {
                         commands.entity(he).try_remove::<Homing>().try_insert(B6Lure { target: en, turn: h.turn_rate, remaining: f32::MAX });
                     }
                 }
@@ -860,13 +860,13 @@ fn tick_quasi_objects(
             commands.entity(ee).sim_despawn();
             continue;
         }
-        if let Some(t) = ships.iter().find(|t| t.slot != eng.slot && md(ep.0, t.pos).length() < t.radius + 18.0) {
+        if let Some(t) = ships.iter().find(|t| crate::ship::hostile(t.slot, eng.slot) && md(ep.0, t.pos).length() < t.radius + 18.0) {
             q_hurt(&mut commands, t.e, 5, 0);
             commands.entity(ee).sim_despawn();
             continue;
         }
         for (se, sl, sp, dmg) in &list {
-            if *sl == eng.slot || used.contains(se) || md(ep.0, *sp).length() >= 22.0 {
+            if !crate::ship::hostile(*sl, eng.slot) || used.contains(se) || md(ep.0, *sp).length() >= 22.0 {
                 continue;
             }
             used.push(*se);
@@ -1029,7 +1029,7 @@ fn tick_quawr_objects(
             let mut end_len = len;
             if !seg.hit && len > 0.0 {
                 let mut best: Option<(f32, Entity)> = None;
-                for t in ships.iter().filter(|t| t.slot != slot) {
+                for t in ships.iter().filter(|t| crate::ship::hostile(t.slot, slot)) {
                     if let Some(d) = ray_circle(start, dir, len, t.pos, t.radius) {
                         if best.map_or(true, |(bd, _)| d < bd) {
                             best = Some((d, t.e));
@@ -1165,7 +1165,7 @@ fn tick_raame(
                 let g = mine.zip(hulls.get(t.e).ok()).and_then(|(m, h)| crate::physics::hull_gap(m, pos.0, *rot, h, t.pos, t.rot));
                 g.map_or(md(pos.0, t.pos).length() < me_r + t.radius + 4.0, |g| g <= 4.0)
             };
-            if let Some(t) = ships.iter().find(|t| t.slot != slot && touch(t)) {
+            if let Some(t) = ships.iter().find(|t| crate::ship::hostile(t.slot, slot) && touch(t)) {
                 let to = md(pos.0, t.pos);
                 st.flag = true;
                 st.flag2 = true;
@@ -1369,7 +1369,7 @@ fn tick_rekas(
         }
         let target = ship
             .target
-            .and_then(|t| ships.iter().find(|x| x.e == t && x.slot != slot).copied())
+            .and_then(|t| ships.iter().find(|x| x.e == t && crate::ship::hostile(x.slot, slot)).copied())
             .or_else(|| nearest_enemy(&ships, slot, pos.0, f32::INFINITY, true));
         match target {
             Some(t) => {
@@ -1527,7 +1527,7 @@ fn tick_samat_objects(
         bv.0 = unit(a) * speed;
         let br = 14.0;
         let mut dead = false;
-        for t in ships.iter().filter(|t| t.slot != b.slot) {
+        for t in ships.iter().filter(|t| crate::ship::hostile(t.slot, b.slot)) {
             let to = md(t.pos, bp.0);
             let d = to.length();
             let rs = t.radius + br;
@@ -1549,7 +1549,7 @@ fn tick_samat_objects(
             q_shift(&mut commands, t.e, -dp * overlap * m1 / (m1 + m2));
         }
         for (se, sl, sp, dmg) in &shots {
-            if *sl == b.slot || used.contains(se) || md(bp.0, *sp).length() >= br + 5.0 {
+            if !crate::ship::hostile(*sl, b.slot) || used.contains(se) || md(bp.0, *sp).length() >= br + 5.0 {
                 continue;
             }
             used.push(*se);
@@ -1592,14 +1592,14 @@ fn tick_samat_objects(
         let fr = 12.0;
         let mut dead = false;
         let fslot = f.slot;
-        for t in ships.iter().filter(|t| t.slot != fslot) {
+        for t in ships.iter().filter(|t| crate::ship::hostile(t.slot, fslot)) {
             if f.dmg_cd <= 0.0 && md(fp.0, t.pos).length() < t.radius + fr {
                 q_hurt(&mut commands, t.e, 2, 0);
                 f.dmg_cd = TW_FRAME;
             }
         }
         for (se, sl, sp, dmg) in &shots {
-            if *sl == f.slot || used.contains(se) || md(fp.0, *sp).length() >= fr + 5.0 {
+            if !crate::ship::hostile(*sl, f.slot) || used.contains(se) || md(fp.0, *sp).length() >= fr + 5.0 {
                 continue;
             }
             used.push(*se);
@@ -1732,7 +1732,7 @@ fn tick_sefn2(
         if st.flag2 {
             for side in 0..2 {
                 let (m, ab) = arm_segment(pos.0, &rot, side, st.arm_angle);
-                for t in ships.iter().filter(|t| t.slot != slot) {
+                for t in ships.iter().filter(|t| crate::ship::hostile(t.slot, slot)) {
                     let list = if side == 0 { &mut st.hits } else { &mut st.hits2 };
                     if list.iter().any(|h| h.0 == t.e) || !seg_circle(m, ab, t.pos, t.radius + 4.0) {
                         continue;
@@ -1996,7 +1996,7 @@ fn tick_hooks(
                 // Shots wear the free-flying hook down.
                 let mut list: Vec<(Entity, Vec2, i32)> = shots
                     .iter()
-                    .filter(|(_, p, _)| p.owner != h.owner && owner_ships.get(p.owner).map_or(true, |o| o.player_slot != h.slot))
+                    .filter(|(_, p, _)| p.owner != h.owner && owner_ships.get(p.owner).map_or(true, |o| crate::ship::hostile(o.player_slot, h.slot)))
                     .map(|(e, p, sp)| (e, sp.0, p.damage))
                     .collect();
                 list.sort_by_key(|s| bits(s.1));
@@ -2144,7 +2144,7 @@ fn tick_lasers(
         let origin = local(o.pos, &rot, l.off);
         let dir = turn(fwd(&rot), l.rel);
         let mut best: Option<(f32, Entity)> = None;
-        for t in ships.iter().filter(|t| t.slot != l.slot) {
+        for t in ships.iter().filter(|t| crate::ship::hostile(t.slot, l.slot)) {
             if let Some(d) = ray_circle(origin, dir, l.range, t.pos, t.radius) {
                 if best.map_or(true, |(bd, _)| d < bd) {
                     best = Some((d, t.e));
@@ -2215,7 +2215,7 @@ fn tick_staba(
         while st.acc >= TW_FRAME {
             st.acc -= TW_FRAME;
             k += 1;
-            for t in ships.iter().filter(|t| t.slot == slot && t.e != e && !t.invisible) {
+            for t in ships.iter().filter(|t| !crate::ship::hostile(t.slot, slot) && t.e != e && !t.invisible) {
                 if md(pos.0, t.pos).length() >= 7.0 * RANGE + t.radius {
                     continue;
                 }
@@ -2248,7 +2248,7 @@ fn tick_staba(
             let range = 7.0 * RANGE;
             let color = [1.0, 1.0, 1.0];
             let mut any = false;
-            for t in ships.iter().filter(|t| t.slot != slot && !t.invisible) {
+            for t in ships.iter().filter(|t| crate::ship::hostile(t.slot, slot) && !t.invisible) {
                 if md(pos.0, t.pos).length() < range + t.radius {
                     any = true;
                     q_hurt(&mut commands, t.e, 1, 0);
@@ -2256,7 +2256,7 @@ fn tick_staba(
                 }
             }
             for (se, sl, sp, _) in shot_list(&all_shots, &owners) {
-                if sl != slot && md(pos.0, sp).length() < range {
+                if crate::ship::hostile(sl, slot) && md(pos.0, sp).length() < range {
                     any = true;
                     commands.entity(se).sim_despawn();
                     st.fx.push(LineFx { a: o, b: o + md(o, sp), life: 0.1, color });
@@ -2349,7 +2349,7 @@ fn strsc_collisions(
         for (a, b) in [(ev.collider1, ev.collider2), (ev.collider2, ev.collider1)] {
             let Ok((m, mp)) = markers.get(a) else { continue };
             let (Ok(victim), Ok(owner)) = (ships.get(b), ships.get(m.owner)) else { continue };
-            if victim.player_slot == owner.player_slot {
+            if !crate::ship::hostile(victim.player_slot, owner.player_slot) {
                 continue;
             }
             tags.push((bits(mp.0), m.owner, b));
@@ -2444,7 +2444,7 @@ fn tick_taubo(
             let mut list: Vec<(Entity, Vec2, f32)> = homers
                 .iter()
                 .filter(|(_, p, h, hp)| {
-                    h.target == Some(e) && owners.get(p.owner).map_or(true, |o| o.player_slot != slot) && md(at, hp.0).length() < 50.0 * RANGE
+                    h.target == Some(e) && owners.get(p.owner).map_or(true, |o| crate::ship::hostile(o.player_slot, slot)) && md(at, hp.0).length() < 50.0 * RANGE
                 })
                 .map(|(he, _, h, hp)| (he, hp.0, h.turn_rate))
                 .collect();
@@ -2510,7 +2510,7 @@ fn tick_taubo_objects(
         let old_alive = old.map_or(false, |o| ships.iter().any(|s| s.e == o));
         let near = ships
             .iter()
-            .filter(|t| t.slot != b.slot && !t.invisible)
+            .filter(|t| crate::ship::hostile(t.slot, b.slot) && !t.invisible)
             .map(|t| (t.e, md(bp, t.pos).length()))
             .filter(|t| t.1 < 5.0 * RANGE)
             .min_by(|a, c| a.1.total_cmp(&c.1));
@@ -2530,7 +2530,7 @@ fn tick_taubo_objects(
             continue;
         }
         // Contact.
-        let touch = ships.iter().any(|t| t.slot != b.slot && md(bp, t.pos).length() < t.radius + 8.0)
+        let touch = ships.iter().any(|t| crate::ship::hostile(t.slot, b.slot) && md(bp, t.pos).length() < t.radius + 8.0)
             || rock_v.iter().any(|(_, rp, rr)| md(bp, *rp).length() < rr + 8.0);
         // Enemy shots / lasers wearing the armour down are resolved by
         // `twl::twl_hittable_contacts` / `LaserWorld` (`TwlDestroyed`).

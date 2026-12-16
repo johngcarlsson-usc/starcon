@@ -612,7 +612,7 @@ fn nearest_enemy(
 ) -> Option<(Vec2, Vec2)> {
     let mut best: Option<(Vec2, Vec2, f32)> = None;
     for (e, s, p, v) in ships {
-        if e == me || s.player_slot == me_slot {
+        if e == me || !crate::ship::hostile(s.player_slot, me_slot) {
             continue;
         }
         let d2 = crate::physics::min_image(p.0 - me_pos).length_squared();

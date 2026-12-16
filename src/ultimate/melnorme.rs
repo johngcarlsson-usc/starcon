@@ -76,7 +76,7 @@ fn tick_ball(
         let from = mpos.0 + fwd * NOSE;
         let aim = ships
             .iter()
-            .filter(|(e, s, ..)| *e != p1 && s.player_slot != slot)
+            .filter(|(e, s, ..)| *e != p1 && crate::ship::hostile(s.player_slot, slot))
             .map(|(_, s, p, _)| (crate::physics::min_image(p.0 - from), s.player_slot, crate::rng::ship_key(s.player_slot, p.0)))
             .min_by(|a, b| a.0.length_squared().total_cmp(&b.0.length_squared()).then(a.1.cmp(&b.1)).then(a.2.cmp(&b.2)))
             .and_then(|t| t.0.try_normalize())
@@ -120,7 +120,7 @@ fn tick_ball(
     }
     if state.mel_cd == 0 {
         for (e, s, sp, _) in &ships {
-            if e == p1 || s.player_slot == slot {
+            if e == p1 || !crate::ship::hostile(s.player_slot, slot) {
                 continue;
             }
             let d = crate::physics::min_image(p - sp.0);

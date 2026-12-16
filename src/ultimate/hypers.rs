@@ -314,7 +314,7 @@ fn tick_hyper_beam(
     }
     let dmg = beam_tick_damage(spec.dps, state.phase_ticks);
     for (e, ship, p, _, mut v) in &mut ships {
-        if e == p1 || ship.player_slot == slot || !in_column(spec, origin, dir, p.0, BEAM_SHIP_R) {
+        if e == p1 || !crate::ship::hostile(ship.player_slot, slot) || !in_column(spec, origin, dir, p.0, BEAM_SHIP_R) {
             continue;
         }
         if dmg > 0 {
@@ -365,7 +365,7 @@ fn nearest_enemy<'a>(
     from: Vec2,
 ) -> Option<(Vec2, Vec2)> {
     ships
-        .filter(|(e, s, ..)| *e != firer && s.player_slot != slot)
+        .filter(|(e, s, ..)| *e != firer && crate::ship::hostile(s.player_slot, slot))
         .map(|(_, s, p, v)| {
             let d2 = crate::physics::min_image(p.0 - from).length_squared();
             (d2, s.player_slot, crate::rng::ship_key(s.player_slot, p.0), p.0, v.0)
@@ -900,7 +900,7 @@ fn drive_hyper_beams(
         return;
     }
     for (e, ship, sp, _) in &ships {
-        if e == p1 || ship.player_slot == firer.player_slot || !in_column(spec, sim_origin, dir, sp.0, BEAM_SHIP_R) {
+        if e == p1 || !crate::ship::hostile(ship.player_slot, firer.player_slot) || !in_column(spec, sim_origin, dir, sp.0, BEAM_SHIP_R) {
             continue;
         }
         let at = cam_origin + crate::physics::min_image(sp.0 - sim_origin);

@@ -564,7 +564,7 @@ fn pick_target(ships: &[ShipInfo], me: &Ship, my_pos: Vec2) -> Option<ShipInfo> 
 fn nearest_enemy(ships: &[ShipInfo], slot: usize, from: Vec2, within: f32) -> Option<ShipInfo> {
     let mut best: Option<(ShipInfo, f32)> = None;
     for s in ships {
-        if s.slot == slot || s.invisible {
+        if !crate::ship::hostile(s.slot, slot) || s.invisible {
             continue;
         }
         let d = md(from, s.pos).length();
@@ -579,7 +579,7 @@ fn nearest_enemy(ships: &[ShipInfo], slot: usize, from: Vec2, within: f32) -> Op
 fn ray_ships(ships: &[ShipInfo], slot: usize, o: Vec2, d: Vec2, len: f32) -> Option<(ShipInfo, f32)> {
     let mut best: Option<(ShipInfo, f32)> = None;
     for s in ships {
-        if s.slot == slot {
+        if !crate::ship::hostile(s.slot, slot) {
             continue;
         }
         if let Some(t) = ray_circle(o, d, len, s.pos, s.radius) {
@@ -801,13 +801,13 @@ fn tick_objects(
                 }
                 let reach = 7.0 * RANGE;
                 let mut best: Option<(f32, Entity, Option<Entity>)> = None;
-                for s in ships.iter().filter(|s| s.slot != o.slot && !s.invisible) {
+                for s in ships.iter().filter(|s| crate::ship::hostile(s.slot, o.slot) && !s.invisible) {
                     let d = md(opos.0, s.pos).length();
                     if d < reach && best.map_or(true, |b| d < b.0) {
                         best = Some((d, s.e, None));
                     }
                 }
-                for s in shots.iter().filter(|s| s.slot != o.slot) {
+                for s in shots.iter().filter(|s| crate::ship::hostile(s.slot, o.slot)) {
                     let d = md(opos.0, s.pos).length();
                     if d < reach && best.map_or(true, |b| d < b.0) && !killed_shots.contains(&s.e) {
                         best = Some((d, s.e, Some(s.e)));
@@ -840,8 +840,8 @@ fn tick_objects(
                     continue;
                 }
                 let reach = 20.0 * RANGE;
-                let near = ships.iter().any(|s| s.slot != o.slot && !s.invisible && md(opos.0, s.pos).length() < reach)
-                    || shots.iter().any(|s| s.slot != o.slot && md(opos.0, s.pos).length() < reach)
+                let near = ships.iter().any(|s| crate::ship::hostile(s.slot, o.slot) && !s.invisible && md(opos.0, s.pos).length() < reach)
+                    || shots.iter().any(|s| crate::ship::hostile(s.slot, o.slot) && md(opos.0, s.pos).length() < reach)
                     || asteroids.iter().any(|a| md(opos.0, a.0).length() < reach);
                 if near {
                     o.timer += dt;
@@ -860,7 +860,7 @@ fn tick_objects(
                     continue;
                 }
                 // Touching a ship: 1 damage, and the cloud is gone.
-                if let Some(s) = ships.iter().find(|s| s.slot != o.slot && md(opos.0, s.pos).length() < o.radius + s.radius) {
+                if let Some(s) = ships.iter().find(|s| crate::ship::hostile(s.slot, o.slot) && md(opos.0, s.pos).length() < o.radius + s.radius) {
                     dmg.push((s.e, 1));
                     commands.entity(oe).sim_despawn();
                 }
@@ -876,7 +876,7 @@ fn tick_objects(
     let mut gone: Vec<Entity> = killed_shots;
     let mut contacts: Vec<(u64, Entity, Entity)> = Vec::new();
     for (oe, o, opos, _) in objs.iter().filter(|(_, o, ..)| o.kind == ObjKind::Cloud) {
-        for s in shots.iter().filter(|s| s.slot != o.slot) {
+        for s in shots.iter().filter(|s| crate::ship::hostile(s.slot, o.slot)) {
             if md(opos.0, s.pos).length() < o.radius + 6.0 {
                 contacts.push((crate::rng::pos_key(s.pos), s.e, oe));
             }
@@ -1515,7 +1515,7 @@ fn tick_ayrbs(
             let gpos = part_world(*k);
             let neutral = turn(fwd(&rot), -center * DEG);
             let mut best: Option<(f32, f32)> = None;
-            for s in ships.iter().filter(|s| s.slot != slot && !s.invisible) {
+            for s in ships.iter().filter(|s| crate::ship::hostile(s.slot, slot) && !s.invisible) {
                 let to = md(gpos, s.pos);
                 let d = to.length();
                 let da = angle_between(neutral, to);
@@ -1687,7 +1687,7 @@ fn tick_batde(
                 .iter()
                 .filter(|(_, p, h, hp)| {
                     h.target == Some(e)
-                        && owners.get(p.owner).map_or(true, |o| o.player_slot != slot)
+                        && owners.get(p.owner).map_or(true, |o| crate::ship::hostile(o.player_slot, slot))
                         && md(at, hp.0).length() < 1000.0
                 })
                 .min_by_key(|(_, _, _, hp)| (md(at, hp.0).length().to_bits(), crate::rng::pos_key(hp.0)));
@@ -1847,7 +1847,7 @@ fn b1_collisions(
             if let Ok((p, ppos, trap, chmb, bogg)) = projectiles.get(a) {
                 let firer = ships.get(p.owner).map(|s| s.0.player_slot).ok();
                 let Ok((victim, vclass, vpos, vstate, ..)) = ships.get_mut(b) else { continue };
-                if firer == Some(victim.player_slot) {
+                if firer.is_some_and(|f| !crate::ship::hostile(f, victim.player_slot)) {
                     continue;
                 }
                 let vslot = victim.player_slot;
@@ -2530,10 +2530,10 @@ fn tick_chmba(
                     best = Some((score, te, tp));
                 }
             };
-            for s in ships.iter().filter(|s| s.slot != slot) {
+            for s in ships.iter().filter(|s| crate::ship::hostile(s.slot, slot)) {
                 consider(s.e, s.pos, !s.invisible, marks.get(s.e).map_or(0, |m| m.0));
             }
-            for s in shots.iter().filter(|s| s.slot != slot) {
+            for s in shots.iter().filter(|s| crate::ship::hostile(s.slot, slot)) {
                 consider(s.e, s.pos, true, 0);
             }
             if let Some((score, te, tp)) = best {

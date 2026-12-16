@@ -111,7 +111,7 @@ fn tick_hysteria(
             let r = wave_radius((state.phase_ticks + 1) as f32 * DT);
             let hit = ships
                 .iter()
-                .filter(|(e, s, _)| *e != p1 && s.player_slot != slot)
+                .filter(|(e, s, _)| *e != p1 && crate::ship::hostile(s.player_slot, slot))
                 .map(|(e, s, p)| (crate::physics::min_image(p.0 - at).length(), s.player_slot, crate::rng::ship_key(s.player_slot, p.0), e, p.0))
                 .filter(|h| h.0 <= r)
                 .min_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)).then(a.2.cmp(&b.2)));
@@ -216,7 +216,7 @@ fn pod_hits(
         let Ok((pod, pp)) = pods.get(pe) else { continue };
         let Ok(ship) = ships.get(other) else { continue };
         // Fanatics: they only crash into their own old ship.
-        if ship.player_slot == pod.owner_slot || other != pod.victim {
+        if !crate::ship::hostile(ship.player_slot, pod.owner_slot) || other != pod.victim {
             continue;
         }
         let factor = shields.get(other).map(|s| s.damage_factor).unwrap_or(1.0);

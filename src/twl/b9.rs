@@ -538,7 +538,7 @@ fn tick_kolfl(
             let mut dead = false;
             // Enemy ships: 6 damage, and the ship's touch kills the flame
             // (`Flamer::handle_damage`: a ship source takes all armour).
-            for t in ships.iter().filter(|t| t.slot != slot) {
+            for t in ships.iter().filter(|t| crate::ship::hostile(t.slot, slot)) {
                 if seg_dist(a, b, t.pos) < t.radius + KOLFL_FLAME_R {
                     if let Ok((mut c, sh)) = crews.get_mut(t.e) {
                         hurt(&mut c, sh, KOLFL_DAMAGE);
@@ -549,7 +549,7 @@ fn tick_kolfl(
             }
             // Enemy shots trade damage (a flame is a shot: it doesn't block).
             if !dead {
-                for sh in shot_l.iter_mut().filter(|x| x.alive && x.slot != slot) {
+                for sh in shot_l.iter_mut().filter(|x| x.alive && crate::ship::hostile(x.slot, slot)) {
                     if seg_dist(a, b, sh.pos) >= sh.r + KOLFL_FLAME_R {
                         continue;
                     }
@@ -885,7 +885,7 @@ fn tick_arkpi(
                     }
                 }
                 // Enemy ships.
-                for t in ships.iter().filter(|t| t.slot != slot) {
+                for t in ships.iter().filter(|t| crate::ship::hostile(t.slot, slot)) {
                     if pincer_dist(c, p.dir, p.left, t.pos) >= t.radius {
                         continue;
                     }
@@ -913,7 +913,7 @@ fn tick_arkpi(
                     }
                 }
                 // Enemy shots: always stopped (a pincer blocks weapons).
-                for sh in shot_l.iter_mut().filter(|x| x.alive && x.slot != slot) {
+                for sh in shot_l.iter_mut().filter(|x| x.alive && crate::ship::hostile(x.slot, slot)) {
                     if pincer_dist(c, p.dir, p.left, sh.pos) >= sh.r {
                         continue;
                     }
@@ -1390,7 +1390,7 @@ fn tick_dajem(
                     let vn = t.vel.dot(n);
                     let dv = if vn < 0.0 { -n * vn * 2.0 * DAJEM_SANCT_MASS / (DAJEM_SANCT_MASS + t.mass) } else { Vec2::ZERO };
                     bumps.push((t.e, n * (reach - to.length()), dv));
-                    if t.slot != slot {
+                    if crate::ship::hostile(t.slot, slot) {
                         if let Ok((mut c, sh)) = crews.get_mut(t.e) {
                             hurt(&mut c, sh, DAJEM_SANCT_DAMAGE);
                         }
@@ -1408,7 +1408,7 @@ fn tick_dajem(
                 // Enemy shots: each takes 1, the sanctuary takes theirs
                 // (`isblockingweapons = false`: a shot that survives
                 // flies on).
-                for sh in shot_l.iter_mut().filter(|x| x.alive && x.slot != slot) {
+                for sh in shot_l.iter_mut().filter(|x| x.alive && crate::ship::hostile(x.slot, slot)) {
                     let r = sh.r + sr;
                     if md(origin, sh.pos).length_squared() >= r * r {
                         continue;

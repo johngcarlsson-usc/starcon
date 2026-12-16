@@ -493,7 +493,7 @@ fn gather(q: &ShipInfoQuery) -> Vec<ShipInfo> {
 fn nearest_enemy(ships: &[ShipInfo], slot: usize, from: Vec2, within: f32) -> Option<ShipInfo> {
     let mut best: Option<(ShipInfo, f32)> = None;
     for s in ships {
-        if s.slot == slot || s.invisible {
+        if !crate::ship::hostile(s.slot, slot) || s.invisible {
             continue;
         }
         let d = md(from, s.pos).length();
@@ -521,7 +521,7 @@ fn enemy_shots(
 ) -> Vec<(Entity, Vec2, i32)> {
     let mut v: Vec<(Entity, Vec2, i32)> = shots
         .iter()
-        .filter(|(_, p, _)| owners.get(p.owner).map_or(true, |o| o.player_slot != slot))
+        .filter(|(_, p, _)| owners.get(p.owner).map_or(true, |o| crate::ship::hostile(o.player_slot, slot)))
         .map(|(e, p, sp)| (e, sp.0, p.damage))
         .collect();
     v.sort_by_key(|s| pos_bits(s.1));
@@ -579,7 +579,7 @@ fn tick_earc3(
         let nose = dir_angle(fwd(rot));
         let mut track = 0.0_f32;
         let mut best = f32::INFINITY;
-        for t in ships.iter().filter(|t| t.slot != slot && !t.invisible) {
+        for t in ships.iter().filter(|t| crate::ship::hostile(t.slot, slot) && !t.invisible) {
             let d = md(muzzle, t.pos);
             if d.length() > 1.2 * (range + vel.0.length()) || d.length_squared() == 0.0 {
                 continue;
@@ -623,7 +623,7 @@ fn tick_earc3(
         let foes = enemy_shots(&shots, &owners, slot);
         let find = |from: Vec2| -> Option<(Entity, BeamKind)> {
             let mut c: Vec<(f32, (u32, u32), Entity, BeamKind)> = Vec::new();
-            for t in ships.iter().filter(|t| t.slot != slot && !t.invisible) {
+            for t in ships.iter().filter(|t| crate::ship::hostile(t.slot, slot) && !t.invisible) {
                 c.push((md(from, t.pos).length(), pos_bits(t.pos), t.e, BeamKind::Ship));
             }
             for (se, spos, _) in &foes {
@@ -793,7 +793,7 @@ fn est_platform_hits(
     for ev in reader.read() {
         for (a, b) in [(ev.collider1, ev.collider2), (ev.collider2, ev.collider1)] {
             let (Ok(p), Ok(mut plat)) = (shots.get(a), platforms.get_mut(b)) else { continue };
-            if owners.get(p.owner).is_ok_and(|o| o.player_slot == plat.slot) {
+            if owners.get(p.owner).is_ok_and(|o| !crate::ship::hostile(o.player_slot, plat.slot)) {
                 continue;
             }
             plat.hp -= p.damage.max(0);
@@ -1005,7 +1005,7 @@ fn tick_fiear(
                     return false;
                 }
                 if let Some(s) = oship {
-                    return s.player_slot != slot;
+                    return crate::ship::hostile(s.player_slot, slot);
                 }
                 if let Some(p) = oproj {
                     return p.owner != me;
@@ -1258,7 +1258,7 @@ fn tick_forsh_bolts(
         let Some((_, _, he, _, kind, hpos)) = hit else { continue };
         match kind {
             0 => {
-                if ships.iter().any(|s| s.e == he && s.slot != b.slot) {
+                if ships.iter().any(|s| s.e == he && crate::ship::hostile(s.slot, b.slot)) {
                     if let Ok((mut crew, sh)) = crews.get_mut(he) {
                         hurt(&mut crew, sh, b.power);
                     }
@@ -1392,7 +1392,7 @@ fn tick_fw_crystals(
             commands.entity(ce).sim_despawn();
             continue;
         }
-        for t in ships.iter().filter(|t| t.slot != c.slot) {
+        for t in ships.iter().filter(|t| crate::ship::hostile(t.slot, c.slot)) {
             let to = md(t.pos, cpos.0);
             let d = to.length();
             if d > 0.0 && d < t.radius + 6.0 && bounce(&mut cvel.0, to / d, t.vel) {
@@ -1501,7 +1501,7 @@ fn tick_garty(
     for (slot, _, centre) in repulses {
         let mut list: Vec<((u32, u32), Entity)> = victims
             .iter()
-            .filter(|(_, s, p, ..)| s.player_slot != slot && md(centre, p.0).length() < range)
+            .filter(|(_, s, p, ..)| crate::ship::hostile(s.player_slot, slot) && md(centre, p.0).length() < range)
             .map(|(ve, _, p, ..)| (pos_bits(p.0), ve))
             .collect();
         list.sort_by_key(|l| l.0);
@@ -1599,7 +1599,7 @@ fn tick_gar_shots(
         const R: f32 = 30.0;
         let mut dead = false;
         let gslot = g.slot;
-        for t in ships.iter().filter(|t| t.slot != gslot) {
+        for t in ships.iter().filter(|t| crate::ship::hostile(t.slot, gslot)) {
             if md(gpos.0, t.pos).length() >= t.radius + R {
                 continue;
             }
@@ -1919,7 +1919,7 @@ fn tick_gerhe(
             // Ramming something: crawl aboard.
             if g.mode == GerMode::Free && !g.movetotip {
                 let mut cands: Vec<(f32, (u32, u32), Entity, Vec2, Vec2)> = Vec::new();
-                for t in ships.iter().filter(|t| t.slot != slot) {
+                for t in ships.iter().filter(|t| crate::ship::hostile(t.slot, slot)) {
                     let d = md(hpos, t.pos).length();
                     let touching = contacts.iter().any(|c| (c.0 == e && c.1 == t.e) || (c.1 == e && c.0 == t.e));
                     if touching || d < t.radius + GER_HERO_R + 4.0 {
@@ -2128,7 +2128,7 @@ fn tick_jad_bombs(
             None => true,
             Some(o) => md(bp.0, o.pos).length() > 2.0 * RANGE && !inputs.pressed(o.slot, input::INPUT_SPECIAL),
         };
-        let contact = ships.iter().any(|s| s.slot != b.slot && md(bp.0, s.pos).length() < s.radius + 10.0)
+        let contact = ships.iter().any(|s| crate::ship::hostile(s.slot, b.slot) && md(bp.0, s.pos).length() < s.radius + 10.0)
             || asteroids.iter().any(|(_, ap, a)| md(bp.0, ap.0).length() < a.radius + 10.0)
             || planets.iter().any(|(pp, pl)| md(bp.0, pp.0).length() < pl.radius + 10.0);
         if release || contact {
@@ -2154,7 +2154,7 @@ fn tick_jad_bombs(
             // The Orion's own pusher plate shrugs off a blast from astern
             // (TW compares `iround` radians, i.e. a ±0.5 rad cone).
             let heading = dir_angle(fwd(&Rotation::radians(s.angle)));
-            let safe = s.slot == slot && wrap_pi(dir_angle(dir) - heading).abs() < 0.5;
+            let safe = !crate::ship::hostile(s.slot, slot) && wrap_pi(dir_angle(dir) - heading).abs() < 0.5;
             if !safe {
                 hurt(&mut crew, sh, (r * 5.0).ceil() as i32);
             }
@@ -2319,7 +2319,7 @@ fn tick_glads_missiles(
         let heading = mvel.0.normalize_or_zero();
         let trigger = ships.iter().any(|t| {
             let to = md(mpos.0, t.pos);
-            t.slot != slot && !t.invisible && to.length() < laser_range * 0.8 && wrap_pi(dir_angle(to) - dir_angle(heading)).abs() < sweep
+            crate::ship::hostile(t.slot, slot) && !t.invisible && to.length() < laser_range * 0.8 && wrap_pi(dir_angle(to) - dir_angle(heading)).abs() < sweep
         });
         if !trigger {
             continue;
@@ -2331,7 +2331,7 @@ fn tick_glads_missiles(
             // Nearest enemy ship; then the shared laser obstacles (enemy
             // shots, asteroids, planets) may cut the beam first.
             let mut best: Option<(f32, Entity)> = None;
-            for t in ships.iter().filter(|t| t.slot != slot) {
+            for t in ships.iter().filter(|t| crate::ship::hostile(t.slot, slot)) {
                 if let Some(h) = ray_circle(mpos.0, d, t.pos, t.radius, laser_range) {
                     if best.map_or(true, |b| h < b.0) {
                         best = Some((h, t.e));
@@ -2451,7 +2451,7 @@ fn gluse_marker_hits(
         for (a, b) in [(ev.collider1, ev.collider2), (ev.collider2, ev.collider1)] {
             let Ok(p) = markers.get(a) else { continue };
             let (Ok(victim), Ok(firer)) = (ships.get(b), ships.get(p.owner)) else { continue };
-            if victim.player_slot == firer.player_slot {
+            if !crate::ship::hostile(victim.player_slot, firer.player_slot) {
                 continue;
             }
             hits.push((firer.player_slot, victim.player_slot, p.owner, b));

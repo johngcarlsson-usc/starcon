@@ -712,7 +712,7 @@ fn tick_b11_lasers(
             l.fade = tt.min(1.0);
             let best = ships
                 .iter()
-                .filter(|t| t.slot != l.slot)
+                .filter(|t| crate::ship::hostile(t.slot, l.slot))
                 .filter_map(|t| ray_circle(origin, dir, l.range, t.pos, t.radius).map(|d| (d, t.e)))
                 .fold(None::<(f32, Entity)>, |b, x| {
                     if b.is_none_or(|b| x.0 < b.0) {
@@ -746,7 +746,7 @@ fn tick_b11_lasers(
         } else if !l.hit {
             let best = ships
                 .iter()
-                .filter(|t| t.slot != l.slot)
+                .filter(|t| crate::ship::hostile(t.slot, l.slot))
                 .filter_map(|t| ray_circle(origin, dir, l.range, t.pos, t.radius).map(|d| (d, t.e)))
                 .fold(None::<(f32, Entity)>, |b, x| {
                     if b.is_none_or(|b| x.0 < b.0) {
@@ -1068,7 +1068,7 @@ fn tick_sclfr(
         }
         // Enemy ships: full damage, and the sting is spent.
         if alive {
-            for t in ships.iter().filter(|t| t.slot != slot) {
+            for t in ships.iter().filter(|t| crate::ship::hostile(t.slot, slot)) {
                 if md(at, t.pos).length() < t.radius + SCLFR_STING_R {
                     if let Ok((mut c, sh)) = crews.get_mut(t.e) {
                         hurt(&mut c, sh, sg.damage);
@@ -1081,7 +1081,7 @@ fn tick_sclfr(
         }
         // Enemy shots trade damage; touching one spends a power level.
         if alive {
-            for sh in shot_l.iter_mut().filter(|x| x.alive && x.slot != slot) {
+            for sh in shot_l.iter_mut().filter(|x| x.alive && crate::ship::hostile(x.slot, slot)) {
                 if md(at, sh.pos).length() >= sh.r + SCLFR_STING_R {
                     continue;
                 }
@@ -1323,7 +1323,7 @@ fn b11_collisions(
                 let Ok((_, victim, ..)) = ships.get(b) else {
                     continue;
                 };
-                if firer.is_none() || firer == Some(victim.player_slot) {
+                if firer.is_none_or(|f| !crate::ship::hostile(f, victim.player_slot)) {
                     continue;
                 }
                 let at = ppos.0;
@@ -1382,7 +1382,7 @@ fn b11_collisions(
             let is_planet = planets.get(b).is_ok();
             let rock = rocks.get(b).ok().map(|(p, r)| (p.0, r.radius));
             let other_ship = ships.get(b).ok().map(|o| (o.1.player_slot, o.3.0));
-            if !is_planet && rock.is_none() && other_ship.is_none_or(|o| o.0 == slot) {
+            if !is_planet && rock.is_none() && other_ship.is_none_or(|o| !crate::ship::hostile(o.0, slot)) {
                 continue;
             }
             let Ok((_, _, _, mut pos, rot, Some(mut st))) = ships.get_mut(a) else {
@@ -1862,7 +1862,7 @@ fn tick_gahmo(
                             let v = (1.0 - fd) * GAHMO_V.0 + fd * GAHMO_V.1;
                             let target = ships
                                 .iter()
-                                .filter(|t| t.slot != slot && !t.invisible)
+                                .filter(|t| crate::ship::hostile(t.slot, slot) && !t.invisible)
                                 .min_by(|a, b| {
                                     md(pos.0, a.pos)
                                         .length()
@@ -2486,7 +2486,7 @@ fn tick_hydcr(
                 if f.shots >= 1 {
                     let mut dist = f32::MAX;
                     let my_slot = f.slot;
-                    for p in prey.iter().filter(|p| p.2 != my_slot && p.0 != fe) {
+                    for p in prey.iter().filter(|p| crate::ship::hostile(p.2, my_slot) && p.0 != fe) {
                         let d = md(at, p.1).length();
                         if d > HYDCR_TRACKING_RANGE {
                             continue;
@@ -2553,7 +2553,7 @@ fn tick_hydcr(
         // Bounce off enemy ships and rocks (`RetreatFrom(.., 250, 100)`).
         let bump = ships
             .iter()
-            .filter(|t| t.slot != f.slot)
+            .filter(|t| crate::ship::hostile(t.slot, f.slot))
             .find(|t| md(at, t.pos).length() < t.radius + HYDCR_FIGHTER_R)
             .map(|t| t.pos)
             .or_else(|| {

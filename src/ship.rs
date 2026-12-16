@@ -1712,17 +1712,43 @@ pub struct AndroBubble {
 /// `filters` excludes the other's `memberships`, no contact happens, so
 /// it's enough to set the SHIP'S filter to exclude its own slot's
 /// projectile bit and the projectile is invisible to the firer.
+///
+/// In a co-op match (boss, heist) the ship filters out EVERY player
+/// projectile bit instead, so no player's collider-based weapon can touch
+/// (damage, push, latch onto) a teammate.
 pub(crate) fn ship_layers(slot: usize) -> CollisionLayers {
     let slot = slot.min(3) as u32;
     let memberships = 1u32 << (1 + slot);
-    let own_proj_bit = 1u32 << (5 + slot);
-    CollisionLayers::from_bits(memberships, 0xffff_ffffu32 & !own_proj_bit)
+    let proj_bits = if coop_match() { 0b1111u32 << 5 } else { 1u32 << (5 + slot) };
+    CollisionLayers::from_bits(memberships, 0xffff_ffffu32 & !proj_bits)
 }
 
+/// Whether the current match is co-op (boss or heist): every player slot
+/// is on one team. Set by `spawn_match` from `MatchConfig` before any ship
+/// spawns; both peers run the same config, so it's deterministic.
+static COOP_MATCH: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub(crate) fn coop_match() -> bool {
+    COOP_MATCH.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+pub(crate) fn set_coop_match(coop: bool) {
+    COOP_MATCH.store(coop, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Are ships in these two player slots enemies? Same slot never is; in a
+/// co-op match no two player slots are (no friendly fire). Every weapon's
+/// target pick, area damage and hit check goes through this.
+pub(crate) fn hostile(a_slot: usize, b_slot: usize) -> bool {
+    a_slot != b_slot && !coop_match()
+}
+
+/// In a co-op match a player projectile also ignores teammates' shots.
 pub(crate) fn projectile_layers(slot: usize) -> CollisionLayers {
     let slot = slot.min(3) as u32;
     let memberships = 1u32 << (5 + slot);
-    CollisionLayers::from_bits(memberships, 0xffff_ffffu32)
+    let ignored = if coop_match() { (0b1111u32 << 5) & !memberships } else { 0 };
+    CollisionLayers::from_bits(memberships, 0xffff_ffffu32 & !ignored)
 }
 
 /// On-add hook for `Projectile`: tag the entity for rollback and stamp
@@ -4279,6 +4305,7 @@ pub fn spawn_match(
     use std::f32::consts::{FRAC_PI_2, PI};
     // Arena layout for this match. Boss and heist have their own fixed
     // layouts sized for the classic arena.
+    set_coop_match(config.boss || config.heist);
     let canon_arena = arena.canon && !config.boss && !config.heist;
     crate::physics::set_arena(canon_arena);
     let spawn_table: [(Vec2, f32); 4] = if config.heist {
@@ -8547,7 +8574,7 @@ fn tick_meltr_charge(
                     if e == shot_entity || p.owner == entity {
                         continue;
                     }
-                    if slots.get(p.owner).is_ok_and(|s| s.player_slot == ship.player_slot) {
+                    if slots.get(p.owner).is_ok_and(|s| !crate::ship::hostile(s.player_slot, ship.player_slot)) {
                         continue;
                     }
                     if crate::physics::min_image(pp.0 - muzzle).length() <= radius {
@@ -8928,7 +8955,7 @@ fn tick_slypr_lightning(
         let slot = ship.player_slot;
         let enemies: Vec<(Entity, Vec2)> = others
             .iter()
-            .filter(|(_, s, _, invisible)| s.player_slot != slot && !invisible)
+            .filter(|(_, s, _, invisible)| crate::ship::hostile(s.player_slot, slot) && !invisible)
             .map(|(oe, _, p, _)| (oe, p.0))
             .collect();
         // Fire: a new bolt only when none is alive (canon returns FALSE
@@ -8976,7 +9003,7 @@ fn tick_slypr_lightning(
             .map(|t| t.1);
         // Never strike yourself or a teammate.
         let mut excluded: Vec<Entity> = vec![e];
-        excluded.extend(others.iter().filter(|(_, s, ..)| s.player_slot == slot).map(|(oe, ..)| oe));
+        excluded.extend(others.iter().filter(|(_, s, ..)| !crate::ship::hostile(s.player_slot, slot)).map(|(oe, ..)| oe));
         let filter = avian2d::prelude::SpatialQueryFilter::default().with_excluded_entities(excluded);
         let mut rng = rand.keyed(crate::rng::salt("tick_slypr_lightning"), crate::rng::ship_key(slot, pos.0));
         let mut segs: Vec<(Vec2, Vec2)> = Vec::with_capacity(nseg);
@@ -9248,7 +9275,7 @@ fn tick_tauem_special(
             } else if !coop {
                 let r = st.wave_radius;
                 for (oe, os, opos) in &others {
-                    if os.player_slot == ship.player_slot {
+                    if !crate::ship::hostile(os.player_slot, ship.player_slot) {
                         continue; // self / teammate
                     }
                     let d = crate::physics::min_image(opos.0 - pos.0).length();
@@ -9666,7 +9693,7 @@ fn tick_taumc_primary(
         // Nearest hostile: enemy ship (versus) or boss part (co-op).
         let mut best: Option<(f32, Vec2)> = None;
         for (es, ep) in &enemies {
-            if es.player_slot == ship.player_slot {
+            if !crate::ship::hostile(es.player_slot, ship.player_slot) {
                 continue;
             }
             let img = crate::physics::nearest_image(ep.0, pos.0);
@@ -9911,7 +9938,7 @@ fn handle_torpedo_blast(
         let Ok((torp, tpos)) = torpedoes.get(torp_e) else { continue };
         detonated.insert(torp_e);
         for (te, ts, tp) in &targets {
-            if ts.player_slot == torp.owner_slot {
+            if !crate::ship::hostile(ts.player_slot, torp.owner_slot) {
                 continue;
             }
             let d = crate::physics::min_image(tp.0 - tpos.0).length();
@@ -10119,7 +10146,7 @@ fn handle_storm_latch(
         };
         let Ok((tship, tpos, trot)) = targets.get(other_e) else { continue };
         let Ok((mut sm, mpos, mvel)) = missiles.get_mut(mis_e) else { continue };
-        if sm.latched.is_some() || tship.player_slot == sm.owner_slot {
+        if sm.latched.is_some() || !crate::ship::hostile(tship.player_slot, sm.owner_slot) {
             continue;
         }
         let rel = crate::physics::min_image(mpos.0 - tpos.0);
@@ -10220,7 +10247,7 @@ fn tick_storm_missiles(
         // Steer toward the nearest enemy.
         let mut best: Option<(f32, Vec2)> = None;
         for (slot, p) in &snapshot {
-            if *slot == sm.owner_slot {
+            if !hostile(*slot, sm.owner_slot) {
                 continue;
             }
             let img = crate::physics::nearest_image(*p, mpos.0);
@@ -10729,7 +10756,7 @@ fn handle_blocking_shots(
         };
         let blk_slot = ships.get(blk.owner).map(|s| s.player_slot);
         let other_slot = ships.get(other.owner).map(|s| s.player_slot);
-        if blk_slot == other_slot {
+        if blk_slot == other_slot || matches!((blk_slot, other_slot), (Ok(a), Ok(b)) if !hostile(a, b)) {
             continue; // friendly / same firer
         }
         for e in [block_e, other_e] {
@@ -11432,7 +11459,7 @@ fn tick_alary_mirv(
         let owner_slot = ships.get(torp.owner).ok().map(|(_, s, _)| s.player_slot);
         let mut best: Option<(Vec2, f32)> = None;
         for (_e, s, p) in &ships {
-            if Some(s.player_slot) == owner_slot {
+            if owner_slot.is_some_and(|o| !hostile(s.player_slot, o)) {
                 continue;
             }
             let d2 = (p.0 - t_pos.0).length_squared();
@@ -11551,7 +11578,7 @@ fn tick_alary_turrets(
         // Nearest enemy ship.
         let mut best: Option<(Vec2, f32)> = None;
         for (_e, s, p) in &ships {
-            if s.player_slot == ship.player_slot {
+            if !crate::ship::hostile(s.player_slot, ship.player_slot) {
                 continue;
             }
             let d2 = (p.0 - pos.0).length_squared();
@@ -11843,7 +11870,7 @@ fn cycle_homing_targets(
         let mut cands: Vec<Entity> = Vec::new();
         let mut keyed: Vec<(Entity, f32)> = Vec::new();
         for (e, s, p) in &ship_list {
-            if *e == me || *s == ship.player_slot {
+            if *e == me || !hostile(*s, ship.player_slot) {
                 continue;
             }
             keyed.push((*e, crate::physics::min_image(*p - pos.0).length_squared()));
@@ -11916,7 +11943,7 @@ fn steer_homing_projectiles(
                     }
                 };
                 for (e, s, p) in &ships {
-                    if Some(s.player_slot) == owner_slot {
+                    if owner_slot.is_some_and(|o| !hostile(s.player_slot, o)) {
                         continue;
                     }
                     consider(e, p.0);
@@ -12012,7 +12039,7 @@ fn tick_andro_bubbles(
         let owner_slot = ships.get(proj.owner).ok().map(|(s, _)| s.player_slot);
         let mut best: Option<(Vec2, f32)> = None;
         for (s, p) in &ships {
-            if Some(s.player_slot) == owner_slot {
+            if owner_slot.is_some_and(|o| !hostile(s.player_slot, o)) {
                 continue;
             }
             let d = crate::physics::min_image(p.0 - bpos.0);
@@ -12179,7 +12206,7 @@ pub(crate) fn handle_projectile_hits(
         if let (Ok(firer_ship), Ok(target_ship)) =
             (ships.get(proj.owner), ships.get(other_entity))
         {
-            if coop_mode || firer_ship.player_slot == target_ship.player_slot {
+            if coop_mode || !crate::ship::hostile(firer_ship.player_slot, target_ship.player_slot) {
                 continue;
             }
         }
@@ -12260,7 +12287,7 @@ pub(crate) fn handle_projectile_hits(
         if let Ok((mut sub, ai, sub_pos)) = subs.get_mut(other_entity) {
             let same_side = sub.owner == proj.owner
                 || ships.get(sub.owner).ok().zip(ships.get(proj.owner).ok())
-                    .is_some_and(|(a, b)| a.player_slot == b.player_slot);
+                    .is_some_and(|(a, b)| !crate::ship::hostile(a.player_slot, b.player_slot));
             if same_side || proj.damage <= 0 {
                 continue;
             }
@@ -12495,7 +12522,7 @@ fn handle_mode_contact_damage(
             let Ok(t_ship) = ships.get(target) else {
                 continue;
             };
-            if a_ship.player_slot == t_ship.player_slot {
+            if !crate::ship::hostile(a_ship.player_slot, t_ship.player_slot) {
                 continue;
             }
             if let Ok(mut crew) = crews.get_mut(target) {
@@ -12585,7 +12612,7 @@ fn tick_point_defense(
             for e in candidates {
                 let same_side = |owner: Entity| {
                     owner == firer_entity
-                        || ship_data.get(owner).is_ok_and(|s| s.player_slot == firer.player_slot)
+                        || ship_data.get(owner).is_ok_and(|s| !crate::ship::hostile(s.player_slot, firer.player_slot))
                 };
                 let kind = if let Ok(proj) = projectiles.get(e) {
                     if same_side(proj.owner) {
@@ -12601,7 +12628,7 @@ fn tick_point_defense(
                 } else if asteroids.get(e).is_ok() {
                     PdKind::Asteroid
                 } else if let Ok(ts) = ship_data.get(e) {
-                    if ts.player_slot == firer.player_slot || ships_invisible.get(e).is_ok() {
+                    if !crate::ship::hostile(ts.player_slot, firer.player_slot) || ships_invisible.get(e).is_ok() {
                         continue;
                     }
                     PdKind::Ship
@@ -12768,7 +12795,7 @@ fn tick_attached_damage_zones(
                 let Ok(target_ship) = ships.get(target) else {
                     continue;
                 };
-                if target_ship.player_slot == owner_ship.player_slot {
+                if !crate::ship::hostile(target_ship.player_slot, owner_ship.player_slot) {
                     continue;
                 }
                 let factor = shields
@@ -12862,7 +12889,7 @@ fn tick_beams(
         if beam.auto_aim {
             let mut best: Option<(Vec2, f32)> = None;
             for (_, s, p) in &ship_pos {
-                if s.player_slot == owner_ship.player_slot {
+                if !crate::ship::hostile(s.player_slot, owner_ship.player_slot) {
                     continue;
                 }
                 let d2 = (p.0 - world_origin).length_squared();
@@ -12899,14 +12926,14 @@ fn tick_beams(
         // but stop at and damage enemy shots (SpaceLine hits OBJECT_LAYERS).
         for (se, sp) in &shots_q {
             if sp.owner == beam.owner
-                || ship_class_of.get(sp.owner).is_ok_and(|s| s.player_slot == owner_ship.player_slot)
+                || ship_class_of.get(sp.owner).is_ok_and(|s| !crate::ship::hostile(s.player_slot, owner_ship.player_slot))
             {
                 excluded.push(se);
             }
         }
         for (se, sub) in &subs {
             if sub.owner == beam.owner
-                || ship_class_of.get(sub.owner).is_ok_and(|s| s.player_slot == owner_ship.player_slot)
+                || ship_class_of.get(sub.owner).is_ok_and(|s| !crate::ship::hostile(s.player_slot, owner_ship.player_slot))
             {
                 excluded.push(se);
             }
@@ -12967,7 +12994,7 @@ fn tick_beams(
             } else if let Ok(target_ship) = ship_class_of.get(target) {
                 // Cloaking hides a ship from aiming, not from a laser that
                 // runs into it (canon).
-                let friendly = target_ship.player_slot == owner_ship.player_slot;
+                let friendly = !crate::ship::hostile(target_ship.player_slot, owner_ship.player_slot);
                 if !friendly && damage_ticks > 0 {
                     if let Ok(mut crew) = crews.get_mut(target) {
                         let factor = shields
@@ -13077,7 +13104,7 @@ fn tick_tractors(
             let Ok(s) = ships_for_filter.get(ent) else {
                 continue;
             };
-            if s.player_slot == owner_ship.player_slot {
+            if !crate::ship::hostile(s.player_slot, owner_ship.player_slot) {
                 continue;
             }
             let Ok((p, _, _)) = ship_state.get(ent) else {
@@ -13299,7 +13326,7 @@ fn tick_sub_entities(
                 if target_lost {
                     let mut best: Option<(Entity, f32)> = None;
                     for (e, s, p) in &ships {
-                        if Some(s.player_slot) == owner_slot {
+                        if owner_slot.is_some_and(|o| !hostile(s.player_slot, o)) {
                             continue;
                         }
                         let d2 = (p.0 - sub_pos.0).length_squared();
@@ -13374,7 +13401,7 @@ fn tick_sub_entities(
                 if target_lost {
                     let mut best: Option<(Entity, f32)> = None;
                     for (e, s, p) in &ships {
-                        if Some(s.player_slot) == owner_slot {
+                        if owner_slot.is_some_and(|o| !hostile(s.player_slot, o)) {
                             continue;
                         }
                         let d2 = (p.0 - sub_pos.0).length_squared();
@@ -13548,6 +13575,10 @@ fn handle_sub_entity_collisions(
         let Ok(other_ship) = ships.get(other_entity) else {
             continue;
         };
+        // Co-op: a teammate's DOGI / marine / limpet never touches you.
+        if ships.get(sub.owner).is_ok_and(|o| !hostile(o.player_slot, other_ship.player_slot)) {
+            continue;
+        }
 
         match ai {
             SubEntityAi::HomeAndDetonate {
@@ -13716,7 +13747,7 @@ fn apply_syreen_drain(
             if target_entity == firer_entity {
                 continue;
             }
-            if target_ship.player_slot == firer_ship.player_slot {
+            if !crate::ship::hostile(target_ship.player_slot, firer_ship.player_slot) {
                 continue;
             }
             let dist = (target_pos.0 - firer_xy).length();
@@ -14135,12 +14166,12 @@ fn tick_chmmr_satellites(
             }
         };
         for (e, s, p) in &ship_pos {
-            if s.player_slot != owner_ship.player_slot {
+            if crate::ship::hostile(s.player_slot, owner_ship.player_slot) {
                 consider(e, p.0, 0);
             }
         }
         for (e, proj, p) in &shots {
-            let friendly = slots.get(proj.owner).is_ok_and(|s| s.player_slot == owner_ship.player_slot);
+            let friendly = slots.get(proj.owner).is_ok_and(|s| !crate::ship::hostile(s.player_slot, owner_ship.player_slot));
             if !friendly {
                 consider(e, p.0, 1);
             }

@@ -101,7 +101,7 @@ fn tick_infestation(
             // Steer onto the nearest enemy (ties by slot, key).
             let target = ships
                 .iter()
-                .filter(|(e, s, ..)| *e != p1 && s.player_slot != slot)
+                .filter(|(e, s, ..)| *e != p1 && crate::ship::hostile(s.player_slot, slot))
                 .map(|(_, s, p, ..)| (p.0, s.player_slot, crate::rng::ship_key(s.player_slot, p.0)))
                 .collect::<Vec<_>>();
             let last = state.phase_ticks + 1 >= super::phase_total_ticks(state.phase);
@@ -171,7 +171,7 @@ fn giant_hits(
         };
         let Ok((g, gp)) = giants.get(ge) else { continue };
         let Ok(ship) = ships.get(other) else { continue };
-        if ship.player_slot == g.owner_slot {
+        if !crate::ship::hostile(ship.player_slot, g.owner_slot) {
             continue;
         }
         let factor = shields.get(other).map(|s| s.damage_factor).unwrap_or(1.0);
