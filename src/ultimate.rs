@@ -65,6 +65,7 @@ mod utwig;
 mod syreen;
 mod vux;
 mod melnorme;
+mod androsynth;
 
 /// One sim tick in seconds (`crate::rollback::SIM_DT`, 1/64 s).
 const DT: f32 = 1.0 / 64.0;
@@ -221,6 +222,12 @@ pub struct UltimateState {
     pub mel_bounces: u32,
     pub mel_hits: u32,
     pub mel_cd: u32,
+    /// Androsynth chain: bubble positions, which are still alive, the
+    /// ram cool-down (ticks) and bubbles popped.
+    pub and_bubbles: Vec<Vec2>,
+    pub and_alive: u32,
+    pub and_cd: u32,
+    pub and_pops: u32,
     /// Snapshot of the Thraddash ship's pre-ultimate `speed_max`
     /// in `ShipPhysicsDerived`. Restored on cinematic exit.
     pub thraddash_orig_speed_max: Option<f32>,
@@ -532,6 +539,8 @@ pub enum UltimateVariant {
     /// Syreen: Mass Hysteria — the enemy crew are lured out, swirl round
     /// the Syreen and are hurled back as kamikazes (see `syreen`).
     Syreen,
+    /// Androsynth: Chain Reaction — a bubble cloud, then a comet pinball
+    /// through it (see `androsynth`).
     Androsynth,
     /// Utwig: Ultron Discharge — a giant absorbing shield, then a
     /// beam scaled by what it soaked up (see `utwig`).
@@ -720,6 +729,11 @@ pub enum UltimatePhase {
     MelCharge,
     /// Unpaused. The ball ricochets round the battle.
     MelBall,
+    // ---- Androsynth chain reaction ----
+    /// Unpaused. The bubble cloud spreads out.
+    AndCloud,
+    /// Unpaused. The comet pinballs through the bubbles.
+    AndPinball,
     // ---- Mycon plasma hurricane ----
     /// Paused. Eight plasmoids spawn orbiting the ship in a
     /// tightening spiral, glowing brighter as they close in.
@@ -954,6 +968,7 @@ impl Plugin for UltimatePlugin {
         syreen::build(app);
         vux::build(app);
         melnorme::build(app);
+        androsynth::build(app);
         app.add_plugins((
             Material2dPlugin::<PortraitMaterial>::default(),
             Material2dPlugin::<GlowMaterial>::default(),
@@ -1596,6 +1611,8 @@ fn phase_total_s(phase: UltimatePhase) -> f32 {
         VuxInfest => vux::VUX_INFEST_S,
         MelCharge => melnorme::MEL_CHARGE_S,
         MelBall => melnorme::MEL_BALL_S,
+        AndCloud => androsynth::AND_CLOUD_S,
+        AndPinball => androsynth::AND_PINBALL_S,
         MyconGathering => MYCON_GATHER_S,
         MyconHurricane => MYCON_HURRICANE_S,
         ThraddashIgniting => THRADDASH_IGNITE_S,
@@ -1649,12 +1666,7 @@ fn next_phase(phase: UltimatePhase, variant: UltimateVariant) -> Option<Ultimate
         (P::DramaticZoomOut, V::Syreen) => P::SyrWave,
         (P::DramaticZoomOut, V::Vux) => P::VuxChase,
         (P::DramaticZoomOut, V::Melnorme) => P::MelCharge,
-        // Placeholder variants: hand off to the shared
-        // cinematic-only finale.
-        (
-            P::DramaticZoomOut,
-            V::Androsynth,
-        ) => P::GenericFlourish,
+        (P::DramaticZoomOut, V::Androsynth) => P::AndCloud,
         (P::EarthlingCharging, _) => P::EarthlingStretching,
         (P::EarthlingStretching, _) => P::EarthlingBlasting,
         (P::YehatSummoning, _) => P::YehatBattle,
@@ -1686,6 +1698,7 @@ fn next_phase(phase: UltimatePhase, variant: UltimateVariant) -> Option<Ultimate
         (P::SyrVortex, _) => P::SyrHurl,
         (P::VuxChase, _) => P::VuxInfest,
         (P::MelCharge, _) => P::MelBall,
+        (P::AndCloud, _) => P::AndPinball,
         (P::MyconGathering, _) => P::MyconHurricane,
         (P::ThraddashIgniting, _) => P::ThraddashBurning,
         (P::ChmmrCharging, _) => P::ChmmrVolley,
