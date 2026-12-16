@@ -28,6 +28,13 @@
 export const DEFAULT_EXPECT = { fire: ['active'], any: ['dmg'] };
 
 export const SCENARIOS = {
+  // Hall of Mirrors. Fire at the real Hunter in the final case.
+  tauhu: [
+    { expect: DEFAULT_EXPECT, note: 'ordinary laser darts and jumpspace' },
+    { opt: 'ult=40,nosp,skip=all', expect: { all: ['mirrorHits'] }, note: 'three overlaps cost four crew each' },
+    { opt: 'ult=40,nosp,skip=all,tthrust,tang=158', expect: { fire: ['tmoved', 'evadeHall'] }, note: 'fly through gaps between converging beams' },
+    { opt: 'ult=40,nosp,skip=all,d=255,tfire', expect: { fire: ['crew-', 'breakHall', 'unharmed'] }, note: 'shoot the glint before the first volley' },
+  ],
   // The Deep. Suppress both launchers to isolate the bite at tick ~294.
   taule: [
     { expect: DEFAULT_EXPECT, note: 'ordinary corrosive fire and homing missile' },

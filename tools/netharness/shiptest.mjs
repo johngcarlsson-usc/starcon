@@ -103,6 +103,8 @@ async function runShip(job) {
       row.strikes = Number(t.match(/ strikes=(\d+)/)?.[1]);
       row.broken = t.includes(' broken=true');
       row.intercepted = Number(t.match(/ intercepted=(\d+)/)?.[1]);
+      row.volleys = Number(t.match(/ volleys=(\d+)/)?.[1]);
+      row.shattered = t.includes(' shattered=true');
       rows.push(row);
       for (const [name, at] of shotAt) {
         if (row.tick >= at) {
@@ -138,6 +140,8 @@ async function runShip(job) {
       strikes: Math.max(...win.map((x) => x.strikes)),
       broken: win.some((x) => x.broken),
       intercepted: Math.max(...win.map((x) => x.intercepted)),
+      volleys: Math.max(...win.map((x) => x.volleys)),
+      shattered: win.some((x) => x.shattered),
       battSpent: spent,
       dmgToTarget: first.bCrew - last.bCrew,
       ownCrew: last.aCrew - first.aCrew,
@@ -163,6 +167,9 @@ async function runShip(job) {
 
 const CHECKS = {
   dmg: (p) => p.dmgToTarget > 0,
+  mirrorHits: (p) => p.volleys === 3 && p.dmgToTarget === 12,
+  evadeHall: (p) => p.volleys === 3 && p.dmgToTarget < 12,
+  breakHall: (p) => p.shattered && p.volleys === 0,
   oneBite: (p) => p.dmgToTarget === 10,
   bolt: (p) => p.strikes > 0,
   quiet: (p) => p.strikes === 0,
