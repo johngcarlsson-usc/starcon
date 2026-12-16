@@ -160,6 +160,7 @@ def parse():
     p.add_argument("--ship-b", default="spael", help="code(s), comma separated, or 'all'")
     p.add_argument("--difficulty", default="medium")
     p.add_argument("--selfplay", action="store_true")
+    p.add_argument("--no-mirror", action="store_true", help="never pair a ship against its own class")
     p.add_argument("--p-latest", type=float, default=0.5)
     p.add_argument("--p-builtin", type=float, default=0.1)
     p.add_argument("--pool-every", type=int, default=50)
@@ -244,7 +245,9 @@ def main():
     def reset_msg(i):
         opp[i] = pick_opponent()
         shaping = args.shaping * max(0.0, 1.0 - progress["total"] / max(args.shaping_until * args.steps, 1.0))
-        return {"cmd": "reset", "ship_a": random.choice(ships_a), "ship_b": random.choice(ships_b),
+        a = random.choice(ships_a)
+        b_choices = [s for s in ships_b if s != a] if args.no_mirror else ships_b
+        return {"cmd": "reset", "ship_a": a, "ship_b": random.choice(b_choices or ships_b),
                 "seed": random.getrandbits(32), "opponent": "builtin_ai" if opp[i] is None else "external",
                 "difficulty": args.difficulty, "ticks_per_step": args.ticks_per_step,
                 "arena_half": args.arena_half, "max_ticks": int(args.max_seconds * 64), "draw_penalty": args.draw_penalty,
