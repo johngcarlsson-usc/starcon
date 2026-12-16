@@ -119,12 +119,22 @@ fn tick_orz_gunner(
     let target = ships
         .iter()
         .filter(|(e, s, ..)| *e != p1 && s.player_slot != slot)
-        .map(|(_, s, p, ..)| {
+        .map(|(_, s, p, _, v, _)| {
             let d = crate::physics::min_image(p.0 - pos);
-            (d.length_squared(), s.player_slot, crate::rng::ship_key(s.player_slot, p.0), d)
+            (d.length_squared(), s.player_slot, crate::rng::ship_key(s.player_slot, p.0), d, v.0)
         })
         .min_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)).then(a.2.cmp(&b.2)))
-        .map(|t| t.3);
+        // Lead the target: rounds inherit the Orz's velocity, so in the
+        // Orz's frame they fly at SHOT_SPEED and the target moves at its
+        // velocity relative to the Orz. Aim where they'd meet (first
+        // order); with no solution, aim straight at it.
+        .map(|t| {
+            let (d, rel_v) = (t.3, t.4 - vel);
+            match super::intercept_time(d, rel_v, SHOT_SPEED) {
+                Some(time) if time < SHOT_LIFE => d + rel_v * time,
+                _ => d,
+            }
+        });
     if let Some(d) = target {
         // Heading convention: forward = (-sin h, cos h).
         let want = (-d.x).atan2(d.y);
