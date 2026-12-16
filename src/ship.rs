@@ -3942,6 +3942,13 @@ impl Plugin for ShipPlugin {
             .init_resource::<AngularControlOverride>()
             .init_resource::<PowerUpSpawner>()
             .add_message::<PowerUpPicked>()
+            .add_systems(
+                FixedPreUpdate,
+                archon_spiral_contacts
+                    .before(PhysicsSystems::First)
+                    .run_if(crate::netcode::role_is_authoritative)
+                    .run_if(in_state(crate::AppState::InMatch)),
+            )
             .add_systems(Update, (class_picker_input, cycle_angular_override))
             .add_systems(Update, (spawn_boss_hp_bars, update_boss_hp_bars))
             // EMP control-jam enforcement: clear the jammed bits right
@@ -11261,7 +11268,17 @@ fn tick_tauar_primary(
         // already-drawn muzzle jitter so no extra RNG is consumed; the
         // glow_ copies carry the additive art's luminance as alpha.
         let variant = (((rx + 12.0) * 7.0) as u32) % 4;
+        // Archon pellets cross each other repeatedly. Same-side shots pass
+        // through, so exclude those sensor pairs before Avian queues contacts.
+        // A pellet can expire between contact generation and hit handling.
+        let mut layers = projectile_layers(ship.player_slot);
+        layers.filters.remove(layers.memberships);
+        if use_special {
+            // Ship contacts for the repositioned pellets are emitted below.
+            layers.filters.remove(0b1111u32 << 1);
+        }
         let mut ec = commands.spawn((
+            layers,
             Projectile { owner: entity, damage, lifetime: shot_life },
             anim_shot(&assets, &format!("ships/tauar/sprites/glow_a{variant}_"), 0, 20, shot_life / 20.0, true),
             ShotUpright,
@@ -11305,6 +11322,39 @@ pub struct ArchonSpiral {
     pub div: f32,
     pub old_range: f32,
     pub speed: f32,
+}
+
+/// Spiral pellets are repositioned every tick. On rollback, rebuilding
+/// Avian's contact cache can shift a sensor entry by a tick. Test the
+/// actual hulls at the start of the physics step and use the usual hit
+/// handler for shields, sap, damage and removal. Leave rock and shot
+/// interactions on the normal path.
+fn archon_spiral_contacts(
+    shots: Query<(Entity, &ArchonSpiral, &Position, &Rotation, &Collider), Without<ColliderDisabled>>,
+    ships: Query<(Entity, &Ship, &Position, &Rotation, &Collider, &CollisionLayers), Without<ColliderDisabled>>,
+    mut contacts: MessageWriter<CollisionStart>,
+) {
+    if shots.is_empty() { return; }
+    let mut hits = Vec::new();
+    for (e, spiral, p, r, collider) in &shots {
+        let Ok((_, owner, ..)) = ships.get(spiral.owner) else { continue };
+        let layers = projectile_layers(owner.player_slot);
+        for (target, ship, q, facing, hull, mask) in &ships {
+            if !hostile(owner.player_slot, ship.player_slot) || !layers.interacts_with(*mask) {
+                continue;
+            }
+            if crate::physics::hull_gap(collider, p.0, *r, hull, q.0, *facing) == Some(0.0) {
+                hits.push(((ship.player_slot, crate::rng::ship_key(ship.player_slot, q.0),
+                    crate::rng::ship_key(owner.player_slot, p.0)), e, target));
+            }
+        }
+    }
+    hits.sort_by_key(|h| h.0);
+    for (_, e, target) in hits {
+        contacts.write(CollisionStart {
+            collider1: e, collider2: target, body1: Some(e), body2: Some(target),
+        });
+    }
 }
 
 /// Drive the Archon special pellets' spiral around their firer.
