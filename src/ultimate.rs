@@ -61,6 +61,7 @@ mod shofixti;
 mod zfp;
 mod ilwrath;
 mod supox;
+mod utwig;
 
 /// One sim tick in seconds (`crate::rollback::SIM_DT`, 1/64 s).
 const DT: f32 = 1.0 / 64.0;
@@ -202,6 +203,8 @@ pub struct UltimateState {
     pub ilw_jumps: u32,
     /// Supox bloom: volleys fired so far.
     pub sup_volleys: u32,
+    /// Utwig shield: damage absorbed so far.
+    pub utw_absorbed: i32,
     /// Snapshot of the Thraddash ship's pre-ultimate `speed_max`
     /// in `ShipPhysicsDerived`. Restored on cinematic exit.
     pub thraddash_orig_speed_max: Option<f32>,
@@ -510,6 +513,8 @@ pub enum UltimateVariant {
     Supox,
     Syreen,
     Androsynth,
+    /// Utwig: Ultron Discharge — a giant absorbing shield, then a
+    /// beam scaled by what it soaked up (see `utwig`).
     Utwig,
     /// Zoq-Fot-Pik: frog's tongue — grabs the opponent, swallows it,
     /// swells up and spits it at the planet (see `zfp`).
@@ -671,6 +676,11 @@ pub enum UltimatePhase {
     SupVolley,
     /// Unpaused. The copies collapse back into the Blade.
     SupCollapse,
+    // ---- Utwig ultron discharge ----
+    /// Unpaused. The giant shield soaks up all incoming fire.
+    UtwShield,
+    /// Unpaused. The discharge beam, scaled by what was absorbed.
+    UtwBeam,
     // ---- Mycon plasma hurricane ----
     /// Paused. Eight plasmoids spawn orbiting the ship in a
     /// tightening spiral, glowing brighter as they close in.
@@ -706,7 +716,7 @@ pub enum UltimatePhase {
     AlaryGrowing,
     /// Unpaused. Cinematic-only finale shared by the placeholder
     /// variants (`Vux`, `Syreen`, `Androsynth`,
-    /// `Utwig`, `Melnorme`). No spawns, no damage — the portrait has
+    /// `Melnorme`). No spawns, no damage — the portrait has
     /// already faded out at the end of zoom-out, so this is just
     /// a short tail where time has resumed and the cinematic
     /// settles back into normal play before exiting.
@@ -902,6 +912,7 @@ impl Plugin for UltimatePlugin {
         zfp::build(app);
         ilwrath::build(app);
         supox::build(app);
+        utwig::build(app);
         app.add_plugins((
             Material2dPlugin::<PortraitMaterial>::default(),
             Material2dPlugin::<GlowMaterial>::default(),
@@ -1534,6 +1545,8 @@ fn phase_total_s(phase: UltimatePhase) -> f32 {
         SupBloom => supox::SUP_BLOOM_S,
         SupVolley => supox::SUP_VOLLEY_S,
         SupCollapse => supox::SUP_COLLAPSE_S,
+        UtwShield => utwig::UTW_SHIELD_S,
+        UtwBeam => utwig::UTW_BEAM_S,
         MyconGathering => MYCON_GATHER_S,
         MyconHurricane => MYCON_HURRICANE_S,
         ThraddashIgniting => THRADDASH_IGNITE_S,
@@ -1583,6 +1596,7 @@ fn next_phase(phase: UltimatePhase, variant: UltimateVariant) -> Option<Ultimate
         (P::DramaticZoomOut, V::ZoqFotPik) => P::ZfpLash,
         (P::DramaticZoomOut, V::Ilwrath) => P::IlwWeb,
         (P::DramaticZoomOut, V::Supox) => P::SupBloom,
+        (P::DramaticZoomOut, V::Utwig) => P::UtwShield,
         // Placeholder variants: hand off to the shared
         // cinematic-only finale.
         (
@@ -1590,7 +1604,6 @@ fn next_phase(phase: UltimatePhase, variant: UltimateVariant) -> Option<Ultimate
             V::Vux
             | V::Syreen
             | V::Androsynth
-            | V::Utwig
             | V::Melnorme,
         ) => P::GenericFlourish,
         (P::EarthlingCharging, _) => P::EarthlingStretching,
@@ -1619,6 +1632,7 @@ fn next_phase(phase: UltimatePhase, variant: UltimateVariant) -> Option<Ultimate
         (P::IlwWeb, _) => P::IlwTighten,
         (P::SupBloom, _) => P::SupVolley,
         (P::SupVolley, _) => P::SupCollapse,
+        (P::UtwShield, _) => P::UtwBeam,
         (P::MyconGathering, _) => P::MyconHurricane,
         (P::ThraddashIgniting, _) => P::ThraddashBurning,
         (P::ChmmrCharging, _) => P::ChmmrVolley,

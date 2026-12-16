@@ -10,6 +10,8 @@
 //   style 3  targeting line (Kohr-Ah).
 //   style 5  spinning hub ring (Druuge wheel): a glowing band with
 //            sparks running round it; params2.w = the wheel angle.
+//   style 7  prismatic column (Utwig discharge): white core, pale blue
+//            body, rainbow fringes shimmering along the edges.
 //   style 4  antimatter cone (Umgah): the Drone's primary cone grown huge —
 //            opening from params2.w (muzzle) to params2.y (far end) of the
 //            quad half-width, glittering static like the primary, violet
@@ -222,6 +224,32 @@ fn teardrop(along: f32, x: f32) -> vec3<f32> {
     return b.edge.rgb * body * (1.0 - 0.5 * k) + b.mid.rgb * body * (1.0 - k) * 1.3 + b.core.rgb * core * 2.4;
 }
 
+fn hue(h: f32) -> vec3<f32> {
+    let k = vec3<f32>(0.0, 2.0 / 3.0, 1.0 / 3.0);
+    return clamp(abs(fract(vec3<f32>(h) + k) * 6.0 - 3.0) - 1.0, vec3<f32>(0.0), vec3<f32>(1.0));
+}
+
+fn prism(along: f32, x: f32) -> vec3<f32> {
+    let t = b.params.x;
+    let s = along * b.params.w;
+    let r = b.params2.y * (0.95 + 0.06 * sin(s * 3.0 - t * 25.0));
+    let d = abs(x) / r;
+    // A thin white-hot core inside a clearly blue body, so it never reads
+    // as a flat white bar.
+    let core = exp(-d * d * 22.0);
+    let body = exp(-d * d * 1.8);
+    let blue = vec3<f32>(0.25, 0.55, 1.0);
+    // Rainbow fringe just outside the body, hues drifting along the beam.
+    let fringe = exp(-pow((d - 1.0) / 0.35, 2.0));
+    let rainbow = hue(fract(x * 0.7 + s * 0.12 - t * 1.2));
+    let sheen = pow(noise(vec2<f32>(x * 9.0, s * 1.5 - t * 14.0)), 3.0) * body;
+    let bands = 0.75 + 0.25 * sin(s * 2.0 - t * 30.0);
+    let tip = 1.0 - smoothstep(0.85, 1.0, along);
+    let col = blue * body * 0.55 * bands + b.core.rgb * (core * 0.9 + sheen * 0.35) + rainbow * fringe * 0.8
+        + blue * exp(-x * x * 6.0) * 0.12 + b.core.rgb * b.params2.z * core * 0.6;
+    return col * tip * 0.6;
+}
+
 @fragment
 fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let style = b.params.z;
@@ -240,6 +268,8 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         col = flare(in.uv);
     } else if (style < 3.5) {
         col = lockline(along, x);
+    } else if (style > 6.5) {
+        col = prism(along, x) * smoothstep(1.0, 0.7, abs(x)) * smoothstep(0.0, 0.02, along);
     } else if (style > 5.5) {
         col = teardrop(along, x) * smoothstep(1.0, 0.92, abs(x));
     } else if (style > 4.5) {
