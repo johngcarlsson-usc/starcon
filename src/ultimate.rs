@@ -58,6 +58,7 @@ mod hypers;
 mod orz;
 mod druuge;
 mod shofixti;
+mod zfp;
 
 /// One sim tick in seconds (`crate::rollback::SIM_DT`, 1/64 s).
 const DT: f32 = 1.0 / 64.0;
@@ -184,6 +185,14 @@ pub struct UltimateState {
     pub shosc_ctrl: Vec2,
     pub shosc_to: Vec2,
     pub shosc_planet: Option<Entity>,
+    /// Zoq-Fot-Pik tongue: the swallowed ship, the tongue's length and
+    /// direction, where the victim was grabbed (offset from the mouth),
+    /// and whether it has been spat out.
+    pub zfp_victim: Option<Entity>,
+    pub zfp_len: f32,
+    pub zfp_dir: Vec2,
+    pub zfp_grab: Vec2,
+    pub zfp_released: bool,
     /// Snapshot of the Thraddash ship's pre-ultimate `speed_max`
     /// in `ShipPhysicsDerived`. Restored on cinematic exit.
     pub thraddash_orig_speed_max: Option<f32>,
@@ -489,6 +498,8 @@ pub enum UltimateVariant {
     Syreen,
     Androsynth,
     Utwig,
+    /// Zoq-Fot-Pik: frog's tongue — grabs the opponent, swallows it,
+    /// swells up and spits it at the planet (see `zfp`).
     ZoqFotPik,
     /// Orz: half barrel roll to a silver underside whose turret tracks
     /// the nearest opponent and fires as a machine gun while the pilot
@@ -624,6 +635,17 @@ pub enum UltimatePhase {
     /// Unpaused. Free flight; the silver turret auto-fires. Rolls back
     /// upright at the end.
     OrzGunner,
+    // ---- Zoq-Fot-Pik frog's tongue ----
+    /// Unpaused. The tongue lashes out and sticks to an enemy.
+    ZfpLash,
+    /// Unpaused. The enemy is reeled in to the mouth.
+    ZfpReel,
+    /// Unpaused. The gulp: the Stinger swells.
+    ZfpGulp,
+    /// Unpaused. The enemy is inside, taking damage.
+    ZfpHold,
+    /// Unpaused. Spat out at the planet.
+    ZfpSpit,
     // ---- Mycon plasma hurricane ----
     /// Paused. Eight plasmoids spawn orbiting the ship in a
     /// tightening spiral, glowing brighter as they close in.
@@ -659,7 +681,7 @@ pub enum UltimatePhase {
     AlaryGrowing,
     /// Unpaused. Cinematic-only finale shared by the placeholder
     /// variants (`Ilwrath`, `Vux`, `Supox`, `Syreen`, `Androsynth`,
-    /// `Utwig`, `ZoqFotPik`, `Melnorme`). No spawns, no damage — the portrait has
+    /// `Utwig`, `Melnorme`). No spawns, no damage — the portrait has
     /// already faded out at the end of zoom-out, so this is just
     /// a short tail where time has resumed and the cinematic
     /// settles back into normal play before exiting.
@@ -852,6 +874,7 @@ impl Plugin for UltimatePlugin {
         orz::build(app);
         druuge::build(app);
         shofixti::build(app);
+        zfp::build(app);
         app.add_plugins((
             Material2dPlugin::<PortraitMaterial>::default(),
             Material2dPlugin::<GlowMaterial>::default(),
@@ -1474,6 +1497,11 @@ fn phase_total_s(phase: UltimatePhase) -> f32 {
         UmgahBlast => hypers::UMGAH.beam_s,
         OrzRoll => orz::ORZ_ROLL_PHASE_S,
         OrzGunner => orz::ORZ_GUN_S,
+        ZfpLash => zfp::ZFP_LASH_S,
+        ZfpReel => zfp::ZFP_REEL_S,
+        ZfpGulp => zfp::ZFP_GULP_S,
+        ZfpHold => zfp::ZFP_HOLD_S,
+        ZfpSpit => zfp::ZFP_SPIT_S,
         MyconGathering => MYCON_GATHER_S,
         MyconHurricane => MYCON_HURRICANE_S,
         ThraddashIgniting => THRADDASH_IGNITE_S,
@@ -1520,6 +1548,7 @@ fn next_phase(phase: UltimatePhase, variant: UltimateVariant) -> Option<Ultimate
         (P::DramaticZoomOut, V::KzerZa) => P::KzerZaCharging,
         (P::DramaticZoomOut, V::Umgah) => P::UmgahCharging,
         (P::DramaticZoomOut, V::Orz) => P::OrzRoll,
+        (P::DramaticZoomOut, V::ZoqFotPik) => P::ZfpLash,
         // Placeholder variants: hand off to the shared
         // cinematic-only finale.
         (
@@ -1530,7 +1559,6 @@ fn next_phase(phase: UltimatePhase, variant: UltimateVariant) -> Option<Ultimate
             | V::Syreen
             | V::Androsynth
             | V::Utwig
-            | V::ZoqFotPik
             | V::Melnorme,
         ) => P::GenericFlourish,
         (P::EarthlingCharging, _) => P::EarthlingStretching,
@@ -1552,6 +1580,10 @@ fn next_phase(phase: UltimatePhase, variant: UltimateVariant) -> Option<Ultimate
         (P::KzerZaCharging, _) => P::KzerZaBeam,
         (P::UmgahCharging, _) => P::UmgahBlast,
         (P::OrzRoll, _) => P::OrzGunner,
+        (P::ZfpLash, _) => P::ZfpReel,
+        (P::ZfpReel, _) => P::ZfpGulp,
+        (P::ZfpGulp, _) => P::ZfpHold,
+        (P::ZfpHold, _) => P::ZfpSpit,
         (P::MyconGathering, _) => P::MyconHurricane,
         (P::ThraddashIgniting, _) => P::ThraddashBurning,
         (P::ChmmrCharging, _) => P::ChmmrVolley,
@@ -1574,6 +1606,7 @@ fn needs_lock(variant: UltimateVariant) -> bool {
             | UltimateVariant::Mmrnmhrm
             | UltimateVariant::Thraddash
             | UltimateVariant::Orz
+            | UltimateVariant::ZoqFotPik
     )
 }
 
@@ -1781,6 +1814,8 @@ fn advance_ultimate(
 fn exit_cinematic(state: &mut UltimateState, commands: &mut Commands) {
     debug!("ultimate: exit variant={:?} phase={:?}", state.variant, state.phase);
     let variant = state.variant;
+    // A swallowed ship pops back out, whatever ended the combo.
+    zfp::release_on_exit(state, commands);
     if let Some(p1) = state.player_entity {
         if let Ok(mut e) = commands.get_entity(p1) {
             e.try_remove::<HyperActive>();
@@ -5457,6 +5492,7 @@ mod split_conflict_tests {
 pub(crate) fn register_rollback(app: &mut App) {
     use crate::rollback::RollbackAppExt;
     shofixti::register_rollback(app);
+    zfp::register_rollback(app);
     app
         .rollback_resource::<UltimateState>()
         .rollback_resource::<ChmmrSwarm>()
