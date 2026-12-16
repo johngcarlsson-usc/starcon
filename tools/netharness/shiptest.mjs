@@ -178,7 +178,7 @@ function verdict(r) {
 }
 
 function jobsFor(code) {
-  if (args.noscen) return [{ code, label: code, opt: '', target: TARGET, expect: null }];
+  if (args.noscen) return [{ code, label: code, opt: args.opt ?? '', target: TARGET, expect: null }];
   const s = SCENARIOS[code];
   const list = s ? (Array.isArray(s) ? s : [s]) : [{ expect: DEFAULT_EXPECT }];
   return list.map((x, i) => ({
