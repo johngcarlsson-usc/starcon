@@ -17,7 +17,7 @@ it is summarised at the end.
 - **Netcode:** rollback is the default online mode, verified by SyncTest and the two-browser
   harness (`tools/netharness/`). The older host-authoritative snapshot mode remains behind
   `?net=host`.
-- **Hyper combos** now cover the SC1/SC2 roster, the Alary, and the Tau Archon, Bomber, EMP, T-Storm and Leviathan.
+- **Hyper combos** now cover the SC1/SC2 roster, the Alary, and the Tau Archon, Bomber, EMP, T-Storm, Leviathan and Hunter.
   The other ships use the Arilou blade. See `docs/HYPER_COMBOS.md`.
 - **AI:** scripted pilots (Easy / Medium / Hard) and a Trained tier flown by RL policies
   (`docs/AI_TRAINING.md`).
