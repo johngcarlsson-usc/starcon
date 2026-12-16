@@ -66,6 +66,7 @@ mod syreen;
 mod vux;
 mod melnorme;
 mod androsynth;
+mod mycon;
 
 /// One sim tick in seconds (`crate::rollback::SIM_DT`, 1/64 s).
 const DT: f32 = 1.0 / 64.0;
@@ -228,6 +229,11 @@ pub struct UltimateState {
     pub and_alive: u32,
     pub and_cd: u32,
     pub and_pops: u32,
+    /// Mycon volcano: where the spore was fired from, the vent (the
+    /// planet's centre, or the Podship) and the planet's radius.
+    pub myc_from: Vec2,
+    pub myc_vent: Vec2,
+    pub myc_radius: f32,
     /// Snapshot of the Thraddash ship's pre-ultimate `speed_max`
     /// in `ShipPhysicsDerived`. Restored on cinematic exit.
     pub thraddash_orig_speed_max: Option<f32>,
@@ -496,9 +502,8 @@ pub enum UltimateVariant {
     /// Marauder has laid, plus eight more that burst out of its hull,
     /// glows hot and is then flung at the enemy at high speed.
     KohrAh,
-    /// Mycon: Plasma Hurricane. Eight plasmoids orbit the Podship
-    /// in a tightening spiral during the buildup, then launch as
-    /// homing seekers in a synchronized swarm.
+    /// Mycon: Volcanic World — a spore turns the planet volcanic and it
+    /// erupts lava at the opponent (see `mycon`).
     Mycon,
     /// Thraddash: Afterburner Inferno. Speed cap quintuples for
     /// a brief duration and the exhaust trail behind the Torch
@@ -734,13 +739,11 @@ pub enum UltimatePhase {
     AndCloud,
     /// Unpaused. The comet pinballs through the bubbles.
     AndPinball,
-    // ---- Mycon plasma hurricane ----
-    /// Paused. Eight plasmoids spawn orbiting the ship in a
-    /// tightening spiral, glowing brighter as they close in.
-    MyconGathering,
-    /// Unpaused. The orbiting plasmoids release as homing
-    /// seekers, locking the nearest enemy and pursuing.
-    MyconHurricane,
+    // ---- Mycon volcanic world ----
+    /// Unpaused. The spore flies into the planet.
+    MycSpore,
+    /// Unpaused. The planet erupts lava at the opponent.
+    MycErupt,
     // ---- Thraddash afterburner ----
     /// Paused for a brief moment as the engine ignites — visual
     /// flare-up, no damage yet.
@@ -969,6 +972,7 @@ impl Plugin for UltimatePlugin {
         vux::build(app);
         melnorme::build(app);
         androsynth::build(app);
+        mycon::build(app);
         app.add_plugins((
             Material2dPlugin::<PortraitMaterial>::default(),
             Material2dPlugin::<GlowMaterial>::default(),
@@ -1001,7 +1005,6 @@ impl Plugin for UltimatePlugin {
                     tick_earthling_charge,
                     tick_yehat_summon,
                     tick_slylandro_storm,
-                    tick_mycon_gather,
                     tick_chmmr_swarm,
                     tick_alary_grow,
                 ),
@@ -1028,7 +1031,6 @@ impl Plugin for UltimatePlugin {
                 tick_pkunk_clones,
                 handle_slylandro_asteroid_hits,
                 tick_slylandro_launched,
-                tick_mycon_release,
                 tick_yehat_orb,
             )
                 .run_if(crate::netcode::role_is_authoritative),
@@ -1319,13 +1321,6 @@ const MMRXF_MISSILE_CHILD_COUNT: usize = 5;
 const KOHRAH_SHARPEN_S: f32 = hypers::KOHRAH_SHARPEN_S;
 const KOHRAH_SLAUGHTER_S: f32 = hypers::KOHRAH_SLAUGHTER_S;
 
-// -- Mycon Plasma Hurricane --
-const MYCON_GATHER_S: f32 = 0.95;
-const MYCON_HURRICANE_S: f32 = 3.5;
-const MYCON_ORB_COUNT: usize = 8;
-/// Final orbit radius at the end of MyconGathering, before release.
-const MYCON_ORBIT_R: f32 = 140.0;
-
 // -- Thraddash Afterburner Inferno --
 const THRADDASH_IGNITE_S: f32 = 0.40;
 const THRADDASH_BURN_S: f32 = 4.5;
@@ -1543,7 +1538,6 @@ pub fn phase_freezes(phase: UltimatePhase) -> bool {
             | KzerZaCharging
             | UmgahCharging
             | OrzRoll
-            | MyconGathering
             | ThraddashIgniting
             | ChmmrCharging
             // Time stays frozen while the swarm's lasers fire.
@@ -1613,8 +1607,8 @@ fn phase_total_s(phase: UltimatePhase) -> f32 {
         MelBall => melnorme::MEL_BALL_S,
         AndCloud => androsynth::AND_CLOUD_S,
         AndPinball => androsynth::AND_PINBALL_S,
-        MyconGathering => MYCON_GATHER_S,
-        MyconHurricane => MYCON_HURRICANE_S,
+        MycSpore => mycon::MYC_SPORE_S,
+        MycErupt => mycon::MYC_ERUPT_S,
         ThraddashIgniting => THRADDASH_IGNITE_S,
         ThraddashBurning => THRADDASH_BURN_S,
         ChmmrCharging => CHMMR_CHARGE_S,
@@ -1652,7 +1646,7 @@ fn next_phase(phase: UltimatePhase, variant: UltimateVariant) -> Option<Ultimate
         (P::DramaticZoomOut, V::Mmrnmhrm) => P::MmrxfTransform,
         (P::DramaticZoomOut, V::Druuge) => P::DruugeCharging,
         (P::DramaticZoomOut, V::KohrAh) => P::KohrAhSharpening,
-        (P::DramaticZoomOut, V::Mycon) => P::MyconGathering,
+        (P::DramaticZoomOut, V::Mycon) => P::MycSpore,
         (P::DramaticZoomOut, V::Thraddash) => P::ThraddashIgniting,
         (P::DramaticZoomOut, V::Chmmr) => P::ChmmrCharging,
         (P::DramaticZoomOut, V::Alary) => P::AlaryGrowing,
@@ -1699,7 +1693,7 @@ fn next_phase(phase: UltimatePhase, variant: UltimateVariant) -> Option<Ultimate
         (P::VuxChase, _) => P::VuxInfest,
         (P::MelCharge, _) => P::MelBall,
         (P::AndCloud, _) => P::AndPinball,
-        (P::MyconGathering, _) => P::MyconHurricane,
+        (P::MycSpore, _) => P::MycErupt,
         (P::ThraddashIgniting, _) => P::ThraddashBurning,
         (P::ChmmrCharging, _) => P::ChmmrVolley,
         // Final phases (and anything unexpected): exit.
@@ -1725,6 +1719,7 @@ fn needs_lock(variant: UltimateVariant) -> bool {
             | UltimateVariant::Supox
             | UltimateVariant::Vux
             | UltimateVariant::Melnorme
+            | UltimateVariant::Mycon
     )
 }
 
@@ -4709,137 +4704,7 @@ pub fn tick_mmrxf_split_missiles(
 
 // The Kohr-Ah combo (blade sweep + launch) lives in `hypers`.
 
-// ----------------------------------------------------------------
-// Mycon — Plasma Hurricane
-// ----------------------------------------------------------------
-
-/// MyconGathering (sim, `UltimateSim` — the gather is frozen): on the
-/// first tick spawn MYCON_ORB_COUNT orbs around the ship at a wide
-/// radius, then spiral them in to MYCON_ORBIT_R. On the move to
-/// MyconHurricane the orbs become homing projectiles
-/// (`tick_mycon_release`).
-fn tick_mycon_gather(
-    mut state: ResMut<UltimateState>,
-    mut commands: Commands,
-    assets: Res<AssetServer>,
-    ships: Query<&Position, With<crate::ship::Ship>>,
-    mut orbs: Query<(&mut MyconOrbit, &mut Transform), Without<crate::ship::Ship>>,
-) {
-    if state.variant != UltimateVariant::Mycon || state.phase != UltimatePhase::MyconGathering {
-        return;
-    }
-    let Some(p1) = state.player_entity else { return };
-    let Ok(pos) = ships.get(p1) else { return };
-    let world = pos.0;
-    let start_r = MYCON_ORBIT_R * 2.4;
-
-    // First tick of the gather: spawn the orbs.
-    if state.phase_ticks == 0 {
-        for i in 0..MYCON_ORB_COUNT {
-            let theta = (i as f32) * std::f32::consts::TAU / MYCON_ORB_COUNT as f32;
-            let p = world + Vec2::new(theta.cos(), theta.sin()) * start_r;
-            let id = commands
-                .spawn((
-                    MyconOrbit {
-                        owner: p1,
-                        theta,
-                        // Counter-clockwise sweep at a brisk rate.
-                        omega: 3.0,
-                        pos: p,
-                    },
-                    Sprite {
-                        image: assets.load("ships/mycpo/sprites/shot_a01.png"),
-                        color: Color::srgba(0.85, 0.45, 1.0, 1.0),
-                        custom_size: Some(Vec2::splat(28.0)),
-                        ..default()
-                    },
-                    Transform::from_translation(p.extend(0.4)),
-                ))
-                .id();
-            state.mycon_orbs.push(id);
-        }
-        return;
-    }
-
-    // Spiral in: advance each orb's angle and tighten the radius from
-    // 2.4× down to MYCON_ORBIT_R by the end of the gather. The ship is
-    // the orbit centre.
-    let tighten = ((state.phase_ticks + 1) as f32 / phase_total_ticks(state.phase) as f32).clamp(0.0, 1.0);
-    let r = start_r * (1.0 - tighten) + MYCON_ORBIT_R * tighten;
-    for &e in &state.mycon_orbs {
-        let Ok((mut orb, mut xf)) = orbs.get_mut(e) else { continue };
-        orb.theta += orb.omega * DT;
-        orb.pos = world + Vec2::new(orb.theta.cos(), orb.theta.sin()) * r;
-        xf.translation = orb.pos.extend(0.4);
-    }
-}
-
-/// On the first tick of MyconHurricane, convert each orb entity
-/// into a homing projectile. We rebuild the entity rather than
-/// patch components because the orbs were spawned as visuals (no
-/// Projectile / Homing / collider). Despawn the visual and spawn
-/// a new one with the full projectile bundle at the same place.
-fn tick_mycon_release(
-    mut state: ResMut<UltimateState>,
-    mut commands: Commands,
-    assets: Res<AssetServer>,
-    orbs: Query<&MyconOrbit>,
-) {
-    if state.variant != UltimateVariant::Mycon
-        || state.phase != UltimatePhase::MyconHurricane
-        || state.phase_ticks != 0
-    {
-        return;
-    }
-    let Some(p1) = state.player_entity else { return };
-    let speed = 110.0 * crate::ship::SC2_VEL_SCALE;
-    for e in std::mem::take(&mut state.mycon_orbs) {
-        let Ok(orb) = orbs.get(e) else { continue };
-        if orb.owner != p1 {
-            continue;
-        }
-        let pos2 = orb.pos;
-        // Initial velocity: tangent to the orbit (perpendicular
-        // to the radial direction), giving the swarm a brief
-        // outward spiral before the homing kicks in.
-        let radial = Vec2::new(orb.theta.cos(), orb.theta.sin());
-        let tangent = Vec2::new(-radial.y, radial.x);
-        let init_dir = (tangent + radial * 0.5).normalize_or_zero();
-        let init_angle = init_dir.y.atan2(init_dir.x) - std::f32::consts::FRAC_PI_2;
-        if let Ok(mut ec) = commands.get_entity(e) {
-            ec.sim_despawn();
-        }
-        commands.spawn((
-            crate::ship::Projectile {
-                owner: p1,
-                damage: 5,
-                lifetime: 4.0,
-            },
-            crate::ship::Homing {
-                target: None,
-                turn_rate: crate::ship::sc2_turning(3.0),
-            },
-            Sprite {
-                image: assets.load("ships/mycpo/sprites/shot_a01.png"),
-                color: Color::srgba(0.95, 0.50, 1.0, 1.0),
-                custom_size: Some(Vec2::splat(32.0)),
-                ..default()
-            },
-            Transform::from_translation(pos2.extend(0.5)),
-            RigidBody::Dynamic,
-            Collider::circle(14.0),
-            Sensor,
-            Mass(0.5),
-            Position(pos2),
-            Rotation::radians(init_angle),
-            LinearVelocity(init_dir * speed),
-            AngularVelocity::ZERO,
-            LinearDamping(0.0),
-            AngularDamping(0.0),
-            CollisionEventsEnabled,
-        ));
-    }
-}
+// The Mycon combo (Volcanic World) lives in `mycon`.
 
 // ----------------------------------------------------------------
 // Thraddash — Afterburner Inferno
