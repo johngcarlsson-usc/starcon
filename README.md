@@ -1,133 +1,140 @@
 # Starcon
 
-A modern, from-scratch rewrite of [Star Control: TimeWarp / TW-Light](https://sourceforge.net/projects/timewarp/) —
-a fan-made Star Control 2 "Super Melee" combat game. The original is C++/Allegro 4
-and difficult to build on modern systems. This rewrite uses **Rust + Bevy + Avian + GGRS**
-for proper rollback netcode out of the gate, with angular momentum and exotic-mechanic
-extensibility baked in from the start.
+A fan-made space melee in the spirit of Star Control 2's Super Melee and its fan sequel
+[Star Control: TimeWarp / TW-Light](https://sourceforge.net/projects/timewarp/), rebuilt
+from scratch in **Rust + Bevy 0.18 + Avian2d**, with **rollback netcode** for online play.
+It runs natively and in the browser.
 
-## Status
+**Play it:** <https://johngcarlsson-usc.github.io/starcon/>
 
-Playable local 1v1 with two of six classes implemented for combat. Architecture
-seams in place for: rollback netcode, time-bending mechanics, ship-class plugin
-behaviour, joint-based physics (chains, satellites). See `docs/ROADMAP.md` for
-milestone progress and `docs/EXTENSIBILITY.md` for the recipe to add a new ship.
+Contributors (human or AI): start with **[CLAUDE.md](CLAUDE.md)**. More notes are in
+[`docs/`](docs/).
 
-## Stack
+## Features
 
-| Concern    | Choice                              | Why                                                                       |
-| ---------- | ----------------------------------- | ------------------------------------------------------------------------- |
-| Engine     | Bevy 0.18                           | ECS, hot iteration, native + WASM, mature stable                          |
-| Physics    | Avian 2D (XPBD)                     | Modern Bevy-native, real angular momentum, joints (chains/tethers), CCD   |
-| Netcode    | GGRS via `bevy_ggrs` + `bevy_matchbox` | Rollback (the gold standard for twitch combat); WebRTC P2P for free       |
-| Tick rate  | 60 Hz fixed                         | Deterministic stepping required for rollback                              |
-| Targets    | Linux / macOS / Windows / Web (WASM) | One netcode path across all platforms                                     |
+### Ships
 
-## Running
+- **153 ships**, ported weapon by weapon from the TW-Light 0.5 C++ source and its `.ini` stat
+  sheets (vendored in `reference/tw-light/`):
+  - the 25 Star Control 1 and 2 races;
+  - the Star Control 3 ships (Daktaklakpak, Ploxis, K'tang, Vyro-Ingo, Exquivan, Doog,
+    Clairconctlar, Xchagger, Harika/Yorn, Lk, Owa), plus the Herald Eradicator;
+  - over a hundred TimeWarp and TW-Light fan ships (Tau, GeomanNL, orz & Launchpad and many
+    other authors), among them the Rogue Squadron microfighter swarm.
+- The ship selector groups ships by origin (Star Control, Star Control II, Star Control 3,
+  TimeWarp, TW-Light) and splits the big fan lists by author. Each card shows art, cost, stat
+  bars and what the weapons do.
+- **HD or Classic art:** 151 ships have re-rendered HD rotation sets; the original sprites are
+  one setting away. Art never changes hitboxes.
+- Canon-faithful physics: TW-Light rates, battery and recharge, thrust, gravity whips,
+  elastic collisions, shot relativity, shots that collide with and trade armour against shots.
+  An Arena setting picks the original TW-Light map (default) or a larger one.
 
-```sh
-cargo run
-```
+### Modes
 
-First build pulls Bevy + Avian + GGRS, expect ~12 minutes. Incremental rebuilds
-are ~5 seconds.
+| Menu | Modes |
+|---|---|
+| Local | Versus (2 players, one keyboard), Hotseat 3P and 4P free-for-all, Fleet Melee, Boss Co-op, Heist Co-op |
+| Versus AI | Duel, Fleet Melee vs an AI fleet of equal points, Ship Tour (every ship in turn vs random AI), Free-for-all vs three AI, Boss Test, Heist Solo |
+| Online | Quick Match (2-4 players: 1v1 or 3-4 player free-for-all, AI can fill slots), Fleet Melee, Heist Co-op |
+
+- **Fleet Melee:** build a fleet in the team builder; at the start of the match each player
+  with more than one ship picks the opening ship (Super Melee style), then the next ship when
+  one dies. Online, you never see the other player's fleet.
+- **Online:** rollback netcode (GGRS) over WebRTC. Every peer simulates; only inputs travel.
+  Private rooms via invite links (`?room=CODE&join=1`).
+- **Boss Co-op:** players team up against a multi-part capital ship, with power-ups and a
+  radar.
+- **Heist Co-op ("Starbase Vault"):** a three-stage co-op mission (slice a tripwire conduit,
+  crack the armoured Warden turret, haul the payload out under fire). Local or online, any
+  ships, no friendly fire. See [docs/coop-missions.md](docs/coop-missions.md).
+
+### Hyper combos
+
+Every Star Control 1 and 2 ship (plus the Alary battle cruiser) has a **hyper combo**: hold
+the chord (Left + Right + Back) and time freezes, the camera dives onto the ship, the captain's
+portrait and voice fire, then the ship unleashes its signature move: the Ur-Quan fusion column,
+the Shofixti Glory comet that shatters the planet, the Zoq-Fot-Pik tongue that swallows the
+enemy, the Thraddash ring of fire, and more. Combos work online. Ships without their own combo
+use the Arilou blade. See [docs/HYPER_COMBOS.md](docs/HYPER_COMBOS.md).
+
+### AI
+
+Computer captains on **Easy**, **Medium** (about the original default), **Hard**, or
+**Trained**: ships with a reinforcement-learning policy fly it (currently Spathi, Arilou and
+Ur-Quan), and the rest play on Hard. See [docs/AI_TRAINING.md](docs/AI_TRAINING.md).
 
 ## Controls
 
-| Action | Player 1 | Player 2 |
-| ------ | -------- | -------- |
-| Rotate left  | `←`       | `A` |
-| Rotate right | `→`       | `D` |
-| Thrust       | `↑`       | `W` |
-| Fire         | `Z`       | `G` |
-| Special      | `X`       | `H` |
+Default keys (rebind under **Key bindings** in the menu):
 
-### Match flow
+| Action | Player 1 | Player 2 | Player 3 | Player 4 |
+|---|---|---|---|---|
+| Turn left / right | `←` `→` | `A` `D` | `J` `L` | `Num4` `Num6` |
+| Thrust | `↑` | `W` | `I` | `Num8` |
+| Fire | `/` | `Z` | `N` | `Num0` |
+| Special | `.` | `Left Shift` | `M` | `NumEnter` |
+| Hyper combo (hold together) | `←` + `→` + `↓` | `A` + `D` + `S` | `J` + `L` + `K` | `Num4` + `Num6` + `Num2` |
 
-| Key | Action |
-| --- | ------ |
-| `R` | Rematch (only between rounds, after a winner is shown) |
-| `1`–`9`, `0` | Pick P1's class for the next rematch (bank 1) |
-| `F1`–`F10` | Pick P2's class for the next rematch (bank 1) |
-| `Shift` + above | Same key but pick from bank 2 (classes 10–19) |
-| `Ctrl` + above | Pick from bank 3 (classes 20–24) |
-| `[` / `]` | Slow / speed up the entire physics clock (debug) |
-| `\` | Reset time scale to 1.0 |
-| `M` | Cycle angular-control override (off → force Classic → force Inertial → off) |
+Online play uses the Player 1 keys. Touch devices get on-screen controls with a ULT button.
 
-Class index (same number = same ship for both players):
+Other keys: `R` rematch / ready between rounds, `Tab` cycle your ship between rounds, `M` cycle
+steering, `C` camera auto-follow / manual (mouse wheel zooms toward the cursor, right or middle
+drag pans), `F3` collider overlay, `F2` effects panel, `Esc` leave / back.
 
-| # | Class | Note |
-| - | ----- | ---- |
-| 1 / F1  | Earthling Cruiser   | Forward gun, dash special |
-| 2 / F2  | Spathi Eluder       | Fast forward cannon, BUTT (**homing** backward torpedo) special |
-| 3 / F3  | Yehat Terminator    | Twin cannons, energy shield (25% incoming damage) |
-| 4 / F4  | Chmmr Avatar        | Forward laser, brake (placeholder special) |
-| 5 / F5  | Ur-Quan Dreadnought | Heavy bolt, brake (placeholder) |
-| 6 / F6  | Mycon Podship       | **Homing plasmoid**, brake (placeholder) |
-| 7 / F7  | Shofixti Scout      | Fast gun, **Glory Device** AoE suicide blast |
-| 8 / F8  | Arilou Skiff        | Halo shot, perpendicular hyperspace teleport |
-| 9 / F9  | Pkunk Fury          | Fast forward fire, phase-shift invuln (1 s) |
-| 0 / F10 | Ilwrath Avenger     | Flamethrower, cloak invuln (2.5 s) |
-| ⇧+1 / ⇧+F1 | Thraddash Torch    | Forward bolt, afterburner dash |
-| ⇧+2 / ⇧+F2 | VUX Intruder       | **Mass-transferring limpets** (target gets heavier per hit), hit-and-stop brake |
-| ⇧+3 / ⇧+F3 | Supox Blade        | Plasma grenade, direction-aware strafe |
-| ⇧+4 / ⇧+F4 | Kohr-Ah Marauder   | Cleansing flame, **F.R.I.E.D. sawblade ring** (1.5 s AoE) |
-| ⇧+5 / ⇧+F5 | Syreen Penetrator  | Razor shot, siren song (placeholder) |
-| ⇧+6 / ⇧+F6 | Androsynth Guardian| Bubble shot, Blazer-comet long dash |
-| ⇧+7 / ⇧+F7 | Chenjesu Broodhome | Crystal shard, **DOGI minefield** (5 stationary zones) |
-| ⇧+8 / ⇧+F8 | Druuge Mauler      | Heavy cannon **with recoil** (firing pushes you back), ship-jump |
-| ⇧+9 / ⇧+F9 | Utwig Jugger       | Twin prong, 2 s ricochet shield |
-| ⇧+0 / ⇧+F10| Zoq-Fot-Pik Stinger| Tongue lash, taunt-dash |
-| ⌃+1 / ⌃+F1 | Mmrnmhrm X-Form    | Beam shot, transform placeholder |
-| ⌃+2 / ⌃+F2 | Orz Nemesis        | Flex-arm shot, marines (placeholder) |
-| ⌃+3 / ⌃+F3 | Slylandro Probe    | Lightning shot, asteroid harvest (no-op until M5) |
-| ⌃+4 / ⌃+F4 | Umgah Drone        | Cone shot, **anti-grav reverse impulse** |
-| ⌃+5 / ⌃+F5 | Melnorme Trader    | Plasma shot, confusion (placeholder) |
+## Settings
 
-## What's implemented today
+On the title screen (hover a chip for an explanation) and in the in-match gear panel:
 
-- 2D physics via Avian — real mass, angular momentum, impulse-at-contact spin
-- Full canonical SC2 (Ur-Quan Masters) **25-ship roster** with distinct per-class:
-  - **Stats** loaded from `assets/ships/<code>.ini` (legacy TW format)
-  - **Physics tuning** (collider, mass, damping — big ships boat-feel, small ships agile)
-  - **Weapon shape** (direction, speed, lifetime, color — Spathi fires *backwards*!)
-  - **Special ability** (Earcr dash, Spael phase-jump, others placeholder)
-- Projectile + crew + ram damage + win condition + running score + rematch
-- HUD: crew readouts (per slot), centre banner (score + winner)
-- Time-scale debug controls (slow-mo / fast-forward) — extensibility seam for
-  per-region time dilation, per-ship subjective time, and time rewind (see
-  `src/timeflow.rs` docs)
+- **Steering:** Inertial (default: momentum turning, impacts spin you), Classic (canon 64-step
+  turning, no spin), or per-ship.
+- **AI:** Easy, Medium, Hard, Trained.
+- **Ship art:** HD or Classic.
+- **Arena:** Original (TW-Light map, default) or Large.
+- **Touch controls** on or off, and **Key bindings**.
 
-## What isn't yet
+Online, players only meet others with the same Arena and Steering settings.
 
-- Class behaviour: Yehat shield, Chmmr satellites, Ur-Quan fighters, Mycon plasmoid
-- Sound (WAVs are extracted and sitting in `assets/ships/<code>/sounds/`)
-- Netplay (Avian is configured single-threaded for determinism, GGRS plumbing
-  is stubbed)
-- Visual hit feedback (particles, explosions)
-- Authentic SC2 pixel-art rotation on the projectile sprites (currently solid
-  colored squares)
-- Fleet selection screen (currently 1v1 only)
+## Build and run
 
-## Asset salvage
+Native:
 
-`assets/ships/*.ini` and `*.txt` are the original TW-Light per-ship stat files
-and lore — clean text, GPLv2. `assets/ships/<code>/sprites/*.png` are extracted
-from the original Allegro 4 datafiles via `cargo run --bin extract_dat --features tools`
-(see `tools/extract_dat.rs`). PNGs preserve the original magenta-keyed
-transparency converted to RGBA alpha.
+```sh
+cargo run --release
+```
 
-The full canonical SC2 Ur-Quan Masters lineup is in:
+On Linux, Bevy needs the usual ALSA and udev development packages. The first build takes
+several minutes.
 
-  Alliance:  earcr, yehte, shosc, mmrxf, syrpe, chebr, arisk
-  Hierarchy: kzedr, mycpo, spael, vuxin, ilwav, andgu, umgdr
-  SC2-only:  chmav, kohma, druma, orzne, supbl, thrto, utwju,
-             zfpst, pkufu, meltr, slypr
+Browser (wasm):
 
-The remaining ~145 TW-Light user-contributed ships from the legacy
-repository are not in scope for the initial port.
+```sh
+rustup target add wasm32-unknown-unknown
+cargo install wasm-bindgen-cli --version <the wasm-bindgen version in Cargo.lock>
+tools/netharness/build.sh --release        # writes target/netharness-dist/
+npx http-server target/netharness-dist     # or any static file server
+```
 
-## License
+Tests: `cargo test`, plus the browser harnesses in `tools/netharness/` (ship tests, rollback
+SyncTest, two-browser netplay). See [CLAUDE.md](CLAUDE.md#3-testing-and-verification).
 
-GPLv2-or-later, inherited from TW-Light (whose source and assets we draw from).
+Pushes to the deploy branches build the wasm bundle and publish it to GitHub Pages
+(`.github/workflows/web.yml`).
+
+## Documentation
+
+| | |
+|---|---|
+| [CLAUDE.md](CLAUDE.md) | Contributor guide: architecture, determinism rules, testing, workflow |
+| [docs/HYPER_COMBOS.md](docs/HYPER_COMBOS.md) | Hyper combos: system, catalogue, planned work |
+| [docs/EXTENSIBILITY.md](docs/EXTENSIBILITY.md) | Adding ships, abilities and mechanics |
+| [docs/PARITY_AUDIT.md](docs/PARITY_AUDIT.md) | Canon parity audit and owner decisions |
+| [docs/AI_TRAINING.md](docs/AI_TRAINING.md) | RL training and the Trained AI |
+| [docs/coop-missions.md](docs/coop-missions.md) | Heist mission design |
+| [docs/ROADMAP.md](docs/ROADMAP.md) | Status and next steps |
+
+## Credits and license
+
+Ship data, sprites and sounds come from TW-Light / TimeWarp and their many contributors;
+Star Control is the work of Toys for Bob. This is a non-commercial fan project.
+GPLv2-or-later, inherited from TW-Light.

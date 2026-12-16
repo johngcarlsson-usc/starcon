@@ -12,6 +12,9 @@
 //            sparks running round it; params2.w = the wheel angle.
 //   style 7  prismatic column (Utwig discharge): white core, pale blue
 //            body, rainbow fringes shimmering along the edges.
+//   style 8  chrysanthemum burst (Tau Bomber requiem): two layers of
+//            curved, pointed petals and fine radial streaks opening from
+//            the centre; params2.z = bloom progress 0..1, params2.x seed.
 //   style 4  antimatter cone (Umgah): the Drone's primary cone grown huge —
 //            opening from params2.w (muzzle) to params2.y (far end) of the
 //            quad half-width, glittering static like the primary, violet
@@ -250,6 +253,40 @@ fn prism(along: f32, x: f32) -> vec3<f32> {
     return col * tip * 0.6;
 }
 
+// Chrysanthemum (style 8): petals open outward with a gentle swirl, the
+// centre hollows out and everything fades as the bloom completes.
+fn petal_layer(d: f32, ang: f32, n: f32, reach: f32, twist: f32, off: f32) -> f32 {
+    let u = d / max(reach, 1e-3);
+    let phi = ang * n + twist * u * u + off;
+    let lobe = 0.5 + 0.5 * cos(phi);
+    // Narrower toward the tip: rounded petals ending in a soft point.
+    let th = 0.28 + 0.62 * u * u;
+    let shape = smoothstep(th, th + 0.16, lobe);
+    let along = smoothstep(1.02, 0.86, u) * smoothstep(0.05, 0.35, u);
+    return shape * along * (0.35 + 0.65 * u);
+}
+
+fn chrysanthemum(uv: vec2<f32>) -> vec3<f32> {
+    let k = clamp(b.params2.z, 0.0, 1.0);
+    let seed = b.params2.x;
+    let p = uv - vec2<f32>(0.5, 0.5);
+    let d = length(p) * 2.0;
+    let ang = atan2(p.y, p.x);
+    let open = 1.0 - pow(1.0 - k, 4.0);
+    let n = 11.0 + floor(fract(seed * 0.37) * 4.0);
+    let outer = petal_layer(d, ang, n, 0.92 * open, 1.4, seed);
+    let inner = petal_layer(d, ang, n, 0.62 * open, -1.1, seed + 3.14159);
+    let streak = pow(0.5 + 0.5 * cos(ang * (n * 2.0 + 3.0) + seed * 1.7), 40.0)
+        * smoothstep(0.98 * open + 0.04, 0.6 * open, d) * smoothstep(0.1, 0.4, d);
+    let hollow = smoothstep(0.0, 0.25 + 0.4 * k, d);
+    let fade = pow(1.0 - k, 2.4);
+    let flash = exp(-d * d * 22.0) * pow(1.0 - k, 4.0) * 3.0;
+    let halo = exp(-d * d * 6.0) * pow(1.0 - k, 6.0) * 0.12;
+    let col = b.mid.rgb * outer * 1.2 * hollow + b.edge.rgb * inner * 1.1 + b.core.rgb * streak * 1.6
+        + b.core.rgb * flash + b.edge.rgb * halo;
+    return col * fade * smoothstep(1.0, 0.94, d);
+}
+
 @fragment
 fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let style = b.params.z;
@@ -268,6 +305,8 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         col = flare(in.uv);
     } else if (style < 3.5) {
         col = lockline(along, x);
+    } else if (style > 7.5) {
+        col = chrysanthemum(in.uv);
     } else if (style > 6.5) {
         col = prism(along, x) * smoothstep(1.0, 0.7, abs(x)) * smoothstep(0.0, 0.02, along);
     } else if (style > 5.5) {

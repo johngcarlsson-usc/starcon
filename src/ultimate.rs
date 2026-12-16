@@ -70,6 +70,7 @@ mod mycon;
 mod thraddash;
 mod screen;
 mod tauar;
+mod taubo;
 
 /// One sim tick in seconds (`crate::rollback::SIM_DT`, 1/64 s).
 const DT: f32 = 1.0 / 64.0;
@@ -242,6 +243,8 @@ pub struct UltimateState {
     /// Snapshot of the Thraddash ship's pre-ultimate `speed_max`
     /// in `ShipPhysicsDerived`. Restored on cinematic exit.
     pub thraddash_orig_speed_max: Option<f32>,
+    /// Tau Bomber requiem: centre of the snowfall field.
+    pub tau_center: Vec2,
     /// Mycon orb entities spawned during MyconGathering.
     pub mycon_orbs: Vec<Entity>,
     /// Opponent targeted by the Chmmr swarm.
@@ -512,6 +515,9 @@ pub enum UltimateVariant {
     /// opponent, then shrinks it (see `thraddash`).
     Thraddash,
     Archon,
+    /// Tau Bomber: Requiem — the sky darkens, bombs fall like snow
+    /// round the opponent and bloom in a chain (see `taubo`).
+    TauBomber,
     /// Chmmr: bump-set-spike-laser. The three orbiting satellites
     /// snap into a volleyball formation; sat 1 zips to the
     /// opponent and slams them at sat 2, sat 2 sets them toward
@@ -757,6 +763,13 @@ pub enum UltimatePhase {
     IceSweep,
     IceBind,
     IceBurst,
+    // ---- Tau Bomber requiem ----
+    /// Paused. The stars dim and the music hushes.
+    TauHush,
+    /// Unpaused. Bombs drift down like snow round the opponent.
+    TauSnow,
+    /// Unpaused. The bombs bloom in a chain outward from the Bomber.
+    TauBloom,
     // ---- Chmmr bump-set-spike ----
     /// Paused. The three satellites snap from their normal orbit
     /// to the volleyball formation:
@@ -982,6 +995,7 @@ impl Plugin for UltimatePlugin {
         thraddash::build(app);
         screen::build(app);
         tauar::build(app);
+        taubo::build(app);
         app.add_plugins((
             Material2dPlugin::<PortraitMaterial>::default(),
             Material2dPlugin::<GlowMaterial>::default(),
@@ -1440,6 +1454,7 @@ fn variant_for_class(class: ShipClass) -> UltimateVariant {
         ShipClass::Umgdr => UltimateVariant::Umgah,
         ShipClass::Mycpo => UltimateVariant::Mycon,
         ShipClass::Thrto => UltimateVariant::Thraddash,
+        ShipClass::Taubo => UltimateVariant::TauBomber,
         ShipClass::Chmav => UltimateVariant::Chmmr,
         ShipClass::Alabc => UltimateVariant::Alary,
         // Cinematic-only placeholders. Each gets its own variant so
@@ -1486,7 +1501,7 @@ fn variant_for_class(class: ShipClass) -> UltimateVariant {
         ShipClass::Arkpi => UltimateVariant::Arilou,
         ShipClass::Kolfl => UltimateVariant::Arilou,
         ShipClass::Dakvi | ShipClass::Plopl | ShipClass::Ktacr | ShipClass::Vyrin | ShipClass::Exqen | ShipClass::Dooco | ShipClass::Clapi | ShipClass::Xchex | ShipClass::Harra | ShipClass::LkSa | ShipClass::Owavo => UltimateVariant::Arilou,
-        ShipClass::Aktgu | ShipClass::Alckr | ShipClass::Aritr | ShipClass::Artem | ShipClass::Ayrbs | ShipClass::Bahbu | ShipClass::Batde | ShipClass::Bipka | ShipClass::Bogce | ShipClass::Bubex | ShipClass::Chmba | ShipClass::Choex | ShipClass::Clofl | ShipClass::Conca | ShipClass::Conho | ShipClass::Crapl | ShipClass::Crore | ShipClass::Deees | ShipClass::Djila | ShipClass::Dragr | ShipClass::Ducla | ShipClass::Earc2 | ShipClass::Earc3 | ShipClass::Estgu | ShipClass::Fiear | ShipClass::Fopsl | ShipClass::Forsh | ShipClass::Fweav | ShipClass::Garty | ShipClass::Gerhe | ShipClass::Geror | ShipClass::Glads | ShipClass::Gluse | ShipClass::Herex | ShipClass::Ilwsp | ShipClass::Impka | ShipClass::Jnkla | ShipClass::Jurcu | ShipClass::Jygst | ShipClass::Kahbo | ShipClass::Klidr | ShipClass::Koaja | ShipClass::Korsn | ShipClass::Ktesa | ShipClass::Mekpi | ShipClass::Moisp | ShipClass::Narlu | ShipClass::Nisha | ShipClass::Oliha | ShipClass::Ostdi | ShipClass::Ostor | ShipClass::Panav | ShipClass::Phepa | ShipClass::Plala | ShipClass::Qlore | ShipClass::Quasi | ShipClass::Quawr | ShipClass::Raame | ShipClass::Radfi | ShipClass::Rekas | ShipClass::Samat | ShipClass::Sefn2 | ShipClass::Sefna | ShipClass::Staba | ShipClass::Strsc | ShipClass::Taubo | ShipClass::Tauda | ShipClass::Taufi | ShipClass::Tauhu | ShipClass::Taume | ShipClass::Tausl | ShipClass::Tauto | ShipClass::Tautu | ShipClass::Telno | ShipClass::Tougr | ShipClass::Trige | ShipClass::Tulra | ShipClass::Uosli | ShipClass::Utwde | ShipClass::Velcr | ShipClass::Venke | ShipClass::Virli | ShipClass::Vuvji | ShipClass::Xilcr | ShipClass::Xxxas | ShipClass::Xxxma | ShipClass::Yevme | ShipClass::Yusra | ShipClass::Zeksh => UltimateVariant::Arilou,
+        ShipClass::Aktgu | ShipClass::Alckr | ShipClass::Aritr | ShipClass::Artem | ShipClass::Ayrbs | ShipClass::Bahbu | ShipClass::Batde | ShipClass::Bipka | ShipClass::Bogce | ShipClass::Bubex | ShipClass::Chmba | ShipClass::Choex | ShipClass::Clofl | ShipClass::Conca | ShipClass::Conho | ShipClass::Crapl | ShipClass::Crore | ShipClass::Deees | ShipClass::Djila | ShipClass::Dragr | ShipClass::Ducla | ShipClass::Earc2 | ShipClass::Earc3 | ShipClass::Estgu | ShipClass::Fiear | ShipClass::Fopsl | ShipClass::Forsh | ShipClass::Fweav | ShipClass::Garty | ShipClass::Gerhe | ShipClass::Geror | ShipClass::Glads | ShipClass::Gluse | ShipClass::Herex | ShipClass::Ilwsp | ShipClass::Impka | ShipClass::Jnkla | ShipClass::Jurcu | ShipClass::Jygst | ShipClass::Kahbo | ShipClass::Klidr | ShipClass::Koaja | ShipClass::Korsn | ShipClass::Ktesa | ShipClass::Mekpi | ShipClass::Moisp | ShipClass::Narlu | ShipClass::Nisha | ShipClass::Oliha | ShipClass::Ostdi | ShipClass::Ostor | ShipClass::Panav | ShipClass::Phepa | ShipClass::Plala | ShipClass::Qlore | ShipClass::Quasi | ShipClass::Quawr | ShipClass::Raame | ShipClass::Radfi | ShipClass::Rekas | ShipClass::Samat | ShipClass::Sefn2 | ShipClass::Sefna | ShipClass::Staba | ShipClass::Strsc | ShipClass::Tauda | ShipClass::Taufi | ShipClass::Tauhu | ShipClass::Taume | ShipClass::Tausl | ShipClass::Tauto | ShipClass::Tautu | ShipClass::Telno | ShipClass::Tougr | ShipClass::Trige | ShipClass::Tulra | ShipClass::Uosli | ShipClass::Utwde | ShipClass::Velcr | ShipClass::Venke | ShipClass::Virli | ShipClass::Vuvji | ShipClass::Xilcr | ShipClass::Xxxas | ShipClass::Xxxma | ShipClass::Yevme | ShipClass::Yusra | ShipClass::Zeksh => UltimateVariant::Arilou,
     }
 }
 
@@ -1533,6 +1548,7 @@ pub fn phase_freezes(phase: UltimatePhase) -> bool {
             | UmgahCharging
             | OrzRoll
             | ThrIgnite
+            | TauHush
             | ChmmrCharging
             // Time stays frozen while the swarm's lasers fire.
             | ChmmrVolley
@@ -1610,6 +1626,9 @@ fn phase_total_s(phase: UltimatePhase) -> f32 {
         IceSweep => 1.0,
         IceBind => 1.25,
         IceBurst => 0.5,
+        TauHush => taubo::TAU_HUSH_S,
+        TauSnow => taubo::TAU_SNOW_S,
+        TauBloom => taubo::TAU_BLOOM_S,
         ChmmrCharging => CHMMR_CHARGE_S,
         ChmmrVolley => CHMMR_VOLLEY_S,
         AlaryGrowing => ALARY_GROW_S,
@@ -1648,6 +1667,7 @@ fn next_phase(phase: UltimatePhase, variant: UltimateVariant) -> Option<Ultimate
         (P::DramaticZoomOut, V::Mycon) => P::MycSpore,
         (P::DramaticZoomOut, V::Thraddash) => P::ThrIgnite,
         (P::DramaticZoomOut, V::Archon) => P::IceAim,
+        (P::DramaticZoomOut, V::TauBomber) => P::TauHush,
         (P::DramaticZoomOut, V::Chmmr) => P::ChmmrCharging,
         (P::DramaticZoomOut, V::Alary) => P::AlaryGrowing,
         (P::DramaticZoomOut, V::KzerZa) => P::KzerZaCharging,
@@ -1699,6 +1719,8 @@ fn next_phase(phase: UltimatePhase, variant: UltimateVariant) -> Option<Ultimate
         (P::IceAim, _) => P::IceSweep,
         (P::IceSweep, _) => P::IceBind,
         (P::IceBind, _) => P::IceBurst,
+        (P::TauHush, _) => P::TauSnow,
+        (P::TauSnow, _) => P::TauBloom,
         (P::ChmmrCharging, _) => P::ChmmrVolley,
         // Final phases (and anything unexpected): exit.
         _ => return None,
@@ -1724,6 +1746,7 @@ fn needs_lock(variant: UltimateVariant) -> bool {
             | UltimateVariant::Vux
             | UltimateVariant::Melnorme
             | UltimateVariant::Mycon
+            | UltimateVariant::TauBomber
     )
 }
 
@@ -5427,6 +5450,7 @@ mod split_conflict_tests {
 pub(crate) fn register_rollback(app: &mut App) {
     use crate::rollback::RollbackAppExt;
     shofixti::register_rollback(app);
+    taubo::register_rollback(app);
     zfp::register_rollback(app);
     syreen::register_rollback(app);
     vux::register_rollback(app);

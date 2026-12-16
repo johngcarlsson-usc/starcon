@@ -265,7 +265,7 @@ steering (earcr/spael, kzedr/mmrxf).
 
 ### Still open in the engine
 - Mass-0 ships (batde deees neodr vezba) should pass through other bodies; currently mass 1.
-- Shot-vs-shot collisions and projectile armour (Phase 2).
+- ~~Shot-vs-shot collisions and projectile armour (Phase 2).~~ Done: enemy shots collide and trade armour, beams burn shots (`8d0b4725`, `360ccf99`).
 - Relativity in the sc3/twl ports is still per-call (Phase 3, per ship).
 
 ### Per-ship fixes (Phase 3, in progress)

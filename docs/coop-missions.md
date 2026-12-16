@@ -27,6 +27,9 @@ Around all three, **quiet until loud**:
 - **Win** by getting the payload into the jump gate. **Lose** if every ship dies.
 
 **Walls** block ships, sight lines and shots (player fire and station fire alike). Drones slide along walls instead of flying through them.
+- A ship that hits a station wall gets a firm but damped bounce, and the wall never changes its heading or spin (the contact impulse carries no torque), so brushing a wall under Inertial steering doesn't send you tumbling.
+
+**No friendly fire.** Heist and boss are co-op matches: `ship::hostile()` treats no two player slots as enemies, so no weapon, area effect, homing shot, sub-entity or hyper combo hurts or targets a teammate, and player shots pass through teammates' shots. New weapons must use `hostile()` and `ship::projectile_layers()` to keep this true.
 
 **Ship choice stays free.** Nimble ships suit the conduit, tough ships suit decoying the Warden, and fast ships suit escort or soloing the Warden. Teleporters can skip the conduit.
 

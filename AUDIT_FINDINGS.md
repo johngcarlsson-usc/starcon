@@ -1,3 +1,7 @@
+> **Obsolete (December 2026).** This audit covers the host-authoritative netcode, which is
+> no longer the default (rollback is; see `src/rollnet.rs`). Its open items only matter for the
+> legacy `?net=host` mode. Kept for history.
+
 # Netcode Audit — Findings
 
 Branch: `worktree-agent-ad64f418ac2e73dd1` (from `claude/review-timewarp-legacy-ABWTL`)
