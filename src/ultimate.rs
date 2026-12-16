@@ -238,7 +238,7 @@ pub struct UltimateState {
     /// Thraddash ring of fire: its centre and the lap's start angle.
     pub thr_center: Vec2,
     pub thr_angle0: f32,
-    pub(super) ice: tauar::Ice,
+    ice: tauar::Ice,
     /// Snapshot of the Thraddash ship's pre-ultimate `speed_max`
     /// in `ShipPhysicsDerived`. Restored on cinematic exit.
     pub thraddash_orig_speed_max: Option<f32>,
