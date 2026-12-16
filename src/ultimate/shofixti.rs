@@ -625,7 +625,7 @@ fn drive_shosc_fx(
             let speed = d.length() / SHOSC_COMET_S;
             if let Ok((mut xf, mut v)) = quads.get_mut(glow_e) {
                 *v = Visibility::Visible;
-                let s = 260.0 * (1.0 + 0.12 * (now * 51.0).sin());
+                let s = 110.0 * (1.0 + 0.08 * (now * 51.0).sin());
                 xf.translation = at.extend(0.66);
                 xf.scale = Vec3::new(s, s, 1.0);
             }
@@ -638,10 +638,10 @@ fn drive_shosc_fx(
                 let x = (t / 0.3).clamp(0.0, 1.0);
                 x * x * (3.0 - 2.0 * x)
             };
-            let tail_len = 120.0 + 780.0 * g;
+            let tail_len = 50.0 + 290.0 * g;
             if let Ok((mut xf, mut v)) = quads.get_mut(tail_e) {
                 *v = Visibility::Visible;
-                let w = (110.0 + 120.0 * g) * (1.0 + 0.06 * (now * 37.0).sin());
+                let w = (34.0 + 40.0 * g) * (1.0 + 0.04 * (now * 37.0).sin());
                 // The head's centre (half a width in from the quad's front)
                 // sits on the ship.
                 xf.translation = (at - dir * (tail_len * 0.5 - w * 0.5)).extend(0.64);

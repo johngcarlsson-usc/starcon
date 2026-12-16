@@ -206,13 +206,17 @@ fn teardrop(along: f32, x: f32) -> vec3<f32> {
     if (py < hc) {
         r = sqrt(max(0.0, 0.25 - (hc - py) * (hc - py)));
     } else {
+        // A smooth, concave taper: full round head easing into a long
+        // fine point (a classic teardrop, no straight sides).
         let u = clamp((py - hc) / max(asp - hc, 0.05), 0.0, 1.0);
-        r = 0.5 * pow(1.0 - u, 0.85);
+        let e = 1.0 - u;
+        r = 0.5 * e * e * (3.0 - 2.0 * e) * pow(e, 0.6);
     }
-    let n = fbm(vec2<f32>(x * 3.0 + seed, along * 5.0 - t * 7.0));
-    r = r * (0.86 + 0.28 * n);
+    // Gentle shimmer only, so the outline stays clean.
+    let n = fbm(vec2<f32>(x * 2.0 + seed, along * 3.0 - t * 6.0));
+    r = r * (0.95 + 0.1 * n);
     let d = px / max(r, 1e-3);
-    let body = smoothstep(1.0, 0.55, d);
+    let body = smoothstep(1.0, 0.35, d);
     let k = clamp(py / asp, 0.0, 1.0);
     let core = exp(-d * d * 3.5) * pow(1.0 - k, 2.0);
     return b.edge.rgb * body * (1.0 - 0.5 * k) + b.mid.rgb * body * (1.0 - k) * 1.3 + b.core.rgb * core * 2.4;
