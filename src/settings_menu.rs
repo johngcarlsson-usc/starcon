@@ -36,7 +36,7 @@ enum SettingButton {
     Camera,
     /// Mobile "tilt + absolute aim" control scheme.
     TiltAim,
-    /// AI difficulty: Easy / Medium / Hard. Affects every AI-controlled
+    /// AI difficulty: Easy / Medium / Hard / Trained. Affects every AI-controlled
     /// ship in the current match (and the next one).
     Difficulty,
     /// Leave the match and return to the main menu (online: the other
@@ -246,7 +246,8 @@ fn handle_settings_buttons(
                 *difficulty = match *difficulty {
                     AiDifficulty::Easy => AiDifficulty::Medium,
                     AiDifficulty::Medium => AiDifficulty::Hard,
-                    AiDifficulty::Hard => AiDifficulty::Easy,
+                    AiDifficulty::Hard => AiDifficulty::Trained,
+                    AiDifficulty::Trained => AiDifficulty::Easy,
                 };
             }
             SettingButton::Camera => {
@@ -318,6 +319,7 @@ fn update_setting_labels(
                     AiDifficulty::Easy => "Easy",
                     AiDifficulty::Medium => "Medium",
                     AiDifficulty::Hard => "Hard",
+                    AiDifficulty::Trained => "Trained",
                 };
                 format!("AI: {v}")
             }

@@ -39,6 +39,7 @@ pub fn difficulty_help(v: AiDifficulty) -> &'static str {
         AiDifficulty::Easy => "AI Easy: computer captains react slowly and aim loosely.",
         AiDifficulty::Medium => "AI Medium: about the original game's default opponents.",
         AiDifficulty::Hard => "AI Hard: computer captains react fast, aim well and use specials smartly.",
+        AiDifficulty::Trained => "AI Trained: ships with a learned pilot fly it; the rest play on Hard.",
     }
 }
 

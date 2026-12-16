@@ -354,6 +354,24 @@ Expect the matchup run to need a few million steps, and the all-ships
 league hundreds of millions (153 ships x 153 opponents); a bigger network
 (`--hidden 256`) is reasonable for the league.
 
+## 4b. Playing a policy in the game ("Trained" AI)
+
+1. Copy the checkpoint to `assets/ai/<ship>_vs_<opp>.npz` (game ship codes,
+   e.g. `spael_vs_kzedr` = Spathi trained against the Ur-Quan).
+2. `python tools/train/export_policy.py assets/ai/spael_vs_kzedr.npz assets/ai/spael_vs_kzedr.pol`
+   (actor only; `ticks_per_step` and the match cap come from the
+   checkpoint's training args, or `--ticks-per-step` / `--max-ticks`).
+3. Rebuild: `build.rs` embeds every `assets/ai/*.pol` (native and wasm).
+   `cargo test embedded_policies_parse` checks they load.
+
+Pick "Trained" in the AI difficulty setting. An AI ship uses the policy
+for its class trained against the current enemy class, else any policy
+for its class, else the scripted AI on Hard (`src/ai_policy.rs`; the
+observation is shared with training in `src/ai_obs.rs`). Harness:
+`?detcheck=1500&ships=spael,kzedr&detai=trained,hard&detrollback=8`
+(native: `STARCON_DETAI=trained,hard`) logs `detai:` lines with each
+slot's held buttons and crew.
+
 ## 5. Next steps
 
 * **Self-play league proper:** prioritised opponent sampling (play more

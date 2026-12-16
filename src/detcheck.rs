@@ -50,6 +50,11 @@ pub struct DetCheck {
     pub st: ShipTestOpts,
     /// `detheist=1`: run the co-op heist mission instead of a duel.
     pub heist: bool,
+    /// `detai=A,B`: both slots are AI pilots at difficulties A and B
+    /// (easy/medium/hard/trained), e.g. `trained,hard`; crew isn't topped
+    /// up, and `detai:` lines log each slot's held buttons, crew and the
+    /// match phase / winner.
+    pub ai: Option<[crate::ai::AiDifficulty; 2]>,
     started: bool,
     done: bool,
     tick_start: Option<Instant>,
@@ -86,6 +91,18 @@ impl DetCheck {
             }
             "stopt" => self.st = ShipTestOpts::parse(val),
             "detheist" => self.heist = val == "1",
+            "detai" => {
+                use crate::ai::AiDifficulty as D;
+                let d = |s: &str| match s {
+                    "easy" => D::Easy,
+                    "medium" => D::Medium,
+                    "trained" => D::Trained,
+                    _ => D::Hard,
+                };
+                let mut it = val.split(',');
+                let a = d(it.next().unwrap_or("hard"));
+                self.ai = Some([a, it.next().map_or(a, d)]);
+            }
             "shiptest" => {
                 let mut it = val.split(',').filter_map(class_from_code);
                 if let Some(a) = it.next() {
@@ -262,6 +279,7 @@ fn read_params(mut det: ResMut<DetCheck>) {
         ("STARCON_DETEVERY", "detevery"),
         ("STARCON_DETDUMP", "detdump"),
         ("STARCON_DETROLLBACK", "detrollback"),
+        ("STARCON_DETAI", "detai"),
     ] {
         if let Ok(v) = std::env::var(var) {
             det.apply(key, &v);
@@ -283,6 +301,10 @@ fn start_match(
     let (a, b) = det.ships.unwrap_or((ShipClass::Earcr, ShipClass::Spael));
     *config = crate::ship::MatchConfig::local_two(a, b);
     config.heist = det.heist;
+    if let Some([da, db]) = det.ai {
+        config.slots = vec![crate::ship::SlotConfig::ai(a), crate::ship::SlotConfig::ai(b)];
+        commands.insert_resource(crate::ai::AiSlotDifficulty([Some(da), Some(db), None, None]));
+    }
     seed.0 = det.seed;
     commands.insert_resource(crate::netcode::NetRole::Solo);
     commands.insert_resource(crate::netcode::LocalHandle(0));
@@ -670,6 +692,24 @@ fn tick_end(world: &mut World) {
             tick, st.all, st.ships, st.rest, st.n, st.rng
         );
     }
+    let ai_on = det.ai.is_some();
+    if ai_on && tick % every == 0 {
+        let held = world.resource::<SlotInputs>().held;
+        let mut crew = [0i32; 2];
+        let mut q = world.query::<(&Ship, &Crew)>();
+        for (s, c) in q.iter(world) {
+            if s.player_slot < 2 {
+                crew[s.player_slot] = c.current;
+            }
+        }
+        let phase = *world.resource::<crate::hud::MatchPhase>();
+        let winner = world.resource::<crate::hud::MatchOutcome>().winner;
+        info!(
+            "detai: tick={} held=[{},{}] crew=[{},{}] phase={:?} winner={:?}",
+            tick, held[0].buttons, held[1].buttons, crew[0], crew[1], phase, winner
+        );
+    }
+    let mut det = world.resource_mut::<DetCheck>();
     if dump_from > 0 && tick >= dump_from {
         for d in &st.dump {
             info!("detdump: tick={} {}", tick, d);

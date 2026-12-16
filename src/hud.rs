@@ -546,8 +546,9 @@ fn keep_invuln_topped_up(
     // Net-harness soak tests (`god=1` launch param): crew only, so ships
     // stay alive but weapons still drain/recharge normally.
     // Ship tests measure damage, so they skip the refill (the target is
-    // given 999 crew instead).
-    let shiptest = det.as_ref().is_some_and(|d| d.shiptest);
+    // given 999 crew instead); so do AI-vs-AI runs (`detai=`), which
+    // play the match out.
+    let shiptest = det.as_ref().is_some_and(|d| d.shiptest || d.ai.is_some());
     if !shiptest && (launch.is_some_and(|l| l.god) || det.is_some_and(|d| d.active())) {
         for (mut crew, _) in &mut q {
             crew.current = crew.max;

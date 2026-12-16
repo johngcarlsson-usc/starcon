@@ -49,6 +49,25 @@ pub enum AiDifficulty {
     Easy,
     Medium,
     Hard,
+    /// Ships with a trained policy (`crate::ai_policy`) fly it; any
+    /// other ship plays the scripted AI on Hard.
+    Trained,
+}
+
+/// Per-slot difficulty overrides (test harness: e.g. a trained pilot
+/// against a Hard scripted one). `None` = use the global `AiDifficulty`.
+#[derive(Resource, Default, Clone, Copy, Debug)]
+pub struct AiSlotDifficulty(pub [Option<AiDifficulty>; 4]);
+
+/// True when the AI ship in `slot` of `class` is flown by a policy.
+pub(crate) fn flies_policy(
+    global: AiDifficulty,
+    per_slot: &AiSlotDifficulty,
+    slot: usize,
+    bank: &crate::ai_policy::PolicyBank,
+    class: ShipClass,
+) -> bool {
+    per_slot.0.get(slot).copied().flatten().unwrap_or(global) == AiDifficulty::Trained && bank.has(class)
 }
 
 impl Default for AiDifficulty {
@@ -92,7 +111,7 @@ impl AiDifficulty {
                 retreat_threshold: 0.25,
                 predict_lead: true,
             },
-            AiDifficulty::Hard => AiTuning {
+            AiDifficulty::Hard | AiDifficulty::Trained => AiTuning {
                 aim_jitter_rad: 0.0,
                 special_eagerness: 1.5,
                 retreat_threshold: 0.20,
@@ -134,6 +153,10 @@ pub struct AiBrain {
     /// Seconds before a low-crew ship may break off again; it fights
     /// in between instead of running for the rest of its life.
     pub reengage_s: f32,
+    /// Trained AI (`crate::ai_policy`): buttons the policy holds, and
+    /// ticks left before its next decision.
+    pub policy_buttons: u8,
+    pub policy_wait: u8,
 }
 
 pub struct AiPlugin;
@@ -141,6 +164,7 @@ pub struct AiPlugin;
 impl Plugin for AiPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource_if_absent::<AiDifficulty>()
+            .init_resource::<AiSlotDifficulty>()
             .add_systems(
                 FixedUpdate,
                 tick_ai_pilots
@@ -240,8 +264,10 @@ fn optimal_range(class: ShipClass) -> f32 {
     }
 }
 
-fn tick_ai_pilots(
+pub(crate) fn tick_ai_pilots(
     difficulty: Res<AiDifficulty>,
+    per_slot: Res<AiSlotDifficulty>,
+    bank: Res<crate::ai_policy::PolicyBank>,
     angular_override: Res<AngularControlOverride>,
     mut slot_inputs: ResMut<SlotInputs>,
     targets: Query<
@@ -268,13 +294,16 @@ fn tick_ai_pilots(
     time: Res<Time<Physics>>,
 ) {
     use std::f32::consts::FRAC_PI_2;
-    let tuning = difficulty.tuning();
     let dt = time.delta_secs();
     let inertial_active = matches!(angular_override.0, Some(AngularControl::Inertial));
     for (entity, ship, class, pos, rot, ang_vel, batt, crew, mut brain, turret, modes) in
         &mut pilots
     {
         let slot = ship.player_slot.min(3);
+        if flies_policy(*difficulty, &per_slot, slot, &bank, *class) {
+            continue;
+        }
+        let tuning = per_slot.0[slot].unwrap_or(*difficulty).tuning();
         brain.burst_timer_s += dt;
         brain.jitter_phase = brain.jitter_phase.wrapping_add(1);
 
@@ -675,7 +704,7 @@ fn wrap_pi(mut a: f32) -> f32 {
     a
 }
 
-fn write_input(slot_inputs: &mut SlotInputs, slot: usize, brain: &mut AiBrain, bits: u8) {
+pub(crate) fn write_input(slot_inputs: &mut SlotInputs, slot: usize, brain: &mut AiBrain, bits: u8) {
     let pressed = bits & !brain.last_buttons;
     let released = !bits & brain.last_buttons;
     // `apply_player_input` reads the analog `turn` field, not the LEFT /

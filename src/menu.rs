@@ -69,7 +69,7 @@ enum MenuAction {
     HeistOnline,
     /// Cycle the global Classic/Inertial/Default steering override.
     CycleSteering,
-    /// Cycle Easy/Medium/Hard AI difficulty.
+    /// Cycle Easy/Medium/Hard/Trained AI difficulty.
     CycleDifficulty,
     /// Show/hide the on-screen touch controls (virtual stick + buttons)
     /// from the menu, so a mobile player can turn them on *before* the
@@ -522,7 +522,8 @@ fn handle_menu_buttons(
                 *difficulty = match *difficulty {
                     AiDifficulty::Easy => AiDifficulty::Medium,
                     AiDifficulty::Medium => AiDifficulty::Hard,
-                    AiDifficulty::Hard => AiDifficulty::Easy,
+                    AiDifficulty::Hard => AiDifficulty::Trained,
+                    AiDifficulty::Trained => AiDifficulty::Easy,
                 };
             }
             MenuAction::ToggleControls => {
@@ -562,6 +563,7 @@ fn update_menu_setting_labels(
                     AiDifficulty::Easy => "Easy",
                     AiDifficulty::Medium => "Medium",
                     AiDifficulty::Hard => "Hard",
+                    AiDifficulty::Trained => "Trained",
                 };
                 format!("AI: {v}")
             }

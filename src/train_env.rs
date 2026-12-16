@@ -19,7 +19,7 @@
 //!   {"cmd":"info"}
 //!   {"cmd":"reset","ship_a":"kzedr","ship_b":"spael","seed":1,
 //!    "opponent":"builtin_ai"|"external","ticks_per_step":4,
-//!    "max_ticks":19200,"difficulty":"easy"|"medium"|"hard",
+//!    "max_ticks":19200,"difficulty":"easy"|"medium"|"hard"|"trained",
 //!    "draw_penalty":0.8,"shaping":0.0,"step_penalty":0.0,"update_every":0,
 //!    "arena_half":0 (training-only smaller arena; 0 = normal)}
 //!   {"cmd":"step","a":[l,r,thrust,fire,special],"b":[...]}
@@ -36,26 +36,14 @@
 
 use std::io::{BufRead, Write};
 
-use avian2d::prelude::{AngularVelocity, CollisionLayers, LinearVelocity, Position, Rotation};
 use bevy::prelude::*;
 use serde_json::{json, Value};
 
 use crate::input::{PlayerInput, SlotInputs, INPUT_FIRE, INPUT_LEFT, INPUT_RIGHT, INPUT_SPECIAL, INPUT_THRUST};
-use crate::ship::{Battery, Crew, MatchConfig, PlayerKind, Projectile, Ship, ShipClass, SlotConfig, ALL_CLASSES};
+use crate::ai_obs::{ships, K_PROJ, OBS_DIM};
+use crate::ship::{MatchConfig, PlayerKind, Ship, ShipClass, SlotConfig, ALL_CLASSES};
 use crate::AppState;
 
-/// Hostile projectiles reported per observation (nearest first).
-pub const K_PROJ: usize = 8;
-/// Floats per projectile slot: rel pos (2), rel vel (2), present, damage.
-const PROJ_F: usize = 6;
-/// Length of the observation vector (the last two entries are the own
-/// and enemy ship class indices into `ALL_CLASSES`, for an embedding).
-pub const OBS_DIM: usize = 30 + K_PROJ * PROJ_F + 2;
-/// World-unit scale for positions and velocities in the observation.
-const POS_SCALE: f32 = 1000.0;
-const VEL_SCALE: f32 = 1000.0;
-/// Reference crew/battery for the absolute (unnormalised) features.
-const REF_POOL: f32 = 42.0;
 
 /// True when this process should run as the training environment: the
 /// `train_env` binary itself, or the game binary with `--train-env`.
@@ -262,6 +250,7 @@ fn reset(app: &mut App, req: &Value) -> Result<(Episode, Value), String> {
     let difficulty = match req["difficulty"].as_str().unwrap_or("medium") {
         "easy" => crate::ai::AiDifficulty::Easy,
         "hard" => crate::ai::AiDifficulty::Hard,
+        "trained" => crate::ai::AiDifficulty::Trained,
         _ => crate::ai::AiDifficulty::Medium,
     };
 
@@ -319,7 +308,7 @@ fn reset(app: &mut App, req: &Value) -> Result<(Episode, Value), String> {
     let ep = Episode {
         classes: [a, b],
         ticks_per_step: req["ticks_per_step"].as_u64().unwrap_or(4).max(1) as u32,
-        max_ticks: req["max_ticks"].as_u64().unwrap_or(64 * 300),
+        max_ticks: req["max_ticks"].as_u64().unwrap_or(crate::ai_obs::TRAIN_MAX_TICKS),
         step_penalty: req["step_penalty"].as_f64().unwrap_or(0.0) as f32,
         draw_penalty: req["draw_penalty"].as_f64().unwrap_or(0.8) as f32,
         shaping: req["shaping"].as_f64().unwrap_or(0.0) as f32,
@@ -394,54 +383,6 @@ fn step(app: &mut App, ep: &mut Episode, req: &Value) -> Result<Value, String> {
     }))
 }
 
-#[derive(Clone, Copy)]
-struct ShipSnap {
-    entity: Entity,
-    pos: Vec2,
-    vel: Vec2,
-    sin: f32,
-    cos: f32,
-    angvel: f32,
-    crew: i32,
-    crew_max: i32,
-    batt: i32,
-    batt_max: i32,
-}
-
-/// The ship of each slot (lowest entity id if a slot has several).
-fn ships(world: &mut World) -> [Option<ShipSnap>; 2] {
-    let mut out: [Option<ShipSnap>; 2] = [None, None];
-    let mut q = world.query::<(
-        Entity,
-        &Ship,
-        &Position,
-        &Rotation,
-        &LinearVelocity,
-        &AngularVelocity,
-        &Crew,
-        &Battery,
-    )>();
-    for (e, ship, p, r, v, w, c, b) in q.iter(world) {
-        let s = ship.player_slot;
-        if s >= 2 || out[s].is_some_and(|o| o.entity < e) {
-            continue;
-        }
-        out[s] = Some(ShipSnap {
-            entity: e,
-            pos: p.0,
-            vel: v.0,
-            sin: r.sin,
-            cos: r.cos,
-            angvel: w.0,
-            crew: c.current.max(0),
-            crew_max: c.max.max(1),
-            batt: b.current.max(0),
-            batt_max: b.max.max(1),
-        });
-    }
-    out
-}
-
 fn info(world: &mut World, ep: &Episode) -> Value {
     let snap = ships(world);
     let tick = world.resource::<crate::rollback::SimTick>().0;
@@ -460,95 +401,10 @@ fn info(world: &mut World, ep: &Episode) -> Value {
     })
 }
 
-/// Observation for `slot` (layout documented in docs/AI_TRAINING.md).
-/// Directions are in the ship's own frame: +y = nose, +x = starboard.
-fn observe(world: &mut World, ep: &Episode, slot: usize) -> Vec<f32> {
-    let snap = ships(world);
-    let mut o = Vec::with_capacity(OBS_DIM);
-    let me = snap[slot];
-    let en = snap[1 - slot];
-    // Body frame of our ship (or world frame if we're dead).
-    let (sin, cos) = me.map_or((0.0, 1.0), |m| (m.sin, m.cos));
-    let fwd = Vec2::new(-sin, cos);
-    let right = Vec2::new(cos, sin);
-    let body = |v: Vec2| Vec2::new(v.dot(right), v.dot(fwd));
-    let my_pos = me.map_or(Vec2::ZERO, |m| m.pos);
-    let my_vel = me.map_or(Vec2::ZERO, |m| m.vel);
 
-    // 0..5: own heading (world), angular velocity, velocity (body).
-    o.extend([sin, cos, me.map_or(0.0, |m| m.angvel) / 5.0]);
-    let v = body(my_vel) / VEL_SCALE;
-    o.extend([v.x, v.y]);
-    // 5..15: enemy relative state.
-    match en {
-        Some(e) => {
-            let d = crate::physics::min_image(e.pos - my_pos);
-            let dist = d.length();
-            let rp = body(d) / POS_SCALE;
-            let rv = body(e.vel - my_vel) / VEL_SCALE;
-            let dir = if dist > 1e-3 { body(d) / dist } else { Vec2::ZERO };
-            // Enemy heading relative to ours.
-            let rel_sin = e.sin * cos - e.cos * sin;
-            let rel_cos = e.cos * cos + e.sin * sin;
-            o.extend([rp.x, rp.y, dist / POS_SCALE, rv.x, rv.y, rel_sin, rel_cos, e.angvel / 5.0, dir.x, dir.y]);
-        }
-        None => o.extend([0.0; 10]),
-    }
-    // 15..24: pools (fraction of max, and absolute / 42), enemy alive.
-    for s in [me, en] {
-        match s {
-            Some(s) => o.extend([
-                s.crew as f32 / s.crew_max as f32,
-                s.crew as f32 / REF_POOL,
-                s.batt as f32 / s.batt_max as f32,
-                s.batt_max as f32 / REF_POOL,
-            ]),
-            None => o.extend([0.0; 4]),
-        }
-    }
-    o.push(if en.is_some() { 1.0 } else { 0.0 });
-    // 24..27: planet relative position (body) and distance.
-    let mut pq = world.query_filtered::<&Position, With<crate::ship::Planet>>();
-    match pq.iter(world).next() {
-        Some(p) => {
-            let d = crate::physics::min_image(p.0 - my_pos);
-            let rp = body(d) / POS_SCALE;
-            o.extend([rp.x, rp.y, d.length() / POS_SCALE]);
-        }
-        None => o.extend([0.0, 0.0, 10.0]),
-    }
-    // 27..30: episode time fraction, own speed, enemy speed.
+/// Observation for `slot` (see `crate::ai_obs::observe`).
+fn observe(world: &mut World, ep: &Episode, slot: usize) -> Vec<f32> {
     let tick = world.resource::<crate::rollback::SimTick>().0;
-    o.push(tick as f32 / ep.max_ticks.max(1) as f32);
-    o.push(my_vel.length() / VEL_SCALE);
-    o.push(en.map_or(0.0, |e| e.vel.length()) / VEL_SCALE);
-    // 30..30+K*6: nearest hostile projectiles (any projectile not on our
-    // slot's projectile collision layer).
-    let own_bit = 1u32 << (5 + slot.min(3));
-    let mut shots: Vec<(f32, [f32; PROJ_F])> = Vec::new();
-    let mut q = world.query::<(&Projectile, &Position, Option<&LinearVelocity>, Option<&CollisionLayers>)>();
-    for (proj, p, v, layers) in q.iter(world) {
-        if layers.is_some_and(|l| l.memberships.0 & own_bit != 0) {
-            continue;
-        }
-        if me.is_some_and(|m| m.entity == proj.owner) {
-            continue;
-        }
-        let d = crate::physics::min_image(p.0 - my_pos);
-        let rp = body(d) / POS_SCALE;
-        let rv = body(v.map_or(Vec2::ZERO, |v| v.0) - my_vel) / VEL_SCALE;
-        shots.push((d.length_squared(), [rp.x, rp.y, rv.x, rv.y, 1.0, proj.damage as f32 / 10.0]));
-    }
-    shots.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
-    for i in 0..K_PROJ {
-        match shots.get(i) {
-            Some((_, f)) => o.extend(f),
-            None => o.extend([0.0; PROJ_F]),
-        }
-    }
-    // Class indices (for an embedding on the Python side).
-    o.push(crate::ship::class_to_index(ep.classes[slot]) as f32);
-    o.push(crate::ship::class_to_index(ep.classes[1 - slot]) as f32);
-    debug_assert_eq!(o.len(), OBS_DIM);
-    o
+    let frac = tick as f32 / ep.max_ticks.max(1) as f32;
+    crate::ai_obs::observe(world, slot, Some(1 - slot), frac, [ep.classes[slot], ep.classes[1 - slot]])
 }
