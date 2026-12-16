@@ -15,6 +15,8 @@
 //! steer like homing shots. Render: a pink ring + flare for the wave, the
 //! Syreen's crew-pod sprite tinted pink with tracers for the pods.
 
+mod eclipse;
+
 use avian2d::prelude::*;
 use bevy::prelude::*;
 
@@ -49,6 +51,7 @@ pub struct SyrPod {
 }
 
 pub(super) fn build(app: &mut App) {
+    eclipse::build(app);
     app.init_resource::<SyrFx>()
         .add_systems(
             FixedUpdate,
