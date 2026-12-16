@@ -4749,9 +4749,9 @@ const SWARM_PULSE_SPEED: f32 = 2300.0;
 const SWARM_TREE_MAX_S: f32 = 1.0;
 const SWARM_TREE_STAGGER_S: f32 = 0.6;
 const SWARM_FADE_S: f32 = 0.5;
-const SWARM_HIT_DAMAGE: i32 = 5;
+const SWARM_HIT_DAMAGE: i32 = 9;
 /// An edge this close to the enemy's centre counts as crossing it.
-const SWARM_HIT_RADIUS: f32 = 42.0;
+const SWARM_HIT_RADIUS: f32 = 70.0;
 const SWARM_COLORS: [[f32; 3]; 4] = [
     [0.35, 0.9, 1.0],
     [1.0, 0.35, 0.85],

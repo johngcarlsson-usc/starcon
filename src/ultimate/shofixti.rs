@@ -44,10 +44,10 @@ pub(super) const SHOSC_BURST_S: f32 = 0.6;
 
 const SHARDS: usize = 50;
 /// Of which this many are thrown toward nearby enemies.
-const AIMED_SHARDS: usize = 35;
+const AIMED_SHARDS: usize = 42;
 /// Enemies within this range of the impact draw aimed shards.
 const AIM_RANGE: f32 = 4000.0;
-const AIM_JITTER: f32 = 0.6;
+const AIM_JITTER: f32 = 0.35;
 const SHARD_SPEED_MIN: f32 = 350.0;
 const SHARD_SPEED_MAX: f32 = 1250.0;
 /// Shards never expire: they drift round the arena until they hit
@@ -272,7 +272,7 @@ fn tick_shosc_burst(
             },
         };
         commands.spawn((
-            PlanetShard { owner_slot: slot, damage: if size > 24.0 { 3 } else { 2 }, life_s: SHARD_LIFE_S },
+            PlanetShard { owner_slot: slot, damage: if size > 24.0 { 4 } else { 3 }, life_s: SHARD_LIFE_S },
             ShotFx { color: Vec3::new(2.0, 0.9, 0.35), flash: 0.0, tracer: size * 0.7, smoke: true },
             sprite,
             Transform::from_translation(at.extend(0.48)),
