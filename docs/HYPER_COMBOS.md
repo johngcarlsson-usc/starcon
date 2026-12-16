@@ -149,7 +149,7 @@ Other materials in `ultimate.rs`: `PortraitMaterial`, `GlowMaterial` (`lightspee
 | Ilwrath Avenger (`ilwav`) | Web of Torment | Six cloaked blink-jumps lay a burning web round the enemy, which then tightens | `ilwrath.rs` | Break out between the strands before it closes |
 | Supox Blade (`supbl`) | Bloom | Six afterimage copies strafe out to a ring and fire synchronised volleys for 3 s | `supox.rs` | Dodge the volleys |
 | Utwig Jugger (`utwju`) | Ultron Discharge | A giant shield absorbs all shots for 2.5 s, then a beam scaled by what it soaked up (10 to 30 damage) | `utwig.rs` | Don't feed the shield; dodge the beam |
-| Syreen Penetrator (`syrpe`) | Mass Hysteria | A 700-wide pink wave lures up to 8 enemy crew out; they swirl round the Syreen and are hurled back as homing kamikazes | `syreen.rs` | Stay out of the wave; dodge the pods |
+| Syreen Penetrator (`syrpe`) | Mass Hysteria | A 700-wide pink wave lures up to 8 enemy crew out; they orbit an eclipsed sun and are hurled back as homing kamikazes when the corona erupts | `syreen.rs`, `syreen/eclipse.rs` | Stay out of the wave; dodge the pods |
 | VUX Intruder (`vuxin`) | The Great Infestation | A giant limpet chases the enemy for up to 2.5 s; on contact limpets cover the hull, gnawing crew and slowing it | `vux.rs` | Out-run or out-turn the giant limpet |
 | Melnorme Trader (`meltr`) | Cosmic Billiards | A rainbow ball ricochets off the planet, asteroids, the table edges and the enemy for 5 s, 3 damage a hit | `melnorme.rs` | Dodge the ball |
 | Androsynth Guardian (`andgu`) | Chain Reaction | A 14-bubble acid cloud round the enemy, then the comet form pinballs through it, each bubble exploding | `androsynth.rs` | Get clear of the bubble cloud |

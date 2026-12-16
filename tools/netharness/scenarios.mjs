@@ -28,6 +28,12 @@
 export const DEFAULT_EXPECT = { fire: ['active'], any: ['dmg'] };
 
 export const SCENARIOS = {
+  // Mass Hysteria. The eclipse is render-only. The normal song wave
+  // still takes at most eight crew and the pods can each hit once.
+  syrpe: [
+    { opt: 'ult=40,nosp,skip=all,d=340', expect: { all: ['hysteria'] }, note: 'crew leave and return as homing pods' },
+    { opt: 'ult=40,nosp,skip=all,d=810', expect: { all: ['unharmed'] }, note: 'the eclipse cannot extend song range' },
+  ],
   // Hellmouth. Keep the Fiend's guns quiet to measure the bite alone.
   taufi: [
     { expect: DEFAULT_EXPECT, note: 'ordinary Fiend fire and special' },

@@ -173,6 +173,7 @@ const CHECKS = {
   dmg: (p) => p.dmgToTarget > 0,
   mirrorHits: (p) => p.volleys === 3 && p.dmgToTarget === 12,
   evadeHall: (p) => p.volleys === 3 && p.dmgToTarget < 12,
+  hysteria: (p) => p.dmgToTarget >= 8 && p.dmgToTarget <= 16,
   hellBite: (p) => p.dmgToTarget === 12 && !p.released,
   released: (p) => p.released,
   metalHit: (p) => p.dmgToTarget === 10,
