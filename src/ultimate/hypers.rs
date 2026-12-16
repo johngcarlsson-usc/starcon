@@ -1152,6 +1152,8 @@ fn phase_sound(variant: UltimateVariant, phase: UltimatePhase) -> Option<&'stati
         (V::Thraddash, P::ThrIgnite) => Some("ultimate/thrto_roar.wav"),
         (V::Thraddash, P::ThrLap) => Some("ultimate/thrto_fire.wav"),
         (V::TauBomber, P::TauHush) => Some("ultimate/taubo_snow.wav"),
+        (V::TauMercury, P::MercuryFlow) => Some("ultimate/zfp_spit.wav"),
+        (V::TauMercury, P::MercurySplash) => Some("ultimate/zfp_splat.wav"),
         (V::TauHunter, P::MirrorHall) => Some("ultimate/ilwav_web.wav"),
         (V::TauHunter, P::MirrorShatter) => Some("ultimate/shosc_shatter.wav"),
         (V::TauLeviathan, P::DeepDive) => Some("ultimate/andgu_bubbles.wav"),

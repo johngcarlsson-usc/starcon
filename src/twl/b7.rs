@@ -1016,16 +1016,21 @@ fn tick_taume(
     assets: Res<AssetServer>,
     inputs: Res<input::SlotInputs>,
     rand: crate::rng::SimRand,
-    mut q: Query<(Entity, &Ship, &ShipClass, &Position, &Rotation, &mut LinearVelocity, &mut AngularVelocity, &mut B7State, &mut Battery, &ShipPhysicsDerived)>,
+    mut q: Query<(Entity, &Ship, &ShipClass, &Position, &Rotation, &mut LinearVelocity, &mut AngularVelocity, &mut B7State, &mut Battery, &ShipPhysicsDerived, Has<crate::ultimate::HyperActive>)>,
 ) {
     let dt = time.delta_secs();
-    for (e, ship, class, pos, rot, mut vel, mut w, mut st, mut batt, derived) in &mut q {
+    for (e, ship, class, pos, rot, mut vel, mut w, mut st, mut batt, derived, flowing) in &mut q {
         if *class != ShipClass::Taume {
             continue;
         }
         cool(&mut st, dt);
         let slot = ship.player_slot;
         let s = &ship.stats;
+        if flowing {
+            vel.0 = Vec2::ZERO;
+            w.0 = 0.;
+            continue;
+        }
         let mut rng = rand.keyed(salt("taume"), ship_key(slot, pos.0));
         if gate(inputs.pressed(slot, input::INPUT_FIRE), st.weapon_cd, &batt, s.weapon_drain) {
             let mut da = 1.0 - 0.002 * rng.i32(0..=1000) as f32;
