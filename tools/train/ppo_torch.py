@@ -215,10 +215,14 @@ def main():
         model = TorchAC(D, hidden=args.hidden)
     model.to(dev)
     opt = torch.optim.Adam(model.parameters(), lr=args.lr, eps=1e-5)
+    start_steps = 0
     if args.resume and args.resume.endswith(".pt"):
         ck = torch.load(args.resume, map_location=dev)
         model.load_state_dict(ck["model"])
         opt.load_state_dict(ck["opt"])
+        # Continue the step count so the lr / shaping schedules and
+        # checkpoint names pick up where the run left off.
+        start_steps = ck.get("steps", 0)
 
     # Opponent per env: None = builtin AI, "latest", or a frozen model.
     opp_cache: dict[str, TorchAC] = {}
@@ -235,7 +239,7 @@ def main():
             opp_cache[f] = TorchAC.from_npz(f).to(dev).eval()
         return f
 
-    progress = {"total": 0}
+    progress = {"total": start_steps}
 
     def reset_msg(i):
         opp[i] = pick_opponent()
@@ -274,7 +278,7 @@ def main():
     log = csv.writer(log_f)
     log.writerow(["update", "env_steps", "episodes", "ret", "win_builtin", "n_builtin", "win_self", "n_self",
                   "pg", "v", "ent", "kl", "sps", "draw_builtin", "loss_builtin"])
-    total, update, episodes, t0 = 0, 0, 0, time.time()
+    total, update, episodes, t0 = start_steps, start_steps // (N * T), 0, time.time()
     n_updates = args.steps // (N * T)
     while total < args.steps:
         update += 1
@@ -370,7 +374,7 @@ def main():
                     st["v"].append(vl.item())
                     st["ent"].append(ent.item())
                     st["kl"].append(((ratio - 1) - torch.log(ratio)).mean().item())
-        sps = total / (time.time() - t0)
+        sps = (total - start_steps) / (time.time() - t0)
         rb = [x for x in recent if x[2]]
         rs = [x for x in recent if not x[2]]
         wr = lambda xs, k="win": sum(x[1] == k for x in xs) / max(len(xs), 1)  # noqa: E731
