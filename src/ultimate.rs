@@ -181,11 +181,9 @@ pub struct UltimateState {
     pub mmrxf_gun_cd_s: [f32; 3],
     /// Volleys fired (cycles barrels and missile cells).
     pub mmrxf_volley: u32,
-    /// Druuge wheel volleys fired so far (`druuge`).
+    /// Druuge broadside sprays fired so far (`druuge`).
     pub druuge_shots_fired: usize,
-    /// Druuge wheel: fixed centre, angle (rad) and spin (rad/s).
-    pub druuge_center: Vec2,
-    pub druuge_angle: f32,
+    /// Leftover spin handed to `SpinDown` on exit (always 0 now).
     pub druuge_omega: f32,
     /// Shofixti comet: start, Bézier control point and end of its arc
     /// (sim positions; the arc is built from minimum-image offsets),

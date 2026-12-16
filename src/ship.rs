@@ -13130,7 +13130,10 @@ fn tick_tractors(
                     // Deferred: several tractors can grip one ship, and
                     // float `+=` in query order would differ per peer.
                     let key = (owner_ship.player_slot, tractor.remaining.to_bits(), tractor.local_origin.x.to_bits(), tractor.local_origin.y.to_bits());
-                    pulls.push((key, target_e, dir * (tractor.force_per_tick / m)));
+                    // `force_per_tick` is per canon 50 ms frame; this runs
+                    // every sim tick (64 Hz), so scale by dt / 0.05 or the
+                    // pull is 3.2x canon.
+                    pulls.push((key, target_e, dir * (tractor.force_per_tick / m) * (dt / 0.05)));
                 }
             }
         }

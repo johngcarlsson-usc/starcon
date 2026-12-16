@@ -199,8 +199,8 @@ const KOHRAH_PLANTED: usize = 8;
 const KOHRAH_SPEED_MIN: f32 = 1700.0;
 const KOHRAH_SPEED_MAX: f32 = 2300.0;
 /// How hard a flung blade steers onto the enemy (rad/s).
-const KOHRAH_TURN: f32 = 3.0;
-const KOHRAH_BLADE_DAMAGE: i32 = 5;
+const KOHRAH_TURN: f32 = 2.0;
+const KOHRAH_BLADE_DAMAGE: i32 = 3;
 
 fn spec_for(variant: UltimateVariant) -> Option<&'static BeamSpec> {
     match variant {
@@ -1133,7 +1133,6 @@ fn phase_sound(variant: UltimateVariant, phase: UltimatePhase) -> Option<&'stati
         (V::Umgah, P::UmgahCharging) => Some("ultimate/umgdr_cone.wav"),
         (V::KohrAh, P::KohrAhSharpening) => Some("ultimate/kohma_blades.wav"),
         (V::Mmrnmhrm, P::MmrxfTransform) => Some("ultimate/mmrxf_assemble.wav"),
-        (V::Druuge, P::DruugeBarrage) => Some("ultimate/druma_turbine.wav"),
         (V::ZoqFotPik, P::ZfpGulp) => Some("ultimate/zfp_gulp.wav"),
         (V::Ilwrath, P::IlwWeb) => Some("ultimate/ilwav_web.wav"),
         (V::Ilwrath, P::IlwTighten) => Some("ultimate/ilwav_snap.wav"),
