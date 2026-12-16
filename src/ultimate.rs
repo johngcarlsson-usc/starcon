@@ -59,6 +59,7 @@ mod orz;
 mod druuge;
 mod shofixti;
 mod zfp;
+mod ilwrath;
 
 /// One sim tick in seconds (`crate::rollback::SIM_DT`, 1/64 s).
 const DT: f32 = 1.0 / 64.0;
@@ -193,6 +194,11 @@ pub struct UltimateState {
     pub zfp_dir: Vec2,
     pub zfp_grab: Vec2,
     pub zfp_released: bool,
+    /// Ilwrath web: centre (where the enemy stood), first anchor's
+    /// angle, and blink-jumps made so far.
+    pub ilw_center: Vec2,
+    pub ilw_angle0: f32,
+    pub ilw_jumps: u32,
     /// Snapshot of the Thraddash ship's pre-ultimate `speed_max`
     /// in `ShipPhysicsDerived`. Restored on cinematic exit.
     pub thraddash_orig_speed_max: Option<f32>,
@@ -492,6 +498,8 @@ pub enum UltimateVariant {
     /// Ur-Quan Kzer-Za: one thick sustained column of fusion flame
     /// straight out of the Dreadnought's nose (see `hypers`).
     KzerZa,
+    /// Ilwrath: Web of Torment — blink-jumps a burning web round the
+    /// enemy, then tightens it (see `ilwrath`).
     Ilwrath,
     Vux,
     Supox,
@@ -646,6 +654,11 @@ pub enum UltimatePhase {
     ZfpHold,
     /// Unpaused. Spat out at the planet.
     ZfpSpit,
+    // ---- Ilwrath web of torment ----
+    /// Unpaused. Six cloaked blink-jumps lay the burning web.
+    IlwWeb,
+    /// Unpaused. The web tightens.
+    IlwTighten,
     // ---- Mycon plasma hurricane ----
     /// Paused. Eight plasmoids spawn orbiting the ship in a
     /// tightening spiral, glowing brighter as they close in.
@@ -680,7 +693,7 @@ pub enum UltimatePhase {
     /// again. The 2× scale is permanent (not restored on exit).
     AlaryGrowing,
     /// Unpaused. Cinematic-only finale shared by the placeholder
-    /// variants (`Ilwrath`, `Vux`, `Supox`, `Syreen`, `Androsynth`,
+    /// variants (`Vux`, `Supox`, `Syreen`, `Androsynth`,
     /// `Utwig`, `Melnorme`). No spawns, no damage — the portrait has
     /// already faded out at the end of zoom-out, so this is just
     /// a short tail where time has resumed and the cinematic
@@ -875,6 +888,7 @@ impl Plugin for UltimatePlugin {
         druuge::build(app);
         shofixti::build(app);
         zfp::build(app);
+        ilwrath::build(app);
         app.add_plugins((
             Material2dPlugin::<PortraitMaterial>::default(),
             Material2dPlugin::<GlowMaterial>::default(),
@@ -1502,6 +1516,8 @@ fn phase_total_s(phase: UltimatePhase) -> f32 {
         ZfpGulp => zfp::ZFP_GULP_S,
         ZfpHold => zfp::ZFP_HOLD_S,
         ZfpSpit => zfp::ZFP_SPIT_S,
+        IlwWeb => ilwrath::ILW_WEB_S,
+        IlwTighten => ilwrath::ILW_TIGHTEN_S,
         MyconGathering => MYCON_GATHER_S,
         MyconHurricane => MYCON_HURRICANE_S,
         ThraddashIgniting => THRADDASH_IGNITE_S,
@@ -1549,12 +1565,12 @@ fn next_phase(phase: UltimatePhase, variant: UltimateVariant) -> Option<Ultimate
         (P::DramaticZoomOut, V::Umgah) => P::UmgahCharging,
         (P::DramaticZoomOut, V::Orz) => P::OrzRoll,
         (P::DramaticZoomOut, V::ZoqFotPik) => P::ZfpLash,
+        (P::DramaticZoomOut, V::Ilwrath) => P::IlwWeb,
         // Placeholder variants: hand off to the shared
         // cinematic-only finale.
         (
             P::DramaticZoomOut,
-            V::Ilwrath
-            | V::Vux
+            V::Vux
             | V::Supox
             | V::Syreen
             | V::Androsynth
@@ -1584,6 +1600,7 @@ fn next_phase(phase: UltimatePhase, variant: UltimateVariant) -> Option<Ultimate
         (P::ZfpReel, _) => P::ZfpGulp,
         (P::ZfpGulp, _) => P::ZfpHold,
         (P::ZfpHold, _) => P::ZfpSpit,
+        (P::IlwWeb, _) => P::IlwTighten,
         (P::MyconGathering, _) => P::MyconHurricane,
         (P::ThraddashIgniting, _) => P::ThraddashBurning,
         (P::ChmmrCharging, _) => P::ChmmrVolley,
