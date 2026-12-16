@@ -623,7 +623,7 @@ fn follow_ships_with_camera(
     ultimate: Option<Res<crate::ultimate::UltimateState>>,
     mut zoom_state: ResMut<ZoomState>,
     mut unwrap: ResMut<CameraUnwrap>,
-    ships: Query<(Entity, &Position), With<Ship>>,
+    ships: Query<(Entity, &Position, Has<crate::ship::Invisible>), With<Ship>>,
     windows: Query<&Window>,
     config: Res<crate::ship::MatchConfig>,
     mut cameras: Query<(&mut Transform, &mut Projection), With<crate::starfield::PrimaryCamera>>,
@@ -706,8 +706,17 @@ fn follow_ships_with_camera(
     // edge — chasing the camera with it — `fresh` tracked the same stretched
     // framing as `sticky`, so the camera never noticed the ships were actually
     // closing from the other side and only reframed when they nearly touched.
-    let anchor = ships.iter().next().map(|(_, p)| p.0).unwrap_or(focus);
-    for (e, p) in &ships {
+    // A cloaked ship (Ilwrath) drops out of the framing: the camera loses
+    // track of it and settles on whoever is still visible, at a moderate
+    // zoom (`span_floor` below). If every ship is cloaked, frame them all.
+    let all_hidden = ships.iter().all(|(_, _, inv)| inv);
+    let hidden_any = !all_hidden && ships.iter().any(|(_, _, inv)| inv);
+    let framed = |inv: bool| all_hidden || !inv;
+    let anchor = ships.iter().find(|(_, _, inv)| framed(*inv)).map(|(_, p, _)| p.0).unwrap_or(focus);
+    for (e, p, inv) in &ships {
+        if !framed(inv) {
+            continue;
+        }
         // Pull any remembered image into the current focus cell first.
         // For normal continuity this is a no-op (last frame's image is
         // already near the focus); but if the focus was rebased while
@@ -805,6 +814,10 @@ fn follow_ships_with_camera(
         1700.0
     } else if config.heist {
         1300.0
+    } else if hidden_any {
+        // Lost track of a cloaked opponent: hold a mid-range view rather
+        // than zooming right in on the lone visible ship.
+        900.0
     } else {
         200.0
     };

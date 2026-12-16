@@ -832,6 +832,12 @@ fn tb_update_ui(
 //  In-match fleet logic
 // ===========================================================================
 
+/// True when this melee slot opens with a ship pick instead of deploying
+/// `fleet[0]` straight away.
+pub(crate) fn melee_opening_pick(cfg: &crate::ship::SlotConfig) -> bool {
+    cfg.fleet.len() > 1
+}
+
 fn init_fleet_pools(config: Res<MatchConfig>, mut fleet: ResMut<FleetMatch>) {
     *fleet = FleetMatch::default();
     fleet.active = config.melee;
@@ -839,8 +845,17 @@ fn init_fleet_pools(config: Res<MatchConfig>, mut fleet: ResMut<FleetMatch>) {
         return;
     }
     for (slot, cfg) in config.slots.iter().enumerate().take(4) {
-        // The first ship is deployed by spawn_match; the rest are reserve.
-        fleet.pool[slot] = cfg.fleet.iter().skip(1).copied().collect();
+        // SC2 super-melee: with more than one ship, the player picks the
+        // opening ship from the whole fleet (spawn_match skips the slot).
+        // A one-ship fleet just deploys it.
+        if melee_opening_pick(cfg) {
+            fleet.pool[slot] = cfg.fleet.clone();
+            fleet.choosing[slot] = true;
+            fleet.cursor[slot] = 0;
+            fleet.pick_armed[slot] = false;
+        } else {
+            fleet.pool[slot] = cfg.fleet.iter().skip(1).copied().collect();
+        }
     }
     info!(
         "melee: pools = {:?}",
@@ -910,13 +925,20 @@ fn melee_pick_input(
     if !fleet.active {
         return;
     }
-    let Some(slot) = fleet.choosing.iter().position(|c| *c) else {
-        return;
-    };
+    // Every choosing slot picks at once (SC2 super-melee: both players
+    // choose simultaneously), in slot order so peers agree. Ships deployed
+    // this tick count as occupied for the next spawn point.
+    let mut occupied: Vec<(usize, Vec2)> = ships.iter().map(|(s, p)| (s.player_slot, p.0)).collect();
+    occupied.sort_by_key(|(s, _)| *s);
+    let mut occupied: Vec<Vec2> = occupied.into_iter().map(|(_, p)| p).collect();
+    for slot in 0..4 {
+    if !fleet.choosing[slot] {
+        continue;
+    }
     let len = fleet.pool[slot].len();
     if len == 0 {
         fleet.choosing[slot] = false;
-        return;
+        continue;
     }
 
     let is_ai = matches!(config.kind(slot), Some(PlayerKind::Ai));
@@ -932,7 +954,7 @@ fn melee_pick_input(
         if !fleet.pick_armed[slot] {
             fleet.pick_prev[slot] = held;
             fleet.pick_armed[slot] = true;
-            return;
+            continue;
         }
         let edge = held & !fleet.pick_prev[slot];
         fleet.pick_prev[slot] = held;
@@ -956,14 +978,11 @@ fn melee_pick_input(
         let class = fleet.pool[slot].remove(idx);
         let (pos, rot) = if crate::physics::arena_canon() {
             // Canonical arena: reinforcements warp in at a random spot.
-            let mut occupied: Vec<(usize, Vec2)> =
-                ships.iter().map(|(s, p)| (s.player_slot, p.0)).collect();
-            occupied.sort_by_key(|(s, _)| *s);
-            let occupied: Vec<Vec2> = occupied.into_iter().map(|(_, p)| p).collect();
             crate::ship::canon_spawn_point(&mut rng, &occupied)
         } else {
             compass(slot)
         };
+        occupied.push(pos);
         if let Some(entity) =
             spawn_class(&mut commands, &catalog, &assets, class, pos, rot, slot, &colliders)
         {
@@ -977,6 +996,7 @@ fn melee_pick_input(
         fleet.deploying[slot] = true;
         fleet.cursor[slot] = 0;
         info!("melee: P{} deployed {:?}", slot + 1, class);
+    }
     }
 }
 
@@ -1185,12 +1205,47 @@ fn melee_picker_ui(
     assets: Res<AssetServer>,
     existing: Query<Entity, With<MeleePickerRoot>>,
     mut last: Local<Option<(usize, usize, usize)>>,
+    config: Res<MatchConfig>,
 ) {
+    // Online, an opponent's fleet stays secret: only local slots get the
+    // picker. If only a remote player is choosing, show a waiting note.
+    let remote = |slot: usize| matches!(config.kind(slot), Some(PlayerKind::Remote));
     let active = if fleet.active {
-        fleet.choosing.iter().position(|c| *c)
+        fleet.choosing.iter().enumerate().position(|(i, c)| *c && !remote(i))
     } else {
         None
     };
+    let waiting = active.is_none() && fleet.active && fleet.choosing.iter().enumerate().any(|(i, c)| *c && remote(i));
+    if waiting {
+        if *last != Some((usize::MAX, 0, 0)) {
+            *last = Some((usize::MAX, 0, 0));
+            for e in &existing {
+                if let Ok(mut ec) = commands.get_entity(e) {
+                    ec.try_despawn();
+                }
+            }
+            commands
+                .spawn((
+                    MeleePickerRoot,
+                    GlobalZIndex(200),
+                    Node {
+                        position_type: PositionType::Absolute,
+                        bottom: Val::Px(60.0),
+                        width: Val::Percent(100.0),
+                        justify_content: JustifyContent::Center,
+                        ..default()
+                    },
+                ))
+                .with_children(|o| {
+                    o.spawn((
+                        Text::new("Opponent is choosing a ship\u{2026}"),
+                        TextFont { font: fonts.body.clone(), font_size: 20.0, ..default() },
+                        TextColor(Color::srgba(0.85, 0.95, 1.0, 0.85)),
+                    ));
+                });
+        }
+        return;
+    }
 
     let Some(slot) = active else {
         // Not choosing — tear the overlay down.

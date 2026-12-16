@@ -1248,7 +1248,8 @@ fn light_sprites(
             commands.entity(e).remove::<FxLitBy>();
             continue;
         };
-        if strength < 0.005 {
+        // A cloaked (see-through) ship must not be revealed by its lit copy.
+        if strength < 0.005 || sprite.color.alpha() < 0.5 {
             *vis = Visibility::Hidden;
             continue;
         }

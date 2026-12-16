@@ -4342,6 +4342,10 @@ pub fn spawn_match(
         spawn_table
     };
     for (slot, slot_cfg) in config.slots.iter().enumerate().take(4) {
+        // Fleet melee: the opening ship is picked in-match (melee.rs).
+        if config.melee && crate::melee::melee_opening_pick(slot_cfg) {
+            continue;
+        }
         let (pos, rot) = spawn_table[slot];
         let Some(entity) = spawn_class(
             &mut commands,
@@ -13649,30 +13653,33 @@ fn tick_special_cooldown(time: Res<Time<Physics>>, mut q: Query<&mut SpecialCool
     }
 }
 
-/// Visual cloak: while `Invisible` is on a ship, tint its sprite jet
-/// black so the silhouette reads as "cloaked" — canonical Ilwrath
-/// look. On the next frame after `Invisible` is removed, restore the
+/// Visual cloak: while `Invisible` is on a ship, its sprite goes fully
+/// transparent (a faint ghost for your own ship online). On the next frame after `Invisible` is removed, restore the
 /// sprite back to white. We don't touch `image` (that's the rotation
 /// frame, managed by `swap_rotation_frame`), only `color`.
 fn tick_invisible_visual(
+    config: Res<MatchConfig>,
     mut ships: Query<
-        (&mut Sprite, Option<&Invisible>, Has<RogsqState>),
+        (&Ship, &mut Sprite, Option<&Invisible>, Has<RogsqState>),
         // Pkunk clones get a per-frame magenta-cyan tint from
         // `tick_pkunk_clone_visual`; we'd fight that if we kept
         // writing white here.
         (With<Ship>, Without<crate::ultimate::PkunkClone>),
     >,
 ) {
-    for (mut sprite, invisible, rogue_leader) in &mut ships {
+    // Online, your own cloaked ship stays faintly visible to you (so you
+    // can still fly it); everyone else's is gone completely.
+    let online = config.slots.iter().any(|s| s.kind == PlayerKind::Remote);
+    for (ship, mut sprite, invisible, rogue_leader) in &mut ships {
+        let own = online && config.kind(ship.player_slot) == Some(PlayerKind::Human);
         let target = if rogue_leader && invisible.is_none() {
             // Rogue Squadron's leader marker is drawn see-through
             // (shprogsq.cpp `animate`: aa_set_trans(100) of 256).
             Color::srgba(1.0, 1.0, 1.0, 1.0 - 100.0 / 256.0)
         } else if invisible.is_some() {
-            // Keep alpha 1 so the silhouette stays solid; RGB → 0
-            // makes the sprite render as a pure black ship outline,
-            // exactly the canonical SC2 cloak look.
-            Color::srgba(0.0, 0.0, 0.0, 1.0)
+            // Truly invisible (the owner's call over the canon black
+            // silhouette), except a faint ghost of your own ship online.
+            Color::srgba(0.7, 0.8, 1.0, if own { 0.22 } else { 0.0 })
         } else {
             Color::WHITE
         };
