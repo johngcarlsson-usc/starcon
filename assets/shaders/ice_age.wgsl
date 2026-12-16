@@ -15,7 +15,7 @@ fn fern(uv: vec2<f32>, growth: f32) -> f32 {
     let id = floor(uv.x);
     let h = hash(vec2<f32>(id, 7.2));
     let y = uv.y / (0.5 + h);
-    let x = abs(fract(uv.x) - 0.5 + (h - 0.5) * y * 0.42);
+    let x = abs(fract(uv.x) - 0.5 + (h - 0.5) * y * 0.55 + 0.024*sin(6.0*y+h*13.0));
     let width = max(0.0, 0.29 - 0.21*y);
     let rib = abs(fract(9.0*(y-x)) - 0.5);
     let stem = exp(-x*65.0);
@@ -36,10 +36,11 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let white = vec3<f32>(0.88, 1.0, 1.0);
     var light = vec3<f32>(0.0);
     if d < 0.26 {
-        let fronds = fern(vec2<f32>(uv.x*27.0,edge.y*9.0),power)
-                   + fern(vec2<f32>(uv.y*19.0,edge.x*11.0),power);
+        let fronds = fern(vec2<f32>(uv.x*24.0+floor(uv.y*2.0)*2.7,edge.y*9.5),power)
+                   + fern(vec2<f32>(uv.y*17.0+floor(uv.x*2.0)*5.4,edge.x*11.0),power);
         let grit = hash(floor(uv*1100.0));
-        light += power * (white*fronds*0.88 + (blue+cyan*grit) * exp(-d*22.0)*0.64);
+        let fade = 1.0-smoothstep(0.11,0.25,d);
+        light += power * fade * (white*fronds*0.88 + (blue+cyan*grit*0.58) * exp(-d*24.0)*0.62);
     }
     let delta = p-beam.xy;
     let dir = beam.zw;
@@ -79,7 +80,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
             let crack = exp(-seam*22.0)*smoothstep(0.0,6.0,rad-60.0*(1.0-ice.z));
             let mask = 1.0-smoothstep(59.0,62.0,rad);
             light += white*(rim+crack*mask) + cyan*shard +
-                (blue+cyan*facet)*mask*(0.18+0.72*rad/62.0) + blue*exp(-abs(r-66.0)/17.0);
+                (blue+cyan*facet)*mask*(0.06+0.67*rad/62.0) + blue*exp(-abs(r-66.0)/17.0);
         } else {
             let u = ice.w*2.0;
             let ring = 60.0+200.0*u;
