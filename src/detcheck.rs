@@ -153,6 +153,10 @@ pub struct ShipTestOpts {
     pub no_special: bool,
     /// The target holds fire during the fire phase (shot-vs-shot tests).
     pub target_fire: bool,
+    /// Hold turn through the pulse, then tap to test early recovery.
+    pub target_tap: bool,
+    /// Target starts thrusting as gameplay resumes after the cinematic.
+    pub target_thrust: bool,
     /// `mash`: from the hyper trigger on, hold FIRE and pulse SPECIAL
     /// (to film a hyper combo's weapons whatever the phase).
     pub mash: bool,
@@ -194,6 +198,8 @@ impl ShipTestOpts {
                 "ult" => o.ult_tick = v.parse().ok(),
                 "nosp" => o.no_special = true,
                 "tfire" => o.target_fire = true,
+                "ttap" => o.target_tap = true,
+                "tthrust" => o.target_thrust = true,
                 "mash" => o.mash = true,
                 _ => {}
             }
@@ -407,6 +413,15 @@ fn shiptest_script(o: &ShipTestOpts, t: u64, slot: usize) -> PlayerInput {
         if o.ult_tick.is_some_and(|u| t >= u && t < u + 24 && (t - u) % 2 == 0) {
             buttons |= crate::input::INPUT_ULTIMATE;
         }
+    } else if slot == 1 && o.target_thrust && t > o.ult_tick.unwrap_or_default() {
+        buttons |= INPUT_THRUST;
+        if o.target_fire && shiptest_phase(t) == "fire" {
+            buttons |= INPUT_FIRE;
+        }
+    } else if slot == 1 && o.target_tap {
+        if t < o.ult_tick.unwrap_or_default() + 176 || t % 8 < 4 {
+            buttons |= crate::input::INPUT_LEFT;
+        }
     } else if slot == 1 && o.target_fire && shiptest_phase(t) == "fire" {
         buttons |= INPUT_FIRE;
     }
@@ -485,6 +500,7 @@ fn shiptest_place(
 }
 
 fn shiptest_report(
+    ult: Res<crate::ultimate::UltimateState>,
     det: Res<DetCheck>,
     tick: Res<SimTick>,
     ships: Query<(&Ship, &Crew, &Battery, &avian2d::prelude::Position)>,
@@ -501,13 +517,15 @@ fn shiptest_report(
         if s.player_slot == 0 { a = v } else { b = v }
     }
     info!(
-        "shiptest: tick={} phase={} a_crew={} a_batt={} b_crew={} b_batt={} shots={} sim={} a_pos=({:.0},{:.0}) b_pos=({:.0},{:.0})",
+        "shiptest: tick={} phase={} a_crew={} a_batt={} b_crew={} b_batt={} shots={} sim={} a_pos=({:.0},{:.0}) b_pos=({:.0},{:.0}) jam={} strikes={} broken={} intercepted={} volleys={} shattered={} cuts={} released={}",
         tick.0,
         shiptest_phase(tick.0.saturating_sub(1)),
         a.0, a.1, b.0, b.1,
         shots.iter().count(),
         sims.iter().count(),
-        a.2.x, a.2.y, b.2.x, b.2.y
+        a.2.x, a.2.y, b.2.x, b.2.y, ult.signal_ticks(1),
+        ult.storm_stats().0, ult.storm_stats().1, ult.storm_stats().2,
+        ult.mirror_stats().0, ult.mirror_stats().1, ult.metal_cuts(), ult.hell_released()
     );
 }
 

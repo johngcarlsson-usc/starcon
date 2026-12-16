@@ -639,7 +639,7 @@ fn follow_ships_with_camera(
     if *mode != CameraFollowMode::Auto {
         return;
     }
-    if let Some(u) = ultimate {
+    if let Some(u) = ultimate.as_deref() {
         // Only the dramatic zoom-in / zoom-out beats lock the camera to
         // the cinematic driver. During the paused wind-ups the virtual
         // clock is stopped so our lerps below are no-ops anyway (the
@@ -831,7 +831,17 @@ fn follow_ships_with_camera(
     // in tight — the padding shrinks with the ships — while a wide
     // separation still leaves breathing room around the pair.
     let pad = (span.max_element() * 0.35).max(150.0);
-    let needed = span + Vec2::splat(pad * 2.0);
+    let mut needed = span + Vec2::splat(pad * 2.0);
+    // Frame the entire combo, including off-centre effects. Expand the
+    // bounds for a fleeing pilot instead of leaving them off screen.
+    if let Some((origin, radius)) = ultimate.as_deref().and_then(|u| u.mirror_frame().or_else(|| u.metal_frame()).or_else(|| u.hell_frame())) {
+        let mid = crate::physics::nearest_image(origin, center);
+        let half = Vec2::splat(radius + 140.0);
+        let lo = (mid - half).min(min - 85.0);
+        let hi = (mid + half).max(max + 85.0);
+        center = (lo + hi) * 0.5;
+        needed = hi - lo;
+    }
     // Persistent user zoom rides on top of the auto-fit: the camera still
     // follows + frames the ships, but at the zoom level the player dialled
     // in with the wheel/pinch (so zooming never freezes the follow).

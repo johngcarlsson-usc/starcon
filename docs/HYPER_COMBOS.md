@@ -34,7 +34,7 @@ Each file's `//!` header describes its combo in detail, with numbers.
   exhaustive, so a new ship class must be added here (usually to the Arilou fallback).
 - **`needs_lock(variant)`**: whether the pilot is locked during the move (`HyperActive` + a
   forced turn rate). Variants that return false keep normal flight control: Pkunk, Slylandro,
-  Mmrnmhrm, Thraddash, Orz, Zoq-Fot-Pik, Supox, VUX, Melnorme, Mycon (and Tau Bomber).
+  Mmrnmhrm, Thraddash, Orz, Zoq-Fot-Pik, Supox, VUX, Melnorme, Mycon, Tau Bomber, Tau EMP, Tau T-Storm and Tau Leviathan.
 
 ### Schedules: how the freeze works
 
@@ -78,7 +78,7 @@ aspect, seed, flash)`. Styles:
 | 5 | spinning hub ring with sparks | the old Druuge wheel (now unused) |
 | 6 | comet teardrop: round white head tapering to a flickering tail | Shofixti comet |
 | 7 | prismatic column: white core, rainbow fringes | Utwig discharge |
-| 8 | chrysanthemum burst (being added with the Tau Bomber combo) | Tau Bomber |
+| 8 | chrysanthemum burst (Tau Bomber) | Tau Bomber |
 
 Other materials in `ultimate.rs`: `PortraitMaterial`, `GlowMaterial` (`lightspeed_glow.wgsl`),
 `SoftBladeMaterial` (`soft_blade.wgsl`). Particles and explosions come from `fxlab`
@@ -149,21 +149,26 @@ Other materials in `ultimate.rs`: `PortraitMaterial`, `GlowMaterial` (`lightspee
 | Ilwrath Avenger (`ilwav`) | Web of Torment | Six cloaked blink-jumps lay a burning web round the enemy, which then tightens | `ilwrath.rs` | Break out between the strands before it closes |
 | Supox Blade (`supbl`) | Bloom | Six afterimage copies strafe out to a ring and fire synchronised volleys for 3 s | `supox.rs` | Dodge the volleys |
 | Utwig Jugger (`utwju`) | Ultron Discharge | A giant shield absorbs all shots for 2.5 s, then a beam scaled by what it soaked up (10 to 30 damage) | `utwig.rs` | Don't feed the shield; dodge the beam |
-| Syreen Penetrator (`syrpe`) | Mass Hysteria | A 700-wide pink wave lures up to 8 enemy crew out; they swirl round the Syreen and are hurled back as homing kamikazes | `syreen.rs` | Stay out of the wave; dodge the pods |
+| Syreen Penetrator (`syrpe`) | Mass Hysteria | A 700-wide pink wave lures up to 8 enemy crew out; they orbit an eclipsed sun and are hurled back as homing kamikazes when the corona erupts | `syreen.rs`, `syreen/eclipse.rs` | Stay out of the wave; dodge the pods |
 | VUX Intruder (`vuxin`) | The Great Infestation | A giant limpet chases the enemy for up to 2.5 s; on contact limpets cover the hull, gnawing crew and slowing it | `vux.rs` | Out-run or out-turn the giant limpet |
 | Melnorme Trader (`meltr`) | Cosmic Billiards | A rainbow ball ricochets off the planet, asteroids, the table edges and the enemy for 5 s, 3 damage a hit | `melnorme.rs` | Dodge the ball |
 | Androsynth Guardian (`andgu`) | Chain Reaction | A 14-bubble acid cloud round the enemy, then the comet form pinballs through it, each bubble exploding | `androsynth.rs` | Get clear of the bubble cloud |
 | Mycon Podship (`mycpo`) | Volcanic World | A spore turns the planet volcanic; it erupts about 37 lava blobs at the enemy | `mycon.rs` | Dodge the blobs; use asteroids as cover |
 | Thraddash Torch (`thrto`) | Ring of Fire | Races a ring of fire round the enemy, then the ring shrinks shut | `thraddash.rs` | Break out through the flames before it closes |
 | Alary Battle Cruiser (`alabc`) | Double size | Permanently doubles its size and collider (once per ship) | `ultimate.rs` | A bigger target |
-| Tau Bomber (`taubo`) | Requiem (**being added**) | The sky darkens, 78 proximity bombs drift down like snow round the enemy, brightening as they near detonation, then bloom in rings | `taubo.rs` | Keep control, read the glow, fly clear; shooting a bomb pops it harmlessly |
+| Tau Archon (`tauar`) | Ice Age | A sweeping beam traps a ship in ice before an eight-crew burst | `tauar.rs` | Dodge the beam or hold Fire for 40 ticks |
+| Tau EMP (`tauem`) | Signal Lost | A 72-tick CRT warning precedes a single arena-wide pulse. The EMP can fly and shoot throughout. | `tauem.rs` | Release all controls before the pulse. If caught, tap to shorten the 144-tick jam by 16 ticks per new press. |
+| Tau Fiend (`taufi`) | Hellmouth | A fixed maw opens 156 units from the nearest enemy toward the Fiend. After 24 ticks two hands begin pulling. At tick 160, the jaws bite the marked ship once within 120 units for 12 damage before shields. The Fiend keeps normal control. | `taufi.rs` | Fire a damaging projectile at either palm or get beyond 345 units to break the grip. Staying outside the bite radius at the snap also works. |
+| Tau Hunter (`tauhu`) | Hall of Mirrors | The Hunter holds position with seven reflections. Three volleys each mark a target for 48 ticks before firing. Each volley deals up to 4 crew damage per unshielded ship, even at the intersection. | `tauhu.rs` | Damage the gold-glint Hunter to cancel remaining volleys, or dodge between the beams. Jumpspace and normal fire are unavailable to the Hunter during the hall. |
+| Tau Leviathan (`taule`) | The Deep | A fixed bubble ring appears around the nearest enemy. After 160 ticks the jaws bite once for 10 damage before shields, hitting every enemy whose centre is within 145 units. | `taule.rs` | Fly out of the ring before the timer ends. Both pilots retain full control. |
+| Tau Mercury (`taume`) | Liquid Metal | Mercury holds still and pours into an open spiral around the nearest enemy’s starting position. It unfolds for 44 ticks and tightens over 130. First hull contact splashes the river, costing each touching enemy up to 10 crew before shields. | `taume.rs` | Fly out the far side or fire a damaging projectile into the river to cut a permanent gap. Shots count before hull contact on the same tick. |
+| Tau T-Storm (`taust`) | Thunderhead | A cloud forms ahead of the ship for five seconds. Each attached missile from either launcher acts as a lightning rod, drawing one shield-aware bolt for 3 extra damage after 14 ticks or when its fuel runs out, whichever comes first. | `taust.rs` | Dodge or shoot the missiles. Deal 3 damage to the gold core to stop all further bolts. |
+| Tau Bomber (`taubo`) | Requiem | The sky darkens, 78 proximity bombs drift down like snow round the enemy, brightening as they near detonation, then bloom in rings | `taubo.rs` | Keep control, read the glow, fly clear; shooting a bomb pops it harmlessly |
 
 ### Ships without their own combo
 
 Every other ship falls back to the **Arilou spinning blade** (`variant_for_class` maps it to
-`UltimateVariant::Arilou`, with the Arilou portrait and voice): **127 ships**, which is every
-fan-made TimeWarp / TW-Light ship except the Alary, and all 11 Star Control 3 ships. Once the
-Tau Bomber combo lands it will be 126.
+`UltimateVariant::Arilou`, with the Arilou portrait and voice): **119 ships**.
 
 ---
 
@@ -174,18 +179,10 @@ built in, as noted.
 
 | Ship | Combo | Idea | Counterplay |
 |---|---|---|---|
-| Tau Archon (`tauar`) | Ice Age | A frost cathedral grows round the enemy | Fly out through the last gap, or shoot the spires |
-| Tau Bomber (`taubo`) | Requiem | In progress (see above) | Shoot the bombs; fly clear |
 | Tau Dagger (`tauda`) | Iaijutsu | A crack telegraphs the slash line, then the slash | Get off the line |
-| Tau EMP (`tauem`) | Signal Lost | A glitch screen and a disabling pulse | Release your keys before the pulse; mash to shorten it |
-| Tau Fiend (`taufi`) | Hellmouth | A red maw opens with soul tethers reaching for the enemy | Shoot the hands, or fly away |
 | Tau Gladius (`taugl`) | Colosseum | A ghost arena: a duel inside its walls | Land a hit to cancel the finale |
-| Tau Hunter (`tauhu`) | Hall of Mirrors | Kaleidoscope reflections of the Hunter | Shoot the real one, which casts a glint |
-| Tau Leviathan (`taule`) | The Deep | The arena goes underwater | Leave the bubble ring |
 | Tau MC, the Missile Cruiser (`taumc`) | Armada | An origami battle station unfolds; crosshairs lock on | Break line of sight; shoot the missiles |
-| Tau Mercury (`taume`) | Liquid Metal | A chrome river loops round the enemy | Escape through the open end; shoot the river |
 | Tau Slider (`tausl`) | Time Fracture | Three time shards of the Slider converge | Dodge the crossing point; shoot the future ghost |
-| Tau T-Storm (`taust`, "Storm" in its ini) | Thunderhead | A storm cloud sends lightning leaders down | Dodge the leader; shoot the cloud core |
 | Tau Torrent (`tauto`) | Eye of the Storm | A hurricane pulls the enemy in | Thrust outward; use the debris |
 | Tau Turbo (`tautu`) | Lightspeed | Repeated light-comet rams | Streaks telegraph each ram; a perfect dodge ends the run |
 

@@ -924,18 +924,21 @@ fn tick_tauhu(
         &mut RechargeTimer,
         &mut Crew,
         Has<Invisible>,
+        Has<crate::ultimate::HyperActive>,
     )>,
 ) {
     let dt = time.delta_secs();
-    for (e, ship, class, mut pos, rot, mut vel, mut st, mut batt, mut recharge, mut crew, invisible) in &mut q {
+    for (e, ship, class, mut pos, rot, mut vel, mut st, mut batt, mut recharge, mut crew, invisible, mirrors) in &mut q {
         if *class != ShipClass::Tauhu {
             continue;
         }
         cool(&mut st, dt);
         let slot = ship.player_slot;
         let s = &ship.stats;
-        let held = inputs.pressed(slot, input::INPUT_SPECIAL);
-        if !st.mode && gate(inputs.pressed(slot, input::INPUT_FIRE), st.weapon_cd, &batt, s.weapon_drain) {
+        // The hall replaces the launchers and must leave the glint
+        // shootable. An active jump takes its normal release path.
+        let held = !mirrors && inputs.pressed(slot, input::INPUT_SPECIAL);
+        if !mirrors && !st.mode && gate(inputs.pressed(slot, input::INPUT_FIRE), st.weapon_cd, &batt, s.weapon_drain) {
             let speed = 130.0 * VEL;
             let range = 16.0 * RANGE * 0.8;
             let a = tw_angle(rot);
@@ -1013,16 +1016,21 @@ fn tick_taume(
     assets: Res<AssetServer>,
     inputs: Res<input::SlotInputs>,
     rand: crate::rng::SimRand,
-    mut q: Query<(Entity, &Ship, &ShipClass, &Position, &Rotation, &mut LinearVelocity, &mut AngularVelocity, &mut B7State, &mut Battery, &ShipPhysicsDerived)>,
+    mut q: Query<(Entity, &Ship, &ShipClass, &Position, &Rotation, &mut LinearVelocity, &mut AngularVelocity, &mut B7State, &mut Battery, &ShipPhysicsDerived, Has<crate::ultimate::HyperActive>)>,
 ) {
     let dt = time.delta_secs();
-    for (e, ship, class, pos, rot, mut vel, mut w, mut st, mut batt, derived) in &mut q {
+    for (e, ship, class, pos, rot, mut vel, mut w, mut st, mut batt, derived, flowing) in &mut q {
         if *class != ShipClass::Taume {
             continue;
         }
         cool(&mut st, dt);
         let slot = ship.player_slot;
         let s = &ship.stats;
+        if flowing {
+            vel.0 = Vec2::ZERO;
+            w.0 = 0.;
+            continue;
+        }
         let mut rng = rand.keyed(salt("taume"), ship_key(slot, pos.0));
         if gate(inputs.pressed(slot, input::INPUT_FIRE), st.weapon_cd, &batt, s.weapon_drain) {
             let mut da = 1.0 - 0.002 * rng.i32(0..=1000) as f32;

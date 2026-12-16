@@ -68,7 +68,16 @@ mod melnorme;
 mod androsynth;
 mod mycon;
 mod thraddash;
+mod screen;
+mod tauar;
 mod taubo;
+mod tauem;
+mod taust;
+mod taule;
+mod tauhu;
+mod taume;
+mod taufi;
+pub(crate) use tauem::SignalFilter;
 
 /// One sim tick in seconds (`crate::rollback::SIM_DT`, 1/64 s).
 const DT: f32 = 1.0 / 64.0;
@@ -237,6 +246,13 @@ pub struct UltimateState {
     /// Thraddash ring of fire: its centre and the lap's start angle.
     pub thr_center: Vec2,
     pub thr_angle0: f32,
+    ice: tauar::Ice,
+    signal: [tauem::Receiver; 4],
+    storm: taust::Storm,
+    deep_center: Option<Vec2>,
+    hall: tauhu::Hall,
+    metal: taume::River,
+    hell: taufi::Hell,
     /// Snapshot of the Thraddash ship's pre-ultimate `speed_max`
     /// in `ShipPhysicsDerived`. Restored on cinematic exit.
     pub thraddash_orig_speed_max: Option<f32>,
@@ -511,6 +527,13 @@ pub enum UltimateVariant {
     /// Thraddash: Ring of Fire — races a circle of fire round the
     /// opponent, then shrinks it (see `thraddash`).
     Thraddash,
+    Archon,
+    TauEmp,
+    TauStorm,
+    TauLeviathan,
+    TauHunter,
+    TauMercury,
+    TauFiend,
     /// Tau Bomber: Requiem — the sky darkens, bombs fall like snow
     /// round the opponent and bloom in a chain (see `taubo`).
     TauBomber,
@@ -755,6 +778,21 @@ pub enum UltimatePhase {
     ThrLap,
     /// Unpaused. The ring of fire shrinks; the pilot flies free.
     ThrShrink,
+    IceAim,
+    IceSweep,
+    IceBind,
+    IceBurst,
+    SignalWarn,
+    SignalPulse,
+    Thunderhead,
+    DeepDive,
+    DeepBite,
+    MirrorHall,
+    MirrorShatter,
+    MercuryFlow,
+    MercurySplash,
+    HellGrip,
+    HellSnap,
     // ---- Tau Bomber requiem ----
     /// Paused. The stars dim and the music hushes.
     TauHush,
@@ -985,7 +1023,15 @@ impl Plugin for UltimatePlugin {
         androsynth::build(app);
         mycon::build(app);
         thraddash::build(app);
+        screen::build(app);
+        tauar::build(app);
         taubo::build(app);
+        tauem::build(app);
+        taust::build(app);
+        taule::build(app);
+        tauhu::build(app);
+        taume::build(app);
+        taufi::build(app);
         app.add_plugins((
             Material2dPlugin::<PortraitMaterial>::default(),
             Material2dPlugin::<GlowMaterial>::default(),
@@ -1381,6 +1427,13 @@ fn portrait_path(variant: UltimateVariant) -> &'static str {
         UltimateVariant::Umgah => "ultimate/portrait_umgdr.png",
         UltimateVariant::Melnorme => "ultimate/portrait_meltr.png",
         UltimateVariant::Thraddash => "ultimate/portrait_thrto.png",
+        UltimateVariant::Archon => "ships_hd/tauar/r08.png",
+        UltimateVariant::TauEmp => "ships_hd/tauem/r08.png",
+        UltimateVariant::TauStorm => "ships_hd/taust/r08.png",
+        UltimateVariant::TauLeviathan => "ships_hd/taule/r08.png",
+        UltimateVariant::TauHunter => "ships_hd/tauhu/r08.png",
+        UltimateVariant::TauMercury => "ships_hd/taume/r08.png",
+        UltimateVariant::TauFiend => "ships_hd/taufi/r08.png",
         // Alary — the lone race without a custom portrait yet —
         // falls through to the Arilou skiff placeholder so the
         // cinematic still has something to render.
@@ -1421,6 +1474,13 @@ fn voice_path(variant: UltimateVariant) -> &'static str {
         UltimateVariant::Mycon => "ultimate/mypo_voi.wav",
         UltimateVariant::Druuge => "ultimate/druma_voi.wav",
         UltimateVariant::Thraddash => "ultimate/thrto_voi.wav",
+        UltimateVariant::Archon => "ultimate/supbl_bloom.wav",
+        UltimateVariant::TauEmp => "ultimate/meltr_ping.wav",
+        UltimateVariant::TauStorm => "ultimate/mypo_rumble.wav",
+        UltimateVariant::TauLeviathan => "ultimate/utwju_roar.wav",
+        UltimateVariant::TauHunter => "ultimate/meltr_ping.wav",
+        UltimateVariant::TauMercury => "ultimate/andgu_comet.wav",
+        UltimateVariant::TauFiend => "ultimate/utwju_roar.wav",
         UltimateVariant::Melnorme => "ultimate/meltr_voi.wav",
         _ => "ultimate/arisk_voi.wav",
     }
@@ -1462,11 +1522,14 @@ fn variant_for_class(class: ShipClass) -> UltimateVariant {
         // Tau fan ships have no canonical ultimate — use the harmless
         // generic-flourish fallback for now.
         ShipClass::Taugl => UltimateVariant::Arilou,
-        ShipClass::Tauar => UltimateVariant::Arilou,
-        ShipClass::Tauem => UltimateVariant::Arilou,
-        ShipClass::Taule => UltimateVariant::Arilou,
+        ShipClass::Tauar => UltimateVariant::Archon,
+        ShipClass::Tauem => UltimateVariant::TauEmp,
+        ShipClass::Taule => UltimateVariant::TauLeviathan,
+        ShipClass::Tauhu => UltimateVariant::TauHunter,
+        ShipClass::Taume => UltimateVariant::TauMercury,
+        ShipClass::Taufi => UltimateVariant::TauFiend,
         ShipClass::Taumc => UltimateVariant::Arilou,
-        ShipClass::Taust => UltimateVariant::Arilou,
+        ShipClass::Taust => UltimateVariant::TauStorm,
         ShipClass::Neodr => UltimateVariant::Arilou,
         ShipClass::Iceco => UltimateVariant::Arilou,
         ShipClass::Leimu => UltimateVariant::Arilou,
@@ -1489,7 +1552,7 @@ fn variant_for_class(class: ShipClass) -> UltimateVariant {
         ShipClass::Arkpi => UltimateVariant::Arilou,
         ShipClass::Kolfl => UltimateVariant::Arilou,
         ShipClass::Dakvi | ShipClass::Plopl | ShipClass::Ktacr | ShipClass::Vyrin | ShipClass::Exqen | ShipClass::Dooco | ShipClass::Clapi | ShipClass::Xchex | ShipClass::Harra | ShipClass::LkSa | ShipClass::Owavo => UltimateVariant::Arilou,
-        ShipClass::Aktgu | ShipClass::Alckr | ShipClass::Aritr | ShipClass::Artem | ShipClass::Ayrbs | ShipClass::Bahbu | ShipClass::Batde | ShipClass::Bipka | ShipClass::Bogce | ShipClass::Bubex | ShipClass::Chmba | ShipClass::Choex | ShipClass::Clofl | ShipClass::Conca | ShipClass::Conho | ShipClass::Crapl | ShipClass::Crore | ShipClass::Deees | ShipClass::Djila | ShipClass::Dragr | ShipClass::Ducla | ShipClass::Earc2 | ShipClass::Earc3 | ShipClass::Estgu | ShipClass::Fiear | ShipClass::Fopsl | ShipClass::Forsh | ShipClass::Fweav | ShipClass::Garty | ShipClass::Gerhe | ShipClass::Geror | ShipClass::Glads | ShipClass::Gluse | ShipClass::Herex | ShipClass::Ilwsp | ShipClass::Impka | ShipClass::Jnkla | ShipClass::Jurcu | ShipClass::Jygst | ShipClass::Kahbo | ShipClass::Klidr | ShipClass::Koaja | ShipClass::Korsn | ShipClass::Ktesa | ShipClass::Mekpi | ShipClass::Moisp | ShipClass::Narlu | ShipClass::Nisha | ShipClass::Oliha | ShipClass::Ostdi | ShipClass::Ostor | ShipClass::Panav | ShipClass::Phepa | ShipClass::Plala | ShipClass::Qlore | ShipClass::Quasi | ShipClass::Quawr | ShipClass::Raame | ShipClass::Radfi | ShipClass::Rekas | ShipClass::Samat | ShipClass::Sefn2 | ShipClass::Sefna | ShipClass::Staba | ShipClass::Strsc | ShipClass::Tauda | ShipClass::Taufi | ShipClass::Tauhu | ShipClass::Taume | ShipClass::Tausl | ShipClass::Tauto | ShipClass::Tautu | ShipClass::Telno | ShipClass::Tougr | ShipClass::Trige | ShipClass::Tulra | ShipClass::Uosli | ShipClass::Utwde | ShipClass::Velcr | ShipClass::Venke | ShipClass::Virli | ShipClass::Vuvji | ShipClass::Xilcr | ShipClass::Xxxas | ShipClass::Xxxma | ShipClass::Yevme | ShipClass::Yusra | ShipClass::Zeksh => UltimateVariant::Arilou,
+        ShipClass::Aktgu | ShipClass::Alckr | ShipClass::Aritr | ShipClass::Artem | ShipClass::Ayrbs | ShipClass::Bahbu | ShipClass::Batde | ShipClass::Bipka | ShipClass::Bogce | ShipClass::Bubex | ShipClass::Chmba | ShipClass::Choex | ShipClass::Clofl | ShipClass::Conca | ShipClass::Conho | ShipClass::Crapl | ShipClass::Crore | ShipClass::Deees | ShipClass::Djila | ShipClass::Dragr | ShipClass::Ducla | ShipClass::Earc2 | ShipClass::Earc3 | ShipClass::Estgu | ShipClass::Fiear | ShipClass::Fopsl | ShipClass::Forsh | ShipClass::Fweav | ShipClass::Garty | ShipClass::Gerhe | ShipClass::Geror | ShipClass::Glads | ShipClass::Gluse | ShipClass::Herex | ShipClass::Ilwsp | ShipClass::Impka | ShipClass::Jnkla | ShipClass::Jurcu | ShipClass::Jygst | ShipClass::Kahbo | ShipClass::Klidr | ShipClass::Koaja | ShipClass::Korsn | ShipClass::Ktesa | ShipClass::Mekpi | ShipClass::Moisp | ShipClass::Narlu | ShipClass::Nisha | ShipClass::Oliha | ShipClass::Ostdi | ShipClass::Ostor | ShipClass::Panav | ShipClass::Phepa | ShipClass::Plala | ShipClass::Qlore | ShipClass::Quasi | ShipClass::Quawr | ShipClass::Raame | ShipClass::Radfi | ShipClass::Rekas | ShipClass::Samat | ShipClass::Sefn2 | ShipClass::Sefna | ShipClass::Staba | ShipClass::Strsc | ShipClass::Tauda | ShipClass::Tausl | ShipClass::Tauto | ShipClass::Tautu | ShipClass::Telno | ShipClass::Tougr | ShipClass::Trige | ShipClass::Tulra | ShipClass::Uosli | ShipClass::Utwde | ShipClass::Velcr | ShipClass::Venke | ShipClass::Virli | ShipClass::Vuvji | ShipClass::Xilcr | ShipClass::Xxxas | ShipClass::Xxxma | ShipClass::Yevme | ShipClass::Yusra | ShipClass::Zeksh => UltimateVariant::Arilou,
     }
 }
 
@@ -1610,6 +1673,21 @@ fn phase_total_s(phase: UltimatePhase) -> f32 {
         ThrIgnite => thraddash::THR_IGNITE_S,
         ThrLap => thraddash::THR_LAP_S,
         ThrShrink => thraddash::THR_SHRINK_S,
+        IceAim => 0.625,
+        IceSweep => 1.0,
+        IceBind => 1.25,
+        IceBurst => 0.5,
+        SignalWarn => tauem::WARN_S,
+        SignalPulse => tauem::PULSE_S,
+        Thunderhead => taust::DURATION,
+        DeepDive => taule::DIVE,
+        DeepBite => taule::BITE,
+        MirrorHall => tauhu::HALL,
+        MirrorShatter => tauhu::SHATTER,
+        MercuryFlow => taume::FLOW,
+        MercurySplash => taume::SPLASH,
+        HellGrip => taufi::GRIP,
+        HellSnap => taufi::SNAP,
         TauHush => taubo::TAU_HUSH_S,
         TauSnow => taubo::TAU_SNOW_S,
         TauBloom => taubo::TAU_BLOOM_S,
@@ -1650,6 +1728,17 @@ fn next_phase(phase: UltimatePhase, variant: UltimateVariant) -> Option<Ultimate
         (P::DramaticZoomOut, V::KohrAh) => P::KohrAhSharpening,
         (P::DramaticZoomOut, V::Mycon) => P::MycSpore,
         (P::DramaticZoomOut, V::Thraddash) => P::ThrIgnite,
+        (P::DramaticZoomOut, V::Archon) => P::IceAim,
+        (P::DramaticZoomOut, V::TauEmp) => P::SignalWarn,
+        (P::DramaticZoomOut, V::TauStorm) => P::Thunderhead,
+        (P::DramaticZoomOut, V::TauLeviathan) => P::DeepDive,
+        (P::DeepDive, _) => P::DeepBite,
+        (P::DramaticZoomOut, V::TauHunter) => P::MirrorHall,
+        (P::MirrorHall, _) => P::MirrorShatter,
+        (P::DramaticZoomOut, V::TauMercury) => P::MercuryFlow,
+        (P::MercuryFlow, _) => P::MercurySplash,
+        (P::DramaticZoomOut, V::TauFiend) => P::HellGrip,
+        (P::HellGrip, _) => P::HellSnap,
         (P::DramaticZoomOut, V::TauBomber) => P::TauHush,
         (P::DramaticZoomOut, V::Chmmr) => P::ChmmrCharging,
         (P::DramaticZoomOut, V::Alary) => P::AlaryGrowing,
@@ -1699,6 +1788,10 @@ fn next_phase(phase: UltimatePhase, variant: UltimateVariant) -> Option<Ultimate
         (P::MycSpore, _) => P::MycErupt,
         (P::ThrIgnite, _) => P::ThrLap,
         (P::ThrLap, _) => P::ThrShrink,
+        (P::IceAim, _) => P::IceSweep,
+        (P::IceSweep, _) => P::IceBind,
+        (P::IceBind, _) => P::IceBurst,
+        (P::SignalWarn, _) => P::SignalPulse,
         (P::TauHush, _) => P::TauSnow,
         (P::TauSnow, _) => P::TauBloom,
         (P::ChmmrCharging, _) => P::ChmmrVolley,
@@ -1727,6 +1820,10 @@ fn needs_lock(variant: UltimateVariant) -> bool {
             | UltimateVariant::Melnorme
             | UltimateVariant::Mycon
             | UltimateVariant::TauBomber
+            | UltimateVariant::TauEmp
+            | UltimateVariant::TauStorm
+            | UltimateVariant::TauLeviathan
+            | UltimateVariant::TauFiend
     )
 }
 

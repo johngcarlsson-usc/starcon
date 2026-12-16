@@ -21,12 +21,69 @@
 //           tmoved  target moved > 40         crew-  own crew went down
 //           crew+   own crew went up          active batt || shots || dmg
 //           spawn   new sim entities appeared (mines, decoys, illusions)
+//           unharmed  target crew unchanged
 //
 // Ships without an entry use DEFAULT_EXPECT.
 
 export const DEFAULT_EXPECT = { fire: ['active'], any: ['dmg'] };
 
 export const SCENARIOS = {
+  // Mass Hysteria. The eclipse is render-only. The normal song wave
+  // still takes at most eight crew and the pods can each hit once.
+  syrpe: [
+    { opt: 'ult=40,nosp,skip=all,d=340', expect: { all: ['hysteria'] }, note: 'crew leave and return as homing pods' },
+    { opt: 'ult=40,nosp,skip=all,d=810', expect: { all: ['unharmed'] }, note: 'the eclipse cannot extend song range' },
+  ],
+  // Hellmouth. Keep the Fiend's guns quiet to measure the bite alone.
+  taufi: [
+    { expect: DEFAULT_EXPECT, note: 'ordinary Fiend fire and special' },
+    { opt: 'ult=40,nosp,skip=all,d=510', expect: { all: ['hellBite','tmoved'] }, note: 'hands pull the target in for one bite' },
+    { opt: 'ult=40,nosp,skip=all,d=510,tthrust,tang=180', expect: { fire: ['tmoved','released','unharmed'] }, note: 'outrun the grasp' },
+    { opt: 'ult=40,nosp,skip=all,d=510,tfire', expect: { fire: ['released','unharmed'] }, note: 'shoot a palm to cancel the bite' },
+  ],
+  // Liquid Metal. Compare the same course with and without a shot.
+  taume: [
+    { expect: DEFAULT_EXPECT, note: 'ordinary Mercury guns and banking' },
+    { opt: 'ult=40,nosp,skip=all', expect: { all: ['metalHit'] }, note: 'the spiral closes on a stationary target once' },
+    { opt: 'ult=40,nosp,skip=all,tthrust,tang=180', expect: { fire: ['tmoved', 'unharmed'] }, note: 'escape through the open end' },
+    { opt: 'ult=40,nosp,skip=all,tthrust,d=540', expect: { fire: ['tmoved', 'metalHit'] }, note: 'driving into the near wall costs ten crew' },
+    { opt: 'ult=40,nosp,skip=all,tthrust,d=540,tfire', expect: { fire: ['tmoved', 'pierced', 'unharmed'] }, note: 'cut through the same wall and escape' },
+  ],
+  // Hall of Mirrors. Fire at the real Hunter in the final case.
+  tauhu: [
+    { expect: DEFAULT_EXPECT, note: 'ordinary laser darts and jumpspace' },
+    { opt: 'ult=40,nosp,skip=all', expect: { all: ['mirrorHits'] }, note: 'three overlaps cost four crew each' },
+    { opt: 'ult=40,nosp,skip=all,tthrust,tang=158', expect: { fire: ['tmoved', 'evadeHall'] }, note: 'fly through gaps between converging beams' },
+    { opt: 'ult=40,nosp,skip=all,d=255,tfire', expect: { fire: ['crew-', 'breakHall', 'unharmed'] }, note: 'shoot the glint before the first volley' },
+  ],
+  // The Deep. Suppress both launchers to isolate the bite at tick ~294.
+  taule: [
+    { expect: DEFAULT_EXPECT, note: 'ordinary corrosive fire and homing missile' },
+    { opt: 'ult=40,nosp,skip=all', expect: { all: ['oneBite'] }, note: 'staying inside costs exactly ten crew' },
+    { opt: 'ult=40,nosp,skip=all,tthrust,tang=180', expect: { fire: ['tmoved', 'unharmed'] }, note: 'the ring stays behind when the target accelerates' },
+  ],
+  // Thunderhead. Check actual discharges separately from fuel-expiry damage.
+  taust: [
+    { expect: DEFAULT_EXPECT, note: 'ordinary latch missiles' },
+    { opt: 'ult=40,d=280,nosp', expect: { fire: ['bolt', 'dmg'] }, note: 'slow missiles conduct' },
+    { opt: 'ult=40,d=240,skip=all', expect: { special: ['bolt', 'dmg'] }, note: 'fast volley conducts' },
+    { opt: 'ult=40,d=240,tfire,skip=all', expect: { all: ['broken', 'quiet'], special: ['dmg'] }, note: 'breaking the core stops bolts but leaves missile damage intact' },
+    { opt: 'ult=40,d=820,tfire,nosp', expect: { all: ['intercept'] }, note: 'shoot down incoming rods' },
+  ],
+  // Signal Lost. Sample the target every 16 ticks. The full 144-tick
+  // lockout spans nine samples. A neutral target should never be jammed.
+  tauem: [
+    { expect: DEFAULT_EXPECT, note: 'ordinary alternating bolts' },
+    { opt: 'ult=40,nosp,skip=all', expect: { all: ['clear'] }, note: 'release before the pulse' },
+    { opt: 'ult=40,nosp,skip=all,tfire,tang=90', expect: { all: ['jammed'] }, note: 'held fire is jammed' },
+    { opt: 'ult=40,nosp,skip=all,ttap', expect: { all: ['recovered'] }, note: 'fresh taps restore controls early' },
+  ],
+  tauar: [
+    { expect: DEFAULT_EXPECT, note: 'ordinary Crystal Storm' },
+    { opt: 'ult=40,nosp,skip=all', expect: { fire: ['dmg'] }, note: 'Ice Age shatters a passive target' },
+    { opt: 'ult=40,nosp,skip=all,tfire,tang=90', expect: { all: ['unharmed'] }, note: 'holding fire cracks the ice before the burst' },
+    { opt: 'ult=40,nosp,skip=all,d=1200', expect: { all: ['unharmed'] }, note: 'outside the sweep' },
+  ],
   // ---- needs asteroids ----
   crapl: [
     { opt: 'ast=3,d=320,refill', expect: { fire: ['batt', 'dmg'] }, note: 'fire shatters a nearby rock into fragments' },
