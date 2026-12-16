@@ -508,7 +508,12 @@ fn dispatch_special(
         // Recharge specials (AddBattery, e.g. the Pkunk taunt) are never
         // battery-gated and never drain — otherwise they'd be unusable at
         // 0 battery, which is exactly when you need to recharge.
-        let is_recharge = matches!(abilities.special.kind, AbilityKind::AddBattery { .. });
+        // The Druuge furnace too: its `.ini` SpecialDrain=16 is the battery
+        // GAINED per crewman burned, not a cost.
+        let is_recharge = matches!(
+            abilities.special.kind,
+            AbilityKind::AddBattery { .. } | AbilityKind::BurnCrewForBattery { .. }
+        );
         // Ilwrath toggle-off is free in canon: if already cloaked,
         // skip both the battery gate and the deduction. The toggle's
         // apply_kind branch will not refund anything in this case
