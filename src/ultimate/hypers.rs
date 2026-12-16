@@ -1133,6 +1133,8 @@ fn phase_sound(variant: UltimateVariant, phase: UltimatePhase) -> Option<&'stati
         (V::Umgah, P::UmgahCharging) => Some("ultimate/umgdr_cone.wav"),
         (V::KohrAh, P::KohrAhSharpening) => Some("ultimate/kohma_blades.wav"),
         (V::Mmrnmhrm, P::MmrxfTransform) => Some("ultimate/mmrxf_assemble.wav"),
+        (V::Druuge, P::DruugeBarrage) => Some("ultimate/druma_turbine.wav"),
+        (V::ZoqFotPik, P::ZfpGulp) => Some("ultimate/zfp_gulp.wav"),
         _ => None,
     }
 }

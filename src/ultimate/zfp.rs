@@ -375,7 +375,8 @@ fn drive_tongue(
         fx.done |= 2;
         let at = mouth + state.zfp_dir * 30.0;
         crate::fxlab::spawn_show(&mut commands, crate::fxlab::SPLATTER, at, 0.35);
-        commands.spawn((AudioPlayer::<AudioSource>(assets.load("ships/zfpst/sounds/wave_a01.wav")), PlaybackSettings::DESPAWN));
+        commands.spawn((AudioPlayer::<AudioSource>(assets.load("ultimate/zfp_spit.wav")), PlaybackSettings::DESPAWN));
+        commands.spawn((AudioPlayer::<AudioSource>(assets.load("ultimate/zfp_splat.wav")), PlaybackSettings::DESPAWN));
     }
 }
 
