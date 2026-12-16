@@ -28,6 +28,14 @@
 export const DEFAULT_EXPECT = { fire: ['active'], any: ['dmg'] };
 
 export const SCENARIOS = {
+  // Thunderhead. Check actual discharges separately from fuel-expiry damage.
+  taust: [
+    { expect: DEFAULT_EXPECT, note: 'ordinary latch missiles' },
+    { opt: 'ult=40,d=280,nosp', expect: { fire: ['bolt', 'dmg'] }, note: 'slow missiles conduct' },
+    { opt: 'ult=40,d=240,skip=all', expect: { special: ['bolt', 'dmg'] }, note: 'fast volley conducts' },
+    { opt: 'ult=40,d=240,tfire,skip=all', expect: { all: ['broken', 'quiet'], special: ['dmg'] }, note: 'breaking the core stops bolts but leaves missile damage intact' },
+    { opt: 'ult=40,d=820,tfire,nosp', expect: { all: ['intercept'] }, note: 'shoot down incoming rods' },
+  ],
   // Signal Lost. Sample the target every 16 ticks. The full 144-tick
   // lockout spans nine samples. A neutral target should never be jammed.
   tauem: [
