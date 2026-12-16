@@ -9,6 +9,7 @@
     "arisk",
     "aritr",
     "arkpi",
+    "artem",
     "bahbu",
     "batde",
     "bipka",
@@ -26,6 +27,7 @@
     "crore",
     "dajem",
     "dakvi",
+    "deees",
     "djila",
     "dooco",
     "dragr",
@@ -34,6 +36,7 @@
     "earc2",
     "earc3",
     "earcr",
+    "estgu",
     "exqen",
     "fiear",
     "fopsl",
@@ -91,9 +94,11 @@
     "qlore",
     "quasi",
     "quawr",
+    "raame",
     "radfi",
     "rekas",
     "rogsq",
+    "samat",
     "sclfr",
     "sefn2",
     "sefna",
@@ -140,9 +145,11 @@
     "xchex",
     "xilcr",
     "xxxas",
+    "xxxma",
     "yehte",
     "yevme",
     "yurpa",
+    "yusra",
     "zeksh",
     "zfpst"
   ],
@@ -177,6 +184,10 @@
     ],
     "rogsq": [
       "shot_a01"
+    ],
+    "sefn2": [
+      "ship_x",
+      "ship_y"
     ],
     "taumc": [
       "shot_e"
