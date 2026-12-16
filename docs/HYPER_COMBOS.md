@@ -158,6 +158,7 @@ Other materials in `ultimate.rs`: `PortraitMaterial`, `GlowMaterial` (`lightspee
 | Alary Battle Cruiser (`alabc`) | Double size | Permanently doubles its size and collider (once per ship) | `ultimate.rs` | A bigger target |
 | Tau Archon (`tauar`) | Ice Age | A sweeping beam traps a ship in ice before an eight-crew burst | `tauar.rs` | Dodge the beam or hold Fire for 40 ticks |
 | Tau EMP (`tauem`) | Signal Lost | A 72-tick CRT warning precedes a single arena-wide pulse. The EMP can fly and shoot throughout. | `tauem.rs` | Release all controls before the pulse. If caught, tap to shorten the 144-tick jam by 16 ticks per new press. |
+| Tau Fiend (`taufi`) | Hellmouth | A fixed maw opens 156 units from the nearest enemy toward the Fiend. After 24 ticks two hands begin pulling. At tick 160, the jaws bite the marked ship once within 120 units for 12 damage before shields. The Fiend keeps normal control. | `taufi.rs` | Fire a damaging projectile at either palm or get beyond 345 units to break the grip. Staying outside the bite radius at the snap also works. |
 | Tau Hunter (`tauhu`) | Hall of Mirrors | The Hunter holds position with seven reflections. Three volleys each mark a target for 48 ticks before firing. Each volley deals up to 4 crew damage per unshielded ship, even at the intersection. | `tauhu.rs` | Damage the gold-glint Hunter to cancel remaining volleys, or dodge between the beams. Jumpspace and normal fire are unavailable to the Hunter during the hall. |
 | Tau Leviathan (`taule`) | The Deep | A fixed bubble ring appears around the nearest enemy. After 160 ticks the jaws bite once for 10 damage before shields, hitting every enemy whose centre is within 145 units. | `taule.rs` | Fly out of the ring before the timer ends. Both pilots retain full control. |
 | Tau Mercury (`taume`) | Liquid Metal | Mercury holds still and pours into an open spiral around the nearest enemy’s starting position. It unfolds for 44 ticks and tightens over 130. First hull contact splashes the river, costing each touching enemy up to 10 crew before shields. | `taume.rs` | Fly out the far side or fire a damaging projectile into the river to cut a permanent gap. Shots count before hull contact on the same tick. |
@@ -167,7 +168,7 @@ Other materials in `ultimate.rs`: `PortraitMaterial`, `GlowMaterial` (`lightspee
 ### Ships without their own combo
 
 Every other ship falls back to the **Arilou spinning blade** (`variant_for_class` maps it to
-`UltimateVariant::Arilou`, with the Arilou portrait and voice): **120 ships**.
+`UltimateVariant::Arilou`, with the Arilou portrait and voice): **119 ships**.
 
 ---
 
@@ -179,7 +180,6 @@ built in, as noted.
 | Ship | Combo | Idea | Counterplay |
 |---|---|---|---|
 | Tau Dagger (`tauda`) | Iaijutsu | A crack telegraphs the slash line, then the slash | Get off the line |
-| Tau Fiend (`taufi`) | Hellmouth | A red maw opens with soul tethers reaching for the enemy | Shoot the hands, or fly away |
 | Tau Gladius (`taugl`) | Colosseum | A ghost arena: a duel inside its walls | Land a hit to cancel the finale |
 | Tau MC, the Missile Cruiser (`taumc`) | Armada | An origami battle station unfolds; crosshairs lock on | Break line of sight; shoot the missiles |
 | Tau Slider (`tausl`) | Time Fracture | Three time shards of the Slider converge | Dodge the crossing point; shoot the future ghost |
