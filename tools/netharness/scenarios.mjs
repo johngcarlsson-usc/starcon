@@ -28,6 +28,13 @@
 export const DEFAULT_EXPECT = { fire: ['active'], any: ['dmg'] };
 
 export const SCENARIOS = {
+  // Hellmouth. Keep the Fiend's guns quiet to measure the bite alone.
+  taufi: [
+    { expect: DEFAULT_EXPECT, note: 'ordinary Fiend fire and special' },
+    { opt: 'ult=40,nosp,skip=all,d=510', expect: { all: ['hellBite','tmoved'] }, note: 'hands pull the target in for one bite' },
+    { opt: 'ult=40,nosp,skip=all,d=510,tthrust,tang=180', expect: { fire: ['tmoved','released','unharmed'] }, note: 'outrun the grasp' },
+    { opt: 'ult=40,nosp,skip=all,d=510,tfire', expect: { fire: ['released','unharmed'] }, note: 'shoot a palm to cancel the bite' },
+  ],
   // Liquid Metal. Compare the same course with and without a shot.
   taume: [
     { expect: DEFAULT_EXPECT, note: 'ordinary Mercury guns and banking' },
