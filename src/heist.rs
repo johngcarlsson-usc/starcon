@@ -194,6 +194,49 @@ pub struct HeistWall {
     pub open: bool,
 }
 
+/// Restitution of a ship-vs-station-wall bounce: firm but damped.
+pub const WALL_RESTITUTION: f32 = 0.4;
+
+/// Contact hooks for the station walls. Ships run the Inertial steering
+/// model by default (no `LockedAxes`, no angular damping), so a box wall
+/// hit off the ship's centre line used to leave a lasting tumble, and the
+/// ship-wide restitution of 1.0 ping-ponged it between thin walls. For a
+/// ship-vs-wall contact this damps the bounce and moves the ship's contact
+/// anchors onto the line through its centre of mass along the normal, so
+/// the impulse carries no torque: a wall never changes heading or spin.
+/// Pure function of the contact data, so it's deterministic. Other pairs
+/// (melee, planets) never reach it: only walls carry the hook flag.
+#[derive(bevy::ecs::system::SystemParam)]
+pub struct WallHooks<'w, 's> {
+    walls: Query<'w, 's, (), With<HeistWall>>,
+    ships: Query<'w, 's, (), With<Ship>>,
+}
+
+impl CollisionHooks for WallHooks<'_, '_> {
+    fn modify_contacts(&self, contacts: &mut ContactPair, _commands: &mut Commands) -> bool {
+        let ship_first = if self.walls.contains(contacts.collider2) {
+            true
+        } else if self.walls.contains(contacts.collider1) {
+            false
+        } else {
+            return true;
+        };
+        let ship_body = if ship_first { contacts.body1 } else { contacts.body2 };
+        if !ship_body.is_some_and(|b| self.ships.contains(b)) {
+            return true;
+        }
+        for m in contacts.manifolds.iter_mut() {
+            m.restitution = WALL_RESTITUTION;
+            let n = m.normal;
+            for p in m.points.iter_mut() {
+                let a = if ship_first { &mut p.anchor1 } else { &mut p.anchor2 };
+                *a = n * a.dot(n);
+            }
+        }
+        true
+    }
+}
+
 impl HeistWall {
     fn blocks(&self) -> bool {
         !self.open
@@ -464,6 +507,7 @@ fn spawn_heist(
             boss_hull_layers(),
             Position(wall.center),
             Rotation::radians(0.0),
+            ActiveCollisionHooks::MODIFY_CONTACTS,
         ));
         if wall.kind == WallKind::Tripwire {
             e.insert(CollidingEntities::default());

@@ -192,7 +192,7 @@ pub struct PhysicsPlugin;
 
 impl Plugin for PhysicsPlugin {
     fn build(&self, app: &mut App) {
-        app.add_plugins(PhysicsPlugins::new(FixedPreUpdate))
+        app.add_plugins(PhysicsPlugins::new(FixedPreUpdate).with_collision_hooks::<crate::heist::WallHooks>())
             .insert_resource(Gravity(Vec2::ZERO))
             .insert_resource({
                 let a = ArenaSetting::default();
