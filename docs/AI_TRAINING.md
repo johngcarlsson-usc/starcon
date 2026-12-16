@@ -356,6 +356,12 @@ league hundreds of millions (153 ships x 153 opponents); a bigger network
 
 ## 4b. Playing a policy in the game ("Trained" AI)
 
+The game ships a **Trained** AI difficulty (menu chip "AI: Trained"). The bank today:
+`spael_vs_kzedr`, `arisk_vs_kzedr`, `kzedr_vs_spael` (Spathi, Arilou and Ur-Quan; eval results
+in `assets/ai/README.md`). Adding a ship is a drop-in: train, export, rebuild. No code change is
+needed. Keep `src/ai_obs.rs` in step with training: any change to the observation layout
+invalidates every exported policy.
+
 1. Copy the checkpoint to `assets/ai/<ship>_vs_<opp>.npz` (game ship codes,
    e.g. `spael_vs_kzedr` = Spathi trained against the Ur-Quan).
 2. `python tools/train/export_policy.py assets/ai/spael_vs_kzedr.npz assets/ai/spael_vs_kzedr.pol`
@@ -387,15 +393,7 @@ slot's held buttons and crew.
 * **Matchup table:** round-robin of the final policy (and tiers) over all
   ship pairs with `eval.py --opponent ckpt.npz`, Elo per checkpoint,
   per-ship win rates to spot over/under-powered ships.
-* **In-game policy:** the network is a 2x128 tanh MLP plus an 8-dim class
-  embedding (≈30k floats). Evaluate it in Rust directly: read the `.npz`
-  arrays (or a converted flat `.bin`) into a `Resource`, build the same
-  observation vector from the sim state (port `observe()` from
-  `train_env.rs` to a shared module), threshold sigmoid > 0.5, and write
-  the buttons into `SlotInputs` from a system next to `tick_ai_pilots`.
-  Plain f32 matmuls in a fixed order are deterministic on every platform
-  including wasm, so it is rollback-safe. Add it as a new `AiDifficulty`
-  tier.
+* **In-game policy:** done, see section 4b (`src/ai_policy.rs`, `src/ai_obs.rs`).
 * **Observation extras worth trying:** own projectiles, nearest asteroids,
   weapon cooldown / special readiness, enemy sub-entities (fighters,
   mines), a few frames of history.
