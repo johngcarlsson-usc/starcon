@@ -313,6 +313,7 @@ impl Plugin for AbilityPlugin {
         app.add_systems(
             FixedUpdate,
             (dispatch_primary, dispatch_special)
+                .after(crate::ultimate::SignalFilter)
                 .run_if(crate::netcode::role_is_authoritative),
         );
     }

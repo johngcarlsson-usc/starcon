@@ -71,6 +71,8 @@ mod thraddash;
 mod screen;
 mod tauar;
 mod taubo;
+mod tauem;
+pub(crate) use tauem::SignalFilter;
 
 /// One sim tick in seconds (`crate::rollback::SIM_DT`, 1/64 s).
 const DT: f32 = 1.0 / 64.0;
@@ -240,6 +242,7 @@ pub struct UltimateState {
     pub thr_center: Vec2,
     pub thr_angle0: f32,
     ice: tauar::Ice,
+    signal: [tauem::Receiver; 4],
     /// Snapshot of the Thraddash ship's pre-ultimate `speed_max`
     /// in `ShipPhysicsDerived`. Restored on cinematic exit.
     pub thraddash_orig_speed_max: Option<f32>,
@@ -515,6 +518,7 @@ pub enum UltimateVariant {
     /// opponent, then shrinks it (see `thraddash`).
     Thraddash,
     Archon,
+    TauEmp,
     /// Tau Bomber: Requiem — the sky darkens, bombs fall like snow
     /// round the opponent and bloom in a chain (see `taubo`).
     TauBomber,
@@ -763,6 +767,8 @@ pub enum UltimatePhase {
     IceSweep,
     IceBind,
     IceBurst,
+    SignalWarn,
+    SignalPulse,
     // ---- Tau Bomber requiem ----
     /// Paused. The stars dim and the music hushes.
     TauHush,
@@ -996,6 +1002,7 @@ impl Plugin for UltimatePlugin {
         screen::build(app);
         tauar::build(app);
         taubo::build(app);
+        tauem::build(app);
         app.add_plugins((
             Material2dPlugin::<PortraitMaterial>::default(),
             Material2dPlugin::<GlowMaterial>::default(),
@@ -1392,6 +1399,7 @@ fn portrait_path(variant: UltimateVariant) -> &'static str {
         UltimateVariant::Melnorme => "ultimate/portrait_meltr.png",
         UltimateVariant::Thraddash => "ultimate/portrait_thrto.png",
         UltimateVariant::Archon => "ships_hd/tauar/r08.png",
+        UltimateVariant::TauEmp => "ships_hd/tauem/r08.png",
         // Alary — the lone race without a custom portrait yet —
         // falls through to the Arilou skiff placeholder so the
         // cinematic still has something to render.
@@ -1433,6 +1441,7 @@ fn voice_path(variant: UltimateVariant) -> &'static str {
         UltimateVariant::Druuge => "ultimate/druma_voi.wav",
         UltimateVariant::Thraddash => "ultimate/thrto_voi.wav",
         UltimateVariant::Archon => "ultimate/supbl_bloom.wav",
+        UltimateVariant::TauEmp => "ultimate/meltr_ping.wav",
         UltimateVariant::Melnorme => "ultimate/meltr_voi.wav",
         _ => "ultimate/arisk_voi.wav",
     }
@@ -1475,7 +1484,7 @@ fn variant_for_class(class: ShipClass) -> UltimateVariant {
         // generic-flourish fallback for now.
         ShipClass::Taugl => UltimateVariant::Arilou,
         ShipClass::Tauar => UltimateVariant::Archon,
-        ShipClass::Tauem => UltimateVariant::Arilou,
+        ShipClass::Tauem => UltimateVariant::TauEmp,
         ShipClass::Taule => UltimateVariant::Arilou,
         ShipClass::Taumc => UltimateVariant::Arilou,
         ShipClass::Taust => UltimateVariant::Arilou,
@@ -1626,6 +1635,8 @@ fn phase_total_s(phase: UltimatePhase) -> f32 {
         IceSweep => 1.0,
         IceBind => 1.25,
         IceBurst => 0.5,
+        SignalWarn => tauem::WARN_S,
+        SignalPulse => tauem::PULSE_S,
         TauHush => taubo::TAU_HUSH_S,
         TauSnow => taubo::TAU_SNOW_S,
         TauBloom => taubo::TAU_BLOOM_S,
@@ -1667,6 +1678,7 @@ fn next_phase(phase: UltimatePhase, variant: UltimateVariant) -> Option<Ultimate
         (P::DramaticZoomOut, V::Mycon) => P::MycSpore,
         (P::DramaticZoomOut, V::Thraddash) => P::ThrIgnite,
         (P::DramaticZoomOut, V::Archon) => P::IceAim,
+        (P::DramaticZoomOut, V::TauEmp) => P::SignalWarn,
         (P::DramaticZoomOut, V::TauBomber) => P::TauHush,
         (P::DramaticZoomOut, V::Chmmr) => P::ChmmrCharging,
         (P::DramaticZoomOut, V::Alary) => P::AlaryGrowing,
@@ -1719,6 +1731,7 @@ fn next_phase(phase: UltimatePhase, variant: UltimateVariant) -> Option<Ultimate
         (P::IceAim, _) => P::IceSweep,
         (P::IceSweep, _) => P::IceBind,
         (P::IceBind, _) => P::IceBurst,
+        (P::SignalWarn, _) => P::SignalPulse,
         (P::TauHush, _) => P::TauSnow,
         (P::TauSnow, _) => P::TauBloom,
         (P::ChmmrCharging, _) => P::ChmmrVolley,
@@ -1747,6 +1760,7 @@ fn needs_lock(variant: UltimateVariant) -> bool {
             | UltimateVariant::Melnorme
             | UltimateVariant::Mycon
             | UltimateVariant::TauBomber
+            | UltimateVariant::TauEmp
     )
 }
 
