@@ -99,7 +99,7 @@ async function runShip(job) {
     if (/detcheck: done/.test(t)) done = true;
     const r = t.match(/shiptest: tick=(\d+) phase=(\w+) a_crew=(-?\d+) a_batt=(-?\d+) b_crew=(-?\d+) b_batt=(-?\d+) shots=(\d+) sim=(\d+) a_pos=\((-?\d+),(-?\d+)\) b_pos=\((-?\d+),(-?\d+)\)/);
     if (r) {
-      const row = { tick: +r[1], phase: r[2], aCrew: +r[3], aBatt: +r[4], bCrew: +r[5], bBatt: +r[6], shots: +r[7], sim: +r[8], ax: +r[9], ay: +r[10], bx: +r[11], by: +r[12] };
+      const row = { jam: Number(t.match(/ jam=(\d+)/)?.[1]), tick: +r[1], phase: r[2], aCrew: +r[3], aBatt: +r[4], bCrew: +r[5], bBatt: +r[6], shots: +r[7], sim: +r[8], ax: +r[9], ay: +r[10], bx: +r[11], by: +r[12] };
       rows.push(row);
       for (const [name, at] of shotAt) {
         if (row.tick >= at) {
@@ -129,6 +129,9 @@ async function runShip(job) {
     let prev = first.aBatt;
     for (const x of win) { if (x.aBatt < prev) spent += prev - x.aBatt; prev = x.aBatt; }
     phases[name] = {
+      // Take one sample per tick, even when SyncTest replays it.
+      jamSamples: new Set(win.filter((x) => x.jam > 0).map((x) => x.tick)).size,
+      jamReported: win.every((x) => Number.isFinite(x.jam)),
       battSpent: spent,
       dmgToTarget: first.bCrew - last.bCrew,
       ownCrew: last.aCrew - first.aCrew,
@@ -154,6 +157,9 @@ async function runShip(job) {
 
 const CHECKS = {
   dmg: (p) => p.dmgToTarget > 0,
+  clear: (p) => p.jamReported && p.jamSamples === 0,
+  jammed: (p) => p.jamSamples >= 8,
+  recovered: (p) => p.jamSamples > 0 && p.jamSamples <= 5,
   unharmed: (p) => p.dmgToTarget === 0,
   batt: (p) => p.battSpent > 0,
   shots: (p) => p.maxShots > 0,

@@ -28,6 +28,14 @@
 export const DEFAULT_EXPECT = { fire: ['active'], any: ['dmg'] };
 
 export const SCENARIOS = {
+  // Signal Lost. Sample the target every 16 ticks. The full 144-tick
+  // lockout spans nine samples. A neutral target should never be jammed.
+  tauem: [
+    { expect: DEFAULT_EXPECT, note: 'ordinary alternating bolts' },
+    { opt: 'ult=40,nosp,skip=all', expect: { all: ['clear'] }, note: 'release before the pulse' },
+    { opt: 'ult=40,nosp,skip=all,tfire,tang=90', expect: { all: ['jammed'] }, note: 'held fire is jammed' },
+    { opt: 'ult=40,nosp,skip=all,ttap', expect: { all: ['recovered'] }, note: 'fresh taps restore controls early' },
+  ],
   tauar: [
     { expect: DEFAULT_EXPECT, note: 'ordinary Crystal Storm' },
     { opt: 'ult=40,nosp,skip=all', expect: { fire: ['dmg'] }, note: 'Ice Age shatters a passive target' },
