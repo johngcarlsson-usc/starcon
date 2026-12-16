@@ -3938,7 +3938,7 @@ impl Plugin for ShipPlugin {
         app.add_systems(Update, (sync_steering_key, draw_slypr_lightning));
         app.add_systems(
             PostUpdate,
-            draw_tractor_shadows
+            (draw_tractor_shadows, update_overlay_sprites)
                 .after(crate::starfield::apply_toroidal_render_offset)
                 .before(bevy::transform::TransformSystems::Propagate),
         );
@@ -4172,7 +4172,6 @@ impl Plugin for ShipPlugin {
             Update,
             (
                 swap_rotation_frame,
-                update_overlay_sprites,
                 tick_invisible_visual,
                 draw_homing_reticles,
                 draw_shield_rings,
@@ -7689,17 +7688,23 @@ pub struct OverlaySprite {
     pub z_offset: f32,
 }
 
-/// Each tick, snap every `OverlaySprite` onto its parent's pose and
+/// Each frame, snap every `OverlaySprite` onto its parent's pose and
 /// pick the right rotation frame. Despawns the overlay if the parent
 /// is gone (avoids dangling turrets after the ship is killed).
+///
+/// Runs in PostUpdate after `apply_toroidal_render_offset` and copies the
+/// hull's already-imaged `Transform`, not its raw `Position`: the hull is
+/// drawn at the torus copy nearest the camera, so whenever the camera sat
+/// across the wrap seam from the ship the turret used to be drawn a whole
+/// arena away from its hull, i.e. it vanished.
 fn update_overlay_sprites(
     mut commands: Commands,
-    parents: Query<(&Position, &Rotation), With<Ship>>,
-    mut overlays: Query<(Entity, &OverlaySprite, &mut Sprite, &mut Transform)>,
+    parents: Query<(&Transform, &Rotation), With<Ship>>,
+    mut overlays: Query<(Entity, &OverlaySprite, &mut Sprite, &mut Transform), Without<Ship>>,
 ) {
     use std::f32::consts::{PI, TAU};
     for (overlay_entity, overlay, mut sprite, mut transform) in &mut overlays {
-        let Ok((parent_pos, parent_rot)) = parents.get(overlay.parent) else {
+        let Ok((parent_xf, parent_rot)) = parents.get(overlay.parent) else {
             commands.entity(overlay_entity).sim_despawn();
             continue;
         };
@@ -7728,7 +7733,8 @@ fn update_overlay_sprites(
         }
 
         sprite.image = overlay.frames[idx].clone();
-        transform.translation = parent_pos.0.extend(overlay.z_offset);
+        transform.translation = parent_xf.translation.truncate().extend(overlay.z_offset);
+        transform.scale = parent_xf.scale;
         transform.rotation = Quat::from_rotation_z(residual);
     }
 }
