@@ -50,7 +50,10 @@ const AIM_RANGE: f32 = 4000.0;
 const AIM_JITTER: f32 = 0.6;
 const SHARD_SPEED_MIN: f32 = 350.0;
 const SHARD_SPEED_MAX: f32 = 1250.0;
-const SHARD_LIFE_S: f32 = 2.8;
+/// Shards never expire: they drift round the arena until they hit
+/// something (an enemy ship or an asteroid). They are swept with the other
+/// sim entities when the match ends.
+const SHARD_LIFE_S: f32 = f32::INFINITY;
 /// The planet comes back this long after it shatters.
 const REFORM_S: f32 = 13.0;
 /// ...fading in over this long.
@@ -293,6 +296,8 @@ fn tick_shosc_burst(
 }
 
 /// Count shards down; spent ones vanish (they fade on the render side).
+/// With `SHARD_LIFE_S` infinite this never fires, but keeps a finite
+/// lifetime easy to restore.
 fn tick_planet_shards(mut commands: Commands, mut q: Query<(Entity, &mut PlanetShard)>) {
     for (e, mut s) in &mut q {
         s.life_s -= DT;
