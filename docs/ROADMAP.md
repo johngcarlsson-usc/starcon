@@ -17,7 +17,7 @@ it is summarised at the end.
 - **Netcode:** rollback is the default online mode, verified by SyncTest and the two-browser
   harness (`tools/netharness/`). The older host-authoritative snapshot mode remains behind
   `?net=host`.
-- **Hyper combos** now cover the SC1/SC2 roster, the Alary, and the Tau Archon, Bomber and EMP.
+- **Hyper combos** now cover the SC1/SC2 roster, the Alary, and the Tau Archon, Bomber, EMP and T-Storm.
   The other ships use the Arilou blade. See `docs/HYPER_COMBOS.md`.
 - **AI:** scripted pilots (Easy / Medium / Hard) and a Trained tier flown by RL policies
   (`docs/AI_TRAINING.md`).
@@ -26,8 +26,8 @@ it is summarised at the end.
 
 ## Next
 
-- **Tau combos** continue with Thunderhead for the T-Storm. See `docs/HYPER_COMBOS.md`
-  for the remaining designs. The other fan ships and SC3 ships follow.
+- **Tau combos** continue with the remaining fan ships. See `docs/HYPER_COMBOS.md`
+  for planned designs and counterplay. The other fan ships and SC3 ships follow.
 - **Counterplay pass on older combos:** the Chmmr swarm plays out entirely in frozen time.
 - **Parity Phase 3:** remaining per-ship differences in `docs/PARITY_AUDIT.md` (mass-0 ships
   passing through bodies, per-call relativity in the sc3/twl ports, open ship items).
