@@ -188,7 +188,34 @@ fn ring(uv: vec2<f32>) -> vec3<f32> {
     // Sparks streaking round the ring (7 of them, never a cross).
     let sparks = pow(max(0.0, sin(ang * 7.0)), 18.0);
     let n = noise(dir * 4.0 + vec2<f32>(t * 3.0, 0.0));
-    return b.edge.rgb * (glow + band * (0.4 + 0.6 * n)) + b.core.rgb * band * sparks * 1.6;
+    let edge_fade = 1.0 - smoothstep(0.9, 1.0, d);
+    return (b.edge.rgb * (glow + band * (0.4 + 0.6 * n)) + b.core.rgb * band * sparks * 1.6) * edge_fade;
+}
+
+// Comet teardrop (style 6): a round white-hot head near along = 0
+// tapering to a point at along = 1, flickering, orange to red down the
+// tail. In units of the quad width: py = along * aspect.
+fn teardrop(along: f32, x: f32) -> vec3<f32> {
+    let t = b.params.x;
+    let seed = b.params2.x;
+    let asp = max(b.params.w, 0.05);
+    let py = along * asp;
+    let px = abs(x) * 0.5;
+    let hc = 0.5; // head centre, half a width in from the front
+    var r: f32;
+    if (py < hc) {
+        r = sqrt(max(0.0, 0.25 - (hc - py) * (hc - py)));
+    } else {
+        let u = clamp((py - hc) / max(asp - hc, 0.05), 0.0, 1.0);
+        r = 0.5 * pow(1.0 - u, 0.85);
+    }
+    let n = fbm(vec2<f32>(x * 3.0 + seed, along * 5.0 - t * 7.0));
+    r = r * (0.86 + 0.28 * n);
+    let d = px / max(r, 1e-3);
+    let body = smoothstep(1.0, 0.55, d);
+    let k = clamp(py / asp, 0.0, 1.0);
+    let core = exp(-d * d * 3.5) * pow(1.0 - k, 2.0);
+    return b.edge.rgb * body * (1.0 - 0.5 * k) + b.mid.rgb * body * (1.0 - k) * 1.3 + b.core.rgb * core * 2.4;
 }
 
 @fragment
@@ -209,6 +236,8 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         col = flare(in.uv);
     } else if (style < 3.5) {
         col = lockline(along, x);
+    } else if (style > 5.5) {
+        col = teardrop(along, x) * smoothstep(1.0, 0.92, abs(x));
     } else if (style > 4.5) {
         col = ring(in.uv);
     } else {

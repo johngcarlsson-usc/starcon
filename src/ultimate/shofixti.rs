@@ -627,16 +627,23 @@ fn drive_shosc_fx(
             if let Some(m) = mats.get_mut(&glow_m) {
                 m.u = beam_uniform(&HOT, 2.0, now, 3.2, 1.0, 5.0, 0.0);
             }
-            // The tail: a flame column streaming back from the comet.
-            let tail_len = 900.0;
+            // The tail: a teardrop, its round head over the comet and its
+            // point streaming back, growing in smoothly over the first 0.3 s.
+            let g = {
+                let x = (t / 0.3).clamp(0.0, 1.0);
+                x * x * (3.0 - 2.0 * x)
+            };
+            let tail_len = 120.0 + 780.0 * g;
             if let Ok((mut xf, mut v)) = quads.get_mut(tail_e) {
                 *v = Visibility::Visible;
-                let w = 230.0 * (1.0 + 0.08 * (now * 37.0).sin());
-                xf.translation = (at - dir * (tail_len * 0.5 - 20.0)).extend(0.64);
+                let w = (110.0 + 120.0 * g) * (1.0 + 0.06 * (now * 37.0).sin());
+                // The head's centre (half a width in from the quad's front)
+                // sits on the ship.
+                xf.translation = (at - dir * (tail_len * 0.5 - w * 0.5)).extend(0.64);
                 xf.rotation = Quat::from_rotation_z((-dir).y.atan2((-dir).x) - std::f32::consts::FRAC_PI_2);
                 xf.scale = Vec3::new(w, tail_len, 1.0);
                 if let Some(m) = mats.get_mut(&tail_m) {
-                    m.u = beam_uniform(&HOT, 0.0, now, 1.6, tail_len / w, 2.0, 0.2);
+                    m.u = beam_uniform(&HOT, 6.0, now, 0.3 + 1.4 * g, tail_len / w, 2.0, 0.2);
                 }
             }
             hide(flash_e, &mut quads);

@@ -28,5 +28,8 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     } else {
         a = pow(clamp(1.0 - d, 0.0, 1.0), g.params.x);
     }
+    // Always reach zero before the quad's edge (a gaussian ring never
+    // does on its own, which showed the quad as a faint square).
+    a = a * (1.0 - smoothstep(0.9, 1.0, d));
     return vec4<f32>(g.color.rgb * g.color.a * a, 0.0);
 }
