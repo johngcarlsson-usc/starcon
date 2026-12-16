@@ -63,6 +63,7 @@ mod ilwrath;
 mod supox;
 mod utwig;
 mod syreen;
+mod vux;
 
 /// One sim tick in seconds (`crate::rollback::SIM_DT`, 1/64 s).
 const DT: f32 = 1.0 / 64.0;
@@ -209,6 +210,8 @@ pub struct UltimateState {
     /// Syreen hysteria: whether the wave has lured a crew yet, and whose.
     pub syr_lured: bool,
     pub syr_target: Option<Entity>,
+    /// VUX infestation: the ship the giant limpet latched onto.
+    pub vux_victim: Option<Entity>,
     /// Snapshot of the Thraddash ship's pre-ultimate `speed_max`
     /// in `ShipPhysicsDerived`. Restored on cinematic exit.
     pub thraddash_orig_speed_max: Option<f32>,
@@ -511,6 +514,8 @@ pub enum UltimateVariant {
     /// Ilwrath: Web of Torment — blink-jumps a burning web round the
     /// enemy, then tightens it (see `ilwrath`).
     Ilwrath,
+    /// VUX: The Great Infestation — a giant limpet chases the enemy and
+    /// covers it in little limpets (see `vux`).
     Vux,
     /// Supox: Bloom — six afterimage copies strafe out to a ring and
     /// fire synchronised volleys (see `supox`).
@@ -694,6 +699,11 @@ pub enum UltimatePhase {
     SyrVortex,
     /// Unpaused. They are hurled back at their ship.
     SyrHurl,
+    // ---- VUX great infestation ----
+    /// Unpaused. The giant limpet chases the enemy.
+    VuxChase,
+    /// Unpaused. Little limpets breed over the enemy hull.
+    VuxInfest,
     // ---- Mycon plasma hurricane ----
     /// Paused. Eight plasmoids spawn orbiting the ship in a
     /// tightening spiral, glowing brighter as they close in.
@@ -728,7 +738,7 @@ pub enum UltimatePhase {
     /// again. The 2× scale is permanent (not restored on exit).
     AlaryGrowing,
     /// Unpaused. Cinematic-only finale shared by the placeholder
-    /// variants (`Vux`, `Androsynth`,
+    /// variants (`Androsynth`,
     /// `Melnorme`). No spawns, no damage — the portrait has
     /// already faded out at the end of zoom-out, so this is just
     /// a short tail where time has resumed and the cinematic
@@ -927,6 +937,7 @@ impl Plugin for UltimatePlugin {
         supox::build(app);
         utwig::build(app);
         syreen::build(app);
+        vux::build(app);
         app.add_plugins((
             Material2dPlugin::<PortraitMaterial>::default(),
             Material2dPlugin::<GlowMaterial>::default(),
@@ -1564,6 +1575,8 @@ fn phase_total_s(phase: UltimatePhase) -> f32 {
         SyrWave => syreen::SYR_WAVE_S,
         SyrVortex => syreen::SYR_VORTEX_S,
         SyrHurl => syreen::SYR_HURL_S,
+        VuxChase => vux::VUX_CHASE_S,
+        VuxInfest => vux::VUX_INFEST_S,
         MyconGathering => MYCON_GATHER_S,
         MyconHurricane => MYCON_HURRICANE_S,
         ThraddashIgniting => THRADDASH_IGNITE_S,
@@ -1615,12 +1628,12 @@ fn next_phase(phase: UltimatePhase, variant: UltimateVariant) -> Option<Ultimate
         (P::DramaticZoomOut, V::Supox) => P::SupBloom,
         (P::DramaticZoomOut, V::Utwig) => P::UtwShield,
         (P::DramaticZoomOut, V::Syreen) => P::SyrWave,
+        (P::DramaticZoomOut, V::Vux) => P::VuxChase,
         // Placeholder variants: hand off to the shared
         // cinematic-only finale.
         (
             P::DramaticZoomOut,
-            V::Vux
-            | V::Androsynth
+            V::Androsynth
             | V::Melnorme,
         ) => P::GenericFlourish,
         (P::EarthlingCharging, _) => P::EarthlingStretching,
@@ -1652,6 +1665,7 @@ fn next_phase(phase: UltimatePhase, variant: UltimateVariant) -> Option<Ultimate
         (P::UtwShield, _) => P::UtwBeam,
         (P::SyrWave, _) => P::SyrVortex,
         (P::SyrVortex, _) => P::SyrHurl,
+        (P::VuxChase, _) => P::VuxInfest,
         (P::MyconGathering, _) => P::MyconHurricane,
         (P::ThraddashIgniting, _) => P::ThraddashBurning,
         (P::ChmmrCharging, _) => P::ChmmrVolley,
@@ -1676,6 +1690,7 @@ fn needs_lock(variant: UltimateVariant) -> bool {
             | UltimateVariant::Orz
             | UltimateVariant::ZoqFotPik
             | UltimateVariant::Supox
+            | UltimateVariant::Vux
     )
 }
 
@@ -5563,6 +5578,7 @@ pub(crate) fn register_rollback(app: &mut App) {
     shofixti::register_rollback(app);
     zfp::register_rollback(app);
     syreen::register_rollback(app);
+    vux::register_rollback(app);
     app
         .rollback_resource::<UltimateState>()
         .rollback_resource::<ChmmrSwarm>()
