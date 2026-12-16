@@ -62,6 +62,7 @@ mod zfp;
 mod ilwrath;
 mod supox;
 mod utwig;
+mod syreen;
 
 /// One sim tick in seconds (`crate::rollback::SIM_DT`, 1/64 s).
 const DT: f32 = 1.0 / 64.0;
@@ -205,6 +206,9 @@ pub struct UltimateState {
     pub sup_volleys: u32,
     /// Utwig shield: damage absorbed so far.
     pub utw_absorbed: i32,
+    /// Syreen hysteria: whether the wave has lured a crew yet, and whose.
+    pub syr_lured: bool,
+    pub syr_target: Option<Entity>,
     /// Snapshot of the Thraddash ship's pre-ultimate `speed_max`
     /// in `ShipPhysicsDerived`. Restored on cinematic exit.
     pub thraddash_orig_speed_max: Option<f32>,
@@ -511,6 +515,8 @@ pub enum UltimateVariant {
     /// Supox: Bloom — six afterimage copies strafe out to a ring and
     /// fire synchronised volleys (see `supox`).
     Supox,
+    /// Syreen: Mass Hysteria — the enemy crew are lured out, swirl round
+    /// the Syreen and are hurled back as kamikazes (see `syreen`).
     Syreen,
     Androsynth,
     /// Utwig: Ultron Discharge — a giant absorbing shield, then a
@@ -681,6 +687,13 @@ pub enum UltimatePhase {
     UtwShield,
     /// Unpaused. The discharge beam, scaled by what was absorbed.
     UtwBeam,
+    // ---- Syreen mass hysteria ----
+    /// Unpaused. The pink shockwave expands and lures the crew out.
+    SyrWave,
+    /// Unpaused. The lured crew swirl round the Syreen.
+    SyrVortex,
+    /// Unpaused. They are hurled back at their ship.
+    SyrHurl,
     // ---- Mycon plasma hurricane ----
     /// Paused. Eight plasmoids spawn orbiting the ship in a
     /// tightening spiral, glowing brighter as they close in.
@@ -715,7 +728,7 @@ pub enum UltimatePhase {
     /// again. The 2× scale is permanent (not restored on exit).
     AlaryGrowing,
     /// Unpaused. Cinematic-only finale shared by the placeholder
-    /// variants (`Vux`, `Syreen`, `Androsynth`,
+    /// variants (`Vux`, `Androsynth`,
     /// `Melnorme`). No spawns, no damage — the portrait has
     /// already faded out at the end of zoom-out, so this is just
     /// a short tail where time has resumed and the cinematic
@@ -913,6 +926,7 @@ impl Plugin for UltimatePlugin {
         ilwrath::build(app);
         supox::build(app);
         utwig::build(app);
+        syreen::build(app);
         app.add_plugins((
             Material2dPlugin::<PortraitMaterial>::default(),
             Material2dPlugin::<GlowMaterial>::default(),
@@ -1547,6 +1561,9 @@ fn phase_total_s(phase: UltimatePhase) -> f32 {
         SupCollapse => supox::SUP_COLLAPSE_S,
         UtwShield => utwig::UTW_SHIELD_S,
         UtwBeam => utwig::UTW_BEAM_S,
+        SyrWave => syreen::SYR_WAVE_S,
+        SyrVortex => syreen::SYR_VORTEX_S,
+        SyrHurl => syreen::SYR_HURL_S,
         MyconGathering => MYCON_GATHER_S,
         MyconHurricane => MYCON_HURRICANE_S,
         ThraddashIgniting => THRADDASH_IGNITE_S,
@@ -1597,12 +1614,12 @@ fn next_phase(phase: UltimatePhase, variant: UltimateVariant) -> Option<Ultimate
         (P::DramaticZoomOut, V::Ilwrath) => P::IlwWeb,
         (P::DramaticZoomOut, V::Supox) => P::SupBloom,
         (P::DramaticZoomOut, V::Utwig) => P::UtwShield,
+        (P::DramaticZoomOut, V::Syreen) => P::SyrWave,
         // Placeholder variants: hand off to the shared
         // cinematic-only finale.
         (
             P::DramaticZoomOut,
             V::Vux
-            | V::Syreen
             | V::Androsynth
             | V::Melnorme,
         ) => P::GenericFlourish,
@@ -1633,6 +1650,8 @@ fn next_phase(phase: UltimatePhase, variant: UltimateVariant) -> Option<Ultimate
         (P::SupBloom, _) => P::SupVolley,
         (P::SupVolley, _) => P::SupCollapse,
         (P::UtwShield, _) => P::UtwBeam,
+        (P::SyrWave, _) => P::SyrVortex,
+        (P::SyrVortex, _) => P::SyrHurl,
         (P::MyconGathering, _) => P::MyconHurricane,
         (P::ThraddashIgniting, _) => P::ThraddashBurning,
         (P::ChmmrCharging, _) => P::ChmmrVolley,
@@ -5543,6 +5562,7 @@ pub(crate) fn register_rollback(app: &mut App) {
     use crate::rollback::RollbackAppExt;
     shofixti::register_rollback(app);
     zfp::register_rollback(app);
+    syreen::register_rollback(app);
     app
         .rollback_resource::<UltimateState>()
         .rollback_resource::<ChmmrSwarm>()
