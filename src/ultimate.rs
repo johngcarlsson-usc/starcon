@@ -69,6 +69,7 @@ mod androsynth;
 mod mycon;
 mod thraddash;
 mod screen;
+mod tauar;
 
 /// One sim tick in seconds (`crate::rollback::SIM_DT`, 1/64 s).
 const DT: f32 = 1.0 / 64.0;
@@ -237,6 +238,7 @@ pub struct UltimateState {
     /// Thraddash ring of fire: its centre and the lap's start angle.
     pub thr_center: Vec2,
     pub thr_angle0: f32,
+    pub(super) ice: tauar::Ice,
     /// Snapshot of the Thraddash ship's pre-ultimate `speed_max`
     /// in `ShipPhysicsDerived`. Restored on cinematic exit.
     pub thraddash_orig_speed_max: Option<f32>,
@@ -509,6 +511,7 @@ pub enum UltimateVariant {
     /// Thraddash: Ring of Fire — races a circle of fire round the
     /// opponent, then shrinks it (see `thraddash`).
     Thraddash,
+    Archon,
     /// Chmmr: bump-set-spike-laser. The three orbiting satellites
     /// snap into a volleyball formation; sat 1 zips to the
     /// opponent and slams them at sat 2, sat 2 sets them toward
@@ -750,6 +753,10 @@ pub enum UltimatePhase {
     ThrLap,
     /// Unpaused. The ring of fire shrinks; the pilot flies free.
     ThrShrink,
+    IceAim,
+    IceSweep,
+    IceBind,
+    IceBurst,
     // ---- Chmmr bump-set-spike ----
     /// Paused. The three satellites snap from their normal orbit
     /// to the volleyball formation:
@@ -974,6 +981,7 @@ impl Plugin for UltimatePlugin {
         mycon::build(app);
         thraddash::build(app);
         screen::build(app);
+        tauar::build(app);
         app.add_plugins((
             Material2dPlugin::<PortraitMaterial>::default(),
             Material2dPlugin::<GlowMaterial>::default(),
@@ -1369,6 +1377,7 @@ fn portrait_path(variant: UltimateVariant) -> &'static str {
         UltimateVariant::Umgah => "ultimate/portrait_umgdr.png",
         UltimateVariant::Melnorme => "ultimate/portrait_meltr.png",
         UltimateVariant::Thraddash => "ultimate/portrait_thrto.png",
+        UltimateVariant::Archon => "ships_hd/tauar/r08.png",
         // Alary — the lone race without a custom portrait yet —
         // falls through to the Arilou skiff placeholder so the
         // cinematic still has something to render.
@@ -1409,6 +1418,7 @@ fn voice_path(variant: UltimateVariant) -> &'static str {
         UltimateVariant::Mycon => "ultimate/mypo_voi.wav",
         UltimateVariant::Druuge => "ultimate/druma_voi.wav",
         UltimateVariant::Thraddash => "ultimate/thrto_voi.wav",
+        UltimateVariant::Archon => "ultimate/supbl_bloom.wav",
         UltimateVariant::Melnorme => "ultimate/meltr_voi.wav",
         _ => "ultimate/arisk_voi.wav",
     }
@@ -1449,7 +1459,7 @@ fn variant_for_class(class: ShipClass) -> UltimateVariant {
         // Tau fan ships have no canonical ultimate — use the harmless
         // generic-flourish fallback for now.
         ShipClass::Taugl => UltimateVariant::Arilou,
-        ShipClass::Tauar => UltimateVariant::Arilou,
+        ShipClass::Tauar => UltimateVariant::Archon,
         ShipClass::Tauem => UltimateVariant::Arilou,
         ShipClass::Taule => UltimateVariant::Arilou,
         ShipClass::Taumc => UltimateVariant::Arilou,
@@ -1596,6 +1606,10 @@ fn phase_total_s(phase: UltimatePhase) -> f32 {
         ThrIgnite => thraddash::THR_IGNITE_S,
         ThrLap => thraddash::THR_LAP_S,
         ThrShrink => thraddash::THR_SHRINK_S,
+        IceAim => 0.625,
+        IceSweep => 1.0,
+        IceBind => 1.25,
+        IceBurst => 0.5,
         ChmmrCharging => CHMMR_CHARGE_S,
         ChmmrVolley => CHMMR_VOLLEY_S,
         AlaryGrowing => ALARY_GROW_S,
@@ -1633,6 +1647,7 @@ fn next_phase(phase: UltimatePhase, variant: UltimateVariant) -> Option<Ultimate
         (P::DramaticZoomOut, V::KohrAh) => P::KohrAhSharpening,
         (P::DramaticZoomOut, V::Mycon) => P::MycSpore,
         (P::DramaticZoomOut, V::Thraddash) => P::ThrIgnite,
+        (P::DramaticZoomOut, V::Archon) => P::IceAim,
         (P::DramaticZoomOut, V::Chmmr) => P::ChmmrCharging,
         (P::DramaticZoomOut, V::Alary) => P::AlaryGrowing,
         (P::DramaticZoomOut, V::KzerZa) => P::KzerZaCharging,
@@ -1681,6 +1696,9 @@ fn next_phase(phase: UltimatePhase, variant: UltimateVariant) -> Option<Ultimate
         (P::MycSpore, _) => P::MycErupt,
         (P::ThrIgnite, _) => P::ThrLap,
         (P::ThrLap, _) => P::ThrShrink,
+        (P::IceAim, _) => P::IceSweep,
+        (P::IceSweep, _) => P::IceBind,
+        (P::IceBind, _) => P::IceBurst,
         (P::ChmmrCharging, _) => P::ChmmrVolley,
         // Final phases (and anything unexpected): exit.
         _ => return None,
