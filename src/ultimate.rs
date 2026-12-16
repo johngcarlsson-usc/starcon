@@ -67,6 +67,7 @@ mod vux;
 mod melnorme;
 mod androsynth;
 mod mycon;
+mod thraddash;
 
 /// One sim tick in seconds (`crate::rollback::SIM_DT`, 1/64 s).
 const DT: f32 = 1.0 / 64.0;
@@ -234,11 +235,12 @@ pub struct UltimateState {
     pub myc_from: Vec2,
     pub myc_vent: Vec2,
     pub myc_radius: f32,
+    /// Thraddash ring of fire: its centre and the lap's start angle.
+    pub thr_center: Vec2,
+    pub thr_angle0: f32,
     /// Snapshot of the Thraddash ship's pre-ultimate `speed_max`
     /// in `ShipPhysicsDerived`. Restored on cinematic exit.
     pub thraddash_orig_speed_max: Option<f32>,
-    /// Time accumulator for emitting Thraddash flame puffs.
-    pub thraddash_flame_timer_s: f32,
     /// Mycon orb entities spawned during MyconGathering.
     pub mycon_orbs: Vec<Entity>,
     /// Opponent targeted by the Chmmr swarm.
@@ -505,10 +507,8 @@ pub enum UltimateVariant {
     /// Mycon: Volcanic World — a spore turns the planet volcanic and it
     /// erupts lava at the opponent (see `mycon`).
     Mycon,
-    /// Thraddash: Afterburner Inferno. Speed cap quintuples for
-    /// a brief duration and the exhaust trail behind the Torch
-    /// becomes a lethal damage zone — the player flies through
-    /// the arena painting kill streaks.
+    /// Thraddash: Ring of Fire — races a circle of fire round the
+    /// opponent, then shrinks it (see `thraddash`).
     Thraddash,
     /// Chmmr: bump-set-spike-laser. The three orbiting satellites
     /// snap into a volleyball formation; sat 1 zips to the
@@ -744,13 +744,13 @@ pub enum UltimatePhase {
     MycSpore,
     /// Unpaused. The planet erupts lava at the opponent.
     MycErupt,
-    // ---- Thraddash afterburner ----
-    /// Paused for a brief moment as the engine ignites — visual
-    /// flare-up, no damage yet.
-    ThraddashIgniting,
-    /// Unpaused. Speed cap quintuples, exhaust trail becomes a
-    /// lethal damage zone for the duration. Player keeps control.
-    ThraddashBurning,
+    // ---- Thraddash ring of fire ----
+    /// Paused. The afterburner ignites.
+    ThrIgnite,
+    /// Unpaused. The Torch races a lap round the opponent, laying fire.
+    ThrLap,
+    /// Unpaused. The ring of fire shrinks; the pilot flies free.
+    ThrShrink,
     // ---- Chmmr bump-set-spike ----
     /// Paused. The three satellites snap from their normal orbit
     /// to the volleyball formation:
@@ -973,6 +973,7 @@ impl Plugin for UltimatePlugin {
         melnorme::build(app);
         androsynth::build(app);
         mycon::build(app);
+        thraddash::build(app);
         app.add_plugins((
             Material2dPlugin::<PortraitMaterial>::default(),
             Material2dPlugin::<GlowMaterial>::default(),
@@ -1038,7 +1039,6 @@ impl Plugin for UltimatePlugin {
         .add_systems(
             FixedUpdate,
             (
-                tick_thraddash_burn,
                 tick_mmrxf_piece_hits,
                 tick_mmrxf_tangled_laser,
                 tick_mmrxf_mega_guns,
@@ -1321,22 +1321,6 @@ const MMRXF_MISSILE_CHILD_COUNT: usize = 5;
 const KOHRAH_SHARPEN_S: f32 = hypers::KOHRAH_SHARPEN_S;
 const KOHRAH_SLAUGHTER_S: f32 = hypers::KOHRAH_SLAUGHTER_S;
 
-// -- Thraddash Afterburner Inferno --
-const THRADDASH_IGNITE_S: f32 = 0.40;
-const THRADDASH_BURN_S: f32 = 4.5;
-/// Speed-cap multiplier while burning.
-const THRADDASH_SPEED_MULT: f32 = 5.0;
-/// Damage per second dealt by a Thraddash flame puff in contact. Damage
-/// zones used to round every tick up to at least 1 (64 dps at 64 Hz); 64
-/// keeps the inferno trail as deadly as it was tuned to be.
-const THRADDASH_FLAME_DPS: f32 = 64.0;
-/// Lifetime of each emitted flame puff.
-const THRADDASH_FLAME_LIFE_S: f32 = 0.9;
-/// Radius of each flame puff's damage zone.
-const THRADDASH_FLAME_RADIUS: f32 = 38.0;
-/// Interval between flame puff emissions.
-const THRADDASH_FLAME_INTERVAL_S: f32 = 0.04;
-
 // -- Chmmr satellite swarm (see tick_chmmr_ultimate) --
 const CHMMR_CHARGE_S: f32 = 1.3;
 const CHMMR_VOLLEY_S: f32 = 3.4;
@@ -1538,7 +1522,7 @@ pub fn phase_freezes(phase: UltimatePhase) -> bool {
             | KzerZaCharging
             | UmgahCharging
             | OrzRoll
-            | ThraddashIgniting
+            | ThrIgnite
             | ChmmrCharging
             // Time stays frozen while the swarm's lasers fire.
             | ChmmrVolley
@@ -1609,8 +1593,9 @@ fn phase_total_s(phase: UltimatePhase) -> f32 {
         AndPinball => androsynth::AND_PINBALL_S,
         MycSpore => mycon::MYC_SPORE_S,
         MycErupt => mycon::MYC_ERUPT_S,
-        ThraddashIgniting => THRADDASH_IGNITE_S,
-        ThraddashBurning => THRADDASH_BURN_S,
+        ThrIgnite => thraddash::THR_IGNITE_S,
+        ThrLap => thraddash::THR_LAP_S,
+        ThrShrink => thraddash::THR_SHRINK_S,
         ChmmrCharging => CHMMR_CHARGE_S,
         ChmmrVolley => CHMMR_VOLLEY_S,
         AlaryGrowing => ALARY_GROW_S,
@@ -1647,7 +1632,7 @@ fn next_phase(phase: UltimatePhase, variant: UltimateVariant) -> Option<Ultimate
         (P::DramaticZoomOut, V::Druuge) => P::DruugeCharging,
         (P::DramaticZoomOut, V::KohrAh) => P::KohrAhSharpening,
         (P::DramaticZoomOut, V::Mycon) => P::MycSpore,
-        (P::DramaticZoomOut, V::Thraddash) => P::ThraddashIgniting,
+        (P::DramaticZoomOut, V::Thraddash) => P::ThrIgnite,
         (P::DramaticZoomOut, V::Chmmr) => P::ChmmrCharging,
         (P::DramaticZoomOut, V::Alary) => P::AlaryGrowing,
         (P::DramaticZoomOut, V::KzerZa) => P::KzerZaCharging,
@@ -1694,7 +1679,8 @@ fn next_phase(phase: UltimatePhase, variant: UltimateVariant) -> Option<Ultimate
         (P::MelCharge, _) => P::MelBall,
         (P::AndCloud, _) => P::AndPinball,
         (P::MycSpore, _) => P::MycErupt,
-        (P::ThraddashIgniting, _) => P::ThraddashBurning,
+        (P::ThrIgnite, _) => P::ThrLap,
+        (P::ThrLap, _) => P::ThrShrink,
         (P::ChmmrCharging, _) => P::ChmmrVolley,
         // Final phases (and anything unexpected): exit.
         _ => return None,
@@ -4706,59 +4692,7 @@ pub fn tick_mmrxf_split_missiles(
 
 // The Mycon combo (Volcanic World) lives in `mycon`.
 
-// ----------------------------------------------------------------
-// Thraddash — Afterburner Inferno
-// ----------------------------------------------------------------
-
-/// While ThraddashBurning:
-///   - Bump the ship's `derived.speed_max` to 5× its pre-ultimate
-///     value; the original is snapshotted so `exit_cinematic` can put
-///     it back.
-///   - Every THRADDASH_FLAME_INTERVAL_S, spawn a lethal damage
-///     zone just behind the engine nozzle, turning the trail behind
-///     the Torch into a kill streak painted with its flight path.
-fn tick_thraddash_burn(
-    time: Res<Time>,
-    mut state: ResMut<UltimateState>,
-    mut commands: Commands,
-    assets: Res<AssetServer>,
-    mut ships: Query<(&Position, &Rotation, &mut crate::ship::ShipPhysicsDerived), With<crate::ship::Ship>>,
-) {
-    if state.variant != UltimateVariant::Thraddash || state.phase != UltimatePhase::ThraddashBurning {
-        return;
-    }
-    let Some(p1) = state.player_entity else { return };
-    let Ok((pos, rot, mut derived)) = ships.get_mut(p1) else { return };
-    // `exit_cinematic` puts the original back.
-    if state.thraddash_orig_speed_max.is_none() {
-        state.thraddash_orig_speed_max = Some(derived.speed_max);
-    }
-    if let Some(orig) = state.thraddash_orig_speed_max {
-        derived.speed_max = orig * THRADDASH_SPEED_MULT;
-    }
-    let dt = time.delta_secs();
-    state.thraddash_flame_timer_s += dt;
-    if state.thraddash_flame_timer_s < THRADDASH_FLAME_INTERVAL_S {
-        return;
-    }
-    state.thraddash_flame_timer_s = 0.0;
-    let back = -Vec2::new(-rot.sin, rot.cos);
-    // Spawn point: behind the engine nozzle by ~24 wu so the
-    // puff sits in the visible exhaust plume.
-    let spawn = pos.0 + back * 24.0;
-    crate::ship::spawn_damage_zone(
-        &mut commands,
-        Some(p1),
-        spawn,
-        THRADDASH_FLAME_RADIUS,
-        THRADDASH_FLAME_DPS,
-        THRADDASH_FLAME_LIFE_S,
-        // Canon Thraddash afterburner flame (thrto spriteSpecial);
-        // `attach_shot_anims` plays its frames 02..40 at 0.1 s, once.
-        Color::WHITE,
-        Some(assets.load("ships/thrto/sprites/shot_b02.png")),
-    );
-}
+// The Thraddash combo (Ring of Fire) lives in `thraddash`.
 
 // ----------------------------------------------------------------
 // Chmmr — bump-set-spike-laser ultimate
