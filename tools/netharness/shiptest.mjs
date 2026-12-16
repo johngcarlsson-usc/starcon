@@ -154,6 +154,7 @@ async function runShip(job) {
 
 const CHECKS = {
   dmg: (p) => p.dmgToTarget > 0,
+  unharmed: (p) => p.dmgToTarget === 0,
   batt: (p) => p.battSpent > 0,
   shots: (p) => p.maxShots > 0,
   moved: (p) => p.moved > 40,

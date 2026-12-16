@@ -21,12 +21,19 @@
 //           tmoved  target moved > 40         crew-  own crew went down
 //           crew+   own crew went up          active batt || shots || dmg
 //           spawn   new sim entities appeared (mines, decoys, illusions)
+//           unharmed  target crew unchanged
 //
 // Ships without an entry use DEFAULT_EXPECT.
 
 export const DEFAULT_EXPECT = { fire: ['active'], any: ['dmg'] };
 
 export const SCENARIOS = {
+  tauar: [
+    { expect: DEFAULT_EXPECT, note: 'ordinary Crystal Storm' },
+    { opt: 'ult=40,nosp,skip=all', expect: { fire: ['dmg'] }, note: 'Ice Age shatters a passive target' },
+    { opt: 'ult=40,nosp,skip=all,tfire,tang=90', expect: { all: ['unharmed'] }, note: 'holding fire cracks the ice before the burst' },
+    { opt: 'ult=40,nosp,skip=all,d=1200', expect: { all: ['unharmed'] }, note: 'outside the sweep' },
+  ],
   // ---- needs asteroids ----
   crapl: [
     { opt: 'ast=3,d=320,refill', expect: { fire: ['batt', 'dmg'] }, note: 'fire shatters a nearby rock into fragments' },
