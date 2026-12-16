@@ -28,6 +28,14 @@
 export const DEFAULT_EXPECT = { fire: ['active'], any: ['dmg'] };
 
 export const SCENARIOS = {
+  // Liquid Metal. Compare the same course with and without a shot.
+  taume: [
+    { expect: DEFAULT_EXPECT, note: 'ordinary Mercury guns and banking' },
+    { opt: 'ult=40,nosp,skip=all', expect: { all: ['metalHit'] }, note: 'the spiral closes on a stationary target once' },
+    { opt: 'ult=40,nosp,skip=all,tthrust,tang=180', expect: { fire: ['tmoved', 'unharmed'] }, note: 'escape through the open end' },
+    { opt: 'ult=40,nosp,skip=all,tthrust,d=540', expect: { fire: ['tmoved', 'metalHit'] }, note: 'driving into the near wall costs ten crew' },
+    { opt: 'ult=40,nosp,skip=all,tthrust,d=540,tfire', expect: { fire: ['tmoved', 'pierced', 'unharmed'] }, note: 'cut through the same wall and escape' },
+  ],
   // Hall of Mirrors. Fire at the real Hunter in the final case.
   tauhu: [
     { expect: DEFAULT_EXPECT, note: 'ordinary laser darts and jumpspace' },
