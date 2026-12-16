@@ -34,7 +34,7 @@ Each file's `//!` header describes its combo in detail, with numbers.
   exhaustive, so a new ship class must be added here (usually to the Arilou fallback).
 - **`needs_lock(variant)`**: whether the pilot is locked during the move (`HyperActive` + a
   forced turn rate). Variants that return false keep normal flight control: Pkunk, Slylandro,
-  Mmrnmhrm, Thraddash, Orz, Zoq-Fot-Pik, Supox, VUX, Melnorme, Mycon, Tau Bomber, Tau EMP and Tau T-Storm.
+  Mmrnmhrm, Thraddash, Orz, Zoq-Fot-Pik, Supox, VUX, Melnorme, Mycon, Tau Bomber, Tau EMP, Tau T-Storm and Tau Leviathan.
 
 ### Schedules: how the freeze works
 
@@ -158,13 +158,14 @@ Other materials in `ultimate.rs`: `PortraitMaterial`, `GlowMaterial` (`lightspee
 | Alary Battle Cruiser (`alabc`) | Double size | Permanently doubles its size and collider (once per ship) | `ultimate.rs` | A bigger target |
 | Tau Archon (`tauar`) | Ice Age | A sweeping beam traps a ship in ice before an eight-crew burst | `tauar.rs` | Dodge the beam or hold Fire for 40 ticks |
 | Tau EMP (`tauem`) | Signal Lost | A 72-tick CRT warning precedes a single arena-wide pulse. The EMP can fly and shoot throughout. | `tauem.rs` | Release all controls before the pulse. If caught, tap to shorten the 144-tick jam by 16 ticks per new press. |
+| Tau Leviathan (`taule`) | The Deep | A fixed bubble ring appears around the nearest enemy. After 160 ticks the jaws bite once for 10 damage before shields, hitting every enemy whose centre is within 145 units. | `taule.rs` | Fly out of the ring before the timer ends. Both pilots retain full control. |
 | Tau T-Storm (`taust`) | Thunderhead | A cloud forms ahead of the ship for five seconds. Each attached missile from either launcher acts as a lightning rod, drawing one shield-aware bolt for 3 extra damage after 14 ticks or when its fuel runs out, whichever comes first. | `taust.rs` | Dodge or shoot the missiles. Deal 3 damage to the gold core to stop all further bolts. |
 | Tau Bomber (`taubo`) | Requiem | The sky darkens, 78 proximity bombs drift down like snow round the enemy, brightening as they near detonation, then bloom in rings | `taubo.rs` | Keep control, read the glow, fly clear; shooting a bomb pops it harmlessly |
 
 ### Ships without their own combo
 
 Every other ship falls back to the **Arilou spinning blade** (`variant_for_class` maps it to
-`UltimateVariant::Arilou`, with the Arilou portrait and voice): **123 ships**.
+`UltimateVariant::Arilou`, with the Arilou portrait and voice): **122 ships**.
 
 ---
 
@@ -179,7 +180,6 @@ built in, as noted.
 | Tau Fiend (`taufi`) | Hellmouth | A red maw opens with soul tethers reaching for the enemy | Shoot the hands, or fly away |
 | Tau Gladius (`taugl`) | Colosseum | A ghost arena: a duel inside its walls | Land a hit to cancel the finale |
 | Tau Hunter (`tauhu`) | Hall of Mirrors | Kaleidoscope reflections of the Hunter | Shoot the real one, which casts a glint |
-| Tau Leviathan (`taule`) | The Deep | The arena goes underwater | Leave the bubble ring |
 | Tau MC, the Missile Cruiser (`taumc`) | Armada | An origami battle station unfolds; crosshairs lock on | Break line of sight; shoot the missiles |
 | Tau Mercury (`taume`) | Liquid Metal | A chrome river loops round the enemy | Escape through the open end; shoot the river |
 | Tau Slider (`tausl`) | Time Fracture | Three time shards of the Slider converge | Dodge the crossing point; shoot the future ghost |
