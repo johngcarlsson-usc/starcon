@@ -73,6 +73,7 @@ mod tauar;
 mod taubo;
 mod tauem;
 mod taust;
+mod taule;
 pub(crate) use tauem::SignalFilter;
 
 /// One sim tick in seconds (`crate::rollback::SIM_DT`, 1/64 s).
@@ -245,6 +246,7 @@ pub struct UltimateState {
     ice: tauar::Ice,
     signal: [tauem::Receiver; 4],
     storm: taust::Storm,
+    deep_center: Option<Vec2>,
     /// Snapshot of the Thraddash ship's pre-ultimate `speed_max`
     /// in `ShipPhysicsDerived`. Restored on cinematic exit.
     pub thraddash_orig_speed_max: Option<f32>,
@@ -522,6 +524,7 @@ pub enum UltimateVariant {
     Archon,
     TauEmp,
     TauStorm,
+    TauLeviathan,
     /// Tau Bomber: Requiem — the sky darkens, bombs fall like snow
     /// round the opponent and bloom in a chain (see `taubo`).
     TauBomber,
@@ -773,6 +776,8 @@ pub enum UltimatePhase {
     SignalWarn,
     SignalPulse,
     Thunderhead,
+    DeepDive,
+    DeepBite,
     // ---- Tau Bomber requiem ----
     /// Paused. The stars dim and the music hushes.
     TauHush,
@@ -1008,6 +1013,7 @@ impl Plugin for UltimatePlugin {
         taubo::build(app);
         tauem::build(app);
         taust::build(app);
+        taule::build(app);
         app.add_plugins((
             Material2dPlugin::<PortraitMaterial>::default(),
             Material2dPlugin::<GlowMaterial>::default(),
@@ -1406,6 +1412,7 @@ fn portrait_path(variant: UltimateVariant) -> &'static str {
         UltimateVariant::Archon => "ships_hd/tauar/r08.png",
         UltimateVariant::TauEmp => "ships_hd/tauem/r08.png",
         UltimateVariant::TauStorm => "ships_hd/taust/r08.png",
+        UltimateVariant::TauLeviathan => "ships_hd/taule/r08.png",
         // Alary — the lone race without a custom portrait yet —
         // falls through to the Arilou skiff placeholder so the
         // cinematic still has something to render.
@@ -1449,6 +1456,7 @@ fn voice_path(variant: UltimateVariant) -> &'static str {
         UltimateVariant::Archon => "ultimate/supbl_bloom.wav",
         UltimateVariant::TauEmp => "ultimate/meltr_ping.wav",
         UltimateVariant::TauStorm => "ultimate/mypo_rumble.wav",
+        UltimateVariant::TauLeviathan => "ultimate/utwju_roar.wav",
         UltimateVariant::Melnorme => "ultimate/meltr_voi.wav",
         _ => "ultimate/arisk_voi.wav",
     }
@@ -1492,7 +1500,7 @@ fn variant_for_class(class: ShipClass) -> UltimateVariant {
         ShipClass::Taugl => UltimateVariant::Arilou,
         ShipClass::Tauar => UltimateVariant::Archon,
         ShipClass::Tauem => UltimateVariant::TauEmp,
-        ShipClass::Taule => UltimateVariant::Arilou,
+        ShipClass::Taule => UltimateVariant::TauLeviathan,
         ShipClass::Taumc => UltimateVariant::Arilou,
         ShipClass::Taust => UltimateVariant::TauStorm,
         ShipClass::Neodr => UltimateVariant::Arilou,
@@ -1645,6 +1653,8 @@ fn phase_total_s(phase: UltimatePhase) -> f32 {
         SignalWarn => tauem::WARN_S,
         SignalPulse => tauem::PULSE_S,
         Thunderhead => taust::DURATION,
+        DeepDive => taule::DIVE,
+        DeepBite => taule::BITE,
         TauHush => taubo::TAU_HUSH_S,
         TauSnow => taubo::TAU_SNOW_S,
         TauBloom => taubo::TAU_BLOOM_S,
@@ -1688,6 +1698,8 @@ fn next_phase(phase: UltimatePhase, variant: UltimateVariant) -> Option<Ultimate
         (P::DramaticZoomOut, V::Archon) => P::IceAim,
         (P::DramaticZoomOut, V::TauEmp) => P::SignalWarn,
         (P::DramaticZoomOut, V::TauStorm) => P::Thunderhead,
+        (P::DramaticZoomOut, V::TauLeviathan) => P::DeepDive,
+        (P::DeepDive, _) => P::DeepBite,
         (P::DramaticZoomOut, V::TauBomber) => P::TauHush,
         (P::DramaticZoomOut, V::Chmmr) => P::ChmmrCharging,
         (P::DramaticZoomOut, V::Alary) => P::AlaryGrowing,
@@ -1771,6 +1783,7 @@ fn needs_lock(variant: UltimateVariant) -> bool {
             | UltimateVariant::TauBomber
             | UltimateVariant::TauEmp
             | UltimateVariant::TauStorm
+            | UltimateVariant::TauLeviathan
     )
 }
 
