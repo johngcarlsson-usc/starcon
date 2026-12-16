@@ -163,6 +163,7 @@ async function runShip(job) {
 
 const CHECKS = {
   dmg: (p) => p.dmgToTarget > 0,
+  oneBite: (p) => p.dmgToTarget === 10,
   bolt: (p) => p.strikes > 0,
   quiet: (p) => p.strikes === 0,
   broken: (p) => p.broken,

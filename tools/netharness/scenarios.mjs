@@ -28,6 +28,12 @@
 export const DEFAULT_EXPECT = { fire: ['active'], any: ['dmg'] };
 
 export const SCENARIOS = {
+  // The Deep. Suppress both launchers to isolate the bite at tick ~294.
+  taule: [
+    { expect: DEFAULT_EXPECT, note: 'ordinary corrosive fire and homing missile' },
+    { opt: 'ult=40,nosp,skip=all', expect: { all: ['oneBite'] }, note: 'staying inside costs exactly ten crew' },
+    { opt: 'ult=40,nosp,skip=all,tthrust,tang=180', expect: { fire: ['tmoved', 'unharmed'] }, note: 'the ring stays behind when the target accelerates' },
+  ],
   // Thunderhead. Check actual discharges separately from fuel-expiry damage.
   taust: [
     { expect: DEFAULT_EXPECT, note: 'ordinary latch missiles' },

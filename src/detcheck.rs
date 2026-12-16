@@ -155,6 +155,8 @@ pub struct ShipTestOpts {
     pub target_fire: bool,
     /// Hold turn through the pulse, then tap to test early recovery.
     pub target_tap: bool,
+    /// Target starts thrusting as gameplay resumes after the cinematic.
+    pub target_thrust: bool,
     /// `mash`: from the hyper trigger on, hold FIRE and pulse SPECIAL
     /// (to film a hyper combo's weapons whatever the phase).
     pub mash: bool,
@@ -197,6 +199,7 @@ impl ShipTestOpts {
                 "nosp" => o.no_special = true,
                 "tfire" => o.target_fire = true,
                 "ttap" => o.target_tap = true,
+                "tthrust" => o.target_thrust = true,
                 "mash" => o.mash = true,
                 _ => {}
             }
@@ -410,6 +413,8 @@ fn shiptest_script(o: &ShipTestOpts, t: u64, slot: usize) -> PlayerInput {
         if o.ult_tick.is_some_and(|u| t >= u && t < u + 24 && (t - u) % 2 == 0) {
             buttons |= crate::input::INPUT_ULTIMATE;
         }
+    } else if slot == 1 && o.target_thrust && t > o.ult_tick.unwrap_or_default() {
+        buttons |= INPUT_THRUST;
     } else if slot == 1 && o.target_tap {
         if t < o.ult_tick.unwrap_or_default() + 176 || t % 8 < 4 {
             buttons |= crate::input::INPUT_LEFT;
