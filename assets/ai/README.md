@@ -16,14 +16,12 @@ Every eval is 100 games vs the builtin AI on **hard**.
 |---|---|---|---|---|---|
 | `spael_vs_kzedr.npz` | `spael_vs_kzedr_hard` (Spathi vs Ur-Quan builtin; medium at arena 1200 to 2.87M, then hard) | 3,276,800 | 1200 | 8 | sampled 1.00 @1200; greedy 1.00 @1200, greedy 1.00 @1920 |
 | `arisk_vs_kzedr.npz` | `arisk_vs_kzedr_a1920_hard` (Arilou vs Ur-Quan builtin; medium at arena 1920 to 5.32M, then hard) | 6,144,000 | 1920 | 8 | sampled 0.98 @1920; greedy 1.00 @1920 |
-| `kzedr_vs_spael.npz` | `spael_kzedr_selfplay2` (Spathi/Ur-Quan self-play, 30% builtin-AI games on hard, started from the `spael_vs_kzedr` net at 3.69M; step counted from that restart) | 2,048,000 | 1200 | 8 | sampled 0.95 @1200; greedy 0.98 @1200, greedy 0.81 @1920 (0.19 timeouts) |
+| `kzedr_vs_spael.npz` | `kzedr_vs_spael_a1920_hard` (Ur-Quan vs Spathi builtin on hard at arena 1920; started from the Ur-Quan side of `spael_kzedr_selfplay2` at 2.05M, step counted from that restart) | 2,048,000 | 1920 | 8 | sampled 1.00 @1920; greedy 0.98 @1920 (0.01 timeouts), greedy 0.99 @1200 |
 
 Notes:
 
-* `kzedr_vs_spael.npz` is a self-play network, so it also flies the Spathi
-  (sampled 0.88 vs the hard Ur-Quan AI at 1200), but `spael_vs_kzedr.npz` is
-  better for that side.
-* At the full-size arena (1920) the Ur-Quan policy sometimes fails to close in
-  on the Spathi and runs out the clock (19% timeouts); it was trained at 1200.
+* `kzedr_vs_spael.npz` replaced an earlier self-play checkpoint that timed
+  out in 19% of games at arena 1920 (greedy 0.81 there); the fine-tuned one
+  closes in fast (mean match ~18 s).
 * The Spathi policy wins mostly by spamming its homing B.U.T.T. missiles
   (about 30 per match), not by tail-first retreating.
