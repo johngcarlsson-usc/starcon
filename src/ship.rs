@@ -3863,6 +3863,8 @@ pub struct StormMissile {
     pub booster_speed: f32,
     pub spin: f32,
     pub latched: Option<Entity>,
+    /// Thunderhead start tick and ticks spent conducting (one strike per rod).
+    pub conduction: Option<(u64, u32)>,
     /// World offset from the target at the latch instant.
     pub rel: Vec2,
     /// Shove direction (unit) at the latch instant.
@@ -4154,10 +4156,7 @@ impl Plugin for ShipPlugin {
                     tick_leviathan_food,
                     tick_taumc_primary,
                     handle_torpedo_blast.before(handle_projectile_hits),
-                    tick_taust_primary,
-                    tick_taust_special,
-                    handle_storm_latch,
-                    tick_storm_missiles,
+                    (tick_taust_primary, tick_taust_special, handle_storm_latch, tick_storm_missiles).chain(),
                 ),
                 tick_alary_turrets,
                 tick_shofixti_glory,
@@ -10018,6 +10017,7 @@ fn fire_storm_missile(
             booster_speed: p.booster_speed,
             spin: p.spin,
             latched: None,
+            conduction: None,
             rel: Vec2::ZERO,
             shove_dir0: Vec2::Y,
             theta0: 0.0,
@@ -10142,24 +10142,19 @@ fn tick_taust_special(
 /// (`TauStormMissile::inflict_damage`): record the relative offset, the
 /// shove heading, and the target's rotation so `tick_storm_missiles` can
 /// ride and shove it.
-fn handle_storm_latch(
-    mut reader: MessageReader<CollisionStart>,
-    mut missiles: Query<(&mut StormMissile, &Position, &LinearVelocity)>,
-    targets: Query<(&Ship, &Position, &Rotation)>,
+pub(crate) fn handle_storm_latch(
+    mut missiles: Query<(&mut StormMissile, &Position, &LinearVelocity, &Rotation, &Collider), Without<ColliderDisabled>>,
+    targets: Query<(Entity, &Ship, &Position, &Rotation, &Collider), Without<ColliderDisabled>>,
 ) {
-    for ev in reader.read() {
-        let (mis_e, other_e) = if missiles.get(ev.collider1).is_ok() {
-            (ev.collider1, ev.collider2)
-        } else if missiles.get(ev.collider2).is_ok() {
-            (ev.collider2, ev.collider1)
-        } else {
-            continue;
-        };
-        let Ok((tship, tpos, trot)) = targets.get(other_e) else { continue };
-        let Ok((mut sm, mpos, mvel)) = missiles.get_mut(mis_e) else { continue };
-        if sm.latched.is_some() || !crate::ship::hostile(tship.player_slot, sm.owner_slot) {
-            continue;
-        }
+    // Use current hulls, as for Archon pellets. The sensor contact cache
+    // can shift a latch (and its lightning strike) by a tick on rewind.
+    for (mut sm, mpos, mvel, rot, shape) in &mut missiles {
+        if sm.latched.is_some() { continue; }
+        let Some((other_e, _, tpos, trot, _)) = targets.iter()
+            .filter(|(_, ship, pos, r, hull)| hostile(ship.player_slot, sm.owner_slot)
+                && crate::physics::hull_gap(shape, mpos.0, *rot, hull, pos.0, **r) == Some(0.0))
+            .min_by_key(|(_, ship, pos, ..)| (ship.player_slot, crate::rng::ship_key(ship.player_slot, pos.0)))
+        else { continue };
         let rel = crate::physics::min_image(mpos.0 - tpos.0);
         let dir = mvel.0.normalize_or_zero();
         let dir = if dir == Vec2::ZERO { Vec2::Y } else { dir };
@@ -10177,7 +10172,7 @@ fn handle_storm_latch(
 /// accelerate up to cruise, burning fuel. Latched: ride the victim, shove
 /// it along the (rotated) launch heading and spin it, burning fuel; when
 /// the fuel runs out, deal 1 damage and detonate.
-fn tick_storm_missiles(
+pub(crate) fn tick_storm_missiles(
     mut commands: Commands,
     time: Res<Time<Physics>>,
     assets: Res<AssetServer>,
@@ -10201,8 +10196,10 @@ fn tick_storm_missiles(
     };
     // Read-only snapshot of candidate targets for flying-missile steering
     // (taken from the same query we later write through).
-    let snapshot: Vec<(usize, Vec2)> =
+    let mut snapshot: Vec<(usize, Vec2)> =
         targets.iter().map(|(s, p, _, _, _)| (s.player_slot, p.0)).collect();
+
+    snapshot.sort_by_key(|(slot, p)| (*slot, crate::rng::ship_key(*slot, *p)));
 
     // Latched missiles push and spin their victim one after another
     // (each reads what the last one wrote, and speed is capped after
