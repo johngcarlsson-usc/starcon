@@ -68,6 +68,7 @@ mod melnorme;
 mod androsynth;
 mod mycon;
 mod thraddash;
+mod screen;
 
 /// One sim tick in seconds (`crate::rollback::SIM_DT`, 1/64 s).
 const DT: f32 = 1.0 / 64.0;
@@ -972,6 +973,7 @@ impl Plugin for UltimatePlugin {
         androsynth::build(app);
         mycon::build(app);
         thraddash::build(app);
+        screen::build(app);
         app.add_plugins((
             Material2dPlugin::<PortraitMaterial>::default(),
             Material2dPlugin::<GlowMaterial>::default(),
