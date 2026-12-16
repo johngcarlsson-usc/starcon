@@ -40,11 +40,23 @@ fn fragment(in:VertexOutput)->@location(0) vec4<f32>{
     let fade=(1.-smoothstep(0.44,1.,burst))*smoothstep(0.,0.095,t);
     var q=vec2<f32>(100000.);
     var best=1e12;
+    var sum=vec2<f32>(0.);
+    var weight=0.;
     for(var i=0;i<32;i++){
         let s=stream.lines[i];
         let v=along(p,s.xy,s.zw);
         let d=dot(v,v);
+        // Blend the light normals of neighbouring capsules without
+        // inflating their silhouette. Distant or cut segments weigh zero.
+        let b=max(0.,1.-d/1444.);
+        let f=b*b*b*b;
+        sum+=v*f;
+        weight+=f;
         if d<best { q=v;best=d; }
+    }
+    if weight>0.0001 {
+        q=mix(q,sum/weight,0.86);
+        q*=sqrt(best/max(0.0001,dot(q,q)));
     }
     // Advect folds downstream. Width waves lag the faster surface ripples.
     let a=atan2(p.y+0.001,p.x);
@@ -65,6 +77,8 @@ fn fragment(in:VertexOutput)->@location(0) vec4<f32>{
     if length(hull)-core<dist {q=hull;radius=core;dist=length(q)-core;}
     // Two trains of satellite droplets. Each samples a neighbouring
     // segment and follows it as the spiral contracts or bursts apart.
+    let bodyGlow=0.27*exp(-abs(dist)*0.061);
+    var beadGlow=0.;
     let base=fract((a+3.141593)/6.2831853)*44.;
     for(var j=-1;j<=1;j++){
         let id=(floor(base)+f32(j)+44.)%44.;
@@ -82,13 +96,18 @@ fn fragment(in:VertexOutput)->@location(0) vec4<f32>{
             let drift=side*(15.+phase*(29.+39.*seed));
             let offset=length(mix(segment.xy,segment.zw,fract(k)))+drift+burst*(72.+seed*177.);
             let drop=p-dir*offset;
-            let r=(3.+9.*hash(id+28.))*(1.-phase*phase)*(1.-burst);
+            let r=min(abs(offset)*0.10,(3.+9.*hash(id+28.))*(1.-phase*phase)*(1.-burst));
+            let bead=length(drop)-r;
+            // Fade small highlights out before the angular lookup boundary.
+            let extent=abs(offset)*0.105;
+            beadGlow=max(beadGlow,0.24*bell(max(0.,bead)/6.)*smoothstep(0.,5.,r)*
+                (1.-smoothstep(extent,extent+1.,length(drop))));
             if length(drop)-r<dist{dist=length(drop)-r;q=drop;radius=r;}
         }
     }
     let rim=vec3<f32>(0.19,0.69,1.);
     let flash=bell((length(p)-burst*204.)/9.)*burst*(1.-burst)*source.w;
-    let haze=0.34*exp(-abs(dist)*0.064)+flash;
+    let haze=bodyGlow+beadGlow+flash;
     let wet=1.-smoothstep(-0.94,0.94,dist);
     var color=rim*haze;
     if wet>0. {
