@@ -60,6 +60,7 @@ mod druuge;
 mod shofixti;
 mod zfp;
 mod ilwrath;
+mod supox;
 
 /// One sim tick in seconds (`crate::rollback::SIM_DT`, 1/64 s).
 const DT: f32 = 1.0 / 64.0;
@@ -199,6 +200,8 @@ pub struct UltimateState {
     pub ilw_center: Vec2,
     pub ilw_angle0: f32,
     pub ilw_jumps: u32,
+    /// Supox bloom: volleys fired so far.
+    pub sup_volleys: u32,
     /// Snapshot of the Thraddash ship's pre-ultimate `speed_max`
     /// in `ShipPhysicsDerived`. Restored on cinematic exit.
     pub thraddash_orig_speed_max: Option<f32>,
@@ -502,6 +505,8 @@ pub enum UltimateVariant {
     /// enemy, then tightens it (see `ilwrath`).
     Ilwrath,
     Vux,
+    /// Supox: Bloom — six afterimage copies strafe out to a ring and
+    /// fire synchronised volleys (see `supox`).
     Supox,
     Syreen,
     Androsynth,
@@ -659,6 +664,13 @@ pub enum UltimatePhase {
     IlwWeb,
     /// Unpaused. The web tightens.
     IlwTighten,
+    // ---- Supox bloom ----
+    /// Unpaused. Six copies strafe out along petal curves.
+    SupBloom,
+    /// Unpaused. The ring of copies fires synchronised volleys.
+    SupVolley,
+    /// Unpaused. The copies collapse back into the Blade.
+    SupCollapse,
     // ---- Mycon plasma hurricane ----
     /// Paused. Eight plasmoids spawn orbiting the ship in a
     /// tightening spiral, glowing brighter as they close in.
@@ -693,7 +705,7 @@ pub enum UltimatePhase {
     /// again. The 2× scale is permanent (not restored on exit).
     AlaryGrowing,
     /// Unpaused. Cinematic-only finale shared by the placeholder
-    /// variants (`Vux`, `Supox`, `Syreen`, `Androsynth`,
+    /// variants (`Vux`, `Syreen`, `Androsynth`,
     /// `Utwig`, `Melnorme`). No spawns, no damage — the portrait has
     /// already faded out at the end of zoom-out, so this is just
     /// a short tail where time has resumed and the cinematic
@@ -889,6 +901,7 @@ impl Plugin for UltimatePlugin {
         shofixti::build(app);
         zfp::build(app);
         ilwrath::build(app);
+        supox::build(app);
         app.add_plugins((
             Material2dPlugin::<PortraitMaterial>::default(),
             Material2dPlugin::<GlowMaterial>::default(),
@@ -1518,6 +1531,9 @@ fn phase_total_s(phase: UltimatePhase) -> f32 {
         ZfpSpit => zfp::ZFP_SPIT_S,
         IlwWeb => ilwrath::ILW_WEB_S,
         IlwTighten => ilwrath::ILW_TIGHTEN_S,
+        SupBloom => supox::SUP_BLOOM_S,
+        SupVolley => supox::SUP_VOLLEY_S,
+        SupCollapse => supox::SUP_COLLAPSE_S,
         MyconGathering => MYCON_GATHER_S,
         MyconHurricane => MYCON_HURRICANE_S,
         ThraddashIgniting => THRADDASH_IGNITE_S,
@@ -1566,12 +1582,12 @@ fn next_phase(phase: UltimatePhase, variant: UltimateVariant) -> Option<Ultimate
         (P::DramaticZoomOut, V::Orz) => P::OrzRoll,
         (P::DramaticZoomOut, V::ZoqFotPik) => P::ZfpLash,
         (P::DramaticZoomOut, V::Ilwrath) => P::IlwWeb,
+        (P::DramaticZoomOut, V::Supox) => P::SupBloom,
         // Placeholder variants: hand off to the shared
         // cinematic-only finale.
         (
             P::DramaticZoomOut,
             V::Vux
-            | V::Supox
             | V::Syreen
             | V::Androsynth
             | V::Utwig
@@ -1601,6 +1617,8 @@ fn next_phase(phase: UltimatePhase, variant: UltimateVariant) -> Option<Ultimate
         (P::ZfpGulp, _) => P::ZfpHold,
         (P::ZfpHold, _) => P::ZfpSpit,
         (P::IlwWeb, _) => P::IlwTighten,
+        (P::SupBloom, _) => P::SupVolley,
+        (P::SupVolley, _) => P::SupCollapse,
         (P::MyconGathering, _) => P::MyconHurricane,
         (P::ThraddashIgniting, _) => P::ThraddashBurning,
         (P::ChmmrCharging, _) => P::ChmmrVolley,
@@ -1624,6 +1642,7 @@ fn needs_lock(variant: UltimateVariant) -> bool {
             | UltimateVariant::Thraddash
             | UltimateVariant::Orz
             | UltimateVariant::ZoqFotPik
+            | UltimateVariant::Supox
     )
 }
 
