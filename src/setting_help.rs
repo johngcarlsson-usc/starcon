@@ -82,7 +82,7 @@ pub fn camera_help(v: CameraFollowMode) -> &'static str {
             "Camera Auto: pans and zooms to keep every ship in view. Shortcut: C."
         }
         CameraFollowMode::Manual => {
-            "Camera Manual: stays where you put it; pan and zoom with mouse wheel or pinch. Shortcut: C."
+            "Camera Manual: stays where you put it; zoom with the mouse wheel, pan by dragging with the right or middle mouse button. Shortcut: C."
         }
     }
 }

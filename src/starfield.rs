@@ -170,6 +170,7 @@ impl Plugin for StarfieldPlugin {
                     follow_ships_with_camera
                         .run_if(not(crate::splitscreen::split_active)),
                     handle_zoom_input,
+                    pan_manual_camera,
                     handle_pinch_zoom,
                     smooth_zoom_scale,
                     tick_starfield_parallax,
@@ -293,6 +294,34 @@ const USER_ZOOM_MAX: f32 = 4.0;
 /// reaches ~95% of target in ~0.4 s — smooth but not laggy.
 const SMOOTHING_RATE: f32 = 8.0;
 
+/// Manual camera: drag with the right or middle mouse button to pan (the
+/// left button picks ships). Auto mode ignores it.
+fn pan_manual_camera(
+    mode: Res<CameraFollowMode>,
+    buttons: Res<ButtonInput<MouseButton>>,
+    mut motion: MessageReader<bevy::input::mouse::MouseMotion>,
+    mut zoom_state: ResMut<ZoomState>,
+    mut cameras: Query<(&mut Transform, &Projection), With<crate::starfield::PrimaryCamera>>,
+) {
+    let delta: Vec2 = motion.read().map(|m| m.delta).sum();
+    if *mode != CameraFollowMode::Manual || !(buttons.pressed(MouseButton::Right) || buttons.pressed(MouseButton::Middle)) {
+        return;
+    }
+    if delta == Vec2::ZERO {
+        return;
+    }
+    // A drag overrides any zoom pivot still easing in.
+    zoom_state.pivot = None;
+    for (mut tf, proj) in &mut cameras {
+        let scale = match proj {
+            Projection::Orthographic(o) => o.scale,
+            _ => 1.0,
+        };
+        tf.translation.x -= delta.x * scale;
+        tf.translation.y += delta.y * scale;
+    }
+}
+
 /// Read scroll wheel, adjust the *target* scale only. The actual
 /// camera scale is tweened toward this target by `smooth_zoom_scale`
 /// each frame, so a scroll notch produces a smooth animated zoom
@@ -324,13 +353,30 @@ fn handle_zoom_input(
     // holds the chosen zoom AND keeps following. (Cursor-pivot zoom is
     // dropped here — it can't be honoured while the camera is recentring
     // on the ships every frame.)
-    let _ = (&time, &windows, &cameras, &mut follow_mode);
+    let _ = (&time, &mut follow_mode);
     zoom_state.pivot = None;
 
     let zoom_dir = delta_total.signum();
     zoom_state.last_scroll_dir = zoom_dir;
 
     let factor = ZOOM_STEP.powf(delta_total.abs());
+    if *follow_mode == CameraFollowMode::Manual {
+        // Manual: zoom the camera itself, toward the point under the
+        // cursor (the follow camera, which applies `user_zoom`, is off).
+        zoom_state.target_scale = if delta_total > 0.0 {
+            zoom_state.target_scale / factor
+        } else {
+            zoom_state.target_scale * factor
+        }
+        .clamp(SCALE_MIN, SCALE_MAX);
+        if let (Ok(win), Ok((cam_tf, proj))) = (windows.single(), cameras.single()) {
+            if let (Some(cursor), Projection::Orthographic(o)) = (win.cursor_position(), proj) {
+                let offset_px = Vec2::new(cursor.x - win.width() * 0.5, win.height() * 0.5 - cursor.y);
+                let world = cam_tf.translation.truncate() + offset_px * o.scale;
+                zoom_state.pivot = Some(ZoomPivot { offset_px, world });
+            }
+        }
+    }
     if delta_total > 0.0 {
         zoom_state.user_zoom /= factor; // zoom in
     } else {
