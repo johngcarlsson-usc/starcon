@@ -34,7 +34,7 @@ Each file's `//!` header describes its combo in detail, with numbers.
   exhaustive, so a new ship class must be added here (usually to the Arilou fallback).
 - **`needs_lock(variant)`**: whether the pilot is locked during the move (`HyperActive` + a
   forced turn rate). Variants that return false keep normal flight control: Pkunk, Slylandro,
-  Mmrnmhrm, Thraddash, Orz, Zoq-Fot-Pik, Supox, VUX, Melnorme, Mycon (and Tau Bomber).
+  Mmrnmhrm, Thraddash, Orz, Zoq-Fot-Pik, Supox, VUX, Melnorme, Mycon, Tau Bomber and Tau EMP.
 
 ### Schedules: how the freeze works
 
@@ -78,7 +78,7 @@ aspect, seed, flash)`. Styles:
 | 5 | spinning hub ring with sparks | the old Druuge wheel (now unused) |
 | 6 | comet teardrop: round white head tapering to a flickering tail | Shofixti comet |
 | 7 | prismatic column: white core, rainbow fringes | Utwig discharge |
-| 8 | chrysanthemum burst (being added with the Tau Bomber combo) | Tau Bomber |
+| 8 | chrysanthemum burst (Tau Bomber) | Tau Bomber |
 
 Other materials in `ultimate.rs`: `PortraitMaterial`, `GlowMaterial` (`lightspeed_glow.wgsl`),
 `SoftBladeMaterial` (`soft_blade.wgsl`). Particles and explosions come from `fxlab`
@@ -156,14 +156,14 @@ Other materials in `ultimate.rs`: `PortraitMaterial`, `GlowMaterial` (`lightspee
 | Mycon Podship (`mycpo`) | Volcanic World | A spore turns the planet volcanic; it erupts about 37 lava blobs at the enemy | `mycon.rs` | Dodge the blobs; use asteroids as cover |
 | Thraddash Torch (`thrto`) | Ring of Fire | Races a ring of fire round the enemy, then the ring shrinks shut | `thraddash.rs` | Break out through the flames before it closes |
 | Alary Battle Cruiser (`alabc`) | Double size | Permanently doubles its size and collider (once per ship) | `ultimate.rs` | A bigger target |
-| Tau Bomber (`taubo`) | Requiem (**being added**) | The sky darkens, 78 proximity bombs drift down like snow round the enemy, brightening as they near detonation, then bloom in rings | `taubo.rs` | Keep control, read the glow, fly clear; shooting a bomb pops it harmlessly |
+| Tau Archon (`tauar`) | Ice Age | A sweeping beam traps a ship in ice before an eight-crew burst | `tauar.rs` | Dodge the beam or hold Fire for 40 ticks |
+| Tau EMP (`tauem`) | Signal Lost | A 72-tick CRT warning precedes a single arena-wide pulse. The EMP can fly and shoot throughout. | `tauem.rs` | Release all controls before the pulse. If caught, tap to shorten the 144-tick jam by 16 ticks per new press. |
+| Tau Bomber (`taubo`) | Requiem | The sky darkens, 78 proximity bombs drift down like snow round the enemy, brightening as they near detonation, then bloom in rings | `taubo.rs` | Keep control, read the glow, fly clear; shooting a bomb pops it harmlessly |
 
 ### Ships without their own combo
 
 Every other ship falls back to the **Arilou spinning blade** (`variant_for_class` maps it to
-`UltimateVariant::Arilou`, with the Arilou portrait and voice): **127 ships**, which is every
-fan-made TimeWarp / TW-Light ship except the Alary, and all 11 Star Control 3 ships. Once the
-Tau Bomber combo lands it will be 126.
+`UltimateVariant::Arilou`, with the Arilou portrait and voice): **124 ships**.
 
 ---
 
@@ -174,10 +174,7 @@ built in, as noted.
 
 | Ship | Combo | Idea | Counterplay |
 |---|---|---|---|
-| Tau Archon (`tauar`) | Ice Age | A frost cathedral grows round the enemy | Fly out through the last gap, or shoot the spires |
-| Tau Bomber (`taubo`) | Requiem | In progress (see above) | Shoot the bombs; fly clear |
 | Tau Dagger (`tauda`) | Iaijutsu | A crack telegraphs the slash line, then the slash | Get off the line |
-| Tau EMP (`tauem`) | Signal Lost | A glitch screen and a disabling pulse | Release your keys before the pulse; mash to shorten it |
 | Tau Fiend (`taufi`) | Hellmouth | A red maw opens with soul tethers reaching for the enemy | Shoot the hands, or fly away |
 | Tau Gladius (`taugl`) | Colosseum | A ghost arena: a duel inside its walls | Land a hit to cancel the finale |
 | Tau Hunter (`tauhu`) | Hall of Mirrors | Kaleidoscope reflections of the Hunter | Shoot the real one, which casts a glint |

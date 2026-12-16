@@ -17,8 +17,8 @@ it is summarised at the end.
 - **Netcode:** rollback is the default online mode, verified by SyncTest and the two-browser
   harness (`tools/netharness/`). The older host-authoritative snapshot mode remains behind
   `?net=host`.
-- **Hyper combos:** every SC1/SC2 ship plus the Alary has its own; everything else uses the
-  Arilou blade. See `docs/HYPER_COMBOS.md`.
+- **Hyper combos** now cover the SC1/SC2 roster, the Alary, and the Tau Archon, Bomber and EMP.
+  The other ships use the Arilou blade. See `docs/HYPER_COMBOS.md`.
 - **AI:** scripted pilots (Easy / Medium / Hard) and a Trained tier flown by RL policies
   (`docs/AI_TRAINING.md`).
 - **Presentation:** splash, themed menus, grouped ship selector, HD/Classic art, explosion
@@ -26,9 +26,8 @@ it is summarised at the end.
 
 ## Next
 
-- **Hyper combos for the Tau ships:** Tau Bomber "Requiem" is being added; designs for the other
-  thirteen Tau ships are in `docs/HYPER_COMBOS.md`. After that, combos for the remaining fan and
-  SC3 ships that fall back to the Arilou blade.
+- **Tau combos** continue with Thunderhead for the T-Storm. See `docs/HYPER_COMBOS.md`
+  for the remaining designs. The other fan ships and SC3 ships follow.
 - **Counterplay pass on older combos:** the Chmmr swarm plays out entirely in frozen time.
 - **Parity Phase 3:** remaining per-ship differences in `docs/PARITY_AUDIT.md` (mass-0 ships
   passing through bodies, per-call relativity in the sc3/twl ports, open ship items).
