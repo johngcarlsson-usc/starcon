@@ -180,6 +180,12 @@ export const SCENARIOS = {
   sefna: { opt: 'd=70', expect: { fire: ['dmg'] } },
   sefn2: { opt: 'd=60', expect: { any: ['dmg'] } },
   taubo: { opt: 'd=150,pulse', expect: { fire: ['batt'], all: ['dmg'] }, note: 'bomb arms on release and blasts as fire ends (the blast also hurts the Bomber, as in TW)' },
+  tauto: [
+    { expect: DEFAULT_EXPECT, note: 'ordinary Torrent weapons' },
+    { opt: 'ult=40,nosp,skip=all,d=450', expect: { fire: ['tmoved','stormHit'] }, note: 'current pulls a drifter into one lightning strike' },
+    { opt: 'ult=40,nosp,skip=all,d=450,tthrust,tang=180', expect: { fire: ['tmoved','unharmed'] }, note: 'burn outward against the wind' },
+    { opt: 'ult=40,nosp,skip=all,d=220,dx=80,ast=1', expect: { fire: ['sheltered'] }, note: 'asteroid blocks wind and lightning even inside the ring' },
+  ],
   taugl: [
     { expect: DEFAULT_EXPECT, note: 'ordinary Gladius weapons' },
     { opt: 'ult=40,nosp,skip=all,d=450', expect: { all: ['threeCuts'] }, note: 'three clean passes for four crew each' },
