@@ -165,6 +165,7 @@ Other materials in `ultimate.rs`: `PortraitMaterial`, `GlowMaterial` (`lightspee
 | Tau Leviathan (`taule`) | The Deep | A fixed bubble ring appears around the nearest enemy. After 160 ticks the jaws bite once for 10 damage before shields, hitting every enemy whose centre is within 145 units. | `taule.rs` | Fly out of the ring before the timer ends. Both pilots retain full control. |
 | Tau Mercury (`taume`) | Liquid Metal | Mercury holds still and pours into an open spiral around the nearest enemy’s starting position. It unfolds for 44 ticks and tightens over 130. First hull contact splashes the river, costing each touching enemy up to 10 crew before shields. | `taume.rs` | Fly out the far side or fire a damaging projectile into the river to cut a permanent gap. Shots count before hull contact on the same tick. |
 | Tau Missile Cruiser (`taumc`) | Armada | Eight wings unfold over 64 ticks. Three salvos of eight missiles launch 18 ticks apart. Each targets the position at launch, arriving 68 ticks later for up to four crew per salvo before shields. Normal weapons pause during deployment and launch. | `taumc.rs` | Each salvo needs 20 clear ticks within 840 units. Hide behind a planet or asteroid, shoot incoming missiles to catch others in the blast, or dodge the marked positions. |
+| Tau Torrent (`tauto`) | Eye of the Storm | Torrent holds position for 160 ticks while a spiralling current pulls enemies from within 720 units. Lightning strikes once for 12 damage within the marked 275-unit radius, then the storm fades over 36 ticks. | `tauto.rs` | Thrust out of the ring or put an asteroid or planet between you and Torrent to block wind and lightning. |
 | Tau T-Storm (`taust`) | Thunderhead | A cloud forms ahead of the ship for five seconds. Each attached missile from either launcher acts as a lightning rod, drawing one shield-aware bolt for 3 extra damage after 14 ticks or when its fuel runs out, whichever comes first. | `taust.rs` | Dodge or shoot the missiles. Deal 3 damage to the gold core to stop all further bolts. |
 | Tau Slider (`tausl`) | Rewind | Hostile time slows for 1 s, then runs backwards for 3 s: enemy ships, shots and asteroids retrace up to 4.5 s of history; shots fly back into the guns and are un-launched (battery refunded via the replayed battery). The Slider keeps full control and its hits are kept. The enemy resumes with its old position, velocity, heading and battery but its current crew. History (`TimeTrail`) is recorded only in matches with a Slider | `tausl.rs` | A ghost shows the landing spot; the Slider's battery can't recharge; each crew point the enemy takes off the Slider in the slow-down cuts the rewind by a quarter (half at most); rewinding shots still hurt |
 | Tau Bomber (`taubo`) | Requiem | The sky darkens, 78 proximity bombs drift down like snow round the enemy, brightening as they near detonation, then bloom in rings | `taubo.rs` | Keep control, read the glow, fly clear; shooting a bomb pops it harmlessly |
@@ -172,7 +173,7 @@ Other materials in `ultimate.rs`: `PortraitMaterial`, `GlowMaterial` (`lightspee
 ### Ships without their own combo
 
 Every other ship falls back to the **Arilou spinning blade** (`variant_for_class` maps it to
-`UltimateVariant::Arilou`, with the Arilou portrait and voice): **115 ships**.
+`UltimateVariant::Arilou`, with the Arilou portrait and voice): **114 ships**.
 
 ---
 
@@ -183,7 +184,6 @@ built in, as noted.
 
 | Ship | Combo | Idea | Counterplay |
 |---|---|---|---|
-| Tau Torrent (`tauto`) | Eye of the Storm | A hurricane pulls the enemy in | Thrust outward; use the debris |
 | Tau Turbo (`tautu`) | Lightspeed | Repeated light-comet rams | Streaks telegraph each ram; a perfect dodge ends the run |
 
 ### Earlier design queue (built)
