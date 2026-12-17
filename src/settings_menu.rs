@@ -212,6 +212,7 @@ fn handle_settings_buttons(
     mut zoom: ResMut<crate::starfield::ZoomState>,
     mut scheme: ResMut<crate::mobile_controls::MobileScheme>,
     mut difficulty: ResMut<crate::ai::AiDifficulty>,
+    mut policy_bank: ResMut<crate::ai_policy::PolicyBank>,
     mut next: ResMut<NextState<AppState>>,
 ) {
     use crate::mobile_controls::MobileScheme;
@@ -242,13 +243,7 @@ fn handle_settings_buttons(
             }
             SettingButton::Colliders => debug_collider.0 = !debug_collider.0,
             SettingButton::Difficulty => {
-                use crate::ai::AiDifficulty;
-                *difficulty = match *difficulty {
-                    AiDifficulty::Easy => AiDifficulty::Medium,
-                    AiDifficulty::Medium => AiDifficulty::Hard,
-                    AiDifficulty::Hard => AiDifficulty::Trained,
-                    AiDifficulty::Trained => AiDifficulty::Easy,
-                };
+                policy_bank.cycle_difficulty(&mut difficulty);
             }
             SettingButton::Camera => {
                 // Mirror the `C` key exactly: switching to Manual must
@@ -292,6 +287,7 @@ fn update_setting_labels(
     camera_mode: Res<CameraFollowMode>,
     scheme: Res<crate::mobile_controls::MobileScheme>,
     difficulty: Res<crate::ai::AiDifficulty>,
+    policy_bank: Res<crate::ai_policy::PolicyBank>,
     online: Option<Res<crate::rollnet::OnlineMatch>>,
     mut labels: Query<(&SettingValueText, &mut Text)>,
 ) {
@@ -314,13 +310,7 @@ fn update_setting_labels(
                 format!("Touch steering: {}", crate::setting_help::steer_mode_name(*scheme))
             }
             SettingButton::Difficulty => {
-                use crate::ai::AiDifficulty;
-                let v = match *difficulty {
-                    AiDifficulty::Easy => "Easy",
-                    AiDifficulty::Medium => "Medium",
-                    AiDifficulty::Hard => "Hard",
-                    AiDifficulty::Trained => "Trained",
-                };
+                let v = policy_bank.difficulty_label(*difficulty);
                 format!("AI: {v}")
             }
             SettingButton::Quit => {

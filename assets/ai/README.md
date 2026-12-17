@@ -25,3 +25,15 @@ Notes:
   closes in fast (mean match ~18 s).
 * The Spathi policy wins mostly by spamming its homing B.U.T.T. missiles
   (about 30 per match), not by tail-first retreating.
+
+## League checkpoints at runtime (native only)
+
+A league checkpoint is one network for every class. Export it as
+`league_<steps>.pol` and either drop it in `assets/ai/league/` (ignored by
+git) or point `STARCON_POLICY` at a `.pol` file or a folder of them. The AI
+difficulty button then cycles Easy, Medium, Hard, Trained, then
+"Trained (league 13.1M)" for each checkpoint, oldest first. With
+`STARCON_POLICY` set, the newest checkpoint is selected at startup (pick
+Trained to use it). The active checkpoint flies every AI ship; online
+matches ignore it and use the embedded policies, since peers don't share
+the file. No rebuild is needed to change checkpoints.

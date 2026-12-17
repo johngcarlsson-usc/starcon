@@ -344,6 +344,7 @@ fn handle_menu_buttons(
     mut lobby_req: ResMut<crate::netplay::LobbyRequest>,
     mut angular: ResMut<AngularControlOverride>,
     mut difficulty: ResMut<AiDifficulty>,
+    mut policy_bank: ResMut<crate::ai_policy::PolicyBank>,
     mut touch_visible: ResMut<crate::mobile_controls::TouchButtonsVisible>,
     mut key_config_open: ResMut<crate::keyconfig::KeyConfigOpen>,
     mut team_builder: ResMut<crate::melee::TeamBuilder>,
@@ -519,12 +520,7 @@ fn handle_menu_buttons(
                 };
             }
             MenuAction::CycleDifficulty => {
-                *difficulty = match *difficulty {
-                    AiDifficulty::Easy => AiDifficulty::Medium,
-                    AiDifficulty::Medium => AiDifficulty::Hard,
-                    AiDifficulty::Hard => AiDifficulty::Trained,
-                    AiDifficulty::Trained => AiDifficulty::Easy,
-                };
+                policy_bank.cycle_difficulty(&mut difficulty);
             }
             MenuAction::ToggleControls => {
                 touch_visible.0 = !touch_visible.0;
@@ -548,6 +544,7 @@ fn handle_menu_buttons(
 fn update_menu_setting_labels(
     angular: Res<AngularControlOverride>,
     difficulty: Res<AiDifficulty>,
+    policy_bank: Res<crate::ai_policy::PolicyBank>,
     touch_visible: Res<crate::mobile_controls::TouchButtonsVisible>,
     art: Res<crate::hdart::ShipArt>,
     arena: Res<crate::physics::ArenaSetting>,
@@ -559,12 +556,7 @@ fn update_menu_setting_labels(
                 format!("Steering: {}", crate::setting_help::steering_name(angular.0))
             }
             MenuAction::CycleDifficulty => {
-                let v = match *difficulty {
-                    AiDifficulty::Easy => "Easy",
-                    AiDifficulty::Medium => "Medium",
-                    AiDifficulty::Hard => "Hard",
-                    AiDifficulty::Trained => "Trained",
-                };
+                let v = policy_bank.difficulty_label(*difficulty);
                 format!("AI: {v}")
             }
             MenuAction::ToggleControls => {

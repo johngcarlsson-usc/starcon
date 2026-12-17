@@ -23,3 +23,4 @@ Thumbs.db
 # Training outputs and local venv (tools/train)
 /runs/
 /.venv/
+assets/ai/league/

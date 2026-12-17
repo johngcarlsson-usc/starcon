@@ -36,9 +36,11 @@ const MAGIC: &[u8; 4] = b"SCPL";
 const VERSION: u32 = 1;
 
 /// One exported actor network.
+#[derive(Clone)]
 pub struct Policy {
     pub name: String,
-    pub ship: ShipClass,
+    /// Ship class it flies (None = a league policy that flies every class).
+    pub ship: Option<ShipClass>,
     /// Opponent class it was trained against (None = unknown / any).
     pub opp: Option<ShipClass>,
     pub ticks_per_step: u32,
@@ -97,7 +99,13 @@ impl Policy {
             Some((a, b)) => (class_from_code(a), class_from_code(b)),
             None => (class_from_code(name), None),
         };
-        let ship = ship.ok_or_else(|| format!("no ship class in name {name:?} (want <ship>_vs_<opp>)"))?;
+        // A league checkpoint (`league_<steps>`) is one network for every
+        // class; it is loaded at runtime only (see `PolicyBank::load_league`).
+        let ship = if name.starts_with("league") {
+            None
+        } else {
+            Some(ship.ok_or_else(|| format!("no ship class in name {name:?} (want <ship>_vs_<opp>)"))?)
+        };
         Ok(Policy {
             name: name.to_string(),
             ship,
@@ -161,11 +169,141 @@ impl Policy {
     }
 }
 
-/// Every embedded policy, sorted by file name.
+/// Every embedded policy, sorted by file name, plus the league
+/// checkpoints loaded at runtime (native only).
+///
+/// League checkpoints (`league_<steps>.pol`, one network for every class)
+/// come from `STARCON_POLICY` (a `.pol` file or a folder of them) or, if
+/// that is unset, from `assets/ai/league/` next to the working directory.
+/// The AI difficulty button cycles Trained -> each checkpoint -> Easy;
+/// while one is active it flies every AI ship. Online matches ignore it
+/// (peers would not share the file), so they use the embedded bank.
 #[derive(Resource, Default)]
-pub struct PolicyBank(pub Vec<Policy>);
+pub struct PolicyBank {
+    pub fixed: Vec<Policy>,
+    pub league: Vec<Policy>,
+    /// Index into `league` of the checkpoint in use, if any.
+    pub active: Option<usize>,
+    /// Set while an online match runs: the league is then ignored.
+    pub online: bool,
+}
+
+/// Step count in a league checkpoint name (`league_13107200` -> 13107200).
+fn league_steps(name: &str) -> u64 {
+    name.rsplit(|c: char| !c.is_ascii_digit()).find(|s| !s.is_empty()).and_then(|s| s.parse().ok()).unwrap_or(0)
+}
+
+/// "13.1M" style step count for labels.
+fn steps_label(steps: u64) -> String {
+    if steps >= 1_000_000 {
+        format!("{:.1}M", steps as f64 / 1e6)
+    } else if steps >= 1_000 {
+        format!("{}k", steps / 1000)
+    } else {
+        steps.to_string()
+    }
+}
 
 impl PolicyBank {
+    pub fn load() -> Self {
+        let mut bank = Self::load_embedded();
+        bank.load_league();
+        bank
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    fn load_league(&mut self) {}
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn load_league(&mut self) {
+        use std::path::{Path, PathBuf};
+        let given = std::env::var("STARCON_POLICY").ok();
+        let root = PathBuf::from(given.clone().unwrap_or_else(|| "assets/ai/league".into()));
+        let files: Vec<PathBuf> = if root.is_dir() {
+            std::fs::read_dir(&root)
+                .map(|rd| rd.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "pol")).collect())
+                .unwrap_or_default()
+        } else if root.is_file() {
+            vec![root.clone()]
+        } else {
+            if given.is_some() {
+                warn!("STARCON_POLICY={}: no such file or folder", root.display());
+            }
+            Vec::new()
+        };
+        for f in files {
+            let stem = f.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+            // Any file name works; a non-league name is still treated as a
+            // league (all-class) checkpoint here.
+            let name = if stem.starts_with("league") { stem.clone() } else { format!("league_{stem}") };
+            match std::fs::read(&f).map_err(|e| e.to_string()).and_then(|b| Policy::parse(&name, &b)) {
+                Ok(mut p) => {
+                    p.name = stem;
+                    p.ship = None;
+                    p.opp = None;
+                    self.league.push(p);
+                }
+                Err(e) => warn!("league policy {}: {e}; skipped", Path::new(&f).display()),
+            }
+        }
+        self.league.sort_by_key(|p| (league_steps(&p.name), p.name.clone()));
+        if !self.league.is_empty() {
+            info!("trained AI: {} league checkpoints from {}", self.league.len(), root.display());
+            // An explicit STARCON_POLICY selects the newest checkpoint at once.
+            if given.is_some() {
+                self.active = Some(self.league.len() - 1);
+            }
+        }
+    }
+
+    /// The league checkpoint flying every AI ship right now, if any.
+    pub fn league_policy(&self) -> Option<&Policy> {
+        if self.online {
+            return None;
+        }
+        self.active.and_then(|i| self.league.get(i))
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.fixed.is_empty() && self.league_policy().is_none()
+    }
+
+    /// Label for the AI difficulty button, e.g. "Trained (league 13.1M)".
+    pub fn difficulty_label(&self, d: AiDifficulty) -> String {
+        match d {
+            AiDifficulty::Easy => "Easy".into(),
+            AiDifficulty::Medium => "Medium".into(),
+            AiDifficulty::Hard => "Hard".into(),
+            AiDifficulty::Trained => match self.active.and_then(|i| self.league.get(i)) {
+                Some(p) => format!("Trained (league {})", steps_label(league_steps(&p.name))),
+                None => "Trained".into(),
+            },
+        }
+    }
+
+    /// Next step of the difficulty button: Easy, Medium, Hard, Trained,
+    /// then Trained with each league checkpoint (oldest first), then Easy.
+    pub fn cycle_difficulty(&mut self, d: &mut AiDifficulty) {
+        *d = match *d {
+            AiDifficulty::Easy => AiDifficulty::Medium,
+            AiDifficulty::Medium => AiDifficulty::Hard,
+            AiDifficulty::Hard => {
+                self.active = None;
+                AiDifficulty::Trained
+            }
+            AiDifficulty::Trained => {
+                let next = self.active.map_or(0, |i| i + 1);
+                if next < self.league.len() {
+                    self.active = Some(next);
+                    AiDifficulty::Trained
+                } else {
+                    self.active = None;
+                    AiDifficulty::Easy
+                }
+            }
+        };
+    }
+
     pub fn load_embedded() -> Self {
         let mut v = Vec::new();
         for (name, bytes) in EMBEDDED_POLICIES {
@@ -177,19 +315,22 @@ impl PolicyBank {
         if !v.is_empty() {
             info!("trained AI: {} policies ({})", v.len(), v.iter().map(|p| p.name.as_str()).collect::<Vec<_>>().join(", "));
         }
-        PolicyBank(v)
+        PolicyBank { fixed: v, ..default() }
     }
 
     pub fn has(&self, ship: ShipClass) -> bool {
-        self.0.iter().any(|p| p.ship == ship)
+        self.league_policy().is_some() || self.fixed.iter().any(|p| p.ship == Some(ship))
     }
 
-    /// The policy trained against `opp`, else the first for `ship`.
+    /// The active league checkpoint, else the policy trained against
+    /// `opp`, else the first for `ship`.
     pub fn lookup(&self, ship: ShipClass, opp: ShipClass) -> Option<&Policy> {
-        self.0
-            .iter()
-            .find(|p| p.ship == ship && p.opp == Some(opp))
-            .or_else(|| self.0.iter().find(|p| p.ship == ship))
+        self.league_policy().or_else(|| {
+            self.fixed
+                .iter()
+                .find(|p| p.ship == Some(ship) && p.opp == Some(opp))
+                .or_else(|| self.fixed.iter().find(|p| p.ship == Some(ship)))
+        })
     }
 }
 
@@ -197,7 +338,9 @@ pub struct AiPolicyPlugin;
 
 impl Plugin for AiPolicyPlugin {
     fn build(&self, app: &mut App) {
-        app.insert_resource(PolicyBank::load_embedded()).add_systems(
+        app.insert_resource(PolicyBank::load())
+            .add_systems(Update, track_online)
+            .add_systems(
             FixedUpdate,
             tick_trained_pilots
                 .after(crate::ai::tick_ai_pilots)
@@ -210,11 +353,19 @@ impl Plugin for AiPolicyPlugin {
     }
 }
 
+/// Online matches ignore league checkpoints (only this machine has them).
+fn track_online(online: Option<Res<crate::rollnet::OnlineMatch>>, mut bank: ResMut<PolicyBank>) {
+    let on = online.is_some();
+    if bank.online != on {
+        bank.online = on;
+    }
+}
+
 /// Sets `SlotInputs` for every AI ship flown by a policy (see module docs).
 pub(crate) fn tick_trained_pilots(world: &mut World) {
     let global = *world.resource::<AiDifficulty>();
     let per_slot = *world.resource::<AiSlotDifficulty>();
-    if world.resource::<PolicyBank>().0.is_empty()
+    if world.resource::<PolicyBank>().is_empty()
         || (global != AiDifficulty::Trained && !per_slot.0.contains(&Some(AiDifficulty::Trained)))
     {
         return;
@@ -279,5 +430,35 @@ mod tests {
             let obs = vec![0.0; crate::ai_obs::OBS_DIM];
             assert!(p.logits(&obs).iter().all(|l| l.is_finite()), "{name}");
         }
+    }
+
+    #[test]
+    fn league_cycle_and_labels() {
+        assert_eq!(league_steps("league_13107200"), 13_107_200);
+        assert_eq!(steps_label(13_107_200), "13.1M");
+        let (name, bytes) = EMBEDDED_POLICIES[0];
+        let mut p = Policy::parse(name, bytes).unwrap();
+        p.ship = None;
+        let mut bank = PolicyBank::default();
+        for steps in [819_200u64, 1_638_400] {
+            let mut q = p.clone();
+            q.name = format!("league_{steps}");
+            bank.league.push(q);
+        }
+        let mut d = AiDifficulty::Hard;
+        bank.cycle_difficulty(&mut d);
+        assert_eq!(bank.difficulty_label(d), "Trained");
+        assert!(!bank.has(ALL_CLASSES[0]));
+        bank.cycle_difficulty(&mut d);
+        assert_eq!(bank.difficulty_label(d), "Trained (league 819k)");
+        assert!(bank.has(ALL_CLASSES[0]));
+        bank.online = true;
+        assert!(!bank.has(ALL_CLASSES[0]));
+        bank.online = false;
+        bank.cycle_difficulty(&mut d);
+        assert_eq!(bank.difficulty_label(d), "Trained (league 1.6M)");
+        bank.cycle_difficulty(&mut d);
+        assert_eq!(d, AiDifficulty::Easy);
+        assert_eq!(bank.active, None);
     }
 }
