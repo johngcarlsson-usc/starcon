@@ -180,6 +180,12 @@ export const SCENARIOS = {
   sefna: { opt: 'd=70', expect: { fire: ['dmg'] } },
   sefn2: { opt: 'd=60', expect: { any: ['dmg'] } },
   taubo: { opt: 'd=150,pulse', expect: { fire: ['batt'], all: ['dmg'] }, note: 'bomb arms on release and blasts as fire ends (the blast also hurts the Bomber, as in TW)' },
+  taugl: [
+    { expect: DEFAULT_EXPECT, note: 'ordinary Gladius weapons' },
+    { opt: 'ult=40,nosp,skip=all,d=450', expect: { all: ['threeCuts'] }, note: 'three clean passes for four crew each' },
+    { opt: 'ult=40,nosp,skip=all,d=300,tfire', expect: { fire: ['interruptDuel'] }, note: 'a return shot stops the sequence' },
+    { opt: 'ult=40,nosp,skip=all,d=450,tthrust,tang=90', expect: { fire: ['tmoved','dodgeDuel'] }, note: 'sidestep the committed course' },
+  ],
   tauda: [
     { opt: 'd=150', expect: { fire: ['dmg'] }, note: 'beam is 180 long' },
     { opt: 'ult=40,nosp,skip=all,d=450', expect: { all: ['daggerHit'] }, note: 'one cut for twelve damage' },
