@@ -34,6 +34,14 @@ export const SCENARIOS = {
     { opt: 'ult=40,nosp,skip=all,d=340', expect: { all: ['hysteria'] }, note: 'crew leave and return as homing pods' },
     { opt: 'ult=40,nosp,skip=all,d=810', expect: { all: ['unharmed'] }, note: 'the eclipse cannot extend song range' },
   ],
+  // Armada. No normal torpedoes during the station attack.
+  taumc: [
+    { expect: DEFAULT_EXPECT, note: 'ordinary torpedoes and turret' },
+    { opt: 'ult=40,nosp,skip=all,d=490', expect: { all: ['armada'] }, note: 'three eight-missile salvos overlap for twelve damage' },
+    { opt: 'ult=40,nosp,skip=all,d=490,dx=80,ast=1', expect: { all: ['cover','unharmed'] }, note: 'a rock blocks all three locks' },
+    { opt: 'ult=40,nosp,skip=all,d=490,tfire', expect: { all: ['defend'] }, note: 'shoot down incoming missiles' },
+    { opt: 'ult=40,nosp,skip=all,d=420,tthrust,tang=90', expect: { fire: ['tmoved','evadeSalvo'] }, note: 'evade committed salvos' },
+  ],
   // Hellmouth. Keep the Fiend's guns quiet to measure the bite alone.
   taufi: [
     { expect: DEFAULT_EXPECT, note: 'ordinary Fiend fire and special' },
