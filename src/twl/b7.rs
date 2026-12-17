@@ -615,7 +615,7 @@ fn tick_tauda(
     time: Res<Time<Physics>>,
     assets: Res<AssetServer>,
     inputs: Res<input::SlotInputs>,
-    mut q: Query<(Entity, &Ship, &ShipClass, &Position, &Rotation, &mut LinearVelocity, &mut B7State, &mut Battery)>,
+    mut q: Query<(Entity, &Ship, &ShipClass, &Position, &Rotation, &mut LinearVelocity, &mut B7State, &mut Battery), Without<crate::ultimate::HyperActive>>,
 ) {
     let dt = time.delta_secs();
     for (e, ship, class, pos, rot, mut vel, mut st, mut batt) in &mut q {
