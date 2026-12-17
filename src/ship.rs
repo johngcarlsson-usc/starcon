@@ -9113,7 +9113,7 @@ fn tick_taugl_primary(
         &LinearVelocity,
         &mut TauglState,
         &mut Battery,
-    )>,
+    ), Without<crate::ultimate::HyperActive>>,
 ) {
     let dt = time.delta_secs();
     let speed = 150.0 * SC2_VEL_SCALE; // [Weapon] Velocity 150
@@ -11106,7 +11106,7 @@ fn tick_taugl_special(
         &LinearVelocity,
         &mut TauglState,
         &mut Battery,
-    )>,
+    ), Without<crate::ultimate::HyperActive>>,
 ) {
     use std::f32::consts::FRAC_PI_2;
     let dt = time.delta_secs();

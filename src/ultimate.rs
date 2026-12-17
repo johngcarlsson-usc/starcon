@@ -79,6 +79,7 @@ mod taume;
 mod taufi;
 mod taumc;
 mod tauda;
+mod taugl;
 pub(crate) use tauem::SignalFilter;
 
 /// One sim tick in seconds (`crate::rollback::SIM_DT`, 1/64 s).
@@ -257,6 +258,7 @@ pub struct UltimateState {
     hell: taufi::Hell,
     armada: taumc::Armada,
     slash: Option<tauda::Slash>,
+    duel: taugl::Duel,
     /// Snapshot of the Thraddash ship's pre-ultimate `speed_max`
     /// in `ShipPhysicsDerived`. Restored on cinematic exit.
     pub thraddash_orig_speed_max: Option<f32>,
@@ -540,6 +542,7 @@ pub enum UltimateVariant {
     TauFiend,
     TauMissileCruiser,
     TauDagger,
+    TauGladius,
     /// Tau Bomber: Requiem — the sky darkens, bombs fall like snow
     /// round the opponent and bloom in a chain (see `taubo`).
     TauBomber,
@@ -803,6 +806,7 @@ pub enum UltimatePhase {
     ArmadaLaunch,
     DaggerMark,
     DaggerCut,
+    DuelLunges,
     // ---- Tau Bomber requiem ----
     /// Paused. The stars dim and the music hushes.
     TauHush,
@@ -1044,6 +1048,7 @@ impl Plugin for UltimatePlugin {
         taufi::build(app);
         taumc::build(app);
         tauda::build(app);
+        taugl::build(app);
         app.add_plugins((
             Material2dPlugin::<PortraitMaterial>::default(),
             Material2dPlugin::<GlowMaterial>::default(),
@@ -1448,6 +1453,7 @@ fn portrait_path(variant: UltimateVariant) -> &'static str {
         UltimateVariant::TauFiend => "ships_hd/taufi/r08.png",
         UltimateVariant::TauMissileCruiser => "ships_hd/taumc/r08.png",
         UltimateVariant::TauDagger => "ships_hd/tauda/r08.png",
+        UltimateVariant::TauGladius => "ships_hd/taugl/r08.png",
         // Alary — the lone race without a custom portrait yet —
         // falls through to the Arilou skiff placeholder so the
         // cinematic still has something to render.
@@ -1497,6 +1503,7 @@ fn voice_path(variant: UltimateVariant) -> &'static str {
         UltimateVariant::TauFiend => "ultimate/utwju_roar.wav",
         UltimateVariant::TauMissileCruiser => "ultimate/meltr_ping.wav",
         UltimateVariant::TauDagger => "ultimate/kohma_blades.wav",
+        UltimateVariant::TauGladius => "ultimate/meltr_ping.wav",
         UltimateVariant::Melnorme => "ultimate/meltr_voi.wav",
         _ => "ultimate/arisk_voi.wav",
     }
@@ -1537,7 +1544,7 @@ fn variant_for_class(class: ShipClass) -> UltimateVariant {
         ShipClass::Arisk => UltimateVariant::Arilou,
         // Tau fan ships have no canonical ultimate — use the harmless
         // generic-flourish fallback for now.
-        ShipClass::Taugl => UltimateVariant::Arilou,
+        ShipClass::Taugl => UltimateVariant::TauGladius,
         ShipClass::Tauar => UltimateVariant::Archon,
         ShipClass::Tauem => UltimateVariant::TauEmp,
         ShipClass::Taule => UltimateVariant::TauLeviathan,
@@ -1709,6 +1716,7 @@ fn phase_total_s(phase: UltimatePhase) -> f32 {
         ArmadaLaunch => taumc::LAUNCH,
         DaggerMark => tauda::MARK,
         DaggerCut => tauda::CUT,
+        DuelLunges => taugl::DURATION,
         TauHush => taubo::TAU_HUSH_S,
         TauSnow => taubo::TAU_SNOW_S,
         TauBloom => taubo::TAU_BLOOM_S,
@@ -1764,6 +1772,7 @@ fn next_phase(phase: UltimatePhase, variant: UltimateVariant) -> Option<Ultimate
         (P::ArmadaDeploy, _) => P::ArmadaLaunch,
         (P::DramaticZoomOut, V::TauDagger) => P::DaggerMark,
         (P::DaggerMark, _) => P::DaggerCut,
+        (P::DramaticZoomOut, V::TauGladius) => P::DuelLunges,
         (P::DramaticZoomOut, V::TauBomber) => P::TauHush,
         (P::DramaticZoomOut, V::Chmmr) => P::ChmmrCharging,
         (P::DramaticZoomOut, V::Alary) => P::AlaryGrowing,
