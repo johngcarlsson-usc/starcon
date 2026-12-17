@@ -1319,19 +1319,20 @@ fn tick_tautu(
             &mut ShipPhysicsDerived,
             &mut RechargeTimer,
             Has<ShieldActive>,
+            Has<crate::ultimate::HyperActive>,
         )>,
     )>,
 ) {
     let dt = time.delta_secs();
     let ships = gather(&set.p0());
-    for (e, ship, class, pos, rot, mut vel, mut st, mut batt, mut derived, mut recharge, shielded) in &mut set.p1() {
+    for (e, ship, class, pos, rot, mut vel, mut st, mut batt, mut derived, mut recharge, shielded, hyper) in &mut set.p1() {
         if *class != ShipClass::Tautu {
             continue;
         }
         cool(&mut st, dt);
         let slot = ship.player_slot;
         let s = &ship.stats;
-        if !st.mode && gate(inputs.pressed(slot, input::INPUT_FIRE), st.weapon_cd, &batt, s.weapon_drain) {
+        if !hyper && !st.mode && gate(inputs.pressed(slot, input::INPUT_FIRE), st.weapon_cd, &batt, s.weapon_drain) {
             let speed = 74.0 * VEL;
             let target = pick_target(&ships, ship, pos.0).map(|t| t.e);
             for x in [6.0, -6.0] {
@@ -1372,7 +1373,7 @@ fn tick_tautu(
         let base = ShipPhysicsDerived::from_stats(&ship.stats, crate::ship::physics_spec(*class).collider_radius);
         let tt = fwd(rot);
         let mut vc = vel.0.dot(tt);
-        let thrust = inputs.pressed(slot, input::INPUT_THRUST);
+        let thrust = !hyper && inputs.pressed(slot, input::INPUT_THRUST);
         if thrust {
             let sp = vel.0.length();
             let mut vv = if vc.abs() > 1e-20 && sp > 0.0 { vc / sp } else { 1.0 };
