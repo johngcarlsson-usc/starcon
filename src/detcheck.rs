@@ -157,9 +157,14 @@ pub struct ShipTestOpts {
     pub target_tap: bool,
     /// Target starts thrusting as gameplay resumes after the cinematic.
     pub target_thrust: bool,
+    /// `tlive`: the target weaves, thrusts and fires from the start (to
+    /// film combos that react to its history, like the Tau Slider's Rewind).
+    pub target_live: bool,
     /// `mash`: from the hyper trigger on, hold FIRE and pulse SPECIAL
     /// (to film a hyper combo's weapons whatever the phase).
     pub mash: bool,
+    /// `mashd=N`: start mashing N ticks after the trigger.
+    pub mash_delay: u64,
 }
 
 const PH_FIRE: u8 = 1;
@@ -200,7 +205,9 @@ impl ShipTestOpts {
                 "tfire" => o.target_fire = true,
                 "ttap" => o.target_tap = true,
                 "tthrust" => o.target_thrust = true,
+                "tlive" => o.target_live = true,
                 "mash" => o.mash = true,
+                "mashd" => o.mash_delay = v.parse().unwrap_or(0),
                 _ => {}
             }
         }
@@ -399,7 +406,7 @@ fn shiptest_script(o: &ShipTestOpts, t: u64, slot: usize) -> PlayerInput {
         if o.turnr & bit != 0 {
             buttons |= INPUT_RIGHT;
         }
-        if o.mash && o.ult_tick.is_some_and(|u| t >= u) {
+        if o.mash && o.ult_tick.is_some_and(|u| t >= u + o.mash_delay) {
             buttons |= INPUT_FIRE;
             if (t / 40) % 2 == 0 {
                 buttons |= INPUT_SPECIAL;
@@ -412,6 +419,20 @@ fn shiptest_script(o: &ShipTestOpts, t: u64, slot: usize) -> PlayerInput {
         // several ticks, so pulse it every other tick over a short window.
         if o.ult_tick.is_some_and(|u| t >= u && t < u + 24 && (t - u) % 2 == 0) {
             buttons |= crate::input::INPUT_ULTIMATE;
+        }
+    } else if slot == 1 && o.target_live {
+        buttons |= INPUT_FIRE;
+        if t % 80 < 8 {
+            buttons |= INPUT_THRUST;
+        }
+        let turn = match t % 160 {
+            20..32 => 100,
+            100..112 => -100,
+            _ => 0,
+        };
+        if turn != 0 {
+            buttons |= if turn > 0 { crate::input::INPUT_LEFT } else { crate::input::INPUT_RIGHT };
+            return PlayerInput { buttons, turn, ..default() };
         }
     } else if slot == 1 && o.target_thrust && t > o.ult_tick.unwrap_or_default() {
         buttons |= INPUT_THRUST;

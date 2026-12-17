@@ -19,6 +19,7 @@ impl Plugin for AudioPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<MusicTrack>()
             .init_resource::<MusicHush>()
+            .init_resource::<MusicRate>()
             // Stop the currently-playing music track whenever we leave
             // a state with one, so the title theme doesn't bleed into
             // a match and vice versa.
@@ -54,6 +55,21 @@ struct MusicTrack(Option<Entity>);
 /// requiem); ducks it like a voice line does.
 #[derive(Resource, Default)]
 pub struct MusicHush(pub bool);
+
+/// Playback speed and extra gain for the match music, set by cinematics
+/// (the Tau Slider's Rewind slows the track, then fades it out under its
+/// reversed copy). Render-only.
+#[derive(Resource)]
+pub struct MusicRate {
+    pub speed: f32,
+    pub gain: f32,
+}
+
+impl Default for MusicRate {
+    fn default() -> Self {
+        Self { speed: 1.0, gain: 1.0 }
+    }
+}
 
 fn stop_music(mut commands: Commands, mut track: ResMut<MusicTrack>) {
     if let Some(e) = track.0.take() {
@@ -205,13 +221,18 @@ fn tick_music_ducking(
     track: Res<MusicTrack>,
     voices: Query<(), With<crate::ultimate::UltimateVoicePlayer>>,
     hush: Res<MusicHush>,
+    rate: Res<MusicRate>,
     mut sinks: Query<&mut AudioSink>,
 ) {
     let Some(music_entity) = track.0 else { return };
     let Ok(mut sink) = sinks.get_mut(music_entity) else {
         return;
     };
-    let target = if voices.is_empty() && !hush.0 { 1.0 } else { DUCK_VOLUME };
+    let target = if voices.is_empty() && !hush.0 { 1.0 } else { DUCK_VOLUME } * rate.gain.clamp(0.0, 1.0);
+    let speed = rate.speed.clamp(0.05, 4.0);
+    if (sink.speed() - speed).abs() > 1e-3 {
+        sink.set_speed(speed);
+    }
     let current = sink.volume().to_linear();
     let dt = time.delta_secs();
     let next = if current < target {

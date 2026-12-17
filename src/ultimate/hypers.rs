@@ -1163,6 +1163,9 @@ fn phase_sound(variant: UltimateVariant, phase: UltimatePhase) -> Option<&'stati
         (V::TauEmp, P::SignalWarn) => Some("ultimate/ilwav_web.wav"),
         (V::TauEmp, P::SignalPulse) => Some("ultimate/ilwav_snap.wav"),
         (V::TauBomber, P::TauBloom) => Some("ultimate/taubo_bloom.wav"),
+        (V::TauSlider, P::RewindSlow) => Some("ultimate/tausl_slow.wav"),
+        (V::TauSlider, P::RewindReverse) => Some("ultimate/tausl_rewind.wav"),
+        (V::TauSlider, P::RewindResume) => Some("ultimate/tausl_clunk.wav"),
         _ => None,
     }
 }
