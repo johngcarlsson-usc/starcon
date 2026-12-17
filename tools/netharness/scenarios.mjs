@@ -180,6 +180,12 @@ export const SCENARIOS = {
   sefna: { opt: 'd=70', expect: { fire: ['dmg'] } },
   sefn2: { opt: 'd=60', expect: { any: ['dmg'] } },
   taubo: { opt: 'd=150,pulse', expect: { fire: ['batt'], all: ['dmg'] }, note: 'bomb arms on release and blasts as fire ends (the blast also hurts the Bomber, as in TW)' },
+  tautu: [
+    { expect: DEFAULT_EXPECT, note: 'ordinary Turbo weapons' },
+    { opt: 'ult=40,nosp,skip=all,d=450', expect: { all: ['lightChain'] }, note: 'four banks, one hit per crossing' },
+    { opt: 'ult=40,nosp,skip=all,d=450,tthrust,tang=90', expect: { all: ['lightDodge','tmoved'] }, note: 'sidestep the first lane to end the chain' },
+    { opt: 'ult=40,nosp,skip=all,d=260,dx=555', expect: { all: ['lightChain'] }, note: 'diagonal lanes also sweep the target' },
+  ],
   tauto: [
     { expect: DEFAULT_EXPECT, note: 'ordinary Torrent weapons' },
     { opt: 'ult=40,nosp,skip=all,d=450', expect: { fire: ['tmoved','stormHit'] }, note: 'current pulls a drifter into one lightning strike' },

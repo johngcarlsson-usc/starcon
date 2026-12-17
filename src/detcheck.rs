@@ -541,7 +541,7 @@ fn shiptest_report(
         if s.player_slot == 0 { a = v } else { b = v }
     }
     info!(
-        "shiptest: tick={} phase={} a_crew={} a_batt={} b_crew={} b_batt={} shots={} sim={} a_pos=({:.0},{:.0}) b_pos=({:.0},{:.0}) jam={} strikes={} broken={} intercepted={} volleys={} shattered={} cuts={} released={} launched={} stopped={} obscured={}",
+        "shiptest: tick={} phase={} a_crew={} a_batt={} b_crew={} b_batt={} shots={} sim={} a_pos=({:.0},{:.0}) b_pos=({:.0},{:.0}) jam={} strikes={} broken={} intercepted={} volleys={} shattered={} cuts={} released={} launched={} stopped={} obscured={} turbo={}",
         tick.0,
         shiptest_phase(tick.0.saturating_sub(1)),
         a.0, a.1, b.0, b.1,
@@ -550,7 +550,7 @@ fn shiptest_report(
         a.2.x, a.2.y, b.2.x, b.2.y, ult.signal_ticks(1),
         ult.storm_stats().0, ult.storm_stats().1, ult.storm_stats().2,
         ult.mirror_stats().0, ult.mirror_stats().1, ult.metal_cuts(), ult.hell_released(),
-        ult.armada_stats().0, ult.armada_stats().1, ult.armada_stats().2
+        ult.armada_stats().0, ult.armada_stats().1, ult.armada_stats().2, ult.turbo_pass()
     );
 }
 

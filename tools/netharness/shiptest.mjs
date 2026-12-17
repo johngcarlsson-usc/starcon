@@ -100,6 +100,7 @@ async function runShip(job) {
     const r = t.match(/shiptest: tick=(\d+) phase=(\w+) a_crew=(-?\d+) a_batt=(-?\d+) b_crew=(-?\d+) b_batt=(-?\d+) shots=(\d+) sim=(\d+) a_pos=\((-?\d+),(-?\d+)\) b_pos=\((-?\d+),(-?\d+)\)/);
     if (r) {
       const row = { jam: Number(t.match(/ jam=(\d+)/)?.[1]), tick: +r[1], phase: r[2], aCrew: +r[3], aBatt: +r[4], bCrew: +r[5], bBatt: +r[6], shots: +r[7], sim: +r[8], ax: +r[9], ay: +r[10], bx: +r[11], by: +r[12] };
+      row.turbo = Number(t.match(/ turbo=(\d+)/)?.[1]);
       row.strikes = Number(t.match(/ strikes=(\d+)/)?.[1]);
       row.broken = t.includes(' broken=true');
       row.intercepted = Number(t.match(/ intercepted=(\d+)/)?.[1]);
@@ -142,6 +143,7 @@ async function runShip(job) {
       // Take one sample per tick, even when SyncTest replays it.
       jamSamples: new Set(win.filter((x) => x.jam > 0).map((x) => x.tick)).size,
       jamReported: win.every((x) => Number.isFinite(x.jam)),
+      passes: Math.max(...win.map((x) => x.turbo)),
       strikes: Math.max(...win.map((x) => x.strikes)),
       broken: win.some((x) => x.broken),
       intercepted: Math.max(...win.map((x) => x.intercepted)),
@@ -180,6 +182,8 @@ const CHECKS = {
   mirrorHits: (p) => p.volleys === 3 && p.dmgToTarget === 12,
   evadeHall: (p) => p.volleys === 3 && p.dmgToTarget < 12,
   hysteria: (p) => p.dmgToTarget >= 8 && p.dmgToTarget <= 16,
+  lightChain: (p) => p.passes === 4 && p.dmgToTarget === 12,
+  lightDodge: (p) => p.passes === 1 && p.dmgToTarget === 0 && p.moved > 450,
   stormHit: (p) => p.dmgToTarget === 12,
   sheltered: (p) => p.dmgToTarget === 0 && p.targetMoved < 10,
   threeCuts: (p) => p.dmgToTarget === 12 && p.moved > 450,
