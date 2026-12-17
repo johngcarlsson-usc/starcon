@@ -34,6 +34,14 @@ export const SCENARIOS = {
     { opt: 'ult=40,nosp,skip=all,d=340', expect: { all: ['hysteria'] }, note: 'crew leave and return as homing pods' },
     { opt: 'ult=40,nosp,skip=all,d=810', expect: { all: ['unharmed'] }, note: 'the eclipse cannot extend song range' },
   ],
+  // Armada. No normal torpedoes during the station attack.
+  taumc: [
+    { expect: DEFAULT_EXPECT, note: 'ordinary torpedoes and turret' },
+    { opt: 'ult=40,nosp,skip=all,d=490', expect: { all: ['armada'] }, note: 'three eight-missile salvos overlap for twelve damage' },
+    { opt: 'ult=40,nosp,skip=all,d=490,dx=80,ast=1', expect: { all: ['cover','unharmed'] }, note: 'a rock blocks all three locks' },
+    { opt: 'ult=40,nosp,skip=all,d=490,tfire', expect: { all: ['defend'] }, note: 'shoot down incoming missiles' },
+    { opt: 'ult=40,nosp,skip=all,d=420,tthrust,tang=90', expect: { fire: ['tmoved','evadeSalvo'] }, note: 'evade committed salvos' },
+  ],
   // Hellmouth. Keep the Fiend's guns quiet to measure the bite alone.
   taufi: [
     { expect: DEFAULT_EXPECT, note: 'ordinary Fiend fire and special' },
@@ -172,7 +180,18 @@ export const SCENARIOS = {
   sefna: { opt: 'd=70', expect: { fire: ['dmg'] } },
   sefn2: { opt: 'd=60', expect: { any: ['dmg'] } },
   taubo: { opt: 'd=150,pulse', expect: { fire: ['batt'], all: ['dmg'] }, note: 'bomb arms on release and blasts as fire ends (the blast also hurts the Bomber, as in TW)' },
-  tauda: { opt: 'd=150', expect: { fire: ['dmg'] }, note: 'beam is 180 long' },
+  taugl: [
+    { expect: DEFAULT_EXPECT, note: 'ordinary Gladius weapons' },
+    { opt: 'ult=40,nosp,skip=all,d=450', expect: { all: ['threeCuts'] }, note: 'three clean passes for four crew each' },
+    { opt: 'ult=40,nosp,skip=all,d=300,tfire', expect: { fire: ['interruptDuel'] }, note: 'a return shot stops the sequence' },
+    { opt: 'ult=40,nosp,skip=all,d=450,tthrust,tang=90', expect: { fire: ['tmoved','dodgeDuel'] }, note: 'sidestep the committed course' },
+  ],
+  tauda: [
+    { opt: 'd=150', expect: { fire: ['dmg'] }, note: 'beam is 180 long' },
+    { opt: 'ult=40,nosp,skip=all,d=450', expect: { all: ['daggerHit'] }, note: 'one cut for twelve damage' },
+    { opt: 'ult=40,nosp,skip=all,d=450,tthrust,tang=90', expect: { fire: ['tmoved','unharmed'] }, note: 'fly sideways to clear the line' },
+    { opt: 'ult=40,nosp,skip=all,d=450,tthrust,tang=180', expect: { fire: ['tmoved','daggerHit'] }, note: 'thrust along the line still gets cut' },
+  ],
   // ---- aim off the nose ----
   vuvji: { opt: 'ang=180,d=100', expect: { fire: ['dmg'] }, note: 'shotgun fires astern' },
   oliha: { opt: 'ang=180,d=300,dx=21', expect: { fire: ['dmg'] }, note: 'at rest the arms shoot astern, 21 off the centreline' },

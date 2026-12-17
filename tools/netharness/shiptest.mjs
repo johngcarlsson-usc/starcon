@@ -104,6 +104,9 @@ async function runShip(job) {
       row.broken = t.includes(' broken=true');
       row.intercepted = Number(t.match(/ intercepted=(\d+)/)?.[1]);
       row.volleys = Number(t.match(/ volleys=(\d+)/)?.[1]);
+      row.launched = Number(t.match(/ launched=(\d+)/)?.[1]);
+      row.stopped = Number(t.match(/ stopped=(\d+)/)?.[1]);
+      row.obscured = t.includes(' obscured=true');
       row.released = t.includes(' released=true');
       row.cuts = Number(t.match(/ cuts=(\d+)/)?.[1]);
       row.shattered = t.includes(' shattered=true');
@@ -143,6 +146,9 @@ async function runShip(job) {
       broken: win.some((x) => x.broken),
       intercepted: Math.max(...win.map((x) => x.intercepted)),
       volleys: Math.max(...win.map((x) => x.volleys)),
+      launched: Math.max(...win.map((x) => x.launched)),
+      stopped: Math.max(...win.map((x) => x.stopped)),
+      obscured: win.some((x) => x.obscured),
       released: win.some((x) => x.released),
       cuts: Math.max(...win.map((x) => x.cuts)),
       shattered: win.some((x) => x.shattered),
@@ -174,6 +180,14 @@ const CHECKS = {
   mirrorHits: (p) => p.volleys === 3 && p.dmgToTarget === 12,
   evadeHall: (p) => p.volleys === 3 && p.dmgToTarget < 12,
   hysteria: (p) => p.dmgToTarget >= 8 && p.dmgToTarget <= 16,
+  threeCuts: (p) => p.dmgToTarget === 12 && p.moved > 450,
+  interruptDuel: (p) => p.ownCrew < 0 && p.dmgToTarget < 12,
+  dodgeDuel: (p) => p.dmgToTarget < 12,
+  daggerHit: (p) => p.dmgToTarget === 12,
+  armada: (p) => p.launched === 24 && p.dmgToTarget === 12,
+  cover: (p) => p.obscured && p.launched === 0,
+  defend: (p) => p.stopped > 0 && p.dmgToTarget < 12,
+  evadeSalvo: (p) => p.launched > 0 && p.dmgToTarget === 0,
   hellBite: (p) => p.dmgToTarget === 12 && !p.released,
   released: (p) => p.released,
   metalHit: (p) => p.dmgToTarget === 10,

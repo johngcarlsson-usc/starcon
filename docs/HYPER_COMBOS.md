@@ -157,11 +157,14 @@ Other materials in `ultimate.rs`: `PortraitMaterial`, `GlowMaterial` (`lightspee
 | Thraddash Torch (`thrto`) | Ring of Fire | Races a ring of fire round the enemy, then the ring shrinks shut | `thraddash.rs` | Break out through the flames before it closes |
 | Alary Battle Cruiser (`alabc`) | Double size | Permanently doubles its size and collider (once per ship) | `ultimate.rs` | A bigger target |
 | Tau Archon (`tauar`) | Ice Age | A sweeping beam traps a ship in ice before an eight-crew burst | `tauar.rs` | Dodge the beam or hold Fire for 40 ticks |
+| Tau Dagger (`tauda`) | Iaijutsu | Dagger stops and marks a fixed line through the closest visible enemy. After 72 ticks the arena image splits for 44 ticks. The cut deals 12 damage once to enemies within 26 units of the line. | `tauda.rs` | Thrust sideways beyond either red boundary before impact. |
+| Tau Gladius (`taugl`) | Duel | Three one-second passes. Each locks a line to the nearest visible enemy, warns for 34 ticks, then lunges for 19 ticks with a 132-unit forward sweep. Each pass can deal 4 damage per enemy. | `taugl.rs` | Fly sideways through the gold ring or deal crew damage to Gladius to interrupt the sequence. |
 | Tau EMP (`tauem`) | Signal Lost | A 72-tick CRT warning precedes a single arena-wide pulse. The EMP can fly and shoot throughout. | `tauem.rs` | Release all controls before the pulse. If caught, tap to shorten the 144-tick jam by 16 ticks per new press. |
 | Tau Fiend (`taufi`) | Hellmouth | A fixed maw opens 156 units from the nearest enemy toward the Fiend. After 24 ticks two hands begin pulling. At tick 160, the jaws bite the marked ship once within 120 units for 12 damage before shields. The Fiend keeps normal control. | `taufi.rs` | Fire a damaging projectile at either palm or get beyond 345 units to break the grip. Staying outside the bite radius at the snap also works. |
 | Tau Hunter (`tauhu`) | Hall of Mirrors | The Hunter holds position with seven reflections. Three volleys each mark a target for 48 ticks before firing. Each volley deals up to 4 crew damage per unshielded ship, even at the intersection. | `tauhu.rs` | Damage the gold-glint Hunter to cancel remaining volleys, or dodge between the beams. Jumpspace and normal fire are unavailable to the Hunter during the hall. |
 | Tau Leviathan (`taule`) | The Deep | A fixed bubble ring appears around the nearest enemy. After 160 ticks the jaws bite once for 10 damage before shields, hitting every enemy whose centre is within 145 units. | `taule.rs` | Fly out of the ring before the timer ends. Both pilots retain full control. |
 | Tau Mercury (`taume`) | Liquid Metal | Mercury holds still and pours into an open spiral around the nearest enemy’s starting position. It unfolds for 44 ticks and tightens over 130. First hull contact splashes the river, costing each touching enemy up to 10 crew before shields. | `taume.rs` | Fly out the far side or fire a damaging projectile into the river to cut a permanent gap. Shots count before hull contact on the same tick. |
+| Tau Missile Cruiser (`taumc`) | Armada | Eight wings unfold over 64 ticks. Three salvos of eight missiles launch 18 ticks apart. Each targets the position at launch, arriving 68 ticks later for up to four crew per salvo before shields. Normal weapons pause during deployment and launch. | `taumc.rs` | Each salvo needs 20 clear ticks within 840 units. Hide behind a planet or asteroid, shoot incoming missiles to catch others in the blast, or dodge the marked positions. |
 | Tau T-Storm (`taust`) | Thunderhead | A cloud forms ahead of the ship for five seconds. Each attached missile from either launcher acts as a lightning rod, drawing one shield-aware bolt for 3 extra damage after 14 ticks or when its fuel runs out, whichever comes first. | `taust.rs` | Dodge or shoot the missiles. Deal 3 damage to the gold core to stop all further bolts. |
 | Tau Slider (`tausl`) | Rewind | Hostile time slows for 1 s, then runs backwards for 3 s: enemy ships, shots and asteroids retrace up to 4.5 s of history; shots fly back into the guns and are un-launched (battery refunded via the replayed battery). The Slider keeps full control and its hits are kept. The enemy resumes with its old position, velocity, heading and battery but its current crew. History (`TimeTrail`) is recorded only in matches with a Slider | `tausl.rs` | A ghost shows the landing spot; the Slider's battery can't recharge; each crew point the enemy takes off the Slider in the slow-down cuts the rewind by a quarter (half at most); rewinding shots still hurt |
 | Tau Bomber (`taubo`) | Requiem | The sky darkens, 78 proximity bombs drift down like snow round the enemy, brightening as they near detonation, then bloom in rings | `taubo.rs` | Keep control, read the glow, fly clear; shooting a bomb pops it harmlessly |
@@ -169,7 +172,7 @@ Other materials in `ultimate.rs`: `PortraitMaterial`, `GlowMaterial` (`lightspee
 ### Ships without their own combo
 
 Every other ship falls back to the **Arilou spinning blade** (`variant_for_class` maps it to
-`UltimateVariant::Arilou`, with the Arilou portrait and voice): **118 ships**.
+`UltimateVariant::Arilou`, with the Arilou portrait and voice): **115 ships**.
 
 ---
 
@@ -180,9 +183,6 @@ built in, as noted.
 
 | Ship | Combo | Idea | Counterplay |
 |---|---|---|---|
-| Tau Dagger (`tauda`) | Iaijutsu | A crack telegraphs the slash line, then the slash | Get off the line |
-| Tau Gladius (`taugl`) | Colosseum | A ghost arena: a duel inside its walls | Land a hit to cancel the finale |
-| Tau MC, the Missile Cruiser (`taumc`) | Armada | An origami battle station unfolds; crosshairs lock on | Break line of sight; shoot the missiles |
 | Tau Torrent (`tauto`) | Eye of the Storm | A hurricane pulls the enemy in | Thrust outward; use the debris |
 | Tau Turbo (`tautu`) | Lightspeed | Repeated light-comet rams | Streaks telegraph each ram; a perfect dodge ends the run |
 

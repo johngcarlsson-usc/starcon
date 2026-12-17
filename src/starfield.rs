@@ -834,7 +834,7 @@ fn follow_ships_with_camera(
     let mut needed = span + Vec2::splat(pad * 2.0);
     // Frame the entire combo, including off-centre effects. Expand the
     // bounds for a fleeing pilot instead of leaving them off screen.
-    if let Some((origin, radius)) = ultimate.as_deref().and_then(|u| u.mirror_frame().or_else(|| u.metal_frame()).or_else(|| u.hell_frame())) {
+    if let Some((origin, radius)) = ultimate.as_deref().and_then(|u| u.mirror_frame().or_else(|| u.metal_frame()).or_else(|| u.hell_frame()).or_else(|| u.armada_frame())) {
         let mid = crate::physics::nearest_image(origin, center);
         let half = Vec2::splat(radius + 140.0);
         let lo = (mid - half).min(min - 85.0);

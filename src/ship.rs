@@ -9113,7 +9113,7 @@ fn tick_taugl_primary(
         &LinearVelocity,
         &mut TauglState,
         &mut Battery,
-    )>,
+    ), Without<crate::ultimate::HyperActive>>,
 ) {
     let dt = time.delta_secs();
     let speed = 150.0 * SC2_VEL_SCALE; // [Weapon] Velocity 150
@@ -9679,7 +9679,7 @@ fn tick_taumc_primary(
         &Rotation,
         &LinearVelocity,
         &mut TaumcState,
-    )>,
+    ), Without<crate::ultimate::HyperActive>>,
     enemies: Query<(&Ship, &Position)>,
     boss_parts: Query<&Position, With<BossHealth>>,
 ) {
@@ -9807,7 +9807,7 @@ fn tick_taumc_turret(
         &mut ConstantTorque,
         &mut TaumcState,
         &ShipPhysicsDerived,
-    )>,
+    ), Without<crate::ultimate::HyperActive>>,
     mut overlays: Query<&mut OverlaySprite>,
 ) {
     use std::f32::consts::{FRAC_PI_2, PI, TAU};
@@ -11106,7 +11106,7 @@ fn tick_taugl_special(
         &LinearVelocity,
         &mut TauglState,
         &mut Battery,
-    )>,
+    ), Without<crate::ultimate::HyperActive>>,
 ) {
     use std::f32::consts::FRAC_PI_2;
     let dt = time.delta_secs();
