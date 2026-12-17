@@ -1203,7 +1203,7 @@ fn tick_tauto(
         &mut Battery,
         &mut ShipPhysicsDerived,
         &mut RechargeTimer,
-    )>,
+    ), Without<crate::ultimate::HyperActive>>,
 ) {
     let dt = time.delta_secs();
     for (e, ship, class, pos, rot, vel, mut st, mut batt, mut derived, mut recharge) in &mut q {
