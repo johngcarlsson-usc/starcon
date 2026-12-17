@@ -17,7 +17,8 @@ it is summarised at the end.
 - **Netcode:** rollback is the default online mode, verified by SyncTest and the two-browser
   harness (`tools/netharness/`). The older host-authoritative snapshot mode remains behind
   `?net=host`.
-- **Hyper combos** now cover the SC1/SC2 roster, the Alary, and the Tau Archon, Bomber, EMP, T-Storm, Leviathan, Hunter, Mercury, Fiend, Missile Cruiser, Dagger, Gladius, Slider and Torrent.
+- **Hyper combos** now cover the SC1/SC2 roster, the Alary and all 14 Tau ships.
+  See `docs/HYPER_COMBOS.md` for each attack and its counterplay.
   The other ships use the Arilou blade. See `docs/HYPER_COMBOS.md`.
 - **AI:** scripted pilots (Easy / Medium / Hard) and a Trained tier flown by RL policies
   (`docs/AI_TRAINING.md`).
@@ -26,8 +27,7 @@ it is summarised at the end.
 
 ## Next
 
-- **Tau Turbo** is the last planned Tau combo. See `docs/HYPER_COMBOS.md`
-  for planned designs and counterplay. The other fan ships and SC3 ships follow.
+- **Hyper combos** for the remaining fan ships and SC3 ships.
 - **Counterplay pass on older combos:** the Chmmr swarm plays out entirely in frozen time.
 - **Parity Phase 3:** remaining per-ship differences in `docs/PARITY_AUDIT.md` (mass-0 ships
   passing through bodies, per-call relativity in the sc3/twl ports, open ship items).
