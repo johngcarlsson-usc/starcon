@@ -1,6 +1,5 @@
 // Tau Slider "Rewind": a cool, washed-out grade over the arena with VHS
-// scanlines and tracking wobble, a huge translucent clock whose hands run
-// backwards, a prismatic aura that keeps the Slider in full colour, the
+// scanlines and tracking wobble, a faint halo that keeps the Slider in full colour, the
 // enemy's landing ghost ring, and the resume flash. Everything is soft:
 // exponential falloffs, no hard edges.
 #import bevy_sprite::mesh2d_vertex_output::VertexOutput
@@ -58,31 +57,6 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     var ga = grade * band * (0.04 + 0.12 * snow);
     glow += vec3<f32>(0.85, 0.9, 1.0) * ga;
 
-    // ---- The clock face: centred on screen, hands spinning backwards. ----
-    let aspect = clamp(fw.x / max(fw.y, 1e-4), 0.3, 4.0);
-    let q = (uv - 0.5) * vec2<f32>(aspect, 1.0);
-    let r = length(q);
-    let R = 0.36;
-    let gold = vec3<f32>(1.0, 0.86, 0.55);
-    var clock = 0.55 * halo(r - R, 0.006) + 0.25 * halo(r - R * 0.94, 0.003) + 0.12 * halo(r - R, 0.05);
-    let ang = atan2(q.x, q.y);
-    for (var i = 0; i < 12; i++) {
-        let ta = f32(i) / 12.0 * tau;
-        let tp = vec2<f32>(sin(ta), cos(ta)) * R * 0.86;
-        let big = select(0.55, 1.0, i % 3 == 0);
-        clock += big * halo(length(q - tp), 0.008 * big);
-    }
-    // Minute ticks: a soft ring of dots.
-    let mt = fract(ang / tau * 60.0 + 0.5) - 0.5;
-    clock += 0.25 * halo(mt, 0.04) * halo(r - R * 0.9, 0.004);
-    clock += 0.9 * halo(hand(q, hands, R * 0.78), 0.006);
-    clock += 0.9 * halo(hand(q, hands / 12.0, R * 0.5), 0.010);
-    clock += 0.6 * halo(hand(q, hands * 7.0, R * 0.82), 0.002);
-    clock += 0.8 * halo(r, 0.012);
-    let cl = clock * grade * 0.24;
-    glow += gold * cl;
-    ga += cl;
-
     // ---- The Slider stays outside time: clear hole + prismatic aura. ----
     let rs = more.y * (1.0 + 0.08 * sin(t * 6.0));
     let ds = length(w - at.xy);
@@ -90,19 +64,10 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     a *= 1.0 - hole;
     ga *= 1.0 - hole;
     glow *= 1.0 - hole;
-    let pa = atan2(w.y - at.y, w.x - at.x);
-    let aura = (halo(ds - rs, 3.5) + 0.3 * halo(ds - rs, 14.0)) * (0.4 + 0.4 * grade + 0.4 * slow);
-    let prism = hue(pa / tau + t * 0.6) * 1.4 + 0.2;
-    glow += prism * aura * 0.7;
-    ga += aura * 0.6;
-    // Prismatic sparks orbiting the aura.
-    for (var i = 0; i < 6; i++) {
-        let sa = t * (1.6 + 0.2 * f32(i)) + f32(i) * 1.047;
-        let sp = at.xy + vec2<f32>(cos(sa), sin(sa)) * rs * 1.05;
-        let s = halo(length(w - sp), 4.0) * grade;
-        glow += hue(f32(i) / 6.0 + t * 0.3) * s * 1.5;
-        ga += s;
-    }
+    // A faint, soft pale halo marks the Slider (no colour cycling).
+    let aura = halo(ds - rs, 10.0) * (0.15 + 0.2 * grade);
+    glow += vec3<f32>(0.85, 0.92, 1.0) * aura * 0.5;
+    ga += aura * 0.3;
 
     // ---- Landing ghost: a pale cyan ring with a turning dashed rim. ----
     if more.x > 0.5 {
