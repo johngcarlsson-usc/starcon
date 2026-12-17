@@ -180,6 +180,7 @@ const CHECKS = {
   mirrorHits: (p) => p.volleys === 3 && p.dmgToTarget === 12,
   evadeHall: (p) => p.volleys === 3 && p.dmgToTarget < 12,
   hysteria: (p) => p.dmgToTarget >= 8 && p.dmgToTarget <= 16,
+  daggerHit: (p) => p.dmgToTarget === 12,
   armada: (p) => p.launched === 24 && p.dmgToTarget === 12,
   cover: (p) => p.obscured && p.launched === 0,
   defend: (p) => p.stopped > 0 && p.dmgToTarget < 12,

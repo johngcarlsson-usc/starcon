@@ -130,6 +130,7 @@ impl DetCheck {
 ///              intact for a special that needs them)
 ///   dx=N       shift the target sideways by N (for off-axis weapons)
 ///   ast=N      park N field asteroids between the two ships
+///   midplanet  centre the planet between the two ships for visual tests
 ///   refill     top the battery up at the start of each phase
 ///   pulse      pulse fire (10 ticks on / 10 off) instead of holding it
 ///   holdsp     hold special through the special phase instead of pulsing
@@ -146,6 +147,7 @@ pub struct ShipTestOpts {
     pub skip: u8,
     pub dx: f32,
     pub ast: u8,
+    pub midplanet: bool,
     pub refill: bool,
     pub pulse: bool,
     pub hold_special: bool,
@@ -191,6 +193,7 @@ impl ShipTestOpts {
                 "turnr" => o.turnr = mask(v),
                 "skip" => o.skip = mask(v),
                 "dx" => o.dx = v.parse().unwrap_or(0.0),
+                "midplanet" => o.midplanet = true,
                 "ast" => o.ast = v.parse().unwrap_or(0),
                 "refill" => o.refill = true,
                 "pulse" => o.pulse = true,
@@ -461,7 +464,7 @@ fn shiptest_place(
     // attacker, to one side) so it neither swallows the ship nor sits
     // between the pair.
     for (mut p, mut xf) in &mut planets {
-        p.0 = Vec2::new(-1100.0, -900.0);
+        p.0 = if o.midplanet { Vec2::new(o.dx, d) * 0.5 } else { Vec2::new(-1100.0, -900.0) };
         xf.translation.x = p.0.x;
         xf.translation.y = p.0.y;
     }
