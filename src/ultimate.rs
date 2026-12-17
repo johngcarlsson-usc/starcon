@@ -77,6 +77,7 @@ mod taule;
 mod tauhu;
 mod taume;
 mod taufi;
+mod taumc;
 pub(crate) use tauem::SignalFilter;
 
 /// One sim tick in seconds (`crate::rollback::SIM_DT`, 1/64 s).
@@ -253,6 +254,7 @@ pub struct UltimateState {
     hall: tauhu::Hall,
     metal: taume::River,
     hell: taufi::Hell,
+    armada: taumc::Armada,
     /// Snapshot of the Thraddash ship's pre-ultimate `speed_max`
     /// in `ShipPhysicsDerived`. Restored on cinematic exit.
     pub thraddash_orig_speed_max: Option<f32>,
@@ -534,6 +536,7 @@ pub enum UltimateVariant {
     TauHunter,
     TauMercury,
     TauFiend,
+    TauMissileCruiser,
     /// Tau Bomber: Requiem — the sky darkens, bombs fall like snow
     /// round the opponent and bloom in a chain (see `taubo`).
     TauBomber,
@@ -793,6 +796,8 @@ pub enum UltimatePhase {
     MercurySplash,
     HellGrip,
     HellSnap,
+    ArmadaDeploy,
+    ArmadaLaunch,
     // ---- Tau Bomber requiem ----
     /// Paused. The stars dim and the music hushes.
     TauHush,
@@ -1032,6 +1037,7 @@ impl Plugin for UltimatePlugin {
         tauhu::build(app);
         taume::build(app);
         taufi::build(app);
+        taumc::build(app);
         app.add_plugins((
             Material2dPlugin::<PortraitMaterial>::default(),
             Material2dPlugin::<GlowMaterial>::default(),
@@ -1434,6 +1440,7 @@ fn portrait_path(variant: UltimateVariant) -> &'static str {
         UltimateVariant::TauHunter => "ships_hd/tauhu/r08.png",
         UltimateVariant::TauMercury => "ships_hd/taume/r08.png",
         UltimateVariant::TauFiend => "ships_hd/taufi/r08.png",
+        UltimateVariant::TauMissileCruiser => "ships_hd/taumc/r08.png",
         // Alary — the lone race without a custom portrait yet —
         // falls through to the Arilou skiff placeholder so the
         // cinematic still has something to render.
@@ -1481,6 +1488,7 @@ fn voice_path(variant: UltimateVariant) -> &'static str {
         UltimateVariant::TauHunter => "ultimate/meltr_ping.wav",
         UltimateVariant::TauMercury => "ultimate/andgu_comet.wav",
         UltimateVariant::TauFiend => "ultimate/utwju_roar.wav",
+        UltimateVariant::TauMissileCruiser => "ultimate/meltr_ping.wav",
         UltimateVariant::Melnorme => "ultimate/meltr_voi.wav",
         _ => "ultimate/arisk_voi.wav",
     }
@@ -1528,7 +1536,7 @@ fn variant_for_class(class: ShipClass) -> UltimateVariant {
         ShipClass::Tauhu => UltimateVariant::TauHunter,
         ShipClass::Taume => UltimateVariant::TauMercury,
         ShipClass::Taufi => UltimateVariant::TauFiend,
-        ShipClass::Taumc => UltimateVariant::Arilou,
+        ShipClass::Taumc => UltimateVariant::TauMissileCruiser,
         ShipClass::Taust => UltimateVariant::TauStorm,
         ShipClass::Neodr => UltimateVariant::Arilou,
         ShipClass::Iceco => UltimateVariant::Arilou,
@@ -1688,6 +1696,8 @@ fn phase_total_s(phase: UltimatePhase) -> f32 {
         MercurySplash => taume::SPLASH,
         HellGrip => taufi::GRIP,
         HellSnap => taufi::SNAP,
+        ArmadaDeploy => taumc::DEPLOY,
+        ArmadaLaunch => taumc::LAUNCH,
         TauHush => taubo::TAU_HUSH_S,
         TauSnow => taubo::TAU_SNOW_S,
         TauBloom => taubo::TAU_BLOOM_S,
@@ -1739,6 +1749,8 @@ fn next_phase(phase: UltimatePhase, variant: UltimateVariant) -> Option<Ultimate
         (P::MercuryFlow, _) => P::MercurySplash,
         (P::DramaticZoomOut, V::TauFiend) => P::HellGrip,
         (P::HellGrip, _) => P::HellSnap,
+        (P::DramaticZoomOut, V::TauMissileCruiser) => P::ArmadaDeploy,
+        (P::ArmadaDeploy, _) => P::ArmadaLaunch,
         (P::DramaticZoomOut, V::TauBomber) => P::TauHush,
         (P::DramaticZoomOut, V::Chmmr) => P::ChmmrCharging,
         (P::DramaticZoomOut, V::Alary) => P::AlaryGrowing,

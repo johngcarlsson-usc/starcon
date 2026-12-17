@@ -9679,7 +9679,7 @@ fn tick_taumc_primary(
         &Rotation,
         &LinearVelocity,
         &mut TaumcState,
-    )>,
+    ), Without<crate::ultimate::HyperActive>>,
     enemies: Query<(&Ship, &Position)>,
     boss_parts: Query<&Position, With<BossHealth>>,
 ) {
@@ -9807,7 +9807,7 @@ fn tick_taumc_turret(
         &mut ConstantTorque,
         &mut TaumcState,
         &ShipPhysicsDerived,
-    )>,
+    ), Without<crate::ultimate::HyperActive>>,
     mut overlays: Query<&mut OverlaySprite>,
 ) {
     use std::f32::consts::{FRAC_PI_2, PI, TAU};
