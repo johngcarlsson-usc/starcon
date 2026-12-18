@@ -290,6 +290,7 @@ pub(crate) fn tick_ai_pilots(
     per_slot: Res<AiSlotDifficulty>,
     bank: Res<crate::ai_policy::PolicyBank>,
     profiles: Res<crate::ai_profile::AiProfiles>,
+    online: Option<Res<crate::rollnet::OnlineMatch>>,
     angular_override: Res<AngularControlOverride>,
     mut slot_inputs: ResMut<SlotInputs>,
     targets: Query<
@@ -315,6 +316,10 @@ pub(crate) fn tick_ai_pilots(
     projectiles: Query<(&Projectile, &Position, &LinearVelocity)>,
     time: Res<Time<Physics>>,
 ) {
+    // Every rollback peer runs the AI, so online matches must ignore any
+    // machine-local tuning file / STARCON_AI_CLASSIC and use the defaults.
+    let profiles: &crate::ai_profile::AiProfiles =
+        if online.is_some() { crate::ai_profile::AiProfiles::builtin() } else { &profiles };
     use std::f32::consts::FRAC_PI_2;
     let dt = time.delta_secs();
     let inertial_active = matches!(angular_override.0, Some(AngularControl::Inertial));

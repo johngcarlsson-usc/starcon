@@ -247,6 +247,12 @@ impl AiProfiles {
         }
     }
 
+    /// The built-in defaults, identical on every machine (used online).
+    pub fn builtin() -> &'static AiProfiles {
+        static B: std::sync::OnceLock<AiProfiles> = std::sync::OnceLock::new();
+        B.get_or_init(Self::defaults)
+    }
+
     /// Defaults, overridden by the tuning file if there is one (native).
     pub fn load() -> Self {
         let mut me = Self::defaults();
