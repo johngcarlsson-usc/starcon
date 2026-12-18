@@ -94,6 +94,11 @@ struct AiTuning {
     /// Should the AI lead its shots based on target velocity? Easy:
     /// no (shoot where the target IS); Medium/Hard: yes.
     predict_lead: bool,
+    /// Target-aware engagement (Hard): a ship that outranges its target
+    /// holds just outside the target's weapon reach and backs off when
+    /// it gets inside it; an outranged ship closes in under the
+    /// target's guns.
+    tactical: bool,
 }
 
 impl AiDifficulty {
@@ -104,18 +109,21 @@ impl AiDifficulty {
                 special_eagerness: 0.4,
                 retreat_threshold: 0.50,
                 predict_lead: false,
+                tactical: false,
             },
             AiDifficulty::Medium => AiTuning {
                 aim_jitter_rad: 0.06, // ~3.5°
                 special_eagerness: 1.0,
                 retreat_threshold: 0.25,
                 predict_lead: true,
+                tactical: false,
             },
             AiDifficulty::Hard | AiDifficulty::Trained => AiTuning {
                 aim_jitter_rad: 0.0,
                 special_eagerness: 1.5,
                 retreat_threshold: 0.20,
                 predict_lead: true,
+                tactical: true,
             },
         }
     }
@@ -157,6 +165,9 @@ pub struct AiBrain {
     /// ticks left before its next decision.
     pub policy_buttons: u8,
     pub policy_wait: u8,
+    /// Tactical AI: backing off because the target got inside the
+    /// range it should be kept at (cleared once back out at range).
+    pub kiting: bool,
 }
 
 pub struct AiPlugin;
@@ -165,6 +176,7 @@ impl Plugin for AiPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource_if_absent::<AiDifficulty>()
             .init_resource::<AiSlotDifficulty>()
+            .insert_resource(crate::ai_profile::AiProfiles::load())
             .add_systems(
                 FixedUpdate,
                 tick_ai_pilots
@@ -264,10 +276,20 @@ fn optimal_range(class: ShipClass) -> f32 {
     }
 }
 
+/// What the tactical AI needs to know about its target.
+#[derive(Clone, Copy)]
+struct TargetInfo {
+    pos: Vec2,
+    vel: Vec2,
+    weapon_range: f32,
+    speed_max: f32,
+}
+
 pub(crate) fn tick_ai_pilots(
     difficulty: Res<AiDifficulty>,
     per_slot: Res<AiSlotDifficulty>,
     bank: Res<crate::ai_policy::PolicyBank>,
+    profiles: Res<crate::ai_profile::AiProfiles>,
     angular_override: Res<AngularControlOverride>,
     mut slot_inputs: ResMut<SlotInputs>,
     targets: Query<
@@ -303,17 +325,26 @@ pub(crate) fn tick_ai_pilots(
         if flies_policy(*difficulty, &per_slot, slot, &bank, *class) {
             continue;
         }
-        let tuning = per_slot.0[slot].unwrap_or(*difficulty).tuning();
+        let mut tuning = per_slot.0[slot].unwrap_or(*difficulty).tuning();
+        tuning.tactical &= profiles.enabled;
+        // Hard: the hand-written per-ship plan (`crate::ai_profile`) and
+        // the tunable global knobs from the AI tuning file.
+        let plan = if tuning.tactical { profiles.plan(*class) } else { None };
+        if tuning.tactical {
+            let g = &profiles.global;
+            tuning.aim_jitter_rad = g.aim_jitter;
+            tuning.special_eagerness = g.special_eagerness;
+            tuning.retreat_threshold = g.retreat_threshold;
+        }
         brain.burst_timer_s += dt;
         brain.jitter_phase = brain.jitter_phase.wrapping_add(1);
 
         // 1) Pick a target — nearest live non-friendly ship (min-image).
-        let Some((target_pos_world, target_vel_world)) =
-            nearest_enemy(entity, ship.player_slot, pos.0, &targets)
-        else {
+        let Some(target) = nearest_enemy(entity, ship.player_slot, pos.0, &targets) else {
             write_input(&mut slot_inputs, slot, &mut brain, 0);
             continue;
         };
+        let (target_pos_world, target_vel_world) = (target.pos, target.vel);
         let to_target = crate::physics::min_image(target_pos_world - pos.0);
         let distance = to_target.length().max(1.0);
         let bearing = to_target.y.atan2(to_target.x) - FRAC_PI_2;
@@ -364,7 +395,10 @@ pub(crate) fn tick_ai_pilots(
         //    front of, not at. Easy disables this so it's beatable by
         //    strafing.
         let lead_pos = if tuning.predict_lead {
-            let tof = distance / ASSUMED_PROJ_SPEED;
+            // Lead by the ship's own shot speed when the plan knows it
+            // (0 = beam / auto-aimed weapon: aim straight at the target).
+            let shot_speed = plan.map_or(ASSUMED_PROJ_SPEED, |p| p.shot_speed);
+            let tof = if shot_speed > 0.0 { distance / shot_speed } else { 0.0 };
             target_pos_world + target_vel_world * tof
         } else {
             target_pos_world
@@ -389,9 +423,36 @@ pub(crate) fn tick_ai_pilots(
             brain.bursting = phase >= spathi_run_window;
         }
 
+        // 5b) Tactical range (Hard): back off while the target is inside
+        //     its own weapon reach, turn and fight once out at range.
+        //     Kiting a much faster target is hopeless: hold instead.
+        use crate::ai_profile::{SpecialRule, Style};
+        let (opt, kite) = match plan {
+            Some(p) => (
+                p.range / profiles.global.aggression,
+                p.style == Style::Kite && ship.stats.speed_max >= target.speed_max * 0.85,
+            ),
+            None => (optimal_range(*class), false),
+        };
+        let rule = plan.map_or(SpecialRule::Ini, |p| p.special);
+        let special_reach = plan.map_or(0.0, |p| p.special_range);
+        // Supox back-pedals (special + thrust) facing the target instead
+        // of turning tail.
+        let strafer = rule == SpecialRule::Strafe;
+        if !kite {
+            brain.kiting = false;
+        } else if brain.kiting {
+            brain.kiting = distance < opt * 0.95;
+        } else {
+            brain.kiting = distance < target.weapon_range * 1.05;
+        }
+        let kiting = brain.kiting && !brain.retreating;
+        let backpedal = kiting && strafer;
+        let kiting = kiting && !strafer;
+
         // 6) Desired heading. Retreat overrides everything except Spathi
         //    (which already faces away by default and just keeps doing so).
-        let desired_heading = if brain.retreating || spathi_run && !brain.bursting {
+        let desired_heading = if brain.retreating || kiting || spathi_run && !brain.bursting {
             // Run away — bearing + π.
             wrap_pi(aim_bearing + std::f32::consts::PI)
         } else {
@@ -403,8 +464,10 @@ pub(crate) fn tick_ai_pilots(
         //    close in; if too close, stop thrusting (the natural drift
         //    + opponent movement will open the gap). Retreating ships
         //    just thrust away regardless of distance.
-        let opt = optimal_range(*class);
-        let want_thrust = if brain.retreating {
+        let rushing = plan.is_some_and(|p| p.style == Style::Rush);
+        let want_thrust = if backpedal {
+            true
+        } else if brain.retreating || kiting {
             // Always thrust away when retreating.
             steer_err.abs() < THRUST_BEARING_TOLERANCE
         } else if spathi_run && !brain.bursting {
@@ -413,8 +476,8 @@ pub(crate) fn tick_ai_pilots(
             // but don't flee to the far side of the arena — once we're a
             // bit past optimal, stop running so the next burst re-engages.
             steer_err.abs() < THRUST_BEARING_TOLERANCE && distance < opt * 1.5
-        } else if distance > opt {
-            // Too far — close in.
+        } else if distance > opt || rushing && distance > STANDOFF_DISTANCE && steer_err.abs() < 0.5 {
+            // Too far — close in (rushers keep pressing all the way).
             steer_err.abs() < THRUST_BEARING_TOLERANCE && distance > STANDOFF_DISTANCE
         } else {
             // At or inside optimal: don't burn fuel chasing.
@@ -454,7 +517,7 @@ pub(crate) fn tick_ai_pilots(
         let weapon_range = ai_weapon_range(ship);
         let in_range = distance <= weapon_range;
         let firing_err = steer_err;
-        let want_fire = if brain.retreating {
+        let want_fire = if brain.retreating || kiting {
             // Parting shots: anything that bears while breaking off.
             let rear_err = wrap_pi(firing_err + std::f32::consts::PI);
             match ship.stats.ai.weapon {
@@ -534,7 +597,37 @@ pub(crate) fn tick_ai_pilots(
             .iter()
             .any(|t| matches!(t, AiSpecialTactic::ReserveBattery))
             && batt.current < ship.stats.ai.batt_floor;
-        for &t in &ship.stats.ai.specials {
+        let batt_full = batt.current >= ship.stats.batt_max;
+        let mut dodge_dir = 0u8;
+        match rule {
+            SpecialRule::Ini => {}
+            SpecialRule::Defend => want_special |= drain_ok && (incoming || distance < special_reach),
+            SpecialRule::InRange => want_special |= drain_ok && distance <= special_reach,
+            SpecialRule::OutOfRange => {
+                want_special |= drain_ok && distance > special_reach && distance < special_reach * 2.0
+            }
+            SpecialRule::Rear => {
+                want_special |= drain_ok && distance <= special_reach && rear_err.abs() < NARROW_CONE
+            }
+            SpecialRule::Recharge => {
+                want_special |= batt.current * 4 < ship.stats.batt_max
+                    && distance > special_reach
+                    && crew.current > 4
+            }
+            SpecialRule::Heal => want_special |= batt_full && crew_frac < 0.75 && distance > 400.0,
+            SpecialRule::Burn => want_special |= drain_ok && (kiting || distance > opt * 1.6),
+            SpecialRule::Strafe => {
+                let dodging = incoming && ((brain.jitter_phase % 100) as f32) < profiles.global.dodge * 100.0;
+                if dodging {
+                    // Sidestep: alternate sides every second or so.
+                    dodge_dir = if (brain.jitter_phase / 64) % 2 == 0 { input::INPUT_LEFT } else { input::INPUT_RIGHT };
+                }
+                want_special |= backpedal || dodging;
+            }
+            SpecialRule::Never => {}
+        }
+        let chain: &[AiSpecialTactic] = if rule == SpecialRule::Ini { &ship.stats.ai.specials } else { &[] };
+        for &t in chain {
             if reserve_block {
                 continue;
             }
@@ -573,7 +666,11 @@ pub(crate) fn tick_ai_pilots(
         }
 
         let mut bits = 0u8;
-        if want_left {
+        if strafer && want_special {
+            // Supox strafe: with special held, left/right are lateral
+            // thrust, so only the sidestep (if any) goes out.
+            bits |= dodge_dir;
+        } else if want_left {
             bits |= input::INPUT_LEFT;
         } else if want_right {
             bits |= input::INPUT_RIGHT;
@@ -609,18 +706,24 @@ fn nearest_enemy(
         (Entity, &Ship, &Position, &LinearVelocity),
         Without<crate::ultimate::HyperActive>,
     >,
-) -> Option<(Vec2, Vec2)> {
-    let mut best: Option<(Vec2, Vec2, f32)> = None;
+) -> Option<TargetInfo> {
+    let mut best: Option<(TargetInfo, f32)> = None;
     for (e, s, p, v) in ships {
         if e == me || !crate::ship::hostile(s.player_slot, me_slot) {
             continue;
         }
         let d2 = crate::physics::min_image(p.0 - me_pos).length_squared();
-        if best.map_or(true, |(_, _, b)| d2 < b) {
-            best = Some((p.0, v.0, d2));
+        if best.map_or(true, |(_, b)| d2 < b) {
+            let info = TargetInfo {
+                pos: p.0,
+                vel: v.0,
+                weapon_range: ai_weapon_range(s),
+                speed_max: s.stats.speed_max,
+            };
+            best = Some((info, d2));
         }
     }
-    best.map(|(p, v, _)| (p, v))
+    best.map(|(t, _)| t)
 }
 
 fn incoming_projectile(

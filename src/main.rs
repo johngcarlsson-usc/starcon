@@ -2,6 +2,7 @@ mod ability;
 mod ai;
 mod ai_obs;
 mod ai_policy;
+mod ai_profile;
 mod alary_fx;
 mod audio;
 mod collider;
