@@ -148,6 +148,9 @@ def set_swell(s, amount, squash=(0.0, 0.0)):
 
 
 def pose(s, heading_deg):
+    # the glTF importer leaves objects in QUATERNION mode, where rotation_euler
+    # is silently ignored (that made all 64 swollen frames identical)
+    s["hull"].rotation_mode = "XYZ"
     s["hull"].rotation_euler = (0, 0, math.radians(-heading_deg))
     bpy.context.view_layer.update()
 
@@ -237,6 +240,16 @@ def mode_frames(s):
     (out / "README.md").write_text(README)
 
 
+def mode_swollen(s):
+    """Re-render only swollen/rNN.png (the rest of hyper/ is kept)."""
+    out = HD / "hyper" / "swollen"
+    setup(CANVAS)
+    set_swell(s, 1.0)
+    for i in range(64):
+        pose(s, i * 360 / 64)
+        render(out / f"r{i:02}.png")
+
+
 README = """# Zoq-Fot-Pik Stinger hyper combo art
 
 Owner's design: the Stinger shoots its laser out like a frog's tongue, grabs
@@ -264,7 +277,7 @@ def main():
     argv = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
     mode = argv[argv.index("--mode") + 1] if "--mode" in argv else "still"
     s = build()
-    {"still": mode_still, "frames": mode_frames}[mode](s)
+    {"still": mode_still, "frames": mode_frames, "swollen": mode_swollen}[mode](s)
 
 
 if __name__ == "__main__":
