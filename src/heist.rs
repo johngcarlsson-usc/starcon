@@ -446,16 +446,23 @@ fn spawn_heist(
     config: Res<MatchConfig>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<ColorMaterial>>,
+    asset_server: Res<AssetServer>,
 ) {
     if !config.heist {
         return;
     }
-    let wall_mat = materials.add(ColorMaterial::from(Color::srgb(0.20, 0.23, 0.30)));
-    let trip_mat = materials.add(ColorMaterial::from(Color::srgb(0.75, 0.18, 0.22)));
-    let door_mat = materials.add(ColorMaterial::from(Color::srgb(0.85, 0.62, 0.20)));
-    let floor_mat = materials.add(ColorMaterial::from(Color::srgba(0.10, 0.12, 0.17, 0.85)));
-    let vault_floor = materials.add(ColorMaterial::from(Color::srgba(0.14, 0.13, 0.20, 0.9)));
-    let tunnel_floor = materials.add(ColorMaterial::from(Color::srgba(0.16, 0.08, 0.10, 0.85)));
+    // Station art (assets/heist/, 2 px per world unit): tiled sprites,
+    // purely visual. Colliders stay the plain wall rectangles.
+    let deck_img: Handle<Image> = asset_server.load("heist/deck.png");
+    let vault_img: Handle<Image> = asset_server.load("heist/vault_floor.png");
+    let wall_img: Handle<Image> = asset_server.load("heist/wall_tile.png");
+    let tiled = |image: Handle<Image>, size: Vec2, color: Color, tile_y: bool| Sprite {
+        image,
+        color,
+        custom_size: Some(size),
+        image_mode: bevy::sprite::SpriteImageMode::Tiled { tile_x: true, tile_y, stretch_value: 0.5 },
+        ..default()
+    };
     let assets = HeistAssets {
         bolt_mesh: meshes.add(Circle::new(6.0)),
         bolt_mat: materials.add(ColorMaterial::from(Color::srgb(1.0, 0.35, 0.25))),
@@ -473,33 +480,43 @@ fn spawn_heist(
     let floor_size = Vec2::new(2.0 * STATION_HW, STATION_N - STATION_S);
     commands.spawn((
         BossPart,
-        Mesh2d(meshes.add(Rectangle::new(floor_size.x, floor_size.y))),
-        MeshMaterial2d(floor_mat),
+        tiled(deck_img.clone(), floor_size, Color::WHITE, true),
         Transform::from_translation(Vec3::new(0.0, (STATION_S + STATION_N) * 0.5, -2.0)),
     ));
     commands.spawn((
         BossPart,
-        Mesh2d(meshes.add(Rectangle::new(2.0 * VAULT_HW, STATION_N - VAULT_S))),
-        MeshMaterial2d(vault_floor),
+        tiled(vault_img, Vec2::new(2.0 * VAULT_HW, STATION_N - VAULT_S), Color::WHITE, true),
         Transform::from_translation(Vec3::new(0.0, (VAULT_S + STATION_N) * 0.5, -1.95)),
     ));
     commands.spawn((
         BossPart,
-        Mesh2d(meshes.add(Rectangle::new(2.0 * TUNNEL_HW + TUNNEL_JOG + 2.0 * WALL_T, STATION_S - TUNNEL_S))),
-        MeshMaterial2d(tunnel_floor),
+        tiled(
+            deck_img,
+            Vec2::new(2.0 * TUNNEL_HW + TUNNEL_JOG + 2.0 * WALL_T, STATION_S - TUNNEL_S),
+            Color::srgb(1.0, 0.45, 0.4),
+            true,
+        ),
         Transform::from_translation(Vec3::new(TUNNEL_JOG * 0.5, (STATION_S + TUNNEL_S) * 0.5, -1.9)),
     ));
 
     for wall in walls() {
-        let mat = match wall.kind {
-            WallKind::Solid => wall_mat.clone(),
-            WallKind::Tripwire => trip_mat.clone(),
-            WallKind::Door => door_mat.clone(),
+        // Tripwires glow red and doors amber over the same bulkhead strip.
+        let tint = match wall.kind {
+            WallKind::Solid => Color::WHITE,
+            WallKind::Tripwire => Color::srgb(2.2, 0.45, 0.4),
+            WallKind::Door => Color::srgb(1.8, 1.25, 0.5),
         };
+        // The strip runs along x; north-south walls get a rotated child.
+        let vertical = wall.half.y > wall.half.x;
+        let (len, thick) = if vertical { (wall.half.y * 2.0, wall.half.x * 2.0) } else { (wall.half.x * 2.0, wall.half.y * 2.0) };
+        let art = commands
+            .spawn((
+                tiled(wall_img.clone(), Vec2::new(len, thick), tint, false),
+                Transform::from_rotation(Quat::from_rotation_z(if vertical { std::f32::consts::FRAC_PI_2 } else { 0.0 })),
+            ))
+            .id();
         let mut e = commands.spawn((
             BossPart,
-            Mesh2d(meshes.add(Rectangle::new(wall.half.x * 2.0, wall.half.y * 2.0))),
-            MeshMaterial2d(mat),
             Transform::from_translation(wall.center.extend(-0.5)),
             Visibility::Inherited,
             RigidBody::Static,
@@ -512,6 +529,7 @@ fn spawn_heist(
         if wall.kind == WallKind::Tripwire {
             e.insert(CollidingEntities::default());
         }
+        e.add_child(art);
         e.insert(wall);
     }
 
