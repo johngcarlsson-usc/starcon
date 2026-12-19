@@ -3,6 +3,7 @@ mod ai;
 mod ai_obs;
 mod ai_policy;
 mod ai_profile;
+mod asset_retry;
 mod alary_fx;
 mod audio;
 mod collider;
@@ -143,6 +144,7 @@ pub(crate) fn add_game(app: &mut App) {
             bevy::ecs::error::warn,
         ))
         .add_plugins(ai_policy::AiPolicyPlugin)
+        .add_plugins(asset_retry::AssetRetryPlugin)
         .add_plugins(sc3::Sc3Plugin)
         .add_plugins(twl::TwlPlugin)
         .add_plugins(rogsq::RogsqPlugin)

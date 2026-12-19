@@ -197,6 +197,7 @@ fn draw(
         let prompt = commands
             .spawn((
                 Text::new(msg),
+                Visibility::Hidden, // on-screen instruction text disabled (owner request)
                 TextFont {
                     font_size: 18.,
                     ..default()

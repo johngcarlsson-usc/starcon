@@ -209,6 +209,7 @@ fn draw(
         let prompt = commands
             .spawn((
                 Text::new("HIT GLADIUS TO INTERRUPT"),
+                Visibility::Hidden, // on-screen instruction text disabled (owner request)
                 TextFont {
                     font_size: 18.,
                     ..default()

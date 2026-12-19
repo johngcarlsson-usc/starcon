@@ -241,6 +241,7 @@ fn draw(
             commands
                 .spawn((
                     Text::new("FLY THROUGH THE GAP   /   SHOOT THROUGH THE METAL"),
+                    Visibility::Hidden, // on-screen instruction text disabled (owner request)
                     TextFont {
                         font_size: 17.,
                         ..default()

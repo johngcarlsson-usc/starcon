@@ -226,6 +226,7 @@ fn draw(
             commands
                 .spawn((
                     Text2d::new("HOLD FIRE TO BREAK FREE"),
+                    Visibility::Hidden, // on-screen instruction text disabled (owner request)
                     TextFont {
                         font_size: 17.0,
                         ..default()

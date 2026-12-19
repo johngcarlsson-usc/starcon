@@ -218,6 +218,7 @@ fn draw(
         let prompt = commands
             .spawn((
                 Text::new("DODGE THE STREAK TO BREAK THE CHAIN"),
+                Visibility::Hidden, // on-screen instruction text disabled (owner request)
                 TextFont {
                     font_size: 18.,
                     ..default()

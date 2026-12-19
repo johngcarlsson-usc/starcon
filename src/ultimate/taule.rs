@@ -143,6 +143,7 @@ fn draw(
             commands
                 .spawn((
                     Text::new(""),
+                    Visibility::Hidden, // on-screen instruction text disabled (owner request)
                     TextFont {
                         font_size: 21.,
                         ..default()
