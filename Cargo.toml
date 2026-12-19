@@ -37,6 +37,12 @@ bevy = { version = "0.18", default-features = false, features = [
 # the feature on costs nothing and keeps the door open if we ever
 # want to re-add rollback alongside the host/guest model.
 bevy_matchbox = { version = "0.14", features = ["ggrs"] }
+# 2D particle effects (render-only; never part of the simulation).
+bevy_enoki = { version = "0.6", default-features = false }
+# Rollback netcode session (input exchange, prediction, rollback
+# requests). Same version matchbox's `ggrs` feature implements its
+# socket trait for. State save/restore is ours (src/rollback.rs).
+ggrs = { version = "0.11", default-features = false }
 # bincode 2 with serde feature: encodes `netcode::NetMessage` for
 # the host/guest wire format.
 bincode = { version = "2", features = ["serde"] }
@@ -60,6 +66,9 @@ virtual_joystick = "2.7"
 [features]
 default = []
 tools = ["dep:image", "dep:serde_json"]
+# Headless reinforcement-learning environment (`train_env` binary, see
+# docs/AI_TRAINING.md). Native only; the normal game build ignores it.
+train = ["dep:serde_json"]
 
 [[bin]]
 name = "starcon"
@@ -70,6 +79,13 @@ name = "extract_dat"
 path = "tools/extract_dat.rs"
 required-features = ["tools"]
 
+# Same sources as the game, built with `--features train`: a windowless
+# match driven step by step over stdin/stdout (src/train_env.rs).
+[[bin]]
+name = "train_env"
+path = "src/main.rs"
+required-features = ["train"]
+
 # Browser-only deps used by netplay.rs to read the `?signal=`
 # query param from the URL bar so users can point at their own
 # matchbox server without recompiling.
@@ -77,11 +93,15 @@ required-features = ["tools"]
 web-sys = { version = "0.3", features = [
     "Window",
     "Location",
+    "Storage",
     "EventTarget",
     "DeviceOrientationEvent",
+    "Response",
 ] }
 js-sys = "0.3"
 wasm-bindgen = "0.2"
+wasm-bindgen-futures = "0.4"
+ggrs = { version = "0.11", default-features = false, features = ["wasm-bindgen"] }
 
 [profile.dev]
 opt-level = 1
@@ -92,3 +112,15 @@ opt-level = 3
 [profile.release]
 lto = "thin"
 codegen-units = 1
+
+# Vendored matchbox_socket 0.14.0 with a bounded ICE-gathering wait plus
+# late-candidate trickle (upstream blocks the handshake until gathering
+# completes, which stalls ~40 s per side when any ICE server is slow or
+# unreachable). See vendor/matchbox_socket/src/webrtc_socket/wasm.rs,
+# search "starcon patch".
+[patch.crates-io]
+matchbox_socket = { path = "vendor/matchbox_socket" }
+# Vendored avian2d 0.6.1: adds `Clone` to internal physics resources
+# (collider trees, proxy caches) so rollback netcode can snapshot and
+# restore the full physics state. Search "starcon patch".
+avian2d = { path = "vendor/avian2d" }

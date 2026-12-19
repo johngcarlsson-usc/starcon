@@ -1,0 +1,7 @@
+Owa Voyager (Star Control 3)
+
+fire = slow homing missile (4 damage). Near its target, or at the end
+of its range, it bursts into eight homing shrapnel missiles.
+
+special = dart fired astern. A ship it hits loses turning and thrust
+for about nine seconds.

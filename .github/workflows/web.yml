@@ -3,6 +3,7 @@ name: Build & deploy WASM to GitHub Pages
 on:
   push:
     branches:
+      - claude/repository-review-u5WAK
       - claude/review-timewarp-legacy-ABWTL
       - main
   workflow_dispatch:
@@ -19,8 +20,62 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  build:
+  # Deploy the signaling Worker (signal/) to Cloudflare, then hand its URL
+  # to the game build. Needs repo secrets CLOUDFLARE_API_TOKEN and
+  # CLOUDFLARE_ACCOUNT_ID; TURN_KEY_ID + TURN_KEY_API_TOKEN are optional
+  # (Cloudflare TURN relay). Without the Cloudflare secrets this job is a
+  # no-op and the game falls back to `?signal=` / its compiled default.
+  signal:
     runs-on: ubuntu-latest
+    outputs:
+      url: ${{ steps.url.outputs.url }}
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      TURN_KEY_ID: ${{ secrets.TURN_KEY_ID }}
+      TURN_KEY_API_TOKEN: ${{ secrets.TURN_KEY_API_TOKEN }}
+    steps:
+      - name: Checkout
+        if: env.CLOUDFLARE_API_TOKEN != ''
+        uses: actions/checkout@v4
+
+      - name: Install wrangler
+        if: env.CLOUDFLARE_API_TOKEN != ''
+        working-directory: signal
+        run: npm ci --no-audit --no-fund
+
+      - name: Deploy Worker
+        if: env.CLOUDFLARE_API_TOKEN != ''
+        working-directory: signal
+        # pipefail: without it `tee` hides a failed deploy (GitHub's default
+        # shell is `bash -e` with no pipefail).
+        run: |
+          set -o pipefail
+          npx wrangler deploy 2>&1 | tee deploy.log
+
+      - name: Set TURN secrets
+        if: env.CLOUDFLARE_API_TOKEN != '' && env.TURN_KEY_ID != '' && env.TURN_KEY_API_TOKEN != ''
+        working-directory: signal
+        run: |
+          printf '%s' "$TURN_KEY_ID" | npx wrangler secret put TURN_KEY_ID
+          printf '%s' "$TURN_KEY_API_TOKEN" | npx wrangler secret put TURN_KEY_API_TOKEN
+
+      - name: Signaling URL
+        id: url
+        if: env.CLOUDFLARE_API_TOKEN != ''
+        working-directory: signal
+        run: |
+          HTTPS=$(grep -oE 'https://[a-zA-Z0-9.-]+\.workers\.dev' deploy.log | head -1)
+          echo "Worker: $HTTPS"
+          if [ -n "$HTTPS" ]; then echo "url=${HTTPS/https:/wss:}" >> "$GITHUB_OUTPUT"; fi
+          echo "## Signaling server: ${HTTPS:-not found}" >> "$GITHUB_STEP_SUMMARY"
+
+  build:
+    needs: signal
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    env:
+      STARCON_SIGNAL_URL: ${{ needs.signal.outputs.url }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4

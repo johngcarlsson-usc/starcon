@@ -1,0 +1,9 @@
+Tau Dagger (TW-Light)
+
+fire = project a short cutting beam from the nose for 0.4 seconds.
+Anything it touches takes damage for as long as the beam stays on it,
+up to 6 in total.
+
+special = launch a fast missile (4 damage) with a bright muzzle flash.
+The launch kicks the Dagger hard backwards, briefly faster than its
+normal top speed.

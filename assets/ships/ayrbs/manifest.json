@@ -1,0 +1,133 @@
+{
+  "sounds": [
+    "wave_a01",
+    "wave_b01"
+  ],
+  "sprites": {
+    "ship_p00": {
+      "file": "ship_p00.png",
+      "h": 100,
+      "w": 64
+    },
+    "ship_p01": {
+      "file": "ship_p01.png",
+      "h": 30,
+      "w": 55
+    },
+    "ship_p02": {
+      "file": "ship_p02.png",
+      "h": 30,
+      "w": 55
+    },
+    "ship_p03": {
+      "file": "ship_p03.png",
+      "h": 30,
+      "w": 55
+    },
+    "ship_p04": {
+      "file": "ship_p04.png",
+      "h": 30,
+      "w": 55
+    },
+    "ship_p05": {
+      "file": "ship_p05.png",
+      "h": 30,
+      "w": 55
+    },
+    "ship_p06": {
+      "file": "ship_p06.png",
+      "h": 30,
+      "w": 55
+    },
+    "ship_p07": {
+      "file": "ship_p07.png",
+      "h": 30,
+      "w": 55
+    },
+    "ship_s01": {
+      "file": "ship_s01.png",
+      "h": 1,
+      "w": 1
+    },
+    "shot_a01": {
+      "file": "shot_a01.png",
+      "h": 75,
+      "w": 75
+    },
+    "shot_b01": {
+      "file": "shot_b01.png",
+      "h": 10,
+      "w": 10
+    },
+    "sp_01": {
+      "file": "sp_01.png",
+      "h": 75,
+      "w": 75
+    },
+    "sp_02": {
+      "file": "sp_02.png",
+      "h": 75,
+      "w": 75
+    },
+    "sp_03": {
+      "file": "sp_03.png",
+      "h": 75,
+      "w": 75
+    },
+    "sp_04": {
+      "file": "sp_04.png",
+      "h": 75,
+      "w": 75
+    },
+    "sp_05": {
+      "file": "sp_05.png",
+      "h": 75,
+      "w": 75
+    },
+    "sp_06": {
+      "file": "sp_06.png",
+      "h": 75,
+      "w": 75
+    },
+    "sp_07": {
+      "file": "sp_07.png",
+      "h": 75,
+      "w": 75
+    },
+    "sq_01": {
+      "file": "sq_01.png",
+      "h": 75,
+      "w": 75
+    },
+    "sq_02": {
+      "file": "sq_02.png",
+      "h": 75,
+      "w": 75
+    },
+    "sq_03": {
+      "file": "sq_03.png",
+      "h": 75,
+      "w": 75
+    },
+    "sq_04": {
+      "file": "sq_04.png",
+      "h": 75,
+      "w": 75
+    },
+    "sq_05": {
+      "file": "sq_05.png",
+      "h": 75,
+      "w": 75
+    },
+    "sq_06": {
+      "file": "sq_06.png",
+      "h": 75,
+      "w": 75
+    },
+    "sq_07": {
+      "file": "sq_07.png",
+      "h": 75,
+      "w": 75
+    }
+  }
+}

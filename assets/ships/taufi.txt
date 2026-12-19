@@ -1,0 +1,9 @@
+Tau Fiend (TW-Light)
+
+fire = twin fast shots (2 damage each).
+
+special = hold to charge for 0.3 seconds (the battery drains while
+charging; let go early and the charge is lost), then a pulse wave flies
+off. It passes through everything except enemy ships; a struck ship
+loses one battery point every 30 ms for about two seconds. The engine
+takes about half a second to spool up and wind down.

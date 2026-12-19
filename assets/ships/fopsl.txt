@@ -1,0 +1,8 @@
+FopVob Sling (TW-Light)
+
+fire = queue up an orbiting stone (up to 15). Each new stone joins
+the ring swinging back and forth through the ship.
+
+special = hold to keep the stones swinging; release and every stone
+on its outward swing is flung forward at its current speed plus the
+ship's, slinging a volley of rocks at the enemy.

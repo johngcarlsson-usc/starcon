@@ -1,0 +1,7 @@
+Xchagger Exclave (Star Control 3)
+
+fire = twin rapid missiles (1 damage each).
+
+special = dart fired astern. A ship it hits has its left and right
+controls swapped for about 7.5 seconds; a fresh hit restarts the
+timer.

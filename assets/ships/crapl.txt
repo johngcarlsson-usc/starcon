@@ -1,0 +1,9 @@
+Crash Planetoid (TW-Light)
+
+fire = needs an asteroid within 500 (highlighted red). Shatters it
+into 16 fragments that fly on in a 50-degree cone away from the
+Planetoid (2 damage each). Does nothing without an asteroid.
+
+special = needs an asteroid within 120 (highlighted green). Takes
+control of it and steers it into the target until it hits
+(2 damage). The Planetoid turns right faster than left.

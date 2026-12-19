@@ -1,0 +1,11 @@
+Velron Cruiser (TW-Light)
+
+fire = a power bolt that empties the battery: 4 to 18 damage, speed and
+range all grow with the charge, and the bolt weakens with distance. Big
+shots kick the cruiser backwards. Below 8 battery the engines are dead:
+no thrust and sluggish turning, so firing a full charge leaves you
+drifting until the battery recovers.
+
+special = the two rear point-defence guns each fire a 1-damage shot
+(range 240), leading the nearest enemy ship, shot or asteroid on their
+side of the hull. Every second burst costs 1 battery.

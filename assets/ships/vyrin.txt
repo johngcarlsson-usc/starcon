@@ -1,0 +1,9 @@
+Vyro-Ingo Invader (Star Control 3)
+
+fire (hold) = contact shield around the ship. Anything it touches
+takes 4 damage (each victim at most once per weapon cycle) and enemy
+shots are stopped. The shield drops as soon as fire is released.
+
+special = leave a wake behind the ship: a heavy, stationary hazard
+that deals 6 damage to ships that hit it (they bounce off) and
+smashes asteroids, lasting about four seconds.

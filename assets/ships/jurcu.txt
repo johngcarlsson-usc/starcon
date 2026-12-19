@@ -1,0 +1,10 @@
+Jurgatha Cutter (TW-Light)
+
+fire = two very short cutting lasers from the bow (1 damage each, reach
+80 units, 1 battery). The battery starts empty and only charges while
+you thrust; it slowly drains whenever you coast.
+
+special = open a portal where the ship is (15 battery). For 1.1 s it
+grinds 1 crew every 25 ms out of any enemy ship inside it and erases
+enemy shots that enter it. Fly through or around an enemy and leave it
+behind.

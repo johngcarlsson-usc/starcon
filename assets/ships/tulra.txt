@@ -1,0 +1,11 @@
+Tulkon Ram (TW-Light)
+
+fire = hold to wind the ramming plate back towards the hull (2 battery
+every 0.1 seconds). Let go, or bump something while it is wound, and it
+slams out: 2 damage and a hard knockback to whatever it strikes. Own
+bombs it hits are batted forward. The plate also soaks enemy shots.
+
+special = drop a bomb astern (up to ten). It blows up when anything
+hostile comes close, dealing 2 damage to everything nearby and setting
+off other bombs. The Ram's battery recharges faster as its crew
+dwindles, and it is immune to battery-draining attacks.

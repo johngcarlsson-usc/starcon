@@ -1,0 +1,10 @@
+Daktaklakpak Vivisector (Star Control 3)
+
+fire = spin up the drill for 2.5 seconds. Ram an enemy while the
+drill is turning and the Vivisector latches on, riding the victim
+(turning with it, helm locked) and grinding 6 damage out of it over
+the rest of the drill time.
+
+special = launch a mine astern. It drifts briefly, stops, and fires
+a missile (2 damage) at any enemy ship that comes within range, then
+is spent. At most eight mines; laying a ninth removes the oldest.

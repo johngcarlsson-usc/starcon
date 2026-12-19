@@ -1,0 +1,59 @@
+{
+ "version": "sample-1",
+ "scale": "2 px per world unit (like ships_hd)",
+ "note": "Direction sample only (owner asked for a small piece first). Props, full hull and backdrop not made yet.",
+ "files": {
+  "deck.png": {
+   "kind": "tile",
+   "tiles": "xy",
+   "px": [
+    512,
+    512
+   ],
+   "world": [
+    256,
+    256
+   ],
+   "use": "main deck floor"
+  },
+  "vault_floor.png": {
+   "kind": "tile",
+   "tiles": "xy",
+   "px": [
+    512,
+    512
+   ],
+   "world": [
+    256,
+    256
+   ],
+   "use": "vault floor, x -300..300, y 620..1100"
+  },
+  "wall_tile.png": {
+   "kind": "tile",
+   "tiles": "x",
+   "px": [
+    512,
+    88
+   ],
+   "world": [
+    256,
+    44
+   ],
+   "use": "bulkhead strip, tiles along its length; 44 units thick, centre it on the wall line; rotate 90 deg for N-S walls"
+  },
+  "hull_sample.png": {
+   "kind": "sample",
+   "tiles": "none",
+   "px": [
+    1024,
+    1024
+   ],
+   "world": [
+    512,
+    512
+   ],
+   "use": "outer hull look sample, not tileable, not positioned"
+  }
+ }
+}

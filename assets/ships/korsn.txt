@@ -1,0 +1,8 @@
+Korvian Sniper (TW-Light)
+
+fire = a sniper missile: extremely fast, very long range (3200 units),
+7 damage, but it costs 20 of the 30 battery.
+
+special = stop dead (3 battery), killing all momentum to line up a
+shot. The ship is permanently cloaked: homing weapons and auto-aim
+cannot lock on to it.

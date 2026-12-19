@@ -1,0 +1,11 @@
+Phedar Patrol Ship (TW-Light)
+
+fire = a very short laser (range 80, 1 damage).
+
+special = 4 seconds of personal armour. While it is up, any damage
+throws crewmen out of the ship as escape pods (one pod per point of
+damage) instead of killing them. Pods drift back to the Patrol Ship
+(fast while the armour is up, slowly afterwards) and rejoin it on
+contact. But any ship that touches a pod gets the crewman, enemies
+included. Pods last 20 s and are destroyed by asteroids and enemy
+shots.

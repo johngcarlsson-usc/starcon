@@ -1,0 +1,14 @@
+Sefy Nautilus 2.0 (TW-Light)
+
+fire = hold to open the two claw arms (up to 100 degrees over 1 second,
+draining 1 battery every 50 ms). Release, or run out of battery, and
+the arms snap shut and open again in quick 0.13 s strokes for as long
+as they were opening. Each arm deals 1 damage to an enemy it sweeps
+through.
+
+special = shoot a harpoon on an elastic rope. It snags the first ship or
+asteroid it touches (1 damage to a ship, which then turns 20% slower
+for good) and tows it on the springy rope. Keep holding special to reel
+in a segment every 0.1 s, turning the Nautilus to face its catch.
+Pressing special before the harpoon has caught anything cuts it loose.
+The rope breaks after 30 seconds or if it runs out without a catch.

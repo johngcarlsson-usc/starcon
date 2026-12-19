@@ -19,3 +19,9 @@ Thumbs.db
 # Claude Code on the web — local harness state (settings + background
 # agent worktrees). Not part of the project source.
 .claude/
+
+# Training outputs and local venv (tools/train)
+/runs/
+/.venv/
+assets/ai/league/
+assets/ai/tuning.ini

@@ -1,0 +1,13 @@
+Ayron Battleship (TW-Light)
+
+fire = twin long lasers from the two front wing compartments (1
+damage each, range 1000, 1 battery). A laser stops working once its
+compartment's crew is dead. Six side turrets fire on their own at
+enemies within 750 units in their 120-degree arcs (1 damage, 1
+battery per shot).
+
+special = re-crew: put one crewman back into a random damaged
+compartment (10 battery). The hull is a grid of 22 compartments;
+damage kills crew in the compartment that was hit, and each dead
+compartment takes its battery capacity, recharge, turning or engine
+power with it.

@@ -1,0 +1,9 @@
+Herald Eradicator (TW-Light)
+
+fire = a heavy missile straight ahead (4 damage, long range, costs 10
+battery). Firing drops the cloak.
+
+special = toggle the cloak. Engaging it costs 5 battery; the hull fades
+through white and blue for 0.3 s and then becomes invisible, so homing
+weapons and auto-aim lose track of it. Press again (or fire) to decloak
+for free. Holding the key toggles it on and off repeatedly.

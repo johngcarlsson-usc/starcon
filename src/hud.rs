@@ -11,17 +11,17 @@ use bevy::prelude::*;
 
 use crate::ship::{Battery, Crew, Ship};
 
-#[derive(Component)]
+#[derive(Component, Clone)]
 struct CrewBarFill {
     slot: usize,
 }
 
-#[derive(Component)]
+#[derive(Component, Clone)]
 struct BatteryBarFill {
     slot: usize,
 }
 
-#[derive(Component)]
+#[derive(Component, Clone)]
 struct StatLabel {
     slot: usize,
     kind: StatKind,
@@ -34,7 +34,7 @@ enum StatKind {
     Battery,
 }
 
-#[derive(Component)]
+#[derive(Component, Clone)]
 struct StatusBanner;
 
 /// Whose turn it is in the match loop. Restarts go Live → PostMatch
@@ -53,6 +53,9 @@ pub enum MatchPhase {
 pub struct MatchOutcome {
     pub winner: Option<usize>,
     pub wins: [u32; 4],
+    /// Boss co-op result: `Some(true)` = fighters destroyed the core,
+    /// `Some(false)` = the whole fleet was wiped out. `None` while live.
+    pub boss_victory: Option<bool>,
 }
 
 pub struct HudPlugin;
@@ -66,7 +69,15 @@ impl Plugin for HudPlugin {
             // `MatchConfig.slot_count()` — going from 2-player
             // local to a 4-player online match without restarting
             // the app needs to add two more panels.
-            .add_systems(OnEnter(crate::AppState::InMatch), setup_hud)
+            // Every match starts live. The rematch path cleared this in
+            // `resume_from_reset`, but going back to the menu and starting
+            // a new match didn't, so the last match's "P_ WINS" banner and
+            // Rematch button greeted the next one.
+            .add_systems(OnEnter(crate::AppState::InMatch), (reset_match_phase, setup_hud))
+            // A fresh session from the menu starts the score at 0-0.
+            .add_systems(OnEnter(crate::AppState::MainMenu), |mut o: ResMut<MatchOutcome>| {
+                *o = MatchOutcome::default();
+            })
             .add_systems(OnExit(crate::AppState::InMatch), despawn_hud)
             // Death + winner detection ride in `GgrsSchedule` so they
             // tick once per confirmed GGRS frame on BOTH peers — same
@@ -77,8 +88,8 @@ impl Plugin for HudPlugin {
             // permanent and the remote peer's later despawn produced
             // a divergent world.
             // Both run on every peer in netplay. Crew is reconciled
-            // from the host's snapshot, so the guest's `Changed<Crew>`
-            // listener fires the same tick as the host's ship dies —
+            // from the host's snapshot, so the guest's crew-0 check
+            // fires the same tick as the host's ship dies —
             // both peers reach the same despawn + winner decision
             // independently from the same authoritative data. No
             // `role_is_authoritative` gate: gating despawn would leave
@@ -89,7 +100,13 @@ impl Plugin for HudPlugin {
             // also break the post-match Ready toggle).
             .add_systems(
                 FixedUpdate,
-                (destroy_zero_crew_ships, detect_winner)
+                (
+                    keep_invuln_topped_up,
+                    kill_on_cue,
+                    destroy_zero_crew_ships,
+                    detect_winner,
+                    detect_boss_outcome,
+                )
                     .chain()
                     .run_if(in_state(crate::AppState::InMatch)),
             )
@@ -108,8 +125,8 @@ impl Plugin for HudPlugin {
     }
 }
 
-const BAR_HEIGHT_PX: f32 = 12.0;
-const PANEL_BG: Color = Color::srgba(0.08, 0.10, 0.16, 0.85);
+const BAR_HEIGHT_PX: f32 = 8.0;
+const PANEL_BG: Color = Color::srgba(0.035, 0.060, 0.120, 0.80);
 /// HUD column width: full when playing with keyboard, compact when the
 /// on-screen touch controls are showing (so it doesn't crowd a phone).
 const HUD_WIDTH_FULL: f32 = 220.0;
@@ -123,15 +140,15 @@ const BATT_COLOR: Color = Color::srgb(0.45, 0.75, 1.00);
 
 /// Marker on the root HUD nodes so OnExit can despawn them in
 /// one recursive pass without having to remember each child id.
-#[derive(Component)]
+#[derive(Component, Clone)]
 struct HudNode;
 
 /// The right-edge stat column; `compact_hud_for_touch` resizes it.
-#[derive(Component)]
+#[derive(Component, Clone)]
 struct HudColumn;
 
 /// A per-player stat panel; goes more transparent in compact mode.
-#[derive(Component)]
+#[derive(Component, Clone)]
 struct HudPanel;
 
 /// Shrink + fade the stat HUD whenever the on-screen touch controls are
@@ -160,11 +177,13 @@ fn compact_hud_for_touch(
     }
 }
 
-fn setup_hud(mut commands: Commands, config: Res<crate::ship::MatchConfig>) {
+fn setup_hud(mut commands: Commands, config: Res<crate::ship::MatchConfig>, fonts: Res<crate::ui_theme::UiFonts>) {
     // Right-edge column with one panel per active slot stacked
     // vertically. Slot count comes from `MatchConfig` — the
     // current match's player count.
-    let n = config.slot_count().clamp(2, 4);
+    // Co-op modes can be solo; versus always has at least two sides.
+    let min = if config.heist || config.boss { 1 } else { 2 };
+    let n = config.slot_count().clamp(min, 4);
     commands
         .spawn((
             HudNode,
@@ -184,7 +203,7 @@ fn setup_hud(mut commands: Commands, config: Res<crate::ship::MatchConfig>) {
         ))
         .with_children(|column| {
             for slot in 0..n {
-                spawn_player_panel(column, slot);
+                spawn_player_panel(column, slot, &fonts);
             }
         });
 
@@ -206,8 +225,10 @@ fn setup_hud(mut commands: Commands, config: Res<crate::ship::MatchConfig>) {
         .with_children(|root| {
             root.spawn((
                 Text::new(""),
-                TextFont::from_font_size(40.0),
-                TextColor(Color::srgb(1.0, 1.0, 1.0)),
+                fonts.display(36.0),
+                TextColor(crate::ui_theme::TEXT),
+                TextShadow { offset: Vec2::new(0.0, 3.0), color: Color::srgba(0.0, 0.3, 0.55, 0.85) },
+                TextLayout::new_with_justify(Justify::Center),
                 StatusBanner,
             ));
         });
@@ -221,13 +242,8 @@ fn despawn_hud(mut commands: Commands, q: Query<Entity, With<HudNode>>) {
     }
 }
 
-fn spawn_player_panel(parent: &mut ChildSpawnerCommands, slot: usize) {
-    let player_label = match slot {
-        0 => Color::srgb(0.6, 0.9, 1.0), // cyan
-        1 => Color::srgb(1.0, 0.7, 0.6), // orange
-        2 => Color::srgb(0.6, 1.0, 0.7), // green
-        _ => Color::srgb(1.0, 0.6, 1.0), // magenta
-    };
+fn spawn_player_panel(parent: &mut ChildSpawnerCommands, slot: usize, fonts: &crate::ui_theme::UiFonts) {
+    let player_label = crate::ui_theme::player_color(slot);
 
     parent
         .spawn((
@@ -237,15 +253,18 @@ fn spawn_player_panel(parent: &mut ChildSpawnerCommands, slot: usize) {
                 flex_direction: FlexDirection::Column,
                 padding: UiRect::all(Val::Px(10.0)),
                 row_gap: Val::Px(6.0),
+                border: UiRect::left(Val::Px(3.0)),
+                border_radius: BorderRadius::all(Val::Px(7.0)),
                 ..default()
             },
             BackgroundColor(PANEL_BG),
+            BorderColor::all(player_label),
         ))
         .with_children(|panel| {
             // Heading: e.g. "P1  Earthling Cruiser"
             panel.spawn((
-                Text::new(format!("P{} —", slot + 1)),
-                TextFont::from_font_size(16.0),
+                Text::new(format!("P{} -", slot + 1)),
+                fonts.bold(17.0),
                 TextColor(player_label),
                 StatLabel {
                     slot,
@@ -258,7 +277,7 @@ fn spawn_player_panel(parent: &mut ChildSpawnerCommands, slot: usize) {
                 panel,
                 slot,
                 StatKind::Crew,
-                "Crew",
+                "CREW",
                 CREW_COLOR,
                 |bar| CrewBarFill { slot }.insert_marker(bar),
             );
@@ -268,7 +287,7 @@ fn spawn_player_panel(parent: &mut ChildSpawnerCommands, slot: usize) {
                 panel,
                 slot,
                 StatKind::Battery,
-                "Batt",
+                "BATTERY",
                 BATT_COLOR,
                 |bar| BatteryBarFill { slot }.insert_marker(bar),
             );
@@ -301,7 +320,7 @@ fn spawn_stat_row<F>(
             .with_children(|line| {
                 line.spawn((
                     Text::new(label_text),
-                    TextFont::from_font_size(13.0),
+                    TextFont::from_font_size(12.0),
                     TextColor(Color::srgb(0.75, 0.82, 0.92)),
                 ));
                 line.spawn((
@@ -319,6 +338,7 @@ fn spawn_stat_row<F>(
                     // instead of a fixed pixel width.
                     width: Val::Percent(100.0),
                     height: Val::Px(BAR_HEIGHT_PX),
+                    border_radius: BorderRadius::all(Val::Px(BAR_HEIGHT_PX / 2.0)),
                     ..default()
                 },
                 BackgroundColor(BAR_BG),
@@ -328,6 +348,7 @@ fn spawn_stat_row<F>(
                     Node {
                         width: Val::Percent(100.0),
                         height: Val::Percent(100.0),
+                        border_radius: BorderRadius::all(Val::Px(BAR_HEIGHT_PX / 2.0)),
                         ..default()
                     },
                     BackgroundColor(fill_color),
@@ -363,8 +384,8 @@ fn update_stat_labels(
             (Some((_, _, batt)), StatKind::Battery) => {
                 format!("{:>2}/{:>2}", batt.current, batt.max)
             }
-            (None, StatKind::Name) => format!("P{}  —", label.slot + 1),
-            (None, _) => "—".into(),
+            (None, StatKind::Name) => format!("P{}  -", label.slot + 1),
+            (None, _) => "-".into(),
         };
     }
 }
@@ -406,31 +427,68 @@ fn update_bar_fills(
 
 fn destroy_zero_crew_ships(
     mut commands: Commands,
-    q: Query<(Entity, &Ship, &Crew), Changed<Crew>>,
+    // A Rogue Squadron's crew is its count of fighters alive; it dies when
+    // the last fighter does (`crate::rogsq::tick_rogsq`), never because
+    // something hit the untouchable leader's crew value.
+    //
+    // Level-triggered (every live ship, every tick), NOT `Changed<Crew>`:
+    // change ticks aren't part of a rollback snapshot. This system isn't
+    // ordered after every damage system, so a lethal hit can land after
+    // it in tick T and the death happens in T+1 — leaving a snapshot of
+    // tick T with a crew-0 ship still alive. Restoring that snapshot
+    // keeps the old change tick, so on re-simulation `Changed<Crew>`
+    // never fired again and the ship lived on at 0 crew (a SyncTest
+    // mismatch that only showed when a rollback happened to land on
+    // exactly that tick, i.e. depended on frame pacing).
+    q: Query<(Entity, &Ship, &Crew), Without<crate::ship::RogsqState>>,
 ) {
     for (entity, ship, crew) in &q {
         if crew.current <= 0 {
             info!("ship destroyed: P{} ({})", ship.player_slot + 1, ship.stats.name);
-            commands.entity(entity).try_despawn();
+            crate::rollback::SimDespawnExt::sim_despawn(&mut commands.entity(entity));
         }
     }
+}
+
+fn reset_match_phase(mut outcome: ResMut<MatchOutcome>, mut phase: ResMut<MatchPhase>) {
+    outcome.winner = None;
+    outcome.boss_victory = None;
+    *phase = MatchPhase::Live;
 }
 
 fn detect_winner(
     ships: Query<&Ship>,
     config: Res<crate::ship::MatchConfig>,
+    fleet: Res<crate::melee::FleetMatch>,
     mut outcome: ResMut<MatchOutcome>,
     mut phase: ResMut<MatchPhase>,
 ) {
     if *phase == MatchPhase::PostMatch {
         return;
     }
-    // Track which slots still have a living ship.
+    // Boss co-op has its own win/lose (`detect_boss_outcome`) — the human
+    // slots are allies, so the normal "last slot standing" logic doesn't
+    // apply.
+    if config.boss || config.heist {
+        return;
+    }
+    // Track which slots are still in play. In a melee a slot stays in
+    // play while it has ships in reserve — its ship being momentarily
+    // dead (mid-respawn or choosing) doesn't lose the match; only an
+    // emptied fleet (`eliminated`) does. Quick matches use the plain
+    // "has a living ship" rule.
     let active_slots = config.slot_count().min(4);
     let mut alive = [false; 4];
     for ship in &ships {
         if ship.player_slot < 4 {
             alive[ship.player_slot] = true;
+        }
+    }
+    if fleet.active {
+        for slot in 0..4 {
+            if !fleet.eliminated[slot] {
+                alive[slot] = true;
+            }
         }
     }
     let live_count = alive[..active_slots].iter().filter(|a| **a).count();
@@ -454,12 +512,89 @@ fn detect_winner(
     *phase = MatchPhase::PostMatch;
 }
 
+/// Test mode: pin player ships' crew + battery to max each tick so they
+/// can't die or run out of energy. Honoured only in boss mode (the
+/// "invincible Chmmr" test option). Runs BEFORE `destroy_zero_crew_ships`
+/// in the chain, so a would-be-lethal hit is undone before the death
+/// check sees it.
+fn kill_on_cue(
+    launch: Option<Res<crate::netplay::NetLaunchParams>>,
+    tick: Res<crate::rollback::SimTick>,
+    config: Res<crate::ship::MatchConfig>,
+    mut q: Query<(&crate::ship::Ship, &mut crate::ship::Crew)>,
+) {
+    let Some(at) = launch.and_then(|l| l.kill_at) else {
+        return;
+    };
+    if tick.0 != at {
+        return;
+    }
+    let last = config.slot_count().saturating_sub(1);
+    for (ship, mut crew) in &mut q {
+        if ship.player_slot == last {
+            crew.current = 0;
+        }
+    }
+}
+
+fn keep_invuln_topped_up(
+    config: Res<crate::ship::MatchConfig>,
+    launch: Option<Res<crate::netplay::NetLaunchParams>>,
+    det: Option<Res<crate::detcheck::DetCheck>>,
+    mut q: Query<(&mut crate::ship::Crew, &mut crate::ship::Battery), With<crate::ship::Ship>>,
+) {
+    // Net-harness soak tests (`god=1` launch param): crew only, so ships
+    // stay alive but weapons still drain/recharge normally.
+    // Ship tests measure damage, so they skip the refill (the target is
+    // given 999 crew instead); so do AI-vs-AI runs (`detai=`), which
+    // play the match out.
+    let shiptest = det.as_ref().is_some_and(|d| d.shiptest || d.ai.is_some());
+    if !shiptest && (launch.is_some_and(|l| l.god) || det.is_some_and(|d| d.active())) {
+        for (mut crew, _) in &mut q {
+            crew.current = crew.max;
+        }
+        return;
+    }
+    if !(config.invuln && config.boss) {
+        return;
+    }
+    for (mut crew, mut batt) in &mut q {
+        crew.current = crew.max;
+        batt.current = batt.max;
+    }
+}
+
+/// Boss co-op win/lose. Win when the dreadnought's core is gone; lose
+/// when every player fighter has been destroyed. Runs only in boss mode.
+fn detect_boss_outcome(
+    config: Res<crate::ship::MatchConfig>,
+    cores: Query<(), With<crate::ship::CapitalCore>>,
+    ships: Query<(), With<crate::ship::Ship>>,
+    mut outcome: ResMut<MatchOutcome>,
+    mut phase: ResMut<MatchPhase>,
+) {
+    if !config.boss || *phase == MatchPhase::PostMatch {
+        return;
+    }
+    if cores.is_empty() {
+        outcome.boss_victory = Some(true);
+        *phase = MatchPhase::PostMatch;
+        info!("BOSS CO-OP: VICTORY — core destroyed");
+    } else if ships.is_empty() {
+        outcome.boss_victory = Some(false);
+        *phase = MatchPhase::PostMatch;
+        info!("BOSS CO-OP: DEFEAT — fleet wiped out");
+    }
+}
+
 fn update_status_banner(
     phase: Res<MatchPhase>,
     outcome: Res<MatchOutcome>,
     config: Res<crate::ship::MatchConfig>,
     slot_inputs: Res<crate::input::SlotInputs>,
-    session: Option<Res<crate::netcode::NetSocket>>,
+    session: Option<Res<crate::rollnet::OnlineMatch>>,
+    tour: Res<crate::tour::ShipTour>,
+    catalog: Option<Res<crate::ship::ShipCatalog>>,
     mut q: Query<&mut Text, With<StatusBanner>>,
 ) {
     let n = config.slot_count().min(4);
@@ -475,6 +610,12 @@ fn update_status_banner(
             // post-match banner still shows the winner + score.
             MatchPhase::Live => String::new(),
             MatchPhase::PostMatch => {
+                // Boss co-op: VICTORY / DEFEAT instead of a per-slot score.
+                if let Some(won) = outcome.boss_victory {
+                    let head = if won { "VICTORY!" } else { "DEFEAT" };
+                    text.0 = format!("{head}\n[R] retry");
+                    continue;
+                }
                 let head = match outcome.winner {
                     Some(w) => format!("P{} WINS  ({})", w + 1, score_str),
                     None => format!("DRAW  ({})", score_str),
@@ -507,10 +648,31 @@ fn update_status_banner(
                     format!(
                         "{head}{lines}\n[Tab] change ship   [R] toggle ready"
                     )
+                } else if tour.active {
+                    let next = match (catalog.as_ref(), config.first(0)) {
+                        (Some(c), Some(cur)) => {
+                            let nx = crate::tour::next_ship(c, cur);
+                            c.stats_of(nx).map(|s| s.name.clone()).unwrap_or_else(|| format!("{nx:?}"))
+                        }
+                        _ => String::new(),
+                    };
+                    let left = (crate::tour::TOUR_PAUSE_S - tour.waited_s).ceil().max(0.0);
+                    format!("{head}\nShip Tour — next: {next} in {left:.0}\n[R] go now")
                 } else {
                     format!("{head}\n[R] rematch")
                 }
             }
         };
     }
+}
+
+
+/// Rollback registration for this module's simulation state (see
+/// `crate::rollback`). Generated from every `Component`/`Resource` here;
+/// new sim types must be added or SyncTest will flag them.
+pub(crate) fn register_rollback(app: &mut App) {
+    use crate::rollback::RollbackAppExt;
+    app
+        .rollback_resource::<MatchPhase>()
+        .rollback_resource::<MatchOutcome>();
 }
