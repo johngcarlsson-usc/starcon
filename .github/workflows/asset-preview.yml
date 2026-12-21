@@ -6,6 +6,7 @@ permissions:
   contents: read
 jobs:
   build:
+    if: "!startsWith(github.event.head_commit.message, 'test(preview):')"
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -56,3 +57,36 @@ jobs:
           name: starcon-preview
           path: dist/
           retention-days: 14
+
+  browser:
+    needs: build
+    if: always() && (needs.build.result == 'success' || needs.build.result == 'skipped')
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+      - name: Get the compiled preview
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BUILD: ${{ needs.build.result }}
+        run: |
+          WORKFLOW_ID=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" --jq .workflow_id)
+          run="$GITHUB_RUN_ID"
+          if [[ "$BUILD" == skipped ]]; then
+            # A test-only follow-up may reuse its parent's verified game.
+            git diff --exit-code HEAD^ HEAD -- . ':!tools/preview/test_browser.py' ':!tools/preview/smoke.py' ':!tools/preview/README.md' ':!.github/workflows/asset-preview.yml'
+            run=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/$WORKFLOW_ID/runs?head_sha=$(git rev-parse HEAD^)&status=success" --jq '.workflow_runs[0].id')
+            [[ "$run" =~ ^[0-9]+$ ]]
+          fi
+          gh run download "$run" --name starcon-preview --dir dist
+      - name: Verify cache recovery and run WASM in Chromium
+        run: |
+          python3 -m pip install Pillow playwright
+          python3 -m playwright install --with-deps chromium
+          python3 tools/preview/test_browser.py
+          python3 tools/preview/smoke.py
