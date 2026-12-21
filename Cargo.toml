@@ -58,6 +58,8 @@ serde_json = { version = "1", optional = true }
 virtual_joystick = "2.7"
 
 [features]
+# Requires the atlas files built by tools/preview/pack.py.
+web-atlas = []
 default = []
 tools = ["dep:image", "dep:serde_json"]
 

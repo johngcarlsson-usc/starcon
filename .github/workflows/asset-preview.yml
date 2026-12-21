@@ -1,0 +1,58 @@
+name: Starcon asset preview (artifact only)
+on:
+  push:
+    branches: ['preview/starcon-asset-packs-0f8fdb']
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Pack and verify every playable hull
+        run: |
+          python3 -m pip install Pillow
+          mkdir dist
+          python3 tools/preview/pack.py dist "$(git rev-parse --short HEAD)" | tee metrics.json
+          test -s dist/index.html
+          cat metrics.json >> "$GITHUB_STEP_SUMMARY"
+      - name: Install Rust + wasm target
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+
+      - name: Cache Cargo build
+        uses: Swatinem/rust-cache@v2
+        with:
+          cache-all-crates: true
+          save-if: 'false'
+
+      - name: Install wasm-bindgen-cli (version-matched)
+        uses: taiki-e/install-action@v2
+        with:
+          # Must match the wasm-bindgen crate version Bevy pulls in
+          # (check Cargo.lock if Bevy bumps it). Mismatch = cryptic
+          # `imported function does not exist` runtime errors.
+          tool: wasm-bindgen-cli@0.2.121
+
+      - name: Build (wasm32, release)
+        run: cargo build --release --features web-atlas --bin starcon --target wasm32-unknown-unknown
+
+      - name: Bundle with wasm-bindgen
+        run: |
+          mkdir -p dist
+          wasm-bindgen \
+            --no-typescript \
+            --target web \
+            --out-dir dist/ \
+            --out-name starcon \
+            target/wasm32-unknown-unknown/release/starcon.wasm
+      - name: Record distribution sizes
+        run: |
+          du -ah dist | sort -rh | head -40 >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: starcon-preview
+          path: dist/
+          retention-days: 14

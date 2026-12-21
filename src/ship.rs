@@ -1081,8 +1081,8 @@ pub(crate) fn spawn_attached_damage_zone(
     ));
 }
 
-/// All 64 rotation frames preloaded so the renderer can pick by heading
-/// without hitting the asset server hot path.
+/// One 8x8 atlas for packed hulls, otherwise one handle per heading.
+/// Alternate forms keep their individual frames in both builds.
 #[derive(Component)]
 pub struct ShipFrames {
     pub frames: Vec<Handle<Image>>,
@@ -1881,7 +1881,14 @@ fn spawn_ship(
         derived,
     );
     let visual = (
-        Sprite::from_image(initial),
+        {
+            let mut hull = Sprite::from_image(initial);
+            // Avoid flashing the whole sheet if spawned after the frame system.
+            if cfg!(feature = "web-atlas") {
+                hull.rect = Some(Rect::default());
+            }
+            hull
+        },
         Transform::from_translation(position.extend(0.0)),
     );
     // Prefer the auto-extracted polygon collider; fall back to the
@@ -3274,6 +3281,16 @@ pub fn rotation_frame_filename(class: ShipClass, frame: usize) -> String {
     }
 }
 
+#[cfg(feature = "web-atlas")]
+fn load_rotation_frames(
+    assets: &AssetServer,
+    code: &str,
+    _class: ShipClass,
+) -> Vec<Handle<Image>> {
+    vec![assets.load(format!("atlases/{code}.png"))]
+}
+
+#[cfg(not(feature = "web-atlas"))]
 fn load_rotation_frames(
     assets: &AssetServer,
     code: &str,
@@ -3631,13 +3648,17 @@ fn cycle_angular_override(
 /// Safe to write `Transform.rotation` here because we disabled
 /// `PhysicsTransformConfig::transform_to_position`; Avian doesn't
 /// read Transform back into the authoritative `Rotation`.
-fn swap_rotation_frame(mut q: Query<(&Rotation, &ShipFrames, &mut Sprite, &mut Transform)>) {
+fn swap_rotation_frame(
+    images: Res<Assets<Image>>,
+    mut q: Query<(&Rotation, &ShipFrames, &mut Sprite, &mut Transform)>,
+) {
     use std::f32::consts::{PI, TAU};
     for (rot, frames, mut sprite, mut transform) in &mut q {
         if frames.frames.is_empty() {
             continue;
         }
-        let n = frames.frames.len();
+        let sheet = cfg!(feature = "web-atlas") && frames.frames.len() == 1;
+        let n = if sheet { 64 } else { frames.frames.len() };
         let nf = n as f32;
         let angle = rot.sin.atan2(rot.cos); // ∈ [-π, π]
 
@@ -3661,7 +3682,21 @@ fn swap_rotation_frame(mut q: Query<(&Rotation, &ShipFrames, &mut Sprite, &mut T
             residual += TAU;
         }
 
-        sprite.image = frames.frames[idx].clone();
+        if sheet {
+            let handle = &frames.frames[0];
+            let Some(image) = images.get(handle) else { continue };
+            // One transparent border pixel on each side prevents linear bleed.
+            let step = image.size_f32() / 8.0;
+            let origin = Vec2::new((idx % 8) as f32, (idx / 8) as f32) * step;
+            sprite.image = handle.clone();
+            sprite.rect = Some(Rect {
+                min: origin + Vec2::ONE,
+                max: origin + step - Vec2::ONE,
+            });
+        } else {
+            sprite.rect = None;
+            sprite.image = frames.frames[idx].clone();
+        }
         transform.rotation = Quat::from_rotation_z(residual);
     }
 }
@@ -8129,6 +8164,13 @@ pub fn preload_all_assets(
         preloaded
             .handles
             .push(assets.load::<AudioSource>(path).untyped());
+    }
+
+    // Keep decoded sheets alive across ship deaths and fleet rematches.
+    #[cfg(feature = "web-atlas")]
+    for class in ALL_CLASSES {
+        let path = format!("atlases/{}.png", class.code());
+        preloaded.handles.push(assets.load::<Image>(path).untyped());
     }
 
     // Per-class base rotation frame ONLY. The full 64-frame set
