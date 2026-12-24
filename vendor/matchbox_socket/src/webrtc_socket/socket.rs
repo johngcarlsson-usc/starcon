@@ -819,6 +819,7 @@ async fn run_socket(
     messages_from_peers_tx: Vec<futures_channel::mpsc::UnboundedSender<(PeerId, Packet)>>,
 ) -> Result<(), SignalingError> {
     debug!("Starting WebRtcSocket");
+    let generation = crate::diag::generation();
 
     let (requests_sender, requests_receiver) = futures_channel::mpsc::unbounded::<PeerRequest>();
     let (events_sender, events_receiver) = futures_channel::mpsc::unbounded::<PeerEvent>();
@@ -867,9 +868,11 @@ async fn run_socket(
             sigloop = signaling_loop_done => {
                 match sigloop {
                     Ok(()) => debug!("Signaling loop completed"),
-                    Err(SignalingError::StreamExhausted) => {
-                        debug!("Signaling loop completed");
-                        break Ok(());
+                    // starcon patch: once peers may be linked, a lost
+                    // signaling server must not tear their links down.
+                    Err(e) if crate::diag::snapshot().signaling_up => {
+                        log::warn!("signaling server lost ({e:?}); keeping peer links");
+                        crate::diag::update(generation, |d| d.signaling_lost = true);
                     },
                     Err(e) => {
                         // TODO: Reconnect X attempts if configured to reconnect.

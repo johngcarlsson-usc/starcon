@@ -91,6 +91,8 @@ pub struct RollChannel {
     pub channel: Arc<Mutex<Mux>>,
     /// All humans' peer ids, sorted; index = player handle = match slot.
     pub peers: Vec<PeerId>,
+    /// Their names, same order.
+    pub names: Vec<String>,
     pub local_handle: usize,
     pub netsim: NetSimConfig,
     /// Match counter. Every GGRS message is tagged with it, so a peer
@@ -102,6 +104,10 @@ pub struct RollChannel {
 }
 
 impl RollChannel {
+    pub fn name_of(&self, peer: PeerId) -> String {
+        self.peers.iter().position(|p| *p == peer).and_then(|i| self.names.get(i)).cloned().unwrap_or("A player".into())
+    }
+
     /// Remote peers (everyone but us).
     pub fn remotes(&self) -> Vec<PeerId> {
         self.peers
@@ -268,6 +274,11 @@ pub struct RollSession {
     interrupted: Vec<PeerId>,
     /// Every remote left: the match is over, leaving at this time.
     leave_at: Option<f64>,
+    /// Players whose session answered, and when we began waiting for them.
+    synced: Vec<PeerId>,
+    /// Already logged a desync this match.
+    desynced: bool,
+    waiting_since: Option<f64>,
 }
 
 #[derive(Default)]
@@ -290,6 +301,8 @@ const INPUT_DELAY: usize = 2;
 const MAX_PREDICTION: usize = 12;
 /// How long the "opponent left" notice shows before returning to menu.
 const LEAVE_DELAY_S: f64 = 3.0;
+/// How long to wait for every player's session at the start of a match.
+const SYNC_GIVE_UP_S: f64 = 30.0;
 
 /// A short on-screen network notice (opponent left, connection
 /// interrupted). Shown until `until` (real seconds); survives the
@@ -301,7 +314,7 @@ pub struct NetNotice {
 }
 
 impl NetNotice {
-    fn new(text: &str, until: f64) -> Self {
+    pub fn new(text: &str, until: f64) -> Self {
         Self { text: text.to_string(), until }
     }
 }
@@ -470,6 +483,9 @@ fn start_session(world: &mut World) {
         gone: Vec::new(),
         interrupted: Vec::new(),
         leave_at: None,
+        synced: Vec::new(),
+        desynced: false,
+        waiting_since: None,
     });
     world.insert_resource(rollback::RollbackActive);
     world.insert_resource(RollbackInputs::default());
@@ -536,6 +552,20 @@ fn local_input(world: &World, slot: usize) -> PlayerInput {
     input
 }
 
+fn name_of(world: &World, peer: PeerId) -> String {
+    world.get_resource::<RollChannel>().map_or("A player".into(), |c| c.name_of(peer))
+}
+
+fn names_of(world: &World, peers: &[PeerId]) -> String {
+    peers.iter().map(|p| name_of(world, *p)).collect::<Vec<_>>().join(", ")
+}
+
+/// Add a line to the lobby's connection history.
+fn log_net(world: &mut World, text: String) {
+    let now = world.resource::<Time<Real>>().elapsed_secs_f64();
+    world.resource_mut::<crate::netlobby::NetLog>().add(now, text);
+}
+
 /// Per-frame session driver (replaces Bevy's fixed loop while online).
 fn drive_session(world: &mut World) {
     let Some(mut rs) = world.remove_non_send_resource::<RollSession>() else {
@@ -548,12 +578,17 @@ fn drive_session(world: &mut World) {
             GgrsEvent::Synchronizing { addr, total, count } => {
                 info!("rollnet: synchronizing with {addr:?} {count}/{total}")
             }
-            GgrsEvent::Synchronized { addr } => info!("rollnet: synchronized with {addr:?}"),
+            GgrsEvent::Synchronized { addr } => {
+                info!("rollnet: synchronized with {addr:?}");
+                rs.synced.push(addr);
+            }
             GgrsEvent::Disconnected { addr } => {
                 warn!("rollnet: peer {addr:?} disconnected");
                 rs.interrupted.retain(|p| *p != addr);
                 if !rs.gone.contains(&addr) {
                     rs.gone.push(addr);
+                    let t = format!("{} dropped out of the match", name_of(world, addr));
+                    log_net(world, t);
                 }
             }
             GgrsEvent::NetworkInterrupted { addr, disconnect_timeout } => {
@@ -573,6 +608,11 @@ fn drive_session(world: &mut World) {
                 error!(
                     "rollnet: DESYNC at frame {frame} with {addr:?}: local {local_checksum:x} remote {remote_checksum:x}"
                 );
+                if !rs.desynced {
+                    rs.desynced = true;
+                    let t = format!("Out of sync with {} from frame {frame}", name_of(world, addr));
+                    log_net(world, t);
+                }
             }
         }
     }
@@ -595,9 +635,11 @@ fn drive_session(world: &mut World) {
         return;
     }
     if !rs.interrupted.is_empty() {
-        world.insert_resource(NetNotice::new("Connection interrupted - waiting for opponent...", now + 0.5));
+        let t = format!("Connection interrupted - waiting for {}...", names_of(world, &rs.interrupted));
+        world.insert_resource(NetNotice::new(&t, now + 0.5));
     } else if !rs.gone.is_empty() {
-        world.insert_resource(NetNotice::new("A player left - their ship drifts", now + 0.5));
+        let t = format!("{} left - their ship drifts", names_of(world, &rs.gone));
+        world.insert_resource(NetNotice::new(&t, now + 0.5));
     }
 
     let step = rollback::SIM_DT.as_secs_f64();
@@ -607,6 +649,27 @@ fn drive_session(world: &mut World) {
     rs.stats.since += dt;
 
     let running = rs.sess.current_state() == SessionState::Running;
+    if running {
+        rs.waiting_since = None;
+    } else {
+        // Someone's match hasn't answered yet. Say who, and don't wait
+        // forever: GGRS has no timeout for this.
+        let since = *rs.waiting_since.get_or_insert(now);
+        let missing: Vec<PeerId> = world
+            .get_resource::<RollChannel>()
+            .map(|c| c.remotes().into_iter().filter(|p| !rs.synced.contains(p)).collect())
+            .unwrap_or_default();
+        let who = names_of(world, &missing);
+        if now - since > SYNC_GIVE_UP_S {
+            let t = format!("No answer from {who}: back to the lobby");
+            world.insert_resource(NetNotice::new(&t, now + 6.0));
+            log_net(world, t);
+            world.resource_mut::<crate::netplay::LobbyRequest>().rejoin = true;
+            world.resource_mut::<NextState<AppState>>().set(AppState::MainMenu);
+        } else if now - since > 2.0 {
+            world.insert_resource(NetNotice::new(&format!("Waiting for {who}..."), now + 0.5));
+        }
+    }
     let mut ran = 0;
     while rs.acc >= step && ran < 4 {
         rs.acc -= step;

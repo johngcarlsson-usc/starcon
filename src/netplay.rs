@@ -1,49 +1,8 @@
-//! Network play: matchbox WebRTC peer discovery + the lobby that
-//! hands a connected match off to the host-authoritative netcode in
-//! `crate::netcode`.
-//!
-//! GGRS rollback was the original design but never achieved
-//! cross-peer determinism; it was replaced by an authoritative-host
-//! + state-snapshot model. The full rationale and wire format live
-//! in `NETCODE_REFACTOR.md`; this module only owns lobby discovery
-//! and the handoff. The `bevy_matchbox` `ggrs` feature is still
-//! enabled because it pulls in the `WebRtcChannel` transport we
-//! reuse — no GGRS session is built.
-//!
-//! Flow:
-//!
-//!   1. Player picks "Online" in the title menu → `AppState`
-//!      moves to `LobbyOnline`.
-//!   2. `connect_to_matchbox` opens a `MatchboxSocket` on a
-//!      variant-specific room URL (`starcon-h{H}-a{A}?next=H`) so
-//!      peers picking the same humans/AI combo land in the same
-//!      signaling bucket.
-//!   3. Each Update tick `update_lobby` pumps `update_peers()`.
-//!      When `target_humans` peers are connected it:
-//!        - sorts the PeerId list (same order on every machine),
-//!        - elects host/guest via `netcode::elect_role` (lowest
-//!          PeerId = Host),
-//!        - takes matchbox channel 0 and installs it as
-//!          `netcode::NetSocket` (the `NetMessage` transport for
-//!          inputs + snapshots); channel 1 (reliable) is left in
-//!          the socket for the future lobby-vote path,
-//!        - seeds `MatchSeed` from a `FixedHasher` of the sorted
-//!          PeerId list so any host-side RNG draws (planet
-//!          quadrant, asteroid spawns) match across peers,
-//!        - writes `MatchConfig.slots` (human slots first, AI
-//!          slots filling the rest) and transitions to `InMatch`.
-//!   4. In `InMatch`, `crate::netcode` runs the host-authoritative
-//!      loop: the host simulates and broadcasts snapshots; the
-//!      guest forwards its input and renders the snapshots. Guest
-//!      input forwarding rides `NetMessage::Input`; the host reads
-//!      its own keyboard through the existing `gather_slot_inputs`
-//!      local-handle path.
-//!
-//! On WASM (the primary deployment target), WebRTC peer
-//! connections work out of the box. On native, you'll need a
-//! self-hosted matchbox signaling server reachable from both
-//! peers; the public test server at `match.helsing.studio` is
-//! intermittently up but fine for development.
+//! Network play plumbing: page URL parameters, the signaling server, relay
+//! (TURN) logins, opening the matchbox WebRTC socket, and handing a room
+//! that agreed to start over to the match ([`Handoff`]). The lobby itself
+//! (who is here, who can start) is `crate::netlobby`; the match runs in
+//! `crate::rollnet`, or `crate::netcode` with `?net=host`.
 
 use bevy::prelude::*;
 use bevy_matchbox::matchbox_socket::RtcIceServerConfig;
@@ -51,11 +10,7 @@ use bevy_matchbox::prelude::*;
 
 use crate::AppState;
 
-/// Maximum players per match. The lobby waits for exactly the
-/// number of HUMANS in `LobbyState.target_humans` (any remaining
-/// slots up to `target_humans + target_ai` are filled with
-/// stub-AI ships when the match starts). 4 is the canonical
-/// Super Melee cap.
+/// Maximum players per match (humans + AI): the canonical Super Melee cap.
 pub const MAX_PLAYERS: usize = 4;
 
 /// Matchbox signaling server URL base. The full URL appended
@@ -104,6 +59,9 @@ pub struct LobbyRequest {
     pub melee: bool,
     /// The match is the co-op heist mission (humans only, no AI slots).
     pub heist: bool,
+    /// Go straight back into the lobby from the main menu (someone dropped
+    /// out before the match began).
+    pub rejoin: bool,
 }
 
 /// Optional override for the matchbox signaling server URL.
@@ -132,13 +90,14 @@ pub struct IceOverride {
 
 /// Launch parameters read from the page URL (WASM) or env vars (native):
 ///
-/// - `?room=CODE`  — private room. Peers that use the same code (and the
-///   same humans/AI mix) are matched together; nobody else is. Without
-///   it you get the old public bucket keyed only by humans/AI counts.
-/// - `?join=1`     — skip the menus and join straight into the online
-///   lobby with "Find Match" already pressed. Together with `room` this
-///   is an invite link: send a friend `…/?room=ABCD&join=1`.
-/// - `?humans=N&ai=M` — lobby picker values for an auto-join.
+/// - `?room=CODE`  — private room: only players with the same code meet.
+///   Without it you get the public room.
+/// - `?join=1`     — skip the menus and go straight to the online lobby.
+///   Together with `room` this is an invite link:
+///   `…/?room=ABCD&join=1`.
+/// - `?humans=N&ai=M` — with `join`: start by itself once N humans are
+///   ready, with M AI ships.
+/// - `?name=NAME`  — the name others see (`netlobby`).
 /// - `?melee=1`    — auto-join as a fleet melee (team select first).
 /// - `?netsim=LAT,JIT,LOSS` — debug network simulator: delay every
 ///   outgoing packet by LAT±JIT ms and drop LOSS percent of them. Lets
@@ -171,22 +130,17 @@ pub struct NetLaunchParams {
 }
 
 impl NetLaunchParams {
+    /// Room codes go into the signaling room name: keep them to a safe,
+    /// case-insensitive alphabet. Empty = the public room.
+    pub fn set_room(&mut self, val: &str) {
+        let code: String = val.chars().filter(|c| c.is_ascii_alphanumeric()).take(16).collect::<String>().to_ascii_uppercase();
+        self.room = (!code.is_empty()).then_some(code);
+    }
+
     /// Apply one `key=value` pair (already URL-decoded).
     fn apply(&mut self, key: &str, val: &str) {
         match key {
-            "room" => {
-                // Room codes go into the signaling room name: keep them
-                // to a safe, case-insensitive alphabet.
-                let code: String = val
-                    .chars()
-                    .filter(|c| c.is_ascii_alphanumeric())
-                    .take(16)
-                    .collect::<String>()
-                    .to_ascii_uppercase();
-                if !code.is_empty() {
-                    self.room = Some(code);
-                }
-            }
+            "room" => self.set_room(val),
             "join" => self.join = matches!(val, "1" | "true" | "yes"),
             "humans" => self.humans = val.parse().ok().map(|n: usize| n.clamp(1, MAX_PLAYERS)),
             "ai" => self.ai = val.parse().ok().map(|n: usize| n.min(MAX_PLAYERS - 1)),
@@ -210,27 +164,14 @@ impl NetLaunchParams {
     }
 }
 
-/// Signaling room path for a lobby. Private rooms are namespaced by
-/// their code; the public bucket is keyed by the humans/AI mix only.
-pub fn room_path(room: Option<&str>, humans: usize, ai: usize, heist: bool) -> String {
-    // Heist players only ever meet other heist players.
-    // Peers must agree on the arena layout, so it's part of the key.
-    let mode = if heist {
-        "-heist"
-    } else if crate::physics::arena_pref_canon() {
-        "-canon"
-    } else {
-        ""
-    };
-    // Likewise the steering model (Inertial, the default, keeps the old key).
-    let steer = match crate::ship::steering_key() {
-        0 => "-sd",
-        1 => "-sc",
-        _ => "",
-    };
+/// Signaling room: just the room code. Mode, AI count, arena and steering
+/// are the host's choice, sent with the start, so nobody has to match
+/// settings to meet. The number is the lobby protocol's generation.
+pub fn room_path(room: Option<&str>, host_mode: bool) -> String {
+    let kind = if host_mode { "-host" } else { "" };
     match room {
-        Some(code) => format!("starcon-r{code}-h{humans}-a{ai}{mode}{steer}"),
-        None => format!("starcon-h{humans}-a{ai}{mode}{steer}"),
+        Some(code) => format!("starcon-lobby1{kind}-r{code}"),
+        None => format!("starcon-lobby1{kind}"),
     }
 }
 
@@ -284,6 +225,33 @@ fn next_turn_account() -> Option<(&'static str, &'static str)> {
 thread_local! {
     static FETCHED_TURN: std::cell::RefCell<Option<(Vec<String>, String, String)>> =
         const { std::cell::RefCell::new(None) };
+    /// `Date.now()` of the last fetch, and whether it is still running.
+    static TURN_FETCH: std::cell::Cell<(f64, bool)> = const { std::cell::Cell::new((0.0, false)) };
+}
+
+/// Relay logins last 6 h; get a new one when ours is older than an hour
+/// (or never came).
+#[cfg(target_arch = "wasm32")]
+pub fn refresh_relay(signal: &SignalingOverride, ice: &IceOverride) {
+    let (at, busy) = TURN_FETCH.with(|t| t.get());
+    let old = js_sys::Date::now() - at > 3_600_000.0;
+    if ice.turn_url.is_none() && !busy && (old || fetched_turn().is_none()) {
+        prefetch_turn(&pick_signaling_url(signal));
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub fn refresh_relay(_: &SignalingOverride, _: &IceOverride) {}
+
+/// No relay login is on its way.
+#[cfg(target_arch = "wasm32")]
+pub fn relay_settled(ice: &IceOverride) -> bool {
+    ice.turn_url.is_some() || !TURN_FETCH.with(|t| t.get()).1
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub fn relay_settled(_: &IceOverride) -> bool {
+    true
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -306,6 +274,7 @@ fn prefetch_turn(signal_base: &str) {
         .replacen("wss://", "https://", 1)
         .replacen("ws://", "http://", 1);
     let url = format!("{}/turn", http.trim_end_matches('/'));
+    TURN_FETCH.with(|t| t.set((js_sys::Date::now(), true)));
     wasm_bindgen_futures::spawn_local(async move {
         let result: Result<(Vec<String>, String, String), String> = async {
             let window = web_sys::window().ok_or("no window")?;
@@ -333,6 +302,7 @@ fn prefetch_turn(signal_base: &str) {
             Ok((urls, user, cred))
         }
         .await;
+        TURN_FETCH.with(|t| t.set((t.get().0, false)));
         match result {
             Ok(t) => {
                 info!("netplay: Cloudflare TURN ready: {:?}", t.0);
@@ -357,7 +327,10 @@ fn prefetch_turn(signal_base: &str) {
 /// Overrides (URL query params): `?stun=` adds a STUN server (or
 /// `none`); `?turn=`/`?turn_user=`/`?turn_cred=` swap the relay (e.g.
 /// for a self-hosted coturn).
-fn build_ice_config(over: &IceOverride) -> RtcIceServerConfig {
+///
+/// `backup` skips the Cloudflare relay (used on every second retry).
+/// Also returns the relay's name for the lobby screen.
+fn build_ice_config(over: &IceOverride, backup: bool) -> (RtcIceServerConfig, &'static str) {
     let mut urls = Vec::new();
     // STUN is opt-in only — see the non-trickle stall note above.
     match over.stun_url.as_deref() {
@@ -368,35 +341,23 @@ fn build_ice_config(over: &IceOverride) -> RtcIceServerConfig {
         // Relay disabled (LAN / single-machine testing): host candidates
         // only, plus any explicit STUN above. Our vendored matchbox sends
         // an empty ICE-server list when `urls` is empty.
-        return RtcIceServerConfig { urls, username: None, credential: None };
+        return (RtcIceServerConfig { urls, username: None, credential: None }, "none");
     }
     if let Some(turn) = &over.turn_url {
         urls.push(turn.clone());
-        RtcIceServerConfig {
-            urls,
-            username: over.turn_user.clone(),
-            credential: over.turn_cred.clone(),
-        }
-    } else if let Some((turn_urls, user, cred)) = fetched_turn() {
+        (RtcIceServerConfig { urls, username: over.turn_user.clone(), credential: over.turn_cred.clone() }, "custom")
+    } else if let Some((turn_urls, user, cred)) = fetched_turn().filter(|_| !backup) {
         // Short-lived Cloudflare TURN credentials minted by our signaling
         // Worker (`GET /turn`), fetched at startup.
         urls.extend(turn_urls);
-        RtcIceServerConfig {
-            urls,
-            username: Some(user),
-            credential: Some(cred),
-        }
+        (RtcIceServerConfig { urls, username: Some(user), credential: Some(cred) }, "Cloudflare")
     } else {
         // Fallback: a metered.ca account (rotated per launch on WASM).
         let (user, cred) = next_turn_account()
             .or_else(|| TURN_ACCOUNTS.first().copied())
             .unwrap_or(("", ""));
         urls.push(TURN_HOST.to_string());
-        RtcIceServerConfig {
-            urls,
-            username: Some(user.to_string()),
-            credential: Some(cred.to_string()),
-        }
+        (RtcIceServerConfig { urls, username: Some(user.to_string()), credential: Some(cred.to_string()) }, "backup")
     }
 }
 
@@ -502,448 +463,35 @@ fn capture_signal_override(
     }
 }
 
-/// Live lobby state. Owns the matchbox socket while we're in
-/// `AppState::LobbyOnline`; the socket is dropped on OnExit so
-/// the WebRTC channels are released.
-///
-/// `target_humans` + `target_ai` are pickers — the user adjusts
-/// them via the setup UI before pressing "Find Match", at which
-/// point the lobby opens a matchbox socket and waits for
-/// `target_humans` peers. AI slots are filled in locally on
-/// every peer when the match starts; since they're driven by
-/// deterministic state-only inputs, no GGRS handles are needed.
-#[derive(Resource)]
-pub struct LobbyState {
-    pub status: LobbyStatus,
-    /// Last known connected-peer count, including the local
-    /// player. Updated by `update_lobby` so the UI can render
-    /// "Waiting for players: 2/3".
-    pub connected: usize,
-    /// Number of human slots in this match (1..=4). The lobby
-    /// waits for this many peers (including ourselves).
-    pub target_humans: usize,
-    /// Number of AI slots in this match. Total ship count =
-    /// target_humans + target_ai, capped at MAX_PLAYERS.
-    pub target_ai: usize,
-}
-
-impl Default for LobbyState {
-    fn default() -> Self {
-        Self {
-            status: LobbyStatus::Setup,
-            connected: 0,
-            target_humans: 2,
-            target_ai: 0,
-        }
-    }
-}
-
-impl LobbyState {
-    pub fn total_slots(&self) -> usize {
-        (self.target_humans + self.target_ai).min(MAX_PLAYERS)
-    }
-}
-
-#[derive(Default, Clone, Copy, Debug, PartialEq, Eq)]
-pub enum LobbyStatus {
-    /// Pre-connection: pickers visible, user choosing the
-    /// match size + AI mix.
-    #[default]
-    Setup,
-    /// Opening the WebSocket to the signaling server.
-    Connecting,
-    /// Connected to the signaling server; waiting for the room
-    /// to fill up to `target_humans`.
-    WaitingForPeers,
-    /// All peers connected; handing off to GGRS. Transitional —
-    /// the next tick should bring us into InMatch.
-    SessionReady,
-    /// Something went wrong (socket disconnected, server
-    /// rejected the join). UI shows the message; user can back
-    /// out to the main menu.
-    Failed(&'static str),
-}
-
-/// Marker on the lobby-screen UI tree so OnExit can despawn it
-/// with one recursive call.
-#[derive(Component)]
-struct LobbyUi;
-
-/// Marker on the status-text node — updated each tick by
-/// `update_lobby_ui` so the player sees "Connecting…",
-/// "Waiting 2/4", etc.
-#[derive(Component)]
-struct LobbyStatusText;
-
-/// Marker on the text node that shows "Humans: N" — updated
-/// when the picker buttons mutate `LobbyState.target_humans`.
-#[derive(Component)]
-struct HumansCountText;
-
-/// Marker on the text node that shows "AI: N".
-#[derive(Component)]
-struct AiCountText;
-
-/// Marker on the entire setup-pickers sub-tree (the picker
-/// rows + the "Find Match" button). Hidden when status leaves
-/// Setup so the post-setup status text isn't occluded.
-#[derive(Component)]
-struct LobbySetupPanel;
-
-/// Per-button discriminator for the in-lobby setup controls.
-#[derive(Component, Clone, Copy)]
-enum SetupAction {
-    HumansDec,
-    HumansInc,
-    AiDec,
-    AiInc,
-    FindMatch,
-}
-
 pub struct NetplayPlugin;
 
 impl Plugin for NetplayPlugin {
     fn build(&self, app: &mut App) {
-        // GGRS rollback is gone — see `NETCODE_REFACTOR.md`. Gameplay
-        // now ticks on plain `FixedUpdate`, and the
-        // `netcode::NetSocket` host/guest path syncs state instead of
-        // re-simulating from a shared deterministic seed. The matchbox
-        // socket setup + lobby UI stay; everything that's downstream
-        // of "are we connected to a peer?" is unchanged.
         app.init_resource::<LobbyRequest>()
-            .init_resource::<LobbyState>()
             .init_resource::<SignalingOverride>()
             .init_resource::<IceOverride>()
             .init_resource::<NetLaunchParams>()
             .add_systems(Startup, capture_signal_override)
-            .add_systems(
-                Update,
-                auto_join_from_menu.run_if(in_state(AppState::MainMenu)),
-            )
-            .add_systems(
-                OnEnter(AppState::LobbyOnline),
-                (reset_lobby, spawn_lobby_ui, auto_find_match).chain(),
-            )
-            .add_systems(OnExit(AppState::LobbyOnline), despawn_lobby_ui)
-            // The matchbox socket has to outlive `LobbyOnline` —
-            // `take_channel(0)` hands us a `WebRtcChannel` whose
-            // underlying WebRTC peer connection is owned by the
-            // `MatchboxSocket` runtime. Dropping the socket tears
-            // down that runtime and the channel goes Disconnected,
-            // which panics the next `channel.send()` call. So we
-            // hold onto the socket through `InMatch` and only drop
-            // it on the way back to `MainMenu`.
+            .add_systems(Update, auto_join_from_menu.run_if(in_state(AppState::MainMenu)))
+            // The socket must outlive the lobby: the match's channel dies
+            // with it. It is dropped on the way back to the menu.
             .add_systems(OnEnter(AppState::MainMenu), drop_socket)
-            .add_systems(
-                Update,
-                (
-                    handle_setup_buttons,
-                    update_lobby,
-                    update_lobby_ui,
-                    update_setup_visibility,
-                    lobby_back_to_menu,
-                )
-                    .run_if(in_state(AppState::LobbyOnline)),
-            )
-            ;
-        // `read_local_inputs` + `net_inputs_bridge` (the old GGRS
-        // input pipeline) are now dead code under the new netcode.
-        // Guest input forwarding goes through `netcode::NetMessage::
-        // Input` instead; host reads its own keyboard via the
-        // existing `gather_slot_inputs` local-handle path.
+            .add_plugins(crate::netlobby::NetLobbyPlugin);
     }
 }
 
-/// On entry to LobbyOnline: blow away any prior connection
-/// state, start fresh in Setup. Status defaults to Setup so
-/// the setup UI is visible.
-fn reset_lobby(mut state: ResMut<LobbyState>) {
-    state.status = LobbyStatus::Setup;
-    state.connected = 0;
-}
-
-fn spawn_lobby_ui(mut commands: Commands, state: Res<LobbyState>, fonts: Res<crate::ui_theme::UiFonts>, lobby_req: Res<LobbyRequest>) {
-    use crate::ui_theme as th;
-    commands
-        .spawn((
-            LobbyUi,
-            Node {
-                position_type: PositionType::Absolute,
-                top: Val::Px(0.0),
-                left: Val::Px(0.0),
-                width: Val::Percent(100.0),
-                height: Val::Percent(100.0),
-                flex_direction: FlexDirection::Column,
-                justify_content: JustifyContent::Center,
-                align_items: AlignItems::Center,
-                row_gap: Val::Px(16.0),
-                ..default()
-            },
-            BackgroundColor(th::SCREEN_BG),
-        ))
-        .with_children(|root| {
-            root.spawn((
-                Text::new("ONLINE"),
-                fonts.display(44.0),
-                TextColor(th::TEXT),
-                TextShadow { offset: Vec2::new(0.0, 3.0), color: Color::srgba(0.0, 0.35, 0.6, 0.8) },
-            ));
-            root.spawn((
-                Text::new(if lobby_req.heist {
-                    "CO-OP HEIST  -  EVERYONE VS THE STATION"
-                } else if lobby_req.melee {
-                    "FLEET MELEE"
-                } else {
-                    "QUICK MATCH  -  ROLLBACK NETCODE"
-                }),
-                fonts.display_light(12.0),
-                TextColor(th::player_color(2)),
-            ));
-
-            // --- Setup panel (visible while in Setup status) ---
-            root.spawn((
-                LobbySetupPanel,
-                Node {
-                    flex_direction: FlexDirection::Column,
-                    align_items: AlignItems::Center,
-                    row_gap: Val::Px(14.0),
-                    margin: UiRect::vertical(Val::Px(12.0)),
-                    padding: UiRect::all(Val::Px(22.0)),
-                    border: UiRect::top(Val::Px(3.0)),
-                    border_radius: BorderRadius::all(Val::Px(10.0)),
-                    ..default()
-                },
-                BackgroundColor(th::PANEL),
-                BorderColor::all(th::player_color(2)),
-            ))
-            .with_children(|panel| {
-                spawn_picker_row(
-                    panel,
-                    "Humans",
-                    state.target_humans,
-                    SetupAction::HumansDec,
-                    SetupAction::HumansInc,
-                    PickerKind::Humans,
-                );
-                spawn_picker_row(
-                    panel,
-                    "AI opponents",
-                    state.target_ai,
-                    SetupAction::AiDec,
-                    SetupAction::AiInc,
-                    PickerKind::Ai,
-                );
-                spawn_setup_button(panel, SetupAction::FindMatch, "Find Match");
-                panel.spawn((
-                    Text::new(
-                        "Both peers must pick the same combination AND use the\n\
-                         same signaling server (default: ws://localhost:3536).\n\
-                         Override via ?signal=ws://your.server in the URL.",
-                    ),
-                    fonts.body(13.0),
-                    TextColor(th::TEXT_FAINT),
-                    Node {
-                        margin: UiRect::top(Val::Px(8.0)),
-                        ..default()
-                    },
-                ));
-            });
-
-            // --- Status text (visible once Setup is finished) ---
-            root.spawn((
-                LobbyStatusText,
-                Text::new(""),
-                fonts.bold(22.0),
-                TextColor(th::TEXT),
-                th::Pulse { speed: 2.5, min: 0.55 },
-            ));
-
-            root.spawn((
-                Text::new("[Esc] back to menu"),
-                TextFont::from_font_size(14.0),
-                TextColor(Color::srgba(0.55, 0.62, 0.75, 0.75)),
-                Node {
-                    margin: UiRect::top(Val::Px(24.0)),
-                    ..default()
-                },
-            ));
-        });
-}
-
-#[derive(Copy, Clone)]
-enum PickerKind {
-    Humans,
-    Ai,
-}
-
-fn spawn_picker_row(
-    parent: &mut ChildSpawnerCommands,
-    label: &str,
-    initial: usize,
-    dec: SetupAction,
-    inc: SetupAction,
-    kind: PickerKind,
-) {
-    parent
-        .spawn(Node {
-            flex_direction: FlexDirection::Row,
-            align_items: AlignItems::Center,
-            column_gap: Val::Px(12.0),
-            ..default()
-        })
-        .with_children(|row| {
-            row.spawn((
-                Text::new(format!("{label}:")),
-                TextFont::from_font_size(20.0),
-                TextColor(Color::srgba(0.85, 0.90, 1.0, 0.95)),
-                Node {
-                    width: Val::Px(160.0),
-                    ..default()
-                },
-            ));
-            spawn_setup_button(row, dec, "-");
-            // The counter cell is wide enough that single-digit
-            // values don't jump around as they change.
-            let mut counter = row.spawn((
-                Text::new(format!("{}", initial)),
-                TextFont::from_font_size(22.0),
-                TextColor(Color::srgba(1.0, 1.0, 1.0, 0.95)),
-                Node {
-                    width: Val::Px(36.0),
-                    justify_content: JustifyContent::Center,
-                    ..default()
-                },
-            ));
-            match kind {
-                PickerKind::Humans => {
-                    counter.insert(HumansCountText);
-                }
-                PickerKind::Ai => {
-                    counter.insert(AiCountText);
-                }
-            }
-            spawn_setup_button(row, inc, "+");
-        });
-}
-
-fn spawn_setup_button(parent: &mut ChildSpawnerCommands, action: SetupAction, label: &str) {
-    parent
-        .spawn((
-            crate::ui_theme::glow_button_bundle(
-                crate::ui_theme::GlowButton::new(if matches!(action, SetupAction::FindMatch) {
-                    crate::ui_theme::AMBER
-                } else {
-                    crate::ui_theme::ACCENT
-                }),
-                Node {
-                    min_width: Val::Px(if matches!(action, SetupAction::FindMatch) { 200.0 } else { 44.0 }),
-                    height: Val::Px(40.0),
-                    padding: UiRect::horizontal(Val::Px(12.0)),
-                    justify_content: JustifyContent::Center,
-                    align_items: AlignItems::Center,
-                    border: UiRect::all(Val::Px(1.5)),
-                    border_radius: BorderRadius::all(Val::Px(6.0)),
-                    ..default()
-                },
-            ),
-            action,
-        ))
-        .with_children(|btn| {
-            btn.spawn((
-                Text::new(label.to_string()),
-                TextFont::from_font_size(20.0),
-                TextColor(Color::srgba(1.0, 1.0, 1.0, 0.95)),
-            ));
-        });
-}
-
-fn despawn_lobby_ui(mut commands: Commands, q: Query<Entity, With<LobbyUi>>) {
-    for e in &q {
-        if let Ok(mut ec) = commands.get_entity(e) {
-            ec.try_despawn();
-        }
-    }
-}
-
-/// Handle clicks on the setup-screen pickers + "Find Match"
-/// button. The pickers mutate `LobbyState.target_humans` /
-/// `target_ai` with sensible bounds; Find Match opens the
-/// matchbox socket on the variant-specific room URL.
-fn handle_setup_buttons(
-    mut commands: Commands,
-    mut state: ResMut<LobbyState>,
-    signal_override: Res<SignalingOverride>,
-    ice_override: Res<IceOverride>,
-    launch: Res<NetLaunchParams>,
-    lobby_req: Res<LobbyRequest>,
-    interactions: Query<(&Interaction, &SetupAction), Changed<Interaction>>,
-) {
-    for (interaction, action) in &interactions {
-        if !matches!(interaction, Interaction::Pressed) {
-            continue;
-        }
-        // Picker bounds: at least 1 human, total ≤ MAX_PLAYERS,
-        // AI ≥ 0. Adjustments respect both axes.
-        match action {
-            SetupAction::HumansDec => {
-                if state.target_humans > 1 {
-                    state.target_humans -= 1;
-                }
-            }
-            SetupAction::HumansInc => {
-                if state.target_humans + state.target_ai < MAX_PLAYERS {
-                    state.target_humans += 1;
-                }
-            }
-            SetupAction::AiDec => {
-                if state.target_ai > 0 {
-                    state.target_ai -= 1;
-                }
-            }
-            SetupAction::AiInc => {
-                // The heist is humans against the station: no AI slots.
-                if !lobby_req.heist && state.target_humans + state.target_ai < MAX_PLAYERS {
-                    state.target_ai += 1;
-                }
-            }
-            SetupAction::FindMatch => {
-                open_socket(&mut commands, &mut state, &signal_override, &ice_override, &launch, lobby_req.heist);
-            }
-        }
-    }
-}
-
-/// Open the matchbox socket for the lobby's current humans/AI picks.
-///
-/// The room path encodes the room code (if any) plus BOTH human and AI
-/// counts, so only peers who picked the same combination meet. `?next=N`
-/// is the human count — matchbox waits for N peers in the room before
-/// connecting them. The base URL comes from `SignalingOverride` (the
-/// browser's `?signal=`) or the compiled-in `SIGNALING_URL`.
-///
-/// Two channels: 0 unreliable (inputs + snapshots: high volume, latency
-/// sensitive, drop tolerant), 1 reliable+ordered (lobby/session events
-/// that must arrive exactly once).
-fn open_socket(
-    commands: &mut Commands,
-    state: &mut LobbyState,
-    signal_override: &SignalingOverride,
-    ice_override: &IceOverride,
+/// Open the matchbox socket on this room. Two channels: 0 unreliable (the
+/// match: high volume, latency sensitive), 1 reliable and ordered (the
+/// lobby). Also returns the relay's name.
+pub fn open_room(
+    signal: &SignalingOverride,
+    ice: &IceOverride,
     launch: &NetLaunchParams,
-    heist: bool,
-) {
-    if heist {
-        state.target_ai = 0;
-    }
-    let base = pick_signaling_url(signal_override);
-    let url = format!(
-        "{}/{}?next={}",
-        base,
-        room_path(launch.room.as_deref(), state.target_humans, state.target_ai, heist),
-        state.target_humans
-    );
-    info!("netplay: opening matchbox socket → {}", url);
-    let ice = build_ice_config(ice_override);
+    backup_relay: bool,
+) -> (MatchboxSocket, &'static str) {
+    let url = format!("{}/{}", pick_signaling_url(signal), room_path(launch.room.as_deref(), launch.host_mode));
+    info!("netplay: opening matchbox socket → {url}");
+    let (ice, relay) = build_ice_config(ice, backup_relay);
     info!("netplay: ICE servers: {:?}", ice.urls);
     let socket = MatchboxSocket::from(
         WebRtcSocketBuilder::new(url)
@@ -951,392 +499,177 @@ fn open_socket(
             .add_channel(ChannelConfig::unreliable())
             .add_channel(ChannelConfig::reliable()),
     );
-    commands.insert_resource(socket);
-    state.status = LobbyStatus::Connecting;
-    state.connected = 0;
+    (socket, relay)
 }
 
-/// `?join=1`: once the game reaches the main menu, jump straight into the
-/// online lobby (once per page load).
+/// `?join=1` (once per page load) or a match that fell apart before it
+/// began: from the main menu straight into the lobby.
 fn auto_join_from_menu(
     launch: Res<NetLaunchParams>,
     mut req: ResMut<LobbyRequest>,
     mut next: ResMut<NextState<AppState>>,
 ) {
-    // `launch.join` stays set until `auto_find_match` consumes it on
-    // entering the lobby, so this fires once per page load.
-    if !launch.join {
+    if launch.join {
+        req.melee = launch.melee;
+        req.heist = launch.heist;
+    } else if !req.rejoin {
         return;
     }
+    req.rejoin = false;
     req.requested = true;
-    req.melee = launch.melee;
-    req.heist = launch.heist;
     next.set(AppState::LobbyOnline);
 }
 
-/// `?join=1`: on entering the lobby, apply the URL's humans/AI picks and
-/// press "Find Match" automatically. Consumes the flag so backing out to
-/// the lobby later doesn't re-trigger it.
-fn auto_find_match(
+/// This player's own arena and steering, while a match uses the host's.
+#[derive(Resource)]
+struct OwnRules(bool, Option<crate::ship::AngularControl>);
+
+/// Back on the main menu: done with that socket and everything built on it.
+fn drop_socket(
     mut commands: Commands,
-    mut state: ResMut<LobbyState>,
-    mut launch: ResMut<NetLaunchParams>,
-    signal_override: Res<SignalingOverride>,
-    ice_override: Res<IceOverride>,
-    lobby_req: Res<LobbyRequest>,
+    own: Option<Res<OwnRules>>,
+    mut arena: ResMut<crate::physics::ArenaSetting>,
+    mut steering: ResMut<crate::ship::AngularControlOverride>,
 ) {
-    if !launch.join {
-        return;
-    }
-    launch.join = false;
-    if let Some(h) = launch.humans {
-        state.target_humans = h;
-    }
-    if let Some(a) = launch.ai {
-        state.target_ai = a.min(MAX_PLAYERS.saturating_sub(state.target_humans));
-    }
-    open_socket(&mut commands, &mut state, &signal_override, &ice_override, &launch, lobby_req.heist);
-}
-
-/// Show / hide the setup picker panel based on lobby status.
-/// In Setup we show pickers; once Find Match has been pressed
-/// (Connecting / Waiting / Ready / Failed) we hide them so the
-/// status text takes center stage.
-fn update_setup_visibility(
-    state: Res<LobbyState>,
-    mut panels: Query<&mut Visibility, With<LobbySetupPanel>>,
-) {
-    if !state.is_changed() {
-        return;
-    }
-    let target = if matches!(state.status, LobbyStatus::Setup | LobbyStatus::Failed(_)) {
-        Visibility::Inherited
-    } else {
-        Visibility::Hidden
-    };
-    for mut v in &mut panels {
-        if *v != target {
-            *v = target;
-        }
-    }
-}
-
-/// Drop the matchbox socket + all derived netcode resources when
-/// we land back on the main menu. We deliberately do NOT do this on
-/// `OnExit(LobbyOnline)` — the `NetSocket.channel` we extract from
-/// the socket via `take_channel(0)` keeps its WebRTC peer connection
-/// alive via the `MatchboxSocket` runtime, so dropping the socket
-/// while a match is running disconnects the channel and panics the
-/// next `channel.send()`. By the time we're back at `MainMenu` we're
-/// genuinely done with that peer connection, so the cleanup is safe.
-fn drop_socket(mut commands: Commands, mut state: ResMut<LobbyState>) {
     commands.remove_resource::<crate::netcode::NetSocket>();
-    // NetRole, LocalHandle and NetIdAllocator are `init_resource`'d at
-    // startup and read by always-on systems (`apply_player_input` takes
-    // `Res<LocalHandle>`; `role_is_authoritative` reads `NetRole`). A
-    // missing `Res` makes those systems silently skip — which is exactly
-    // how solo input broke. Reset to the Solo defaults instead of
-    // removing them.
+    commands.remove_resource::<crate::melee::RosterSync>();
+    commands.remove_resource::<crate::ship_select::OnlineSelect>();
+    // NetRole, LocalHandle and NetIdAllocator are read by always-on
+    // systems: reset them to the solo defaults instead of removing them.
     commands.insert_resource(crate::netcode::NetRole::Solo);
     commands.insert_resource(crate::netcode::LocalHandle(0));
     commands.insert_resource(crate::netcode::NetIdAllocator::default());
     commands.remove_resource::<MatchboxSocket>();
-    state.status = LobbyStatus::Setup;
-    state.connected = 0;
-}
-
-/// Each tick while in LobbyOnline:
-///   - In Setup status: no-op (waiting for the user to press
-///     Find Match). `handle_setup_buttons` owns that path.
-///   - Otherwise: drive the matchbox socket, count peers,
-///     and once we've reached `target_humans` build the GGRS
-///     session + apply the (humans + AI) slot config to
-///     `MatchConfig` so `spawn_match` knows what to spawn.
-fn update_lobby(
-    mut commands: Commands,
-    socket: Option<ResMut<MatchboxSocket>>,
-    mut state: ResMut<LobbyState>,
-    mut config: ResMut<crate::ship::MatchConfig>,
-    mut seed: ResMut<crate::rng::MatchSeed>,
-    mut next: ResMut<NextState<AppState>>,
-    lobby_req: Res<LobbyRequest>,
-    launch: Res<NetLaunchParams>,
-    mut team_builder: ResMut<crate::melee::TeamBuilder>,
-) {
-    if matches!(state.status, LobbyStatus::Setup) {
-        return;
-    }
-    let Some(mut socket) = socket else {
-        return;
-    };
-    // Pump WebRTC and log each peer state change so the browser
-    // console shows exactly how far a connection gets: a `CONNECTED`
-    // line means WebRTC (ICE) succeeded; if you only ever see
-    // "waiting" with no CONNECTED, the two peers never reached each
-    // other (different rooms, or NAT/firewall blocking even TURN).
-    for (peer, peer_state) in socket.update_peers() {
-        match peer_state {
-            PeerState::Connected => {
-                info!("netplay: peer {peer:?} CONNECTED");
-            }
-            PeerState::Disconnected => {
-                info!("netplay: peer {peer:?} disconnected");
-            }
-        }
-    }
-    let remote_count = socket.connected_peers().count();
-    let total = remote_count + 1; // +1 for the local player
-    let humans = state.target_humans;
-    if total != state.connected {
-        info!("netplay: players {total}/{humans} connected");
-    }
-    state.connected = total;
-
-    state.status = match state.status {
-        LobbyStatus::Failed(msg) => LobbyStatus::Failed(msg),
-        _ if total >= humans => LobbyStatus::SessionReady,
-        _ if total >= 1 => LobbyStatus::WaitingForPeers,
-        _ => LobbyStatus::Connecting,
-    };
-
-    if !matches!(state.status, LobbyStatus::SessionReady) {
-        return;
-    }
-
-    // Build a deterministic player list — sorted by PeerId so
-    // every machine assigns the same handle (0..=humans-1) to
-    // the same physical player. Can't use `socket.players()`
-    // because its return type is the ggrs 0.11 `PlayerType` and
-    // our bevy_ggrs needs the 0.12 type.
-    let Some(our_id) = socket.id() else {
-        return;
-    };
-    let mut peer_ids: Vec<PeerId> = socket
-        .connected_peers()
-        .chain(std::iter::once(our_id))
-        .collect();
-    peer_ids.sort();
-
-    // Elect host / guest from the sorted PeerId list. Lower id = Host.
-    // Same answer on both peers because they both see the same sort.
-    let role = crate::netcode::elect_role(our_id, &peer_ids);
-    commands.insert_resource(role);
-    info!("netplay: role elected = {:?}", role);
-    // Reset the NetId allocator so id 1 is the first ship of the new
-    // match. Lives on the host; guests don't allocate but resetting
-    // is harmless and keeps the resource consistent.
-    commands.insert_resource(crate::netcode::NetIdAllocator::default());
-
-    if peer_ids.len() < humans {
-        return;
-    }
-
-    // Local-handle = position of `our_id` in the sorted PeerId list.
-    // Host is index 0; guest is 1+.
-    let local_handle: usize = peer_ids
-        .iter()
-        .position(|&p| p == our_id)
-        .unwrap_or(0);
-
-    // Channel 0 used to go to GGRS; now it's the host/guest
-    // `NetMessage` path. Cache the remote peer list alongside the
-    // channel because `WebRtcChannel` doesn't expose connected
-    // peers directly.
-    let remote_peers: Vec<PeerId> = peer_ids
-        .iter()
-        .copied()
-        .filter(|id| *id != our_id)
-        .collect();
-    let net_channel = match socket.take_channel(0) {
-        Ok(c) => c,
-        Err(e) => {
-            warn!("netplay: take_channel(0) failed: {e:?}");
-            state.status = LobbyStatus::Failed("matchbox channel unavailable");
-            return;
-        }
-    };
-    if launch.netsim.enabled() {
-        info!("netplay: network simulator ON: {:?}", launch.netsim);
-    }
-    let rollback_mode = !launch.host_mode;
-    commands.insert_resource(crate::rollnet::OnlineMatch);
-    if rollback_mode {
-        // Rollback: every peer simulates everything (role Solo); only
-        // inputs cross the wire, via a GGRS session per match.
-        commands.insert_resource(crate::rollnet::RollChannel {
-            channel: std::sync::Arc::new(std::sync::Mutex::new(crate::rollnet::Mux::new(net_channel))),
-            peers: peer_ids[..humans].to_vec(),
-            local_handle,
-            netsim: launch.netsim,
-            epoch: 0,
-        });
-        commands.insert_resource(crate::netcode::NetRole::Solo);
-        let _ = remote_peers;
-    } else {
-        commands.insert_resource(crate::netcode::NetSocket::new(
-            net_channel,
-            remote_peers,
-            peer_ids.clone(),
-            launch.netsim,
-        ));
-    }
-    // Channel 1 (the reliable one) stays in the socket for now. The
-    // lobby-vote re-routing in step 5 of NETCODE_REFACTOR.md will
-    // take it via `socket.take_channel(1)` when it's wired up.
-    // Important: do NOT take-and-drop it here just to claim ownership —
-    // the dropped WebRtcChannel takes its tx + rx with it, and the
-    // matchbox message loop closes the per-channel sender side when
-    // it sees the receiver gone, which can cascade into the channel 0
-    // outbound queue going Disconnected mid-match.
-    commands.insert_resource(crate::netcode::LocalHandle(local_handle));
-
-    // Apply the chosen humans/AI mix to MatchConfig so
-    // `spawn_match` knows what to spawn. Human slots take the
-    // lowest indices (so peer 0..humans map to slots 0..humans),
-    // then AI slots fill the rest.
-    use crate::ship::{PlayerKind, ShipClass, SlotConfig};
-    let ai_count = if lobby_req.heist { 0 } else { state.target_ai.min(MAX_PLAYERS.saturating_sub(humans)) };
-    config.heist = lobby_req.heist;
-    if lobby_req.heist {
-        config.boss = false;
-        config.invuln = false;
-    }
-    let class_palette = [
-        ShipClass::Earcr,
-        ShipClass::Spael,
-        ShipClass::Yehte,
-        ShipClass::Chmav,
-    ];
-    let mut slots = Vec::with_capacity(humans + ai_count);
-    for i in 0..humans {
-        slots.push(SlotConfig {
-            fleet: vec![class_palette[i.min(3)]],
-            kind: PlayerKind::Remote,
-        });
-    }
-    if let Some(slot) = slots.get_mut(local_handle) {
-        slot.kind = PlayerKind::Human;
-    }
-    for i in 0..ai_count {
-        slots.push(SlotConfig {
-            fleet: vec![class_palette[(humans + i).min(3)]],
-            kind: PlayerKind::Ai,
-        });
-    }
-    config.slots = slots;
-
-    // Per-match seed still derives from the sorted PeerId list —
-    // host + guest both compute the same `GameRng` start so any
-    // single-machine RNG draws (planet quadrant, asteroid spawns)
-    // come out identical on both sides without explicit sync.
-    {
-        use std::hash::{BuildHasher, Hash, Hasher};
-        let mut hasher = bevy::platform::hash::FixedHasher::default().build_hasher();
-        peer_ids.hash(&mut hasher);
-        seed.0 = hasher.finish();
-    }
-
-    info!(
-        "netplay: session up — role = {:?}, {} humans + {} AI, local handle = {}, seed = {:#x}, mode = {}",
-        role,
-        humans,
-        ai_count,
-        local_handle,
-        seed.0,
-        if rollback_mode { "rollback" } else { "host" }
-    );
-    // Online melee: build the local fleet first, then exchange rosters
-    // (online_roster_exchange) before entering the match. Plain online
-    // goes straight in with the default one-ship-per-slot config.
-    config.melee = false;
-    if lobby_req.melee {
-        team_builder.begin_online(local_handle);
-        next.set(AppState::TeamSelect);
-    } else if rollback_mode {
-        // Everyone picks a ship on the selector (blind pick, exchanged
-        // as control packets) before the match starts.
-        commands.insert_resource(crate::ship_select::OnlineSelect { local: local_handle });
-        commands.insert_resource(crate::melee::RosterSync { local: local_handle, ..default() });
-        next.set(AppState::ShipSelect);
-    } else {
-        next.set(AppState::InMatch);
+    if let Some(own) = own {
+        arena.bypass_change_detection().canon = own.0;
+        steering.0 = own.1;
+        commands.remove_resource::<OwnRules>();
     }
 }
 
-// `read_local_inputs` + `net_inputs_bridge` removed — the GGRS
-// input pipeline they fed is gone. Guest input forwarding lives
-// in `netcode::NetMessage::Input` now; host reads its own keyboard
-// via the existing `gather_slot_inputs` local-handle path.
+/// Everything needed to turn an agreed [`Plan`](crate::netlobby::Plan)
+/// into a match.
+#[derive(bevy::ecs::system::SystemParam)]
+pub struct Handoff<'w> {
+    config: ResMut<'w, crate::ship::MatchConfig>,
+    seed: ResMut<'w, crate::rng::MatchSeed>,
+    pub next: ResMut<'w, NextState<AppState>>,
+    pub launch: ResMut<'w, NetLaunchParams>,
+    team_builder: ResMut<'w, crate::melee::TeamBuilder>,
+    arena: ResMut<'w, crate::physics::ArenaSetting>,
+    steering: ResMut<'w, crate::ship::AngularControlOverride>,
+}
 
-/// Render the current lobby status + picker counts into their
-/// respective text nodes. Pulled out from `update_lobby` so the
-/// text update is idempotent w.r.t. state transitions.
-fn update_lobby_ui(
-    state: Res<LobbyState>,
-    mut status_q: Query<
-        &mut Text,
-        (
-            With<LobbyStatusText>,
-            Without<HumansCountText>,
-            Without<AiCountText>,
-        ),
-    >,
-    mut humans_q: Query<
-        &mut Text,
-        (
-            With<HumansCountText>,
-            Without<LobbyStatusText>,
-            Without<AiCountText>,
-        ),
-    >,
-    mut ai_q: Query<
-        &mut Text,
-        (
-            With<AiCountText>,
-            Without<LobbyStatusText>,
-            Without<HumansCountText>,
-        ),
-    >,
-) {
-    if !state.is_changed() {
-        return;
+impl Handoff<'_> {
+    /// Our arena (canon?) and steering, for a match we host.
+    pub fn my_rules(&self) -> (bool, u8) {
+        (self.arena.canon, crate::ship::steering_key())
     }
-    for mut text in &mut humans_q {
-        text.0 = format!("{}", state.target_humans);
-    }
-    for mut text in &mut ai_q {
-        text.0 = format!("{}", state.target_ai);
-    }
-    let humans = state.target_humans;
-    for mut text in &mut status_q {
-        text.0 = match state.status {
-            LobbyStatus::Setup => String::new(),
-            LobbyStatus::Connecting => "Connecting to signaling server...".to_string(),
-            LobbyStatus::WaitingForPeers => format!(
-                "Waiting for players: {}/{}",
-                state.connected, humans
-            ),
-            LobbyStatus::SessionReady => format!(
-                "All {} humans connected — starting match.",
-                humans
-            ),
-            LobbyStatus::Failed(msg) => format!("Connection failed: {}", msg),
+
+    /// Set up the match. Every member runs this with the same `plan`.
+    pub fn begin(
+        &mut self,
+        commands: &mut Commands,
+        socket: &mut MatchboxSocket,
+        plan: &crate::netlobby::Plan,
+        names: Vec<String>,
+        our_id: PeerId,
+    ) -> Result<(), &'static str> {
+        use crate::ship::{AngularControl, PlayerKind, ShipClass, SlotConfig};
+        let peer_ids = plan.members.clone();
+        let humans = peer_ids.len();
+        let (melee, heist) = (plan.mode == 1, plan.mode == 2);
+        let local_handle = peer_ids.iter().position(|p| *p == our_id).ok_or("not in the match")?;
+        let net_channel = socket.take_channel(0).map_err(|_| "no match channel")?;
+        let rollback_mode = !self.launch.host_mode;
+
+        // The host's arena and steering, for this match only: skipping
+        // change detection keeps the arena out of the saved settings.
+        commands.insert_resource(OwnRules(self.arena.canon, self.steering.0));
+        self.arena.bypass_change_detection().canon = plan.canon_arena;
+        self.steering.0 = match plan.steering {
+            0 => None,
+            1 => Some(AngularControl::Classic),
+            _ => Some(AngularControl::Inertial),
         };
+
+        if self.launch.netsim.enabled() {
+            info!("netplay: network simulator ON: {:?}", self.launch.netsim);
+        }
+        let role = crate::netcode::elect_role(our_id, &peer_ids);
+        commands.insert_resource(crate::netcode::NetIdAllocator::default());
+        commands.insert_resource(crate::rollnet::OnlineMatch);
+        if rollback_mode {
+            // Every peer simulates everything (role Solo); only inputs
+            // cross the wire, via a GGRS session per match.
+            commands.insert_resource(crate::rollnet::RollChannel {
+                channel: std::sync::Arc::new(std::sync::Mutex::new(crate::rollnet::Mux::new(net_channel))),
+                peers: peer_ids.clone(),
+                names,
+                local_handle,
+                netsim: self.launch.netsim,
+                epoch: 0,
+            });
+            commands.insert_resource(crate::netcode::NetRole::Solo);
+        } else {
+            let remotes = peer_ids.iter().copied().filter(|p| *p != our_id).collect();
+            commands.insert_resource(role);
+            commands.insert_resource(crate::netcode::NetSocket::new(net_channel, remotes, peer_ids.clone(), self.launch.netsim));
+        }
+        commands.insert_resource(crate::netcode::LocalHandle(local_handle));
+
+        // Humans take the lowest slots (peer i = slot i), AI the rest.
+        let ai_count = if heist { 0 } else { (plan.ai as usize).min(MAX_PLAYERS.saturating_sub(humans)) };
+        let config = &mut *self.config;
+        config.boss = false;
+        config.heist = heist;
+        if heist {
+            config.invuln = false;
+        }
+        let palette = [ShipClass::Earcr, ShipClass::Spael, ShipClass::Yehte, ShipClass::Chmav];
+        config.slots = (0..humans + ai_count)
+            .map(|i| SlotConfig {
+                fleet: vec![palette[i.min(3)]],
+                kind: if i == local_handle {
+                    PlayerKind::Human
+                } else if i < humans {
+                    PlayerKind::Remote
+                } else {
+                    PlayerKind::Ai
+                },
+            })
+            .collect();
+
+        // Same members, same plan: same seed everywhere.
+        {
+            use std::hash::{BuildHasher, Hash, Hasher};
+            let mut hasher = bevy::platform::hash::FixedHasher::default().build_hasher();
+            peer_ids.hash(&mut hasher);
+            plan.id.hash(&mut hasher);
+            self.seed.0 = hasher.finish();
+        }
+        info!(
+            "netplay: session up — role = {:?}, {} humans + {} AI, local handle = {}, seed = {:#x}, mode = {}",
+            role,
+            humans,
+            ai_count,
+            local_handle,
+            self.seed.0,
+            if rollback_mode { "rollback" } else { "host" }
+        );
+        // Fleet melee builds fleets first, everything else picks one ship;
+        // both are exchanged before the match starts.
+        config.melee = false;
+        if melee {
+            self.team_builder.begin_online(local_handle);
+            self.next.set(AppState::TeamSelect);
+        } else if rollback_mode {
+            commands.insert_resource(crate::ship_select::OnlineSelect { local: local_handle });
+            commands.insert_resource(crate::melee::RosterSync { local: local_handle, ..default() });
+            self.next.set(AppState::ShipSelect);
+        } else {
+            self.next.set(AppState::InMatch);
+        }
+        Ok(())
     }
 }
-
-/// Escape backs out to the main menu — useful when the room is
-/// empty and the player doesn't want to wait.
-fn lobby_back_to_menu(
-    keys: Res<ButtonInput<KeyCode>>,
-    mut next: ResMut<NextState<AppState>>,
-) {
-    if keys.just_pressed(KeyCode::Escape) {
-        next.set(AppState::MainMenu);
-    }
-}
-
-// `net_inputs_bridge` removed with the GGRS pipeline. Guest input
-// arrives via `netcode::drain_messages` and gets written into
-// `NetInputs.current[guest_slot]` from there.
-

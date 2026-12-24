@@ -207,6 +207,7 @@ fn handle_settings_buttons(
     interactions: Query<(&Interaction, &SettingButton), Changed<Interaction>>,
     mut open: ResMut<SettingsMenuOpen>,
     mut angular: ResMut<AngularControlOverride>,
+    online: Option<Res<crate::rollnet::OnlineMatch>>,
     mut debug_collider: ResMut<DebugCollider>,
     mut camera_mode: ResMut<CameraFollowMode>,
     mut zoom: ResMut<crate::starfield::ZoomState>,
@@ -234,6 +235,8 @@ fn handle_settings_buttons(
                     MobileScheme::Absolute => MobileScheme::Normal,
                 };
             }
+            // Online the host's steering applies to everyone.
+            SettingButton::Steering if online.is_some() => {}
             SettingButton::Steering => {
                 angular.0 = match angular.0 {
                     None => Some(AngularControl::Classic),

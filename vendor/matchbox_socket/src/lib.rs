@@ -2,6 +2,7 @@
 #![doc = include_str!("../README.md")]
 #![forbid(unsafe_code)]
 
+pub mod diag;
 mod error;
 #[cfg(feature = "ggrs")]
 mod ggrs_socket;

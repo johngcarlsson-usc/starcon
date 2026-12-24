@@ -1427,6 +1427,7 @@ fn online_select_sync(
     mut config: ResMut<MatchConfig>,
     mut next: ResMut<NextState<AppState>>,
     mut banner: Query<&mut Text, With<SelectBanner>>,
+    mut req: ResMut<crate::netplay::LobbyRequest>,
 ) {
     let Some(local) = st.online else { return };
     let (Some(chan), Some(mut sync)) = (chan, sync) else {
@@ -1459,7 +1460,15 @@ fn online_select_sync(
         } else if !st.locked[local] {
             format!("ONLINE MATCH  -  {:.0}s TO CHOOSE", (ONLINE_PICK_S - elapsed).max(0.0).ceil())
         } else {
-            "ONLINE MATCH  -  WAITING FOR OTHER PLAYERS".to_string()
+            let waiting: Vec<String> = (0..humans)
+                .filter(|i| *i != local && sync.rosters[*i].is_none())
+                .map(|i| chan.name_of(chan.peers[i]).to_uppercase())
+                .collect();
+            if waiting.is_empty() {
+                "ALL LOCKED IN".to_string()
+            } else {
+                format!("ONLINE MATCH  -  WAITING FOR {}", waiting.join(", "))
+            }
         };
         if t.0 != msg {
             t.0 = msg;
@@ -1468,6 +1477,7 @@ fn online_select_sync(
     if !ready {
         if elapsed > ONLINE_GIVE_UP_S {
             warn!("ship select: other players never finished choosing, leaving");
+            req.rejoin = true;
             next.set(AppState::MainMenu);
         }
         return;

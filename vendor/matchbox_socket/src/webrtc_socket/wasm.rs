@@ -118,7 +118,7 @@ impl Messenger for WasmMessenger {
     ) -> HandshakeResult<Self::DataChannel, Self::HandshakeMeta> {
         info!("making offer");
 
-        let conn = create_rtc_peer_connection(ice_server_config);
+        let conn = create_rtc_peer_connection(ice_server_config, Some(signal_peer.id));
 
         let (data_channel_ready_txs, data_channels_ready_fut) =
             create_data_channels_ready_fut(channel_configs);
@@ -215,7 +215,7 @@ impl Messenger for WasmMessenger {
     ) -> HandshakeResult<Self::DataChannel, Self::HandshakeMeta> {
         debug!("handshake_accept");
 
-        let conn = create_rtc_peer_connection(ice_server_config);
+        let conn = create_rtc_peer_connection(ice_server_config, Some(signal_peer.id));
 
         let (data_channel_ready_txs, data_channels_ready_fut) =
             create_data_channels_ready_fut(channel_configs);
@@ -408,14 +408,16 @@ async fn try_add_rtc_ice_candidate(connection: &RtcPeerConnection, candidate_str
         Some(candidate)
     };
 
-    JsFuture::from(
+    if let Err(e) = JsFuture::from(
         connection.add_ice_candidate_with_opt_rtc_ice_candidate_init(candidate_init.as_ref()),
     )
     .await
-    .expect("failed to add ice candidate");
+    {
+        warn!("failed to add ice candidate, ignoring: {e:?}");
+    }
 }
 
-fn create_rtc_peer_connection(ice_server_config: &RtcIceServerConfig) -> RtcPeerConnection {
+fn create_rtc_peer_connection(ice_server_config: &RtcIceServerConfig, peer_id: Option<PeerId>) -> RtcPeerConnection {
     #[derive(Serialize)]
     struct IceServerConfig {
         urls: Vec<String>,
@@ -441,11 +443,20 @@ fn create_rtc_peer_connection(ice_server_config: &RtcIceServerConfig) -> RtcPeer
     let connection = RtcPeerConnection::new_with_configuration(&peer_config).unwrap();
 
     let connection_1 = connection.clone();
+    let generation = crate::diag::generation();
     let oniceconnectionstatechange: Box<dyn FnMut(_)> = Box::new(move |_event: JsValue| {
         debug!(
             "ice connection state changed: {:?}",
             connection_1.ice_connection_state()
         );
+        if let Some(id) = peer_id {
+            let ice = format!("{:?}", connection_1.ice_connection_state()).to_lowercase();
+            crate::diag::update(generation, |d| {
+                if let Some(l) = d.peers.get_mut(&id) {
+                    l.ice = ice;
+                }
+            });
+        }
     });
     let oniceconnectionstatechange = Closure::wrap(oniceconnectionstatechange);
     // NOTE: Not attaching a handler on this event causes FF to disconnect after a couple of seconds

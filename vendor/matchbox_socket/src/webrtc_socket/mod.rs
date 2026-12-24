@@ -175,11 +175,16 @@ async fn message_loop<M: Messenger>(
 ) -> Result<(), SignalingError> {
     let MessageLoopChannels {
         requests_sender,
-        mut events_receiver,
+        events_receiver,
         mut peer_messages_out_rx,
         messages_from_peers_tx,
         peer_state_tx,
     } = channels;
+
+    // starcon patch: losing the signaling server ends this stream, but the
+    // peer links are direct and keep working, so just stop listening.
+    let mut events_receiver = events_receiver.chain(futures::stream::pending());
+    let generation = crate::diag::generation();
 
     let mut handshakes = FuturesUnordered::new();
     let mut peer_loops = FuturesUnordered::new();
@@ -205,10 +210,8 @@ async fn message_loop<M: Messenger>(
 
         select! {
             _  = &mut timeout => {
-                if requests_sender.unbounded_send(PeerRequest::KeepAlive).is_err() {
-                    // socket dropped
-                    break Ok(());
-                }
+                // Fails once signaling is lost; the links live on.
+                let _ = requests_sender.unbounded_send(PeerRequest::KeepAlive);
                 if let Some(interval) = keep_alive_interval {
                     timeout = Either::Left(Delay::new(interval)).fuse();
                 } else {
@@ -221,18 +224,23 @@ async fn message_loop<M: Messenger>(
                     debug!("{event:?}");
                     match event {
                         PeerEvent::IdAssigned(peer_uuid) => {
+                            crate::diag::update(generation, |d| d.signaling_up = true);
                             if id_tx.take().expect("already sent peer id").send(peer_uuid.to_owned()).is_err() {
                                 // Socket receiver was dropped, exit cleanly.
                                 break Ok(());
                             };
                         },
                         PeerEvent::NewPeer(peer_uuid) => {
+                            crate::diag::update(generation, |d| {
+                                d.peers.insert(peer_uuid, crate::diag::PeerLink { we_joined_later: false, open: false, ice: "new".into() });
+                            });
                             let (signal_tx, signal_rx) = futures_channel::mpsc::unbounded();
                             handshake_signals.insert(peer_uuid, signal_tx);
                             let signal_peer = SignalPeer::new(peer_uuid, requests_sender.clone());
                             handshakes.push(M::offer_handshake(signal_peer, signal_rx, messages_from_peers_tx.clone(), ice_server_config, channel_configs))
                         },
                         PeerEvent::PeerLeft(peer_uuid) => {
+                            crate::diag::update(generation, |d| { d.peers.remove(&peer_uuid); });
                             if peer_state_tx.unbounded_send((peer_uuid, PeerState::Disconnected)).is_err() {
                                 // socket dropped, exit cleanly
                                 break Ok(());
@@ -241,6 +249,9 @@ async fn message_loop<M: Messenger>(
                         PeerEvent::Signal { sender, data } => {
                             let signal_tx = handshake_signals.entry(sender).or_insert_with(|| {
                                 let (from_peer_tx, peer_signal_rx) = futures_channel::mpsc::unbounded();
+                                crate::diag::update(generation, |d| {
+                                    d.peers.insert(sender, crate::diag::PeerLink { we_joined_later: true, open: false, ice: "new".into() });
+                                });
                                 let signal_peer = SignalPeer::new(sender, requests_sender.clone());
                                 handshakes.push(M::accept_handshake(signal_peer, peer_signal_rx, messages_from_peers_tx.clone(), ice_server_config, channel_configs));
                                 from_peer_tx
@@ -255,6 +266,9 @@ async fn message_loop<M: Messenger>(
             }
 
             handshake_result = handshakes.select_next_some() => {
+                crate::diag::update(generation, |d| {
+                    if let Some(l) = d.peers.get_mut(&handshake_result.peer_id) { l.open = true; }
+                });
                 data_channels.insert(handshake_result.peer_id, handshake_result.data_channels);
                 if peer_state_tx.unbounded_send((handshake_result.peer_id, PeerState::Connected)).is_err() {
                     // sending can only fail on socket drop, in which case connected_peers is unavailable, ignore
@@ -265,6 +279,7 @@ async fn message_loop<M: Messenger>(
 
             peer_uuid = peer_loops.select_next_some() => {
                 debug!("peer {peer_uuid} finished");
+                crate::diag::update(generation, |d| { d.peers.remove(&peer_uuid); });
                 if peer_state_tx.unbounded_send((peer_uuid, PeerState::Disconnected)).is_err() {
                     // sending can only fail on socket drop, in which case connected_peers is unavailable, ignore
                     break Ok(());
@@ -274,9 +289,11 @@ async fn message_loop<M: Messenger>(
             message = next_peer_message_out => {
                 match message {
                     Some((channel_index, Some((peer, packet)))) => {
-                        let data_channel = data_channels
-                            .get_mut(&peer)
-                            .expect("couldn't find data channel for peer")
+                        let Some(channels) = data_channels.get_mut(&peer) else {
+                            warn!("dropping a packet for {peer}: not connected");
+                            continue;
+                        };
+                        let data_channel = channels
                             .get_mut(channel_index).unwrap_or_else(|| panic!("couldn't find data channel with index {channel_index}"));
                         if let Err(e) = data_channel.send(packet) {
                             // Peer we're sending to closed their end of the connection.

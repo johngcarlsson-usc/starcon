@@ -23,6 +23,7 @@ mod mmrxf_mega;
 mod tour;
 mod menu;
 mod minimap;
+mod netlobby;
 mod netplay;
 mod powerhud;
 mod physics;

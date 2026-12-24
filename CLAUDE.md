@@ -26,7 +26,8 @@ are in `docs/` (index at the end of this file).
 | `physics.rs` | Avian config, arena size and toroidal wrap (`nearest_image`, `min_image`), `ArenaSetting`, `url_param()` |
 | `rollback.rs` | Snapshot/restore of the sim, `SimEntity`, `SimDead`, `sim_despawn`, `RollbackAppExt` (`rollback_component` / `rollback_resource`), `run_sim_tick`, SyncTest |
 | `rollnet.rs` | GGRS P2P session driver (the default online mode), rematch on confirmed inputs, disconnects, `OnlineMatch`, `Resimulating` |
-| `netplay.rs` | Matchbox lobby, room keys, invite links, TURN config, launch URL params. Its header still describes the older host mode; rollback is now the default (`net=host` selects the old path). |
+| `netlobby.rs` | The online lobby: who is here and who can reach whom, host-picked mode and AI, two-phase start, automatic rejoin of failed links, `NetLog` / "Copy report". Lobby messages use WebRTC channel 1, the match channel 0. |
+| `netplay.rs` | Launch URL params, signaling and TURN, opening the socket, `Handoff::begin` (agreed plan → match) |
 | `netcode.rs` | Shared net types (`NetRole`, `LocalHandle`, `role_is_authoritative`) plus the legacy host-authoritative snapshot path |
 | `input.rs`, `keyconfig.rs`, `mobile_controls.rs` | `PlayerInput` POD bits, `SlotInputs`, default keymaps, the hyper chord, key rebinding, touch controls |
 | `rng.rs` | `MatchSeed`, `GameRng`, `SimRand::keyed`, `ship_key`, `pos_key` (deterministic randomness) |
@@ -97,9 +98,10 @@ that touches gameplay state.
 9. Sim systems follow the existing pattern: `FixedUpdate`,
    `.run_if(in_state(AppState::InMatch))`, usually `.run_if(netcode::role_is_authoritative)`,
    and explicit `.after(...)` ordering where order matters.
-10. Settings that change the sim (Arena, Steering) are part of the online room key
-    (`netplay::room_path`), so only matching players meet. A new sim-affecting setting must
-    be added there too.
+10. Settings that change the sim (Arena, Steering) come from the host: they travel in
+    `netlobby::Plan` and `netplay::Handoff::begin` applies them for that match only. A new
+    sim-affecting setting must be added there too. Different builds never start together
+    (`netlobby::BUILD`).
 
 ### Canon units
 
@@ -184,7 +186,9 @@ itself; pass `--dist=DIR` if it isn't the default `target/netharness-dist`.
 - **`run.mjs`**: two-browser online test over real WebRTC with a local `matchbox_server`
   (installed). `--seconds=20 --netsim=80,15,2` (latency, jitter, loss %), `--humans=2`,
   `--killat=TICK --rematch=1`, `--leaveAt=S --leaveHow=close|escape`, `--ult=6` (both peers
-  press the hyper chord; with rollback both must log the same triggers), `--heist=1`.
+  press the hyper chord; with rollback both must log the same triggers), `--heist=1`. Lobby
+  failures with `--humans=3`: `--stagger=S`, `--breakLink=1` (one pair can't connect at first),
+  `--lobbyLeave=S` (a player quits while ships are picked).
 - **`shots.mjs`**: UI screenshots after scripted steps:
   `--steps='[{"wait":9000},{"key":"Enter"},{"shot":"menu"}]' --size=1280x720 --out=DIR`.
 
@@ -199,7 +203,7 @@ itself; pass `--dist=DIR` if it isn't the default `target/netharness-dist`.
 | `?fxlab=1` | effects lab (`fxlab.rs`); also `boomlab` (`vfx.rs`), `bladefx` (`bladefx.rs`), `fxdt=S` fixed frame step |
 | `?aidemo=a+b+c,d+e+f` | AI-vs-AI fleet melee for captures; `demohp=N`, `demotgt=N`, `demozoom=W`, `nohud` |
 | `?arena=canon\|classic`, `?steer=classic\|default\|inertial` | override the saved settings |
-| `?room=CODE&join=1&humans=N&ai=M`, `?melee=1`, `?mission=heist` | online invite links |
+| `?room=CODE&join=1`, `?name=NAME`, `?melee=1`, `?mission=heist` | online invite links; `humans=N&ai=M` starts by itself once N humans are ready |
 | `?net=host` | legacy host-authoritative online mode (no hyper combos) |
 | `?netsim=LAT,JIT,LOSS`, `?god=1`, `?killat=TICK`, `?ships=a,b\|all` | online test helpers |
 | `?signal=wss://...`, `?turn=...&turn_user=...&turn_cred=...` | override signaling / TURN |

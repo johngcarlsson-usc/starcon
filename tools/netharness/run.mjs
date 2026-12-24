@@ -16,6 +16,15 @@
 //   --leaveAt=S    peer1 leaves S seconds into play, by closing its tab
 //                  or pressing Escape; peer0 must show "opponent left"
 //                  and return to the menu without panicking.
+//   --breakLink=N  the last peer's first N peer connections never come up
+//                  (all candidates dropped), as behind a strict firewall:
+//                  the lobby must not start without them, must say who is
+//                  missing, and must recover by rejoining.
+//   --stagger=S    peers join S seconds apart.
+//   --lobbyLeave=S the last peer closes its tab S seconds after the start,
+//                  while ships are being picked; the others must return to
+//                  the lobby (and start again without them, with
+//                  --humans=3: they are then 2 of 3 and wait).
 //   --ult=S        every S seconds (default 6 when given bare) each peer
 //                  presses the hyper-combo chord (Left+Right+Backward =
 //                  ArrowLeft+ArrowRight+ArrowDown). Reports each peer's
@@ -73,6 +82,9 @@ const SHIPS = args.ships ?? '';
 const REMATCH = args.rematch === '1';
 const LEAVE_AT = args.leaveAt ? Number(args.leaveAt) : null;
 const LEAVE_HOW = args.leaveHow ?? 'close';
+const BREAK_LINK = Number(args.breakLink ?? 0);
+const STAGGER = Number(args.stagger ?? 0);
+const LOBBY_LEAVE = args.lobbyLeave ? Number(args.lobbyLeave) : null;
 const ULT_S = args.ult ? (args.ult === '1' ? 6 : Number(args.ult)) : 0;
 // Small default viewport: SwiftShader (CPU) rendering dominates frame time.
 const [VW, VH] = (args.viewport ?? '640x400').split('x').map(Number);
@@ -101,7 +113,7 @@ const server = http.createServer((req, res) => {
 await new Promise((r) => server.listen(HTTP_PORT, '127.0.0.1', r));
 
 // ---- matchbox signaling server ----
-const signal = args.signal ? null : spawn('matchbox_server', [], {
+const signal = args.signal ? null : spawn('matchbox_server', [`0.0.0.0:${SIGNAL_PORT}`], {
   env: { ...process.env, RUST_LOG: 'info' },
   stdio: ['ignore', 'pipe', 'pipe'],
 });
@@ -126,9 +138,23 @@ const browser = await chromium.launch({
 
 const summary = { room: ROOM, netsim: NETSIM, humans: HUMANS, seconds: SECONDS, peers: [] };
 
-async function openPeer(name) {
+async function openPeer(name, k) {
   const ctx = await browser.newContext({ viewport: { width: VW, height: VH } });
   const page = await ctx.newPage();
+  if (BREAK_LINK && k === HUMANS - 1) {
+    await page.addInitScript((n) => {
+      const strip = (d) => ({ type: d.type, sdp: d.sdp.replace(/a=candidate.*\r\n/g, '') });
+      const P = RTCPeerConnection.prototype;
+      const set = P.setRemoteDescription, add = P.addIceCandidate;
+      const loc = Object.getOwnPropertyDescriptor(P, 'localDescription');
+      let made = 0;
+      const bad = new WeakSet(), seen = new WeakSet();
+      const check = (c) => { if (!seen.has(c)) { seen.add(c); if (made++ < n) bad.add(c); } return bad.has(c); };
+      P.setRemoteDescription = function (d) { return set.call(this, check(this) ? strip(d) : d); };
+      P.addIceCandidate = function (c) { return check(this) ? Promise.resolve() : add.call(this, c); };
+      Object.defineProperty(P, 'localDescription', { get() { const d = loc.get.call(this); return d && check(this) ? strip(d) : d; } });
+    }, BREAK_LINK);
+  }
   const lines = [];
   const stats = { name, sessionUpAt: null, role: null, errors: 0, warns: 0, panics: 0, snapshotBytes: [], netstat: [], failedUrls: [], rollstat: [], desyncs: 0, mode: null, matchEnds: 0, sessions: 0, rematches: 0, spawns: [], oppLeft: null, left: false, menuAfterLeave: false, peerDisconnected: 0 };
   const out = fs.createWriteStream(path.join(OUT, `${name}.log`));
@@ -154,6 +180,7 @@ async function openPeer(name) {
       const [fps, ticks, rollbacks, resim, maxrb, stalls, rbms, ping, ahead] = rs.slice(1).map(Number);
       stats.rollstat.push({ fps, ticks, rollbacks, resim, maxrb, stalls, rbms, ping, ahead });
     }
+    { const m = t.match(/lobby: (.*?)(?:%c|\s*color:|$)/); if (m) (stats.lobby ??= []).push(`${((Date.now() - T0) / 1000).toFixed(0)}s ${m[1].trim()}`); }
     if (/heist: /.test(t)) (stats.heist ??= []).push(t.replace(/%c/g, '').replace(/^.*heist: /, '').replace(/\s*color:.*$/, '').slice(0, 120));
     { const u = t.match(/ULTIMATE: (P\d+ \w+ tick=\d+)/); if (u) (stats.ults ??= new Set()).add(u[1]); }
     if (/DESYNC/.test(t)) { stats.desyncs++; (stats.desyncByMatch ??= {})[stats.sessions] = ((stats.desyncByMatch ?? {})[stats.sessions] ?? 0) + 1; }
@@ -185,6 +212,7 @@ async function openPeer(name) {
     turn: 'none',
     room: ROOM,
     join: '1',
+    name: ['Ann', 'Bob', 'Cat', 'Dan'][k],
     humans: String(HUMANS),
   });
   if (NETSIM) q.set('netsim', NETSIM);
@@ -200,15 +228,38 @@ async function openPeer(name) {
 }
 
 const peers = [];
-for (let i = 0; i < HUMANS; i++) peers.push(await openPeer(`peer${i}`));
+for (let i = 0; i < HUMANS; i++) {
+  if (i && STAGGER) await new Promise((r) => setTimeout(r, STAGGER * 1000));
+  peers.push(await openPeer(`peer${i}`, i));
+}
+const lobbyShots = (async () => {
+  for (const at of [12, 20]) {
+    await new Promise((r) => setTimeout(r, (at === 12 ? 12 : 8) * 1000));
+    for (const p of peers) if (!p.stats.sessionUpAt) await p.page.screenshot({ path: path.join(OUT, `${p.name}-lobby${at}.png`) }).catch(() => {});
+  }
+})();
 log('peers opened, room', ROOM);
+const printLobby = () => { for (const p of peers) for (const l of p.stats.lobby ?? []) console.log(`   ${p.name} ${l}`); };
 
 // Wait for every peer to report a session.
 const deadline = Date.now() + 90_000;
-while (Date.now() < deadline && peers.some((p) => !p.stats.sessionUpAt)) {
+while (Date.now() < deadline && peers.some((p) => !p.stats.sessionUpAt) && !peers.some((p) => p.stats.panics)) {
   await new Promise((r) => setTimeout(r, 250));
 }
 for (const p of peers) log(p.name, 'session', p.stats.sessionUpAt ? `up at ${p.stats.sessionUpAt}s as ${p.stats.role}` : 'NEVER came up');
+
+if (LOBBY_LEAVE != null) {
+  await new Promise((r) => setTimeout(r, LOBBY_LEAVE * 1000));
+  await peers.at(-1).page.close();
+  log('last peer closed its tab while picking');
+  await new Promise((r) => setTimeout(r, 14_000));
+  for (const p of peers.slice(0, -1)) await p.page.screenshot({ path: path.join(OUT, `${p.name}-back.png`) });
+  printLobby();
+  const ok = peers.slice(0, -1).every((p) => (p.stats.lobby ?? []).some((l) => /dropped out: back to the lobby/.test(l)) && p.stats.lobby.filter((l) => /In the room/.test(l)).length === 2 && !p.stats.panics);
+  log('verdict', ok ? 'OK: back in the lobby' : 'FAIL');
+  await browser.close(); signal?.kill(); server.close();
+  process.exit(ok ? 0 : 1);
+}
 
 // ---- scripted play ----
 // Online peers all use the slot-0 keymap: arrows, '/' fire, '.' special.
@@ -411,6 +462,7 @@ if (LEAVE_AT != null) {
   const p0 = peers[0].stats;
   verdict.leave = { how: LEAVE_HOW, at: LEAVE_AT, sawDisconnect: p0.peerDisconnected > 0, opponentLeftAt: p0.oppLeft, backToMenu: p0.menuAfterLeave, panics: p0.panics };
 }
+printLobby();
 summary.verdict = verdict;
 fs.writeFileSync(path.join(OUT, 'summary.json'), JSON.stringify(summary, null, 2));
 log('verdict', JSON.stringify(verdict));

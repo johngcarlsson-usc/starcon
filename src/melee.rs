@@ -735,6 +735,7 @@ fn tb_update_ui(
     strip: Query<Entity, With<TbFleetStrip>>,
     mut target: ResMut<crate::ship_select::ShipDetailTarget>,
     mut shown_fleet: Local<Option<(usize, Vec<ShipClass>)>>,
+    (chan, sync): (Option<Res<crate::rollnet::RollChannel>>, Option<Res<RosterSync>>),
 ) {
     use crate::ui_theme as th;
     let fleet = tb.fleets.get(tb.current);
@@ -755,7 +756,13 @@ fn tb_update_ui(
         }
     }
     let st = if tb.online && tb.submitted {
-        "Waiting for the other captains...".to_string()
+        let who: Vec<String> = chan.iter().zip(&sync).flat_map(|(c, s)| {
+            (0..c.peers.len().min(4))
+                .filter(|i| *i != tb.local_slot && s.rosters[*i].is_none())
+                .map(|i| c.name_of(c.peers[i]))
+                .collect::<Vec<_>>()
+        }).collect();
+        if who.is_empty() { "Launching...".to_string() } else { format!("Waiting for {}...", who.join(", ")) }
     } else {
         format!("{count} ships    {points} pts")
     };

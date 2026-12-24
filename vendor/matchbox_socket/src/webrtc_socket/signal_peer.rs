@@ -13,7 +13,9 @@ impl SignalPeer {
             receiver: self.id,
             data: signal,
         };
-        self.sender.unbounded_send(req).expect("Send error");
+        // starcon patch: late ICE candidates can fire after the socket was
+        // dropped or signaling was lost; that must not panic the game.
+        let _ = self.sender.unbounded_send(req);
     }
 
     pub fn new(id: PeerId, sender: UnboundedSender<PeerRequest>) -> Self {
