@@ -32,6 +32,7 @@
       color: #cfd6e0;
       font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
       overflow: hidden;
+      overscroll-behavior: none;
       height: 100%;
       width: 100%;
     }
@@ -51,6 +52,12 @@
       width: 100%;
       height: 100%;
       outline: none;
+      /* Every finger belongs to the game: without this a second finger can
+         start a browser pinch or scroll, which cancels both touches. */
+      touch-action: none;
+      -webkit-user-select: none;
+      user-select: none;
+      -webkit-touch-callout: none;
     }
   </style>
 </head>

@@ -517,34 +517,18 @@ fn tick_zoom_stars(
 /// tween picks up the change automatically.
 fn handle_pinch_zoom(
     touches: Res<Touches>,
-    touch_visible: Res<crate::mobile_controls::TouchButtonsVisible>,
-    windows: Query<&Window>,
+    fingers: Res<crate::mobile_controls::Fingers>,
     mut zoom_state: ResMut<ZoomState>,
 ) {
     // Collect up to two active touches. If there's a third we still
     // pinch on the first two — common mobile-browser idiom and
     // tolerates accidental third-finger taps.
-    let mut iter = touches.iter();
+    // Fingers on the on-screen controls are never part of a pinch.
+    let mut iter = touches.iter().filter(|t| !fingers.busy.contains(&t.id()));
     let (Some(t0), Some(t1)) = (iter.next(), iter.next()) else {
         zoom_state.last_pinch_dist = None;
         return;
     };
-    // When the on-screen controls are up, the bottom of the screen is the
-    // virtual stick + fire/special buttons — two fingers down there are
-    // NOT a pinch. So while controls are visible, only treat it as a pinch
-    // if BOTH fingers are in the upper play area (clear of the controls).
-    // (This used to disable pinch entirely; safe to re-enable now that
-    // zoom adjusts a `user_zoom` multiplier and keeps following instead of
-    // freezing the camera in Manual mode.)
-    if touch_visible.0 {
-        if let Ok(win) = windows.single() {
-            let control_top = win.height() * 0.55; // bottom 45% = controls
-            if t0.position().y > control_top || t1.position().y > control_top {
-                zoom_state.last_pinch_dist = None;
-                return;
-            }
-        }
-    }
     let dist = t0.position().distance(t1.position());
     if dist < 1.0 {
         return;

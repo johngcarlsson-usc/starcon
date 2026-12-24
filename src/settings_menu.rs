@@ -19,13 +19,13 @@ use crate::starfield::CameraFollowMode;
 use crate::AppState;
 
 #[derive(Resource, Default)]
-struct SettingsMenuOpen(bool);
+pub(crate) struct SettingsMenuOpen(pub(crate) bool);
 
 #[derive(Component)]
 struct SettingsUiRoot;
 
 #[derive(Component)]
-struct SettingsPanel;
+pub(crate) struct SettingsPanel;
 
 #[derive(Component, Clone, Copy, PartialEq, Eq)]
 enum SettingButton {
@@ -36,6 +36,7 @@ enum SettingButton {
     Camera,
     /// Mobile "tilt + absolute aim" control scheme.
     TiltAim,
+    AimHelp,
     /// AI difficulty: Easy / Medium / Hard / Trained. Affects every AI-controlled
     /// ship in the current match (and the next one).
     Difficulty,
@@ -132,7 +133,8 @@ fn spawn_settings_ui(mut commands: Commands, mut open: ResMut<SettingsMenuOpen>)
                     top: Val::Px(54.0),
                     left: Val::Px(16.0),
                     flex_direction: FlexDirection::Column,
-                    row_gap: Val::Px(8.0),
+                    // Tight on a phone held sideways, so Quit stays on screen.
+                    row_gap: Val::VMin(1.1),
                     padding: UiRect::all(Val::Px(12.0)),
                     border: UiRect::all(Val::Px(2.0)),
                     border_radius: BorderRadius::all(Val::Px(10.0)),
@@ -151,6 +153,7 @@ fn spawn_settings_ui(mut commands: Commands, mut open: ResMut<SettingsMenuOpen>)
                 spawn_row(panel, SettingButton::Colliders);
                 spawn_row(panel, SettingButton::Camera);
                 spawn_row(panel, SettingButton::TiltAim);
+                spawn_row(panel, SettingButton::AimHelp);
                 spawn_row(panel, SettingButton::Difficulty);
                 spawn_row(panel, SettingButton::Quit);
                 panel.spawn((
@@ -176,6 +179,7 @@ fn spawn_row(parent: &mut ChildSpawnerCommands, kind: SettingButton) {
             Node {
                 width: Val::Px(260.0),
                 height: Val::Px(40.0),
+                max_height: Val::Vh(9.0),
                 justify_content: JustifyContent::Center,
                 align_items: AlignItems::Center,
                 border: UiRect::all(Val::Px(2.0)),
@@ -212,11 +216,11 @@ fn handle_settings_buttons(
     mut camera_mode: ResMut<CameraFollowMode>,
     mut zoom: ResMut<crate::starfield::ZoomState>,
     mut scheme: ResMut<crate::mobile_controls::MobileScheme>,
+    mut aim_help: ResMut<crate::mobile_controls::AimHelp>,
     mut difficulty: ResMut<crate::ai::AiDifficulty>,
     mut policy_bank: ResMut<crate::ai_policy::PolicyBank>,
     mut next: ResMut<NextState<AppState>>,
 ) {
-    use crate::mobile_controls::MobileScheme;
     for (interaction, button) in &interactions {
         if !matches!(interaction, Interaction::Pressed) {
             continue;
@@ -229,12 +233,9 @@ fn handle_settings_buttons(
                 next.set(AppState::MainMenu);
             }
             SettingButton::TiltAim => {
-                *scheme = match *scheme {
-                    MobileScheme::Normal => MobileScheme::AbsoluteTilt,
-                    MobileScheme::AbsoluteTilt => MobileScheme::Absolute,
-                    MobileScheme::Absolute => MobileScheme::Normal,
-                };
+                *scheme = scheme.next();
             }
+            SettingButton::AimHelp => aim_help.0 = !aim_help.0,
             // Online the host's steering applies to everyone.
             SettingButton::Steering if online.is_some() => {}
             SettingButton::Steering => {
@@ -292,6 +293,7 @@ fn update_setting_labels(
     difficulty: Res<crate::ai::AiDifficulty>,
     policy_bank: Res<crate::ai_policy::PolicyBank>,
     online: Option<Res<crate::rollnet::OnlineMatch>>,
+    aim_help: Res<crate::mobile_controls::AimHelp>,
     mut labels: Query<(&SettingValueText, &mut Text)>,
 ) {
     for (label, mut text) in &mut labels {
@@ -311,6 +313,9 @@ fn update_setting_labels(
             }
             SettingButton::TiltAim => {
                 format!("Touch steering: {}", crate::setting_help::steer_mode_name(*scheme))
+            }
+            SettingButton::AimHelp => {
+                format!("Aim help (touch): {}", if aim_help.0 { "On" } else { "Off" })
             }
             SettingButton::Difficulty => {
                 let v = policy_bank.difficulty_label(*difficulty);
@@ -332,6 +337,7 @@ fn update_settings_help(
     scheme: Res<crate::mobile_controls::MobileScheme>,
     difficulty: Res<crate::ai::AiDifficulty>,
     online: Option<Res<crate::rollnet::OnlineMatch>>,
+    aim_help: Res<crate::mobile_controls::AimHelp>,
     rows: Query<(&Interaction, &SettingButton)>,
     mut last: Local<Option<SettingButton>>,
     mut help: Query<&mut Text, With<SettingsHelpText>>,
@@ -348,6 +354,7 @@ fn update_settings_help(
         Some(SettingButton::Colliders) => h::colliders_help(debug_collider.0),
         Some(SettingButton::Camera) => h::camera_help(*camera_mode),
         Some(SettingButton::TiltAim) => h::steer_mode_help(*scheme),
+        Some(SettingButton::AimHelp) => h::aim_help_help(aim_help.0),
         Some(SettingButton::Difficulty) => h::difficulty_help(*difficulty),
         Some(SettingButton::Quit) => h::quit_help(online.is_some()),
         _ => PANEL_HELP_IDLE,

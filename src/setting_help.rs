@@ -90,25 +90,35 @@ pub fn camera_help(v: CameraFollowMode) -> &'static str {
 
 pub fn steer_mode_name(v: MobileScheme) -> &'static str {
     match v {
-        MobileScheme::Normal => "Turn stick",
-        MobileScheme::AbsoluteTilt => "Aim + tilt",
-        MobileScheme::Absolute => "Aim stick",
+        MobileScheme::Fly => "Fly",
+        MobileScheme::Aim => "Aim stick",
+        MobileScheme::TwoStage => "Two-stage",
+        MobileScheme::GoButton => "Stick + GO",
+        MobileScheme::Twin => "Twin stick",
+        MobileScheme::Follow => "Follow finger",
+        MobileScheme::Tilt => "Tilt",
+        MobileScheme::Turn => "Turn stick",
     }
 }
 
 pub fn steer_mode_help(v: MobileScheme) -> &'static str {
     match v {
-        MobileScheme::Normal => {
-            "Touch steering, Turn stick: left/right on the stick turns the ship, up thrusts \
-             (like the keyboard)."
-        }
-        MobileScheme::AbsoluteTilt => {
-            "Touch steering, Aim + tilt: the ship points where you push the stick; with the stick \
-             released, tilting the phone turns it."
-        }
-        MobileScheme::Absolute => {
-            "Touch steering, Aim stick: the ship points wherever you push the stick."
-        }
+        MobileScheme::Fly => "Touch, Fly: push the stick where you want to travel. The ship cancels its own drift.",
+        MobileScheme::Aim => "Touch, Aim stick: the ship points where you push the stick, and goes.",
+        MobileScheme::TwoStage => "Touch, Two-stage: a light push only turns the ship, a full push flies.",
+        MobileScheme::GoButton => "Touch, Stick + GO: the stick only turns the ship, GO thrusts.",
+        MobileScheme::Twin => "Touch, Twin stick: the left stick flies, the right stick aims and fires.",
+        MobileScheme::Follow => "Touch, Follow finger: the ship heads for your finger; close to the ship it only turns.",
+        MobileScheme::Tilt => "Touch, Tilt: tilt the phone to turn, hold the left side of the screen to thrust.",
+        MobileScheme::Turn => "Touch, Turn stick: left / right turns, up thrusts, like the keyboard.",
+    }
+}
+
+pub fn aim_help_help(on: bool) -> &'static str {
+    if on {
+        "Aim help On (touch only): holding FIRE without steering turns the ship toward the nearest enemy."
+    } else {
+        "Aim help Off: the ship only turns when you steer."
     }
 }
 
