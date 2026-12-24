@@ -101,8 +101,8 @@
   },
   "backdrop/planet.png": {
    "px": [
-    1400,
-    1400
+    900,
+    900
    ],
    "alpha": true,
    "use": "distant ringed gas giant, its own parallax layer (slightly faster than the nebula); dimmed and hazed to sit far back"
