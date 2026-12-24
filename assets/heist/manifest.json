@@ -1,7 +1,7 @@
 {
- "version": "props-1",
+ "version": "backdrop-1",
  "scale": "2 px per world unit (like ships_hd)",
- "note": "Deck, vault floor, wall strip, fitted hull, props and pillar tops done. Backdrop to come.",
+ "note": "Full set done: deck, vault floor, wall strip, fitted hull, props, pillar tops, backdrop.",
  "files": {
   "deck.png": {
    "kind": "tile",
@@ -89,5 +89,31 @@
   "azimuth_deg_from_north_clockwise": 45,
   "elevation_deg": 30
  },
- "props": "props/props.json (15 props + vision cone; static props include a soft contact shadow toward the south-west)"
+ "props": "props/props.json (15 props + vision cone; static props include a soft contact shadow toward the south-west)",
+ "backdrop": {
+  "backdrop/nebula.png": {
+   "px": [
+    4096,
+    4096
+   ],
+   "tiles": "xy (seamless)",
+   "use": "far parallax layer: dark teal/violet nebula with stars; draw at any scale, e.g. 1 px per world unit with parallax 0.2-0.4"
+  },
+  "backdrop/planet.png": {
+   "px": [
+    1400,
+    1400
+   ],
+   "alpha": true,
+   "use": "distant ringed gas giant, its own parallax layer (slightly faster than the nebula); dimmed and hazed to sit far back"
+  },
+  "backdrop/backdrop_combined.png": {
+   "px": [
+    4096,
+    4096
+   ],
+   "tiles": "no (planet baked in)",
+   "use": "single-layer alternative: nebula with the planet composited at (1250,900)"
+  }
+ }
 }
