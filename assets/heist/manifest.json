@@ -1,7 +1,7 @@
 {
- "version": "hull-1",
+ "version": "props-1",
  "scale": "2 px per world unit (like ships_hd)",
- "note": "Deck, vault floor, wall strip and fitted hull done. Props, pillars and backdrop to come.",
+ "note": "Deck, vault floor, wall strip, fitted hull, props and pillar tops done. Backdrop to come.",
  "files": {
   "deck.png": {
    "kind": "tile",
@@ -88,5 +88,6 @@
   "from": "north-east",
   "azimuth_deg_from_north_clockwise": 45,
   "elevation_deg": 30
- }
+ },
+ "props": "props/props.json (15 props + vision cone; static props include a soft contact shadow toward the south-west)"
 }
