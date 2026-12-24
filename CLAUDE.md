@@ -151,6 +151,12 @@ Needs the `wasm32-unknown-unknown` target and `wasm-bindgen-cli` matching `Cargo
 (both installed in the cloud container). The dist links `assets/` instead of copying it, so
 asset edits show without a rebuild. Serve the dist folder and open it in a browser to play.
 
+The deployed site doesn't serve `assets/` file by file: `tools/pack/pack.py DIST` bundles it
+into about 350 `packs/*.bin` files (one per ship) and injects `web/assetpacks.js`, which answers
+Bevy's asset fetches from them. This keeps us under GitHub Pages' rate limit and itch.io's
+1,000-file limit. Local harness builds stay unbundled. The naming rule lives in both files
+(`packOf` / `pack_of`): change them together.
+
 ### Browser harnesses (`tools/netharness/`, Node + Playwright)
 
 Playwright and Chromium are preinstalled (`/opt/pw-browsers`). Every script serves the dist
