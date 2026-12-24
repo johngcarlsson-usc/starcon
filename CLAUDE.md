@@ -29,7 +29,7 @@ are in `docs/` (index at the end of this file).
 | `netlobby.rs` | The online lobby: who is here and who can reach whom, host-picked mode and AI, two-phase start, automatic rejoin of failed links, `NetLog` / "Copy report". Lobby messages use WebRTC channel 1, the match channel 0. |
 | `netplay.rs` | Launch URL params, signaling and TURN, opening the socket, `Handoff::begin` (agreed plan → match) |
 | `netcode.rs` | Shared net types (`NetRole`, `LocalHandle`, `role_is_authoritative`) plus the legacy host-authoritative snapshot path |
-| `input.rs`, `keyconfig.rs`, `mobile_controls.rs` | `PlayerInput` POD bits, `SlotInputs`, default keymaps, the hyper chord, key rebinding, touch controls |
+| `input.rs`, `keyconfig.rs`, `mobile_controls.rs` | `PlayerInput` POD bits, `SlotInputs`, default keymaps, the hyper chord, key rebinding, touch controls (every finger tracked by itself, eight steering schemes, aim help; all of it only produces ordinary inputs) |
 | `rng.rs` | `MatchSeed`, `GameRng`, `SimRand::keyed`, `ship_key`, `pos_key` (deterministic randomness) |
 | `melee.rs` | Fleet melee: team builder, in-match opening pick, reinforcements, `register_rollback` |
 | `heist.rs` | Co-op heist mission "Starbase Vault" (see `docs/coop-missions.md`) |
@@ -174,7 +174,7 @@ itself; pass `--dist=DIR` if it isn't the default `target/netharness-dist`.
   - `--rollback=8` also runs SyncTest (roll back 8 ticks every tick). **`sync=` must be 0.**
   - `--noscen` skips the per-ship scenario and checks in `scenarios.mjs`.
   - `--opt=k=v,...` appends `stopt` keys: `d=N` distance, `dx=N` sideways shift, `ang=DEG`,
-    `tang=DEG`, `thrust=P`, `turn=P`, `turnr=P`, `skip=P` (P = `fire+special+both` or `all`),
+    `tang=DEG`, `thrust=P`, `turn=P`, `turnr=P`, `aim=P` (touch-style aim input), `skip=P` (P = `fire+special+both` or `all`),
     `ast=N` asteroids, `refill`, `pulse`, `holdsp`, `nosp`, `tfire`, `ult=TICK` (pulse the hyper
     combo), `mash` (hold fire, pulse special after the combo starts, to film combo weapons).
   - `--throttle=4` CPU-throttles pages so frames run uneven tick counts (harder SyncTest);
@@ -189,6 +189,8 @@ itself; pass `--dist=DIR` if it isn't the default `target/netharness-dist`.
   press the hyper chord; with rollback both must log the same triggers), `--heist=1`. Lobby
   failures with `--humans=3`: `--stagger=S`, `--breakLink=1` (one pair can't connect at first),
   `--lobbyLeave=S` (a player quits while ships are picked).
+- **`touch.mjs`**: phone controls with real multi-touch: every steering scheme, FIRE under a second finger,
+  short taps, sliding between buttons, aim help; saves phone screenshots (`--only=fly,tilt`, `--out=DIR`).
 - **`shots.mjs`**: UI screenshots after scripted steps:
   `--steps='[{"wait":9000},{"key":"Enter"},{"shot":"menu"}]' --size=1280x720 --out=DIR`.
 
@@ -206,6 +208,8 @@ itself; pass `--dist=DIR` if it isn't the default `target/netharness-dist`.
 | `?room=CODE&join=1`, `?name=NAME`, `?melee=1`, `?mission=heist` | online invite links; `humans=N&ai=M` starts by itself once N humans are ready |
 | `?net=host` | legacy host-authoritative online mode (no hyper combos) |
 | `?netsim=LAT,JIT,LOSS`, `?god=1`, `?killat=TICK`, `?ships=a,b\|all` | online test helpers |
+| `?touch=fly\|aim\|twostage\|go\|twin\|follow\|tilt\|turn`, `?aimhelp=0` | touch steering scheme and aim help, over the saved ones |
+| `?touchtest=ship,ship` | straight into a match against an idle second player, with `touch:` logs (`touch.mjs`) |
 | `?signal=wss://...`, `?turn=...&turn_user=...&turn_cred=...` | override signaling / TURN |
 
 ### Screenshots and videos

@@ -55,6 +55,11 @@ pub const FLAG_TARGET_NEXT: u8 = 1 << 2;
 /// pick is deterministic online; consumed by `melee_pick_input`.
 pub const FLAG_PICK: u8 = 1 << 3;
 
+/// Only with `INPUT_ABSOLUTE`: face the aim vector but thrust only while
+/// `INPUT_THRUST` is held (touch schemes that aim without flying; plain
+/// absolute aim turns *and* goes). A held level, not an edge.
+pub const FLAG_AIM_COAST: u8 = 1 << 4;
+
 /// A mouse pick waiting to be folded into a slot's input:
 /// (slot, fleet index, ticks left to send it).
 static PENDING_PICK: std::sync::Mutex<Option<(usize, u8, u8)>> = std::sync::Mutex::new(None);
@@ -227,9 +232,9 @@ pub struct NetInputs {
 /// there's no Space bar to press.
 #[derive(Resource, Default, Debug, Clone, Copy)]
 pub struct VirtualInput {
+    /// Buttons down. Press and release edges are taken from this, tick to
+    /// tick, in `gather_slot_inputs`.
     pub held: PlayerInput,
-    pub just_pressed: PlayerInput,
-    pub just_released: PlayerInput,
     /// Edge-triggered: true the tick the on-screen ULT button is hit.
     pub ultimate_just_pressed: bool,
     /// Edge-triggered: true the tick the on-screen "next class" /
@@ -243,10 +248,6 @@ pub struct VirtualInput {
     /// rides `FLAG_REMATCH` to `request_rematch`; in netplay the lobby
     /// ready-toggle reads it to vote for a rematch.
     pub rematch_just_pressed: bool,
-    /// Edge-triggered: true the tick the on-screen "cycle target" button
-    /// is hit. Stands in for the per-slot target key on touch (P1 only).
-    /// OR'd into slot 0's `FLAG_TARGET_NEXT` edge.
-    pub target_next_just_pressed: bool,
     /// Analog turn from the on-screen stick, in `[-1.0, 1.0]` (+1 =
     /// full left, −1 = full right). OR'd into player 1's input as the
     /// analog turn axis. `0.0` when the stick is centred or absent.
@@ -255,6 +256,8 @@ pub struct VirtualInput {
     /// Absolute-aim mode active (tilt+stick scheme). When true the
     /// `aim` vector drives steering for player 1 instead of `turn`.
     pub absolute: bool,
+    /// Absolute aim without automatic thrust (`FLAG_AIM_COAST`).
+    pub coast: bool,
     /// Stick vector for absolute-aim mode, world frame (+y up).
     pub aim: Vec2,
 }
@@ -426,13 +429,21 @@ pub fn read_local_input_with_virtual(
     let mut input = read_local_input(keys, slot);
     if slot == 0 {
         if let Some(v) = virt {
+            // Someone steering with the keys has the wheel, whether or not
+            // the on-screen controls are up.
+            let keyed = input.pressed(INPUT_LEFT | INPUT_RIGHT | INPUT_THRUST);
             input.buttons |= v.held.buttons;
-            if v.absolute {
+            input.flags |= v.held.flags;
+            if keyed {
+            } else if v.absolute {
                 // Tilt + absolute-aim scheme: the stick vector aims the
                 // ship and `turn` carries the tilt rotation (used when
                 // the stick is centred). `apply_player_input` reads the
                 // INPUT_ABSOLUTE branch.
                 input.buttons |= INPUT_ABSOLUTE;
+                if v.coast {
+                    input.flags |= FLAG_AIM_COAST;
+                }
                 input.aim_x = (v.aim.x.clamp(-1.0, 1.0) * 100.0) as i8;
                 input.aim_y = (v.aim.y.clamp(-1.0, 1.0) * 100.0) as i8;
                 input.turn = (v.turn.clamp(-1.0, 1.0) * 100.0) as i8;
@@ -473,19 +484,16 @@ pub fn read_local_just_pressed_with_virtual(
     virt: Option<&VirtualInput>,
     slot: usize,
 ) -> PlayerInput {
+    // The touch buttons' own edges are added by `gather_slot_inputs`.
     let mut input = read_local_just_pressed(keys, slot);
     if slot == 0 {
         if let Some(v) = virt {
-            input.buttons |= v.just_pressed.buttons;
             // The on-screen REMATCH button stands in for the `R` key:
             // raise the FLAG_REMATCH edge so `request_rematch` fires in
             // solo / hotseat (in netplay the lobby reads the same
             // virtual edge to drive the Ready vote instead).
             if v.rematch_just_pressed {
                 input.flags |= FLAG_REMATCH;
-            }
-            if v.target_next_just_pressed {
-                input.flags |= FLAG_TARGET_NEXT;
             }
         }
     }
@@ -536,6 +544,10 @@ impl Plugin for InputPlugin {
     }
 }
 
+/// Touch buttons held at the last local tick.
+#[derive(Default)]
+pub struct TouchPrev(u8);
+
 /// SystemSet marker for the producer (`gather_slot_inputs`).
 /// Gameplay systems that read `SlotInputs` add
 /// `.after(SlotInputProducerSet)` so they always see fresh
@@ -569,6 +581,7 @@ pub fn gather_slot_inputs(
         Option<Res<crate::rollnet::RollbackInputs>>,
         Option<Res<crate::rollback::RollbackActive>>,
     ),
+    mut touch_prev: Local<TouchPrev>,
 ) {
     let online = session.is_some();
     let local_handle = local_players.as_ref().map(|lh| lh.0);
@@ -653,8 +666,17 @@ pub fn gather_slot_inputs(
             // Local hotseat: each slot uses its own keymap.
             let mut held = read_local_input_with_virtual(&keys, Some(&virt), slot);
             apply_pending_pick(&mut held, slot);
-            let pressed = read_local_just_pressed_with_virtual(&keys, Some(&virt), slot);
-            let released = read_local_just_released_with_virtual(&keys, Some(&virt), slot);
+            let mut pressed = read_local_just_pressed_with_virtual(&keys, Some(&virt), slot);
+            let mut released = read_local_just_released(&keys, slot);
+            if slot == 0 {
+                // Touch edges are taken tick to tick, not frame to frame:
+                // a frame can run no tick at all (then its edge was lost
+                // and the tap did nothing) or several.
+                pressed.buttons |= virt.held.buttons & !prev_held.buttons;
+                pressed.flags |= virt.held.flags & !prev_held.flags;
+                released.buttons |= prev_held.buttons & !held.buttons & touch_prev.0;
+                touch_prev.0 = virt.held.buttons;
+            }
             (held, pressed, released)
         };
 
@@ -688,21 +710,4 @@ pub fn gather_slot_inputs(
         slot_inputs.just_pressed[slot] = PlayerInput::default();
         slot_inputs.just_released[slot] = PlayerInput::default();
     }
-}
-
-/// Edge-triggered just-released helper, mirror of
-/// `read_local_just_pressed_with_virtual`. Lets
-/// `gather_slot_inputs` compute the falling edge per slot.
-pub fn read_local_just_released_with_virtual(
-    keys: &ButtonInput<KeyCode>,
-    virt: Option<&VirtualInput>,
-    slot: usize,
-) -> PlayerInput {
-    let mut input = read_local_just_released(keys, slot);
-    if slot == 0 {
-        if let Some(v) = virt {
-            input.buttons |= v.just_released.buttons;
-        }
-    }
-    input
 }

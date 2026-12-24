@@ -6714,12 +6714,38 @@ pub(crate) fn apply_player_input(
         // value (carried in `turn`) rotates the ship in place so you can
         // line up a shot while drifting. Self-contained — skips the
         // relative steering / Supox / thrust paths below.
+        //
+        // With `FLAG_AIM_COAST` it only faces that way, and thrusts while
+        // THRUST is held.
+        let strafing = matches!(class, ShipClass::Supbl) && input.pressed(input::INPUT_SPECIAL);
+        // Some modes lock thrust on (Andro Blazer auto-comets the
+        // ship forward). Otherwise thrust follows the input button.
+        let thrust_locked = modes
+            .map(|m| m.modes.get(m.current).map_or(false, |mm| mm.thrust_locked))
+            .unwrap_or(false);
         if input.pressed(input::INPUT_ABSOLUTE) {
             use std::f32::consts::{FRAC_PI_2, PI, TAU};
+            let coast = input.flag(input::FLAG_AIM_COAST);
             let forward = Vec2::new(-rot_sin, rot_cos);
             let facing = forward.y.atan2(forward.x);
             let aim = input.aim_vec();
-            if aim.length() > 0.25 {
+            if strafing {
+                // Supox: Special held slides toward the stick without
+                // turning, sideways or backward only, like its keys.
+                torque.0 = 0.0;
+                ang_vel.0 = 0.0;
+                last_turn.had_input = true;
+                let right = Vec2::new(rot_cos, rot_sin);
+                let (x, y) = (aim.dot(right), aim.dot(forward));
+                let mut local = Vec2::ZERO;
+                if x.abs() > 0.38 {
+                    local.x = x.signum() * derived.thrust_force;
+                }
+                if y < -0.38 {
+                    local.y = -derived.thrust_force;
+                }
+                thrust.0 = local;
+            } else if aim.length() > 0.25 {
                 let desired = aim.y.atan2(aim.x);
                 let mut err = desired - facing;
                 while err > PI {
@@ -6740,7 +6766,7 @@ pub(crate) fn apply_player_input(
                 // Thrust once we're facing roughly toward the target —
                 // "turn, then go" — so we don't accelerate backwards
                 // while still spinning around.
-                let go = err.abs() < FRAC_PI_2;
+                let go = if coast { input.pressed(input::INPUT_THRUST) } else { err.abs() < FRAC_PI_2 };
                 if inertialess.is_some() {
                     // Arilou: direct velocity control even on the stick —
                     // move at full speed toward the heading, instant stop
@@ -6749,7 +6775,7 @@ pub(crate) fn apply_player_input(
                     thrust.0 = Vec2::ZERO;
                     lin_vel.0 = if go { forward * derived.speed_max } else { Vec2::ZERO };
                 } else {
-                    thrust.0 = if go {
+                    thrust.0 = if go || thrust_locked {
                         Vec2::new(0.0, derived.thrust_force)
                     } else {
                         Vec2::ZERO
@@ -6761,11 +6787,16 @@ pub(crate) fn apply_player_input(
                 ang_vel.0 = dir * derived.target_omega;
                 torque.0 = 0.0;
                 last_turn.had_input = dir.abs() > 1e-3;
-                thrust.0 = Vec2::ZERO;
+                let go = coast && input.pressed(input::INPUT_THRUST);
+                thrust.0 = if (go || thrust_locked) && inertialess.is_none() {
+                    Vec2::new(0.0, derived.thrust_force)
+                } else {
+                    Vec2::ZERO
+                };
                 // Inertialess: stick released ⇒ stop dead (the Arilou's
                 // signature). Without this it kept the force-path momentum.
                 if inertialess.is_some() {
-                    lin_vel.0 = Vec2::ZERO;
+                    lin_vel.0 = if go { forward * derived.speed_max } else { Vec2::ZERO };
                 }
             }
             continue;
@@ -6824,7 +6855,7 @@ pub(crate) fn apply_player_input(
         // Special is held, L / R map to lateral thrust (perpendicular
         // to facing), THRUST maps to backward thrust, and rotation
         // is suppressed entirely. Ship can still fire its primary.
-        if matches!(class, ShipClass::Supbl) && input.pressed(input::INPUT_SPECIAL) {
+        if strafing {
             // No rotation while strafing.
             torque.0 = 0.0;
             ang_vel.0 = 0.0;
@@ -6866,11 +6897,6 @@ pub(crate) fn apply_player_input(
             continue;
         }
 
-        // Some modes lock thrust on (Andro Blazer auto-comets the
-        // ship forward). Otherwise thrust follows the input button.
-        let thrust_locked = modes
-            .map(|m| m.modes.get(m.current).map_or(false, |mm| mm.thrust_locked))
-            .unwrap_or(false);
         thrust.0 = if thrust_locked || input.pressed(input::INPUT_THRUST) {
             // Force vector in the ship's local frame (Avian rotates it
             // into world space because we used ThrustForce).

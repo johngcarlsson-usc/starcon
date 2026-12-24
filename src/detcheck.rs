@@ -126,6 +126,9 @@ impl DetCheck {
 ///   thrust=P   hold thrust in phases P (`fire+special+both`, or `all`)
 ///   turn=P     hold turn-left in phases P
 ///   turnr=P    hold turn-right in phases P
+///   aim=P      touch-style aiming in phases P: a new direction every 50
+///              ticks, alternately only facing it, flying there, and going
+///              by itself
 ///   skip=P     never press fire in phases P (keeps e.g. asteroids
 ///              intact for a special that needs them)
 ///   dx=N       shift the target sideways by N (for off-axis weapons)
@@ -144,6 +147,7 @@ pub struct ShipTestOpts {
     pub thrust: u8,
     pub turn: u8,
     pub turnr: u8,
+    pub aim: u8,
     pub skip: u8,
     pub dx: f32,
     pub ast: u8,
@@ -196,6 +200,7 @@ impl ShipTestOpts {
                 "thrust" => o.thrust = mask(v),
                 "turn" => o.turn = mask(v),
                 "turnr" => o.turnr = mask(v),
+                "aim" => o.aim = mask(v),
                 "skip" => o.skip = mask(v),
                 "dx" => o.dx = v.parse().unwrap_or(0.0),
                 "midplanet" => o.midplanet = true,
@@ -422,6 +427,16 @@ fn shiptest_script(o: &ShipTestOpts, t: u64, slot: usize) -> PlayerInput {
         // several ticks, so pulse it every other tick over a short window.
         if o.ult_tick.is_some_and(|u| t >= u && t < u + 24 && (t - u) % 2 == 0) {
             buttons |= crate::input::INPUT_ULTIMATE;
+        }
+        if o.aim & bit != 0 {
+            let step = t / 50;
+            let (aim_x, aim_y) = [(100, 0), (-60, -80), (0, 100), (-100, 0), (70, 70)][(step % 5) as usize];
+            buttons |= crate::input::INPUT_ABSOLUTE;
+            if step % 3 == 1 {
+                buttons |= INPUT_THRUST;
+            }
+            let flags = if step % 3 < 2 { crate::input::FLAG_AIM_COAST } else { 0 };
+            return PlayerInput { buttons, aim_x, aim_y, flags, ..default() };
         }
     } else if slot == 1 && o.target_live {
         buttons |= INPUT_FIRE;

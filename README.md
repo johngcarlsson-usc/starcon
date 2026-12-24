@@ -76,7 +76,7 @@ Default keys (rebind under **Key bindings** in the menu):
 | Special | `.` | `Left Shift` | `M` | `NumEnter` |
 | Hyper combo (hold together) | `←` + `→` + `↓` | `A` + `D` + `S` | `J` + `L` + `K` | `Num4` + `Num6` + `Num2` |
 
-Online play uses the Player 1 keys. Touch devices get on-screen controls with a ULT button.
+Online play uses the Player 1 keys. Phones and tablets get on-screen controls at the first touch; the chip in the top-left corner switches how you steer: Fly (push where you want to travel), Aim stick, Two-stage, Stick + GO, Twin stick, Follow finger, Tilt or Turn stick. Holding FIRE without steering turns the ship toward the nearest enemy (Aim help, in the settings).
 
 Other keys: `R` rematch / ready between rounds, `Tab` cycle your ship between rounds, `M` cycle
 steering, `C` camera auto-follow / manual (mouse wheel zooms toward the cursor, right or middle
@@ -91,7 +91,7 @@ On the title screen (hover a chip for an explanation) and in the in-match gear p
 - **AI:** Easy, Medium, Hard, Trained.
 - **Ship art:** HD or Classic.
 - **Arena:** Original (TW-Light map, default) or Large.
-- **Touch controls** on or off, and **Key bindings**.
+- **Touch controls** on or off, touch **steering** and **Aim help**, and **Key bindings**.
 
 Online, players only meet others with the same Arena and Steering settings.
 
