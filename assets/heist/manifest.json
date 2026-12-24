@@ -1,7 +1,7 @@
 {
- "version": "sample-1",
+ "version": "backdrop-1",
  "scale": "2 px per world unit (like ships_hd)",
- "note": "Direction sample only (owner asked for a small piece first). Props, full hull and backdrop not made yet.",
+ "note": "Full set done: deck, vault floor, wall strip, fitted hull, props, pillar tops, backdrop.",
  "files": {
   "deck.png": {
    "kind": "tile",
@@ -54,6 +54,66 @@
     512
    ],
    "use": "outer hull look sample, not tileable, not positioned"
+  },
+  "hull/hull_w.png": {
+   "kind": "fixed",
+   "px": [
+    2500,
+    3080
+   ],
+   "world_bounds": {
+    "x_min": -1250,
+    "x_max": 0,
+    "y_min": 170,
+    "y_max": 1710
+   },
+   "use": "fitted outer hull, west half; see hull/hull.json"
+  },
+  "hull/hull_e.png": {
+   "kind": "fixed",
+   "px": [
+    2500,
+    3080
+   ],
+   "world_bounds": {
+    "x_min": 0,
+    "x_max": 1250,
+    "y_min": 170,
+    "y_max": 1710
+   },
+   "use": "fitted outer hull, east half; see hull/hull.json"
+  }
+ },
+ "light": {
+  "from": "north-east",
+  "azimuth_deg_from_north_clockwise": 45,
+  "elevation_deg": 30
+ },
+ "props": "props/props.json (15 props + vision cone; static props include a soft contact shadow toward the south-west)",
+ "backdrop": {
+  "backdrop/nebula.png": {
+   "px": [
+    4096,
+    4096
+   ],
+   "tiles": "xy (seamless)",
+   "use": "far parallax layer: dark teal/violet nebula with stars; draw at any scale, e.g. 1 px per world unit with parallax 0.2-0.4"
+  },
+  "backdrop/planet.png": {
+   "px": [
+    1400,
+    1400
+   ],
+   "alpha": true,
+   "use": "distant ringed gas giant, its own parallax layer (slightly faster than the nebula); dimmed and hazed to sit far back"
+  },
+  "backdrop/backdrop_combined.png": {
+   "px": [
+    4096,
+    4096
+   ],
+   "tiles": "no (planet baked in)",
+   "use": "single-layer alternative: nebula with the planet composited at (1250,900)"
   }
  }
 }

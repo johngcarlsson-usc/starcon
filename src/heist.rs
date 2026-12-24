@@ -125,6 +125,11 @@ const HATCH_HW: f32 = 70.0;
 const VAULT_HW: f32 = 300.0;
 const VAULT_S: f32 = 620.0;
 const VAULT_DOOR_HW: f32 = 100.0;
+/// World size of the payload image, and of the box alone without clamps.
+const PAYLOAD_ART: f32 = 136.0;
+const PAYLOAD_BOX: f32 = 54.0;
+/// World size of one repeat of the nebula.
+const NEBULA_TILE: f32 = 5200.0;
 const JUNCTION_POS: Vec2 = Vec2::new(HATCH_X, 290.0);
 const WARDEN_POS: Vec2 = Vec2::new(0.0, 830.0);
 const PAYLOAD_POS: Vec2 = Vec2::new(0.0, 1040.0);
@@ -260,6 +265,36 @@ pub struct Sentry {
 #[derive(Component)]
 pub struct SentryCone;
 
+/// The sentry's turning head (child sprite).
+#[derive(Component)]
+pub struct SentryHead;
+
+/// Station art without a body, drawn at the arena image nearest the camera.
+#[derive(Component)]
+pub struct HeistDecor(pub Vec2);
+
+/// A far background layer: `depth` 0 is locked to the camera, 1 is fixed in
+/// the world. Repeats every `tile` units.
+#[derive(Component)]
+pub struct HeistBackdrop {
+    anchor: Vec2,
+    depth: f32,
+    tile: f32,
+}
+
+/// One leaf of a sliding door. `side` is -1 (west) or 1 (east), `width` its
+/// length, `slid` how far it has opened (0..1).
+#[derive(Component)]
+pub struct DoorLeaf {
+    side: f32,
+    width: f32,
+    slid: f32,
+}
+
+/// The junction's core (child sprite), dim or powered.
+#[derive(Component)]
+pub struct JunctionCore;
+
 #[derive(Component, Debug, Clone)]
 pub struct Junction;
 
@@ -298,14 +333,14 @@ pub struct HeistHud;
 struct HeistAssets {
     bolt_mesh: Handle<Mesh>,
     bolt_mat: Handle<ColorMaterial>,
-    drone_mesh: Handle<Mesh>,
-    drone_mat: Handle<ColorMaterial>,
+    drone: Handle<Image>,
     cone_quiet: Handle<ColorMaterial>,
     cone_alarm: Handle<ColorMaterial>,
-    exit_closed: Handle<ColorMaterial>,
-    exit_open: Handle<ColorMaterial>,
-    payload_locked: Handle<ColorMaterial>,
-    payload_free: Handle<ColorMaterial>,
+    core_powered: Handle<Image>,
+    exit_closed: Handle<Image>,
+    exit_open: Handle<Image>,
+    payload_locked: Handle<Image>,
+    payload_free: Handle<Image>,
 }
 
 pub struct HeistPlugin;
@@ -354,8 +389,16 @@ impl Plugin for HeistPlugin {
                     update_junction_visual,
                     update_payload_visual,
                     update_exit_visual,
+                    update_door_visual,
                     update_heist_hud,
                 )
+                    .run_if(in_heist.clone()),
+            )
+            .add_systems(
+                PostUpdate,
+                place_heist_decor
+                    .after(crate::starfield::apply_toroidal_render_offset)
+                    .before(bevy::transform::TransformSystems::Propagate)
                     .run_if(in_heist),
             );
     }
@@ -466,55 +509,125 @@ fn spawn_heist(
     let assets = HeistAssets {
         bolt_mesh: meshes.add(Circle::new(6.0)),
         bolt_mat: materials.add(ColorMaterial::from(Color::srgb(1.0, 0.35, 0.25))),
-        drone_mesh: meshes.add(Triangle2d::new(Vec2::new(0.0, 18.0), Vec2::new(-12.0, -12.0), Vec2::new(12.0, -12.0))),
-        drone_mat: materials.add(ColorMaterial::from(Color::srgb(0.95, 0.30, 0.30))),
-        cone_quiet: materials.add(ColorMaterial::from(Color::srgba(1.0, 0.85, 0.3, 0.16))),
-        cone_alarm: materials.add(ColorMaterial::from(Color::srgba(1.0, 0.2, 0.2, 0.22))),
-        exit_closed: materials.add(ColorMaterial::from(Color::srgba(0.4, 0.45, 0.55, 0.35))),
-        exit_open: materials.add(ColorMaterial::from(Color::srgba(0.3, 1.0, 0.55, 0.6))),
-        payload_locked: materials.add(ColorMaterial::from(Color::srgb(0.35, 0.45, 0.45))),
-        payload_free: materials.add(ColorMaterial::from(Color::srgb(0.4, 1.0, 0.9))),
+        drone: asset_server.load("heist/props/drone.png"),
+        cone_quiet: materials.add(ColorMaterial::from(Color::srgba(1.0, 0.72, 0.35, 0.26))),
+        cone_alarm: materials.add(ColorMaterial::from(Color::srgba(1.0, 0.2, 0.2, 0.38))),
+        core_powered: asset_server.load("heist/props/junction_core_powered.png"),
+        exit_closed: asset_server.load("heist/props/gate_closed.png"),
+        exit_open: asset_server.load("heist/props/gate_open.png"),
+        payload_locked: asset_server.load("heist/props/payload_locked.png"),
+        payload_free: asset_server.load("heist/props/payload_free.png"),
     };
+
+    // Prop images (assets/heist/props/props.json lists their world sizes).
+    let prop = |name: &str, size: f32| Sprite {
+        image: asset_server.load(format!("heist/props/{name}.png")),
+        custom_size: Some(Vec2::splat(size)),
+        ..default()
+    };
+
+    // Far background: a seamless nebula behind the stars (3x3 tiles cover
+    // the widest zoom).
+    commands.spawn((
+        BossPart,
+        HeistBackdrop { anchor: Vec2::ZERO, depth: 0.12, tile: NEBULA_TILE },
+        Sprite {
+            image: asset_server.load("heist/backdrop/nebula.png"),
+            color: Color::srgb(0.6, 0.6, 0.66), // ships must stand out
+            custom_size: Some(Vec2::splat(NEBULA_TILE * 3.0)),
+            image_mode: bevy::sprite::SpriteImageMode::Tiled { tile_x: true, tile_y: true, stretch_value: NEBULA_TILE / 2048.0 },
+            ..default()
+        },
+        Transform::from_xyz(0.0, 0.0, -12.0),
+    ));
+
+    // The ship around the station: two halves, open where the rooms are.
+    for (name, x) in [("hull_w", -625.0f32), ("hull_e", 625.0)] {
+        let c = Vec2::new(x, 940.0);
+        commands.spawn((
+            BossPart,
+            HeistDecor(c),
+            Sprite { image: asset_server.load(format!("heist/hull/{name}.png")), custom_size: Some(Vec2::new(1250.0, 1540.0)), ..default() },
+            Transform::from_translation(c.extend(-2.1)),
+        ));
+    }
 
     // Floors (decor), drawn under everything.
     let floor_size = Vec2::new(2.0 * STATION_HW, STATION_N - STATION_S);
     commands.spawn((
         BossPart,
         tiled(deck_img.clone(), floor_size, Color::WHITE, true),
+        HeistDecor(Vec2::new(0.0, (STATION_S + STATION_N) * 0.5)),
         Transform::from_translation(Vec3::new(0.0, (STATION_S + STATION_N) * 0.5, -2.0)),
     ));
     commands.spawn((
         BossPart,
         tiled(vault_img, Vec2::new(2.0 * VAULT_HW, STATION_N - VAULT_S), Color::WHITE, true),
+        HeistDecor(Vec2::new(0.0, (VAULT_S + STATION_N) * 0.5)),
         Transform::from_translation(Vec3::new(0.0, (VAULT_S + STATION_N) * 0.5, -1.95)),
     ));
-    commands.spawn((
-        BossPart,
-        tiled(
-            deck_img,
-            Vec2::new(2.0 * TUNNEL_HW + TUNNEL_JOG + 2.0 * WALL_T, STATION_S - TUNNEL_S),
-            Color::srgb(1.0, 0.45, 0.4),
-            true,
-        ),
-        Transform::from_translation(Vec3::new(TUNNEL_JOG * 0.5, (STATION_S + TUNNEL_S) * 0.5, -1.9)),
-    ));
+    // The conduit's floor: lower leg, jog, upper leg (see `walls`).
+    for (x0, x1, y0, y1) in [
+        (-TUNNEL_HW, TUNNEL_HW, TUNNEL_S, 120.0),
+        (TUNNEL_HW, TUNNEL_JOG + TUNNEL_HW, 20.0, 120.0),
+        (TUNNEL_JOG - TUNNEL_HW, TUNNEL_JOG + TUNNEL_HW, 120.0, STATION_S),
+    ] {
+        let c = Vec2::new((x0 + x1) * 0.5, (y0 + y1) * 0.5);
+        commands.spawn((
+            BossPart,
+            HeistDecor(c),
+            tiled(deck_img.clone(), Vec2::new(x1 - x0, y1 - y0), Color::srgb(1.0, 0.5, 0.45), true),
+            Transform::from_translation(c.extend(-1.9)),
+        ));
+    }
 
     for wall in walls() {
-        // Tripwires glow red and doors amber over the same bulkhead strip.
+        // Tripwires glow red over the same bulkhead strip.
         let tint = match wall.kind {
-            WallKind::Solid => Color::WHITE,
-            WallKind::Tripwire => Color::srgb(2.2, 0.45, 0.4),
-            WallKind::Door => Color::srgb(1.8, 1.25, 0.5),
+            WallKind::Tripwire => Color::srgb(1.7, 0.42, 0.38),
+            _ => Color::WHITE,
         };
         // The strip runs along x; north-south walls get a rotated child.
         let vertical = wall.half.y > wall.half.x;
         let (len, thick) = if vertical { (wall.half.y * 2.0, wall.half.x * 2.0) } else { (wall.half.x * 2.0, wall.half.y * 2.0) };
-        let art = commands
-            .spawn((
-                tiled(wall_img.clone(), Vec2::new(len, thick), tint, false),
-                Transform::from_rotation(Quat::from_rotation_z(if vertical { std::f32::consts::FRAC_PI_2 } else { 0.0 })),
-            ))
-            .id();
+        let pillar = wall.kind == WallKind::Solid && wall.half.x == wall.half.y;
+        let mut art = Vec::new();
+        if pillar {
+            // The image is larger than the pillar: it holds its shadow too.
+            let h = wall.half.x;
+            let size = match h as i32 {
+                30 => 102.0,
+                34 => 114.0,
+                _ => 130.0,
+            };
+            art.push(commands.spawn(prop(&format!("pillar_{}", h as i32), size)).id());
+        } else if wall.kind == WallKind::Door {
+            // Two leaves meeting in the middle. The image's leaf is 100 x 44
+            // in a 146 unit square, its meeting edge to the east.
+            for side in [-1.0f32, 1.0] {
+                let mut leaf = prop("door_leaf_200", 146.0);
+                leaf.custom_size = Some(Vec2::new(146.0 * wall.half.x / 100.0, 146.0));
+                leaf.flip_x = side > 0.0;
+                art.push(
+                    commands
+                        .spawn((
+                            DoorLeaf { side, width: wall.half.x, slid: 0.0 },
+                            leaf,
+                            Transform::from_xyz(side * wall.half.x * 0.5, 0.0, -0.1),
+                        ))
+                        .id(),
+                );
+            }
+        } else {
+            art.push(
+                commands
+                    .spawn((
+                        tiled(wall_img.clone(), Vec2::new(len, thick), tint, false),
+                        Transform::from_rotation(Quat::from_rotation_z(if vertical { std::f32::consts::FRAC_PI_2 } else { 0.0 })),
+                    ))
+                    .id(),
+            );
+        }
         let mut e = commands.spawn((
             BossPart,
             Transform::from_translation(wall.center.extend(-0.5)),
@@ -529,15 +642,11 @@ fn spawn_heist(
         if wall.kind == WallKind::Tripwire {
             e.insert(CollidingEntities::default());
         }
-        e.add_child(art);
+        e.add_children(&art);
         e.insert(wall);
     }
 
     // Sentries in the wings, sweeping the courtyard.
-    let sentry_ring = meshes.add(Circle::new(26.0));
-    let sentry_eye = meshes.add(Circle::new(10.0));
-    let ring_mat = materials.add(ColorMaterial::from(Color::srgb(0.55, 0.50, 0.30)));
-    let eye_mat = materials.add(ColorMaterial::from(Color::srgb(1.0, 0.9, 0.4)));
     let aim = 0.92f32; // ~53° below horizontal, towards the vault door
     for (phase, x, base) in [(0.0f32, -620.0f32, -aim), (1.7, 620.0, -PI + aim)] {
         let p = Vec2::new(x, STATION_N - 60.0);
@@ -546,8 +655,7 @@ fn spawn_heist(
                 BossPart,
                 Sentry { phase, base, look: base, fire_cd: 0.0, last_hp: SENTRY_HP },
                 BossHealth { hp: SENTRY_HP, max: SENTRY_HP },
-                Mesh2d(sentry_ring.clone()),
-                MeshMaterial2d(ring_mat.clone()),
+                prop("sentry_base", 86.0),
                 Transform::from_translation(p.extend(0.3)),
                 RigidBody::Static,
                 Collider::circle(24.0),
@@ -564,37 +672,30 @@ fn spawn_heist(
                     MeshMaterial2d(assets.cone_quiet.clone()),
                     Transform::from_translation(Vec3::new(0.0, 0.0, -0.2)),
                 ));
-                s.spawn((Mesh2d(sentry_eye.clone()), MeshMaterial2d(eye_mat.clone()), Transform::from_translation(Vec3::Z * 0.1)));
+                s.spawn((SentryHead, prop("sentry_head", 64.0), Transform::from_translation(Vec3::Z * 0.1)));
             });
     }
 
     // Junction (job 1).
-    let ring = meshes.add(Annulus::new(JUNCTION_RADIUS - 8.0, JUNCTION_RADIUS));
+    let ring = meshes.add(Annulus::new(JUNCTION_RADIUS - 3.0, JUNCTION_RADIUS));
     let fill = meshes.add(Circle::new(JUNCTION_RADIUS - 12.0));
     let ring_mat = materials.add(ColorMaterial::from(Color::srgba(0.35, 0.75, 1.0, 0.8)));
     let fill_mat = materials.add(ColorMaterial::from(Color::srgba(0.35, 0.75, 1.0, 0.3)));
     commands
         .spawn((BossPart, Junction, Mesh2d(ring), MeshMaterial2d(ring_mat), Transform::from_translation(JUNCTION_POS.extend(-1.0)), Position(JUNCTION_POS)))
         .with_children(|r| {
+            r.spawn((JunctionCore, prop("junction_core_idle", 196.0), Transform::from_translation(Vec3::Z * -0.05)));
             r.spawn((JunctionFill, Mesh2d(fill), MeshMaterial2d(fill_mat), Transform::from_scale(Vec3::splat(0.0))));
         });
 
     // Warden (job 2): armoured turret; its reactor (the weak spot) glows
-    // on its back. The mesh points along local +y.
-    let body = meshes.add(Circle::new(WARDEN_R));
-    let snout = meshes.add(Rectangle::new(26.0, 40.0));
-    let plate = meshes.add(CircularSector::new(WARDEN_R + 8.0, 1.05));
-    let reactor = meshes.add(Circle::new(15.0));
-    let body_mat = materials.add(ColorMaterial::from(Color::srgb(0.45, 0.47, 0.55)));
-    let plate_mat = materials.add(ColorMaterial::from(Color::srgb(0.70, 0.72, 0.80)));
-    let reactor_mat = materials.add(ColorMaterial::from(Color::srgb(1.0, 0.55, 0.15)));
+    // on its back. The image's front points along local +y.
     commands
         .spawn((
             BossPart,
             Warden { facing: -FRAC_PI_2, fire_cd: 1.0 },
             BossHealth { hp: WARDEN_HP, max: WARDEN_HP },
-            Mesh2d(body),
-            MeshMaterial2d(body_mat),
+            prop("warden", 172.0),
             Transform::from_translation(WARDEN_POS.extend(0.3)),
             RigidBody::Kinematic,
             Collider::circle(WARDEN_R),
@@ -603,36 +704,23 @@ fn spawn_heist(
             Position(WARDEN_POS),
             Rotation::radians(PI),
             (LinearVelocity::ZERO, AngularVelocity::ZERO),
-        ))
-        .with_children(|w| {
-            w.spawn((Mesh2d(plate), MeshMaterial2d(plate_mat), Transform::from_translation(Vec3::new(0.0, 0.0, -0.05))));
-            w.spawn((Mesh2d(snout), MeshMaterial2d(materials.add(ColorMaterial::from(Color::srgb(0.3, 0.3, 0.36)))), Transform::from_translation(Vec3::new(0.0, WARDEN_R + 6.0, 0.05))));
-            w.spawn((Mesh2d(reactor), MeshMaterial2d(reactor_mat), Transform::from_translation(Vec3::new(0.0, -WARDEN_R + 10.0, 0.1))));
-        });
+        ));
 
     // Payload (job 3).
-    let pod = meshes.add(RegularPolygon::new(24.0, 6));
-    let glow = meshes.add(Circle::new(42.0));
-    let glow_mat = materials.add(ColorMaterial::from(Color::srgba(0.4, 1.0, 0.9, 0.15)));
-    commands
-        .spawn((
-            BossPart,
-            Payload { carrier: None },
-            Mesh2d(pod),
-            MeshMaterial2d(assets.payload_locked.clone()),
-            Transform::from_translation(PAYLOAD_POS.extend(0.25)),
-            Position(PAYLOAD_POS),
-        ))
-        .with_children(|c| {
-            c.spawn((Mesh2d(glow), MeshMaterial2d(glow_mat), Transform::from_translation(Vec3::Z * -0.05)));
-        });
+    commands.spawn((
+        BossPart,
+        Payload { carrier: None },
+        prop("payload_locked", PAYLOAD_ART),
+        Transform::from_translation(PAYLOAD_POS.extend(0.25)),
+        Position(PAYLOAD_POS),
+    ));
 
     // Jump gate (exit) at the muster point.
     commands.spawn((
         BossPart,
         ExitGate,
-        Mesh2d(meshes.add(Annulus::new(EXIT_RADIUS - 14.0, EXIT_RADIUS))),
-        MeshMaterial2d(assets.exit_closed.clone()),
+        // The gate's rim is 96 of the image's 155 unit half width.
+        prop("gate_closed", 2.0 * EXIT_RADIUS * 155.0 / 96.0),
         Transform::from_translation(EXIT_POS.extend(-1.0)),
         Position(EXIT_POS),
     ));
@@ -944,7 +1032,7 @@ fn tick_junction(
         for (e, mut w) in &mut walls {
             if w.kind == WallKind::Door {
                 w.open = true;
-                commands.entity(e).insert((ColliderDisabled, Visibility::Hidden));
+                commands.entity(e).insert(ColliderDisabled); // `update_door_visual` slides it open
             }
         }
         info!("heist: junction sliced, vault door open");
@@ -1066,8 +1154,7 @@ fn tick_alarm_waves(time: Res<Time<Physics>>, mut commands: Commands, mut state:
             BossPart,
             Drone { heading, fire_cd: DRONE_FIRE_INTERVAL },
             BossHealth { hp: DRONE_HP, max: DRONE_HP },
-            Mesh2d(assets.drone_mesh.clone()),
-            MeshMaterial2d(assets.drone_mat.clone()),
+            Sprite { image: assets.drone.clone(), custom_size: Some(Vec2::splat(40.0)), ..default() },
             Transform::from_translation(p.extend(0.3)),
             RigidBody::Kinematic,
             Collider::circle(DRONE_R),
@@ -1177,14 +1264,20 @@ fn update_sentry_visuals(
     sentries: Query<(&Sentry, &Position, &Children)>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut cones: Query<(&Mesh2d, &mut MeshMaterial2d<ColorMaterial>), With<SentryCone>>,
+    mut heads: Query<&mut Transform, With<SentryHead>>,
 ) {
     const RAYS: usize = 32;
     let wall_list: Vec<HeistWall> = walls.iter().filter(|w| w.blocks()).cloned().collect();
     for (s, pos, children) in &sentries {
         for c in children.iter() {
+            if let Ok(mut t) = heads.get_mut(c) {
+                t.rotation = Quat::from_rotation_z(s.look - FRAC_PI_2);
+            }
             if let Ok((mesh2d, mut m)) = cones.get_mut(c) {
                 if let Some(mesh) = meshes.get_mut(&mesh2d.0) {
                     let mut pts: Vec<[f32; 3]> = vec![[0.0, 0.0, 0.0]];
+                    // Fades with range, but stays visible to its far edge.
+                    let mut cols: Vec<[f32; 4]> = vec![[1.0; 4]];
                     for i in 0..=RAYS {
                         let a = s.look - HALF_FOV + 2.0 * HALF_FOV * i as f32 / RAYS as f32;
                         let far = pos.0 + Vec2::from_angle(a) * SIGHT_RANGE;
@@ -1194,6 +1287,7 @@ fn update_sentry_visuals(
                             .fold(1.0f32, f32::min);
                         let p = Vec2::from_angle(a) * SIGHT_RANGE * t;
                         pts.push([p.x, p.y, 0.0]);
+                        cols.push([1.0, 1.0, 1.0, 1.0 - 0.75 * t]);
                     }
                     let n = pts.len();
                     let idx: Vec<u32> = (1..(n as u32 - 1)).flat_map(|i| [0, i, i + 1]).collect();
@@ -1203,6 +1297,7 @@ fn update_sentry_visuals(
                         .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, pts)
                         .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, normals)
                         .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uvs)
+                        .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, cols)
                         .with_inserted_indices(bevy::mesh::Indices::U32(idx));
                 }
                 let want = if state.alarm { &assets.cone_alarm } else { &assets.cone_quiet };
@@ -1214,28 +1309,81 @@ fn update_sentry_visuals(
     }
 }
 
-fn update_junction_visual(state: Res<HeistState>, mut fills: Query<&mut Transform, With<JunctionFill>>) {
-    let k = if state.sliced { 1.0 } else { (state.slice_hold / SLICE_HOLD).clamp(0.0, 1.0) };
+fn set_image(sprite: &mut Mut<Sprite>, want: &Handle<Image>) {
+    if sprite.image != *want {
+        sprite.image = want.clone();
+    }
+}
+
+fn update_junction_visual(
+    state: Res<HeistState>,
+    assets: Res<HeistAssets>,
+    mut fills: Query<&mut Transform, With<JunctionFill>>,
+    mut cores: Query<&mut Sprite, With<JunctionCore>>,
+) {
+    // The disc fills while the junction is held; the lit core replaces it.
+    let k = if state.sliced { 0.0 } else { (state.slice_hold / SLICE_HOLD).clamp(0.0, 1.0) };
     for mut t in &mut fills {
         t.scale = Vec3::splat(k);
     }
-}
-
-fn update_payload_visual(state: Res<HeistState>, assets: Res<HeistAssets>, mut q: Query<&mut MeshMaterial2d<ColorMaterial>, With<Payload>>) {
-    let want = if state.warden_down { &assets.payload_free } else { &assets.payload_locked };
-    for mut m in &mut q {
-        if m.0 != *want {
-            m.0 = want.clone();
+    if state.sliced {
+        for mut s in &mut cores {
+            set_image(&mut s, &assets.core_powered);
         }
     }
 }
 
-fn update_exit_visual(state: Res<HeistState>, assets: Res<HeistAssets>, mut q: Query<&mut MeshMaterial2d<ColorMaterial>, With<ExitGate>>) {
-    let want = if state.lifted { &assets.exit_open } else { &assets.exit_closed };
-    for mut m in &mut q {
-        if m.0 != *want {
-            m.0 = want.clone();
+fn update_payload_visual(state: Res<HeistState>, assets: Res<HeistAssets>, mut q: Query<&mut Sprite, With<Payload>>) {
+    let want = if state.warden_down { &assets.payload_free } else { &assets.payload_locked };
+    for mut s in &mut q {
+        set_image(&mut s, want);
+        // Once lifted, only the box travels: crop off the floor clamps.
+        if state.lifted && s.rect.is_none() {
+            let c = PAYLOAD_ART * 0.5;
+            s.rect = Some(Rect::from_center_half_size(Vec2::splat(c * 2.0), Vec2::splat(PAYLOAD_BOX)));
+            s.custom_size = Some(Vec2::splat(PAYLOAD_BOX));
         }
+    }
+}
+
+fn update_exit_visual(state: Res<HeistState>, assets: Res<HeistAssets>, mut q: Query<&mut Sprite, With<ExitGate>>) {
+    let want = if state.lifted { &assets.exit_open } else { &assets.exit_closed };
+    for mut s in &mut q {
+        set_image(&mut s, want);
+    }
+}
+
+/// Slide the leaves of an open door into the walls beside it.
+fn update_door_visual(time: Res<Time>, walls: Query<(&HeistWall, &Children)>, mut leaves: Query<(&mut DoorLeaf, &mut Transform)>) {
+    for (w, children) in &walls {
+        for c in children.iter() {
+            let Ok((mut leaf, mut t)) = leaves.get_mut(c) else { continue };
+            let step = time.delta_secs() / 0.9;
+            leaf.slid = (leaf.slid + if w.open { step } else { -step }).clamp(0.0, 1.0);
+            let k = leaf.slid * leaf.slid * (3.0 - 2.0 * leaf.slid);
+            t.translation.x = leaf.side * leaf.width * (0.5 + k);
+        }
+    }
+}
+
+/// Put the hull and floors at the arena image nearest the camera, like the
+/// walls, and slide the background layers.
+#[allow(clippy::type_complexity)]
+fn place_heist_decor(
+    camera: Query<&Transform, With<crate::starfield::PrimaryCamera>>,
+    mut decor: Query<(&HeistDecor, &mut Transform), (Without<crate::starfield::PrimaryCamera>, Without<HeistBackdrop>)>,
+    mut layers: Query<(&HeistBackdrop, &mut Transform), Without<crate::starfield::PrimaryCamera>>,
+) {
+    let Ok(cam) = camera.single() else { return };
+    let focus = cam.translation.truncate();
+    for (d, mut t) in &mut decor {
+        let p = crate::physics::nearest_image(d.0, focus);
+        t.translation = p.extend(t.translation.z);
+    }
+    for (b, mut t) in &mut layers {
+        let off = b.anchor - focus * b.depth;
+        let p = focus + off - b.tile * (off / b.tile).round();
+        t.translation = p.extend(t.translation.z);
     }
 }
 

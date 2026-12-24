@@ -24,6 +24,7 @@
     if (p[0] === 'ships_hd' && p.length > 3) return 'hd-' + p[1] + '-' + p[2];
     if (p[0] === 'ships_hd' && p.length > 2) return 'hd-' + p[1];
     if (p[0] === 'ultimate') return 'combos-' + p[1].slice(0, 5);
+    if (p[0] === 'heist') return 'heist';
     return 'core';
   }
 

@@ -38,6 +38,8 @@ def pack_of(path, where):
         return f"hd-{p[1]}"
     if p[0] == "ultimate":
         return f"combos-{p[1][:5]}"
+    if p[0] == "heist":
+        return "heist"
     return "core"
 
 
