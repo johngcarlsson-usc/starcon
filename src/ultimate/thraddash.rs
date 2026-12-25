@@ -1,305 +1,220 @@
-//! Thraddash hyper combo: Ring of Fire.
+//! Thraddash hyper combo: Runaway Afterburner.
 //!
-//! The Torch fires up an insanely powerful afterburner (0.4 s, time
-//! stopped) and automatically races one huge circle, 380 out, round the
-//! opponent in 1.2 s, leaving an unbroken ring of fire behind it. The ring
-//! keeps the opponent in its middle until the lap is done, so it can't just
-//! fly out before it closes. Then the ring shrinks shut over 2.55 s, still
-//! drifting after the opponent (slower than any ship flies) while the pilot
-//! flies free: the opponent must break out through the wall of flame (about
-//! 5 crew at full speed) or be roasted as it closes. The band burns 1 crew
-//! every 3 ticks; once the ring has closed on a ship, 1 every 5. As it snaps
-//! shut a firestorm bursts from the middle for 8.
+//! The Torch opens its afterburner far past what the hull can hold (0.4 s,
+//! time stopped). A 1500-long column of fire bursts out of its TAIL for
+//! 2.4 s, and the ship is no longer in charge: it whips round until the tail
+//! points at the nearest enemy (the beam scything across everything on the
+//! way), then rides its own rocket away from it while the stern lashes from
+//! side to side. Anything in the column burns, 1 crew every 3 ticks, 24 at
+//! most. The lashing leaves gaps, and the farther away you are the wider
+//! they get.
 //!
-//! Sim (rolled back): the ring's centre and start angle live in
-//! `UltimateState` (`thr_*`); the Torch's lap and the ring's extent and
-//! radius are worked out from the phase timer. Render: the ring is one
-//! wall of flame (`firewall` in `hyper_beam.wgsl`) plus embers and heat haze.
+//! Sim (rolled back): the held bearing, the phase of the lashing and the crew
+//! burnt so far live in `UltimateState` (`thr_*`); everything else follows
+//! from the phase tick. Render: the hyper-beam flame column out of the tail,
+//! a ring of fire as it lights (`firewall`), haze, and embers left behind.
 
 use avian2d::prelude::*;
 use bevy::prelude::*;
 
-use super::hypers::{beam_uniform, h01, BeamSpec, HyperBeamMaterial, HyperBeamQuad, HyperBeamUniform, KZER};
-use super::{render_phase_t, render_pos, UltRenderClock, UltimateMeshes, UltimatePhase, UltimateState, UltimateVariant, DT};
-use super::stage::{Cues, Look, Pool, Quad, Stage, FIREWALL, FLARE};
+use super::hypers::h01;
+use super::stage::{nearest_enemy, rgba, Cues, Look, Pool, Quad, Stage, FIREWALL, FLARE};
 use super::warp::Kind;
-use crate::fxlab::{spawn_ember, Ember, FxKit};
+use super::{UltimatePhase, UltimateState, UltimateVariant, DT};
+use crate::fxlab::Ember;
 use crate::ship::Ship;
 
 pub(super) const THR_IGNITE_S: f32 = 0.4;
-pub(super) const THR_LAP_S: f32 = 1.2;
-pub(super) const THR_SHRINK_S: f32 = 3.0;
-const RING_R: f32 = 380.0;
-/// The ring closes completely at this fraction of the shrink phase.
-const CLOSE_AT: f32 = 0.85;
-const BAND: f32 = 30.0;
-/// How fast the ring's middle follows the opponent (wu/s): during the lap,
-/// then while it shrinks.
-const LAP_TRACK: f32 = 520.0;
-const HUNT: f32 = 110.0;
-/// The firestorm as the ring snaps shut.
-const BLAST_R: f32 = 130.0;
-const BLAST_DAMAGE: i32 = 8;
-const HULL_R: f32 = 24.0;
+pub(super) const THR_BLAST_S: f32 = 2.4;
+const BEAM_LEN: f32 = 1500.0;
+const HALF_W: f32 = 44.0;
+const HULL_R: f32 = 26.0;
+const TAIL: f32 = 24.0;
 const BURN_TICKS: u32 = 3;
-/// Inside the closed ring.
-const ROAST_TICKS: u32 = 5;
+const MAX_BURN: i32 = 24;
+/// Whipping round at first, then holding on to the enemy (rad/s).
+const WHIP: f32 = 7.5;
+const WHIP_S: f32 = 0.45;
+const HOLD: f32 = 1.3;
+/// Speed the rocket settles at, and how quickly it gets there (1/s).
+const SPEED: f32 = 430.0;
+const PUSH: f32 = 3.0;
 
 pub(super) fn build(app: &mut App) {
-    app.init_resource::<ThrFx>()
-        .add_systems(
-            FixedUpdate,
-            tick_ring.run_if(crate::netcode::role_is_authoritative).run_if(in_state(crate::AppState::InMatch)),
-        )
-        .add_systems(Update, (draw_ring, draw_firestorm).after(super::sync_ultimate_fx));
+    app.add_systems(
+        FixedUpdate,
+        tick_blast.run_if(crate::netcode::role_is_authoritative).run_if(in_state(crate::AppState::InMatch)),
+    )
+    .add_systems(Update, draw.after(super::sync_ultimate_fx));
 }
 
-/// (ring radius, fraction of the lap drawn) at `t` into `phase`.
-fn ring(phase: UltimatePhase, t: f32) -> (f32, f32) {
-    match phase {
-        UltimatePhase::ThrLap => (RING_R, (t / THR_LAP_S).clamp(0.0, 1.0)),
-        UltimatePhase::ThrShrink => {
-            let k = (t / (THR_SHRINK_S * CLOSE_AT)).clamp(0.0, 1.0);
-            (RING_R * (1.0 - k * k * (3.0 - 2.0 * k)), 1.0)
-        }
-        _ => (RING_R, 0.0),
-    }
-}
-
-/// The tick of the shrink phase on which the ring snaps shut.
-fn shut_tick() -> u32 {
-    (THR_SHRINK_S * CLOSE_AT / DT) as u32
-}
-
-fn wrap_pos(p: Vec2) -> Vec2 {
-    let h = crate::physics::arena_half();
-    let wrap = |v: f32| (v + h).rem_euclid(2.0 * h) - h;
-    Vec2::new(wrap(p.x), wrap(p.y))
+/// How far the stern swings off its bearing `t` seconds in.
+fn lash(t: f32, phase: f32) -> f32 {
+    let grow = (t / 0.6).min(1.0);
+    grow * (0.24 * (t * 5.3 + phase).sin() + 0.11 * (t * 13.1 + phase * 2.3).sin())
 }
 
 #[allow(clippy::type_complexity)]
-fn tick_ring(
+fn tick_blast(
     mut state: ResMut<UltimateState>,
-    mut ships: Query<(Entity, &Ship, &mut Position, &mut Rotation, &mut LinearVelocity)>,
+    mut ships: Query<(Entity, &Ship, &Position, &mut Rotation, &mut LinearVelocity)>,
     shields: Query<&crate::ship::ShieldActive>,
     mut crews: Query<&mut crate::ship::Crew>,
 ) {
-    if state.variant != UltimateVariant::Thraddash || !matches!(state.phase, UltimatePhase::ThrLap | UltimatePhase::ThrShrink) {
+    if state.variant != UltimateVariant::Thraddash || state.phase != UltimatePhase::ThrBlast {
         return;
     }
     let Some(p1) = state.player_entity else { return };
-    let Ok((_, me, mpos, ..)) = ships.get(p1) else { return };
-    let (slot, at) = (me.player_slot, mpos.0);
-    if state.phase == UltimatePhase::ThrLap && state.phase_ticks == 0 {
-        // Circle the nearest enemy (ties by slot, key), starting from
-        // the Torch's side of it.
-        let d = ships
-            .iter()
-            .filter(|(e, s, ..)| *e != p1 && crate::ship::hostile(s.player_slot, slot))
-            .map(|(_, s, p, ..)| (crate::physics::min_image(p.0 - at), s.player_slot, crate::rng::ship_key(s.player_slot, p.0)))
-            .min_by(|a, b| a.0.length_squared().total_cmp(&b.0.length_squared()).then(a.1.cmp(&b.1)).then(a.2.cmp(&b.2)))
-            .map(|t| t.0)
-            .unwrap_or(Vec2::Y * RING_R);
-        state.thr_center = at + d;
-        state.thr_angle0 = (-d).y.atan2(-d.x);
+    let Ok((_, me, pos, rot, _)) = ships.get(p1) else { return };
+    let (slot, at) = (me.player_slot, pos.0);
+    let nose = Vec2::new(-rot.sin, rot.cos);
+    if state.phase_ticks == 0 {
+        state.thr_aim = nose.to_angle();
+        state.thr_lash = (crate::rng::ship_key(slot, at) % 628) as f32 * 0.01;
+        state.thr_burnt = 0;
     }
-    // The ring's middle follows the enemy nearest to it.
-    let c = state.thr_center;
-    let chase = super::stage::nearest_enemy(ships.iter().map(|(_, s, p, ..)| (s, p, false)), slot, c);
-    if let Some(d) = chase {
-        let speed = if state.phase == UltimatePhase::ThrLap { LAP_TRACK } else { HUNT };
-        state.thr_center = wrap_pos(c + d.clamp_length_max(speed * DT));
+    let t = state.phase_ticks as f32 * DT;
+    // Nose away from the enemy: that puts the tail on it.
+    if let Some(d) = nearest_enemy(ships.iter().map(|(_, s, p, ..)| (s, p, false)), slot, at) {
+        let rate = if t < WHIP_S { WHIP } else { HOLD };
+        state.thr_aim += Vec2::from_angle(state.thr_aim).angle_to(-d).clamp(-rate * DT, rate * DT);
     }
-    let (r, drawn) = ring(state.phase, state.phase_timer_s);
-    if state.phase == UltimatePhase::ThrLap {
-        // The Torch races the lap (counter-clockwise), nose along it.
-        let a = state.thr_angle0 + std::f32::consts::TAU * drawn;
-        if let Ok((_, _, mut p, mut rot, mut v)) = ships.get_mut(p1) {
-            p.0 = wrap_pos(state.thr_center + Vec2::from_angle(a) * r);
-            *rot = Rotation::radians(a);
-            v.0 = Vec2::from_angle(a + std::f32::consts::FRAC_PI_2) * (std::f32::consts::TAU * r / THR_LAP_S);
-        }
+    let a = state.thr_aim + lash(t, state.thr_lash);
+    let fwd = Vec2::from_angle(a);
+    if let Ok((.., mut rot, mut vel)) = ships.get_mut(p1) {
+        *rot = Rotation::radians(a - std::f32::consts::FRAC_PI_2);
+        vel.0 = vel.0.lerp(fwd * SPEED, PUSH * DT);
     }
-    let band_tick = state.phase_ticks % BURN_TICKS == BURN_TICKS - 1;
-    let roast_tick = state.phase_ticks % ROAST_TICKS == ROAST_TICKS - 1;
-    let blast = state.phase == UltimatePhase::ThrShrink && state.phase_ticks == shut_tick();
-    if !band_tick && !roast_tick && !blast {
+    if state.phase_ticks % BURN_TICKS != 0 {
         return;
     }
-    let centre = state.thr_center;
-    let a0 = state.thr_angle0;
+    let origin = at - fwd * TAIL;
+    let mut burnt = false;
     for (e, s, p, ..) in &ships {
         if e == p1 || !crate::ship::hostile(s.player_slot, slot) {
             continue;
         }
-        let d = crate::physics::min_image(p.0 - centre);
-        let dist = d.length();
-        let in_band = (dist - r).abs() < BAND + HULL_R;
-        let swept = (d.y.atan2(d.x) - a0).rem_euclid(std::f32::consts::TAU) <= std::f32::consts::TAU * drawn;
-        let closed = r < HULL_R + BAND && dist < r + HULL_R + BAND;
-        let burns = (closed && roast_tick) || (!closed && in_band && swept && band_tick);
-        let hit = burns as i32 + if blast && dist < BLAST_R { BLAST_DAMAGE } else { 0 };
-        if hit == 0 {
+        let d = crate::physics::min_image(p.0 - origin);
+        let along = -d.dot(fwd);
+        if !(-HULL_R..BEAM_LEN).contains(&along) || d.perp_dot(fwd).abs() > HALF_W + HULL_R {
             continue;
         }
-        let factor = shields.get(e).map(|s| s.damage_factor).unwrap_or(1.0);
-        let dmg = (factor.round() as i32).max(0) * hit;
+        if state.thr_burnt >= MAX_BURN {
+            continue;
+        }
+        burnt = true;
+        let dmg = shields.get(e).map_or(1.0, |s| s.damage_factor).round() as i32;
         if let Ok(mut c) = crews.get_mut(e) {
-            c.current = (c.current - dmg).max(0);
+            c.current = (c.current - dmg.max(0)).max(0);
         }
     }
+    state.thr_burnt += burnt as i32;
 }
 
-// ----------------------------------------------------------------
-// Render.
-// ----------------------------------------------------------------
-
-#[derive(Resource, Default)]
-struct ThrFx {
-    key: Option<(Entity, u64)>,
-    flare: Option<(Entity, Handle<HyperBeamMaterial>)>,
-    n: u32,
-    roared: bool,
-}
-
-const FLAME: BeamSpec = BeamSpec {
+const FIRE: Look = Look {
     core: Vec3::new(1.0, 0.9, 0.6),
     mid: Vec3::new(1.0, 0.45, 0.08),
     edge: Vec3::new(0.9, 0.12, 0.02),
-    body_r: 0.38,
-    ..KZER
 };
 
-#[allow(clippy::too_many_arguments)]
-fn draw_ring(
-    state: Res<UltimateState>,
-    clock: Res<UltRenderClock>,
-    time: Res<Time<Real>>,
-    mut fx: ResMut<ThrFx>,
-    mut commands: Commands,
-    meshes: Res<UltimateMeshes>,
-    assets: Res<AssetServer>,
-    mut mats: ResMut<Assets<HyperBeamMaterial>>,
-    ships: Query<(&Position, &Rotation), With<Ship>>,
-    camera: Query<&Transform, (With<crate::starfield::PrimaryCamera>, Without<HyperBeamQuad>)>,
-    mut quads: Query<(&mut Transform, &mut Visibility), With<HyperBeamQuad>>,
-    kit: Option<Res<FxKit>>,
-    mut shake: Option<ResMut<crate::fxlab::Shake>>,
-) {
-    let on = state.variant == UltimateVariant::Thraddash
-        && matches!(state.phase, UltimatePhase::ThrIgnite | UltimatePhase::ThrLap | UltimatePhase::ThrShrink);
-    let key = state.key();
-    if !on || fx.key != key {
-        let f = &mut *fx;
-        if let Some((e, _)) = f.flare.take() {
-            commands.entity(e).try_despawn();
-        }
-        *fx = ThrFx::default();
-        if !on {
-            return;
-        }
-        fx.key = key;
-    }
-    let Some(p1) = state.player_entity else { return };
-    let Ok((pos, rot)) = ships.get(p1) else { return };
-    let focus = camera.single().ok().map(|c| c.translation.truncate());
-    let t = render_phase_t(&state, &clock);
-    let now = time.elapsed_secs();
-    if fx.flare.is_none() {
-        let mat = mats.add(HyperBeamMaterial::new(HyperBeamUniform::default()));
-        let e = commands
-            .spawn((HyperBeamQuad, Mesh2d(meshes.quad.clone()), MeshMaterial2d(mat.clone()), Transform::from_xyz(0.0, 0.0, 0.52), Visibility::Hidden))
-            .id();
-        fx.flare = Some((e, mat));
-    }
-    let at = render_pos(pos.0, focus);
-    let back = Vec2::new(rot.sin, -rot.cos);
-    // Afterburner flare behind the Torch, huge while igniting and lapping.
-    let burner = match state.phase {
-        UltimatePhase::ThrIgnite => (t / THR_IGNITE_S).clamp(0.0, 1.0),
-        UltimatePhase::ThrLap => 1.0,
-        _ => (1.0 - t / 0.4).max(0.0),
-    };
-    if let Some((e, m)) = fx.flare.clone() {
-        if let Ok((mut xf, mut vis)) = quads.get_mut(e) {
-            *vis = if burner > 0.01 { Visibility::Visible } else { Visibility::Hidden };
-            let s = 140.0 * burner * (1.0 + 0.15 * (now * 37.0).sin());
-            xf.translation = (at + back * 30.0).extend(0.52);
-            xf.scale = Vec3::new(s.max(1.0), s.max(1.0), 1.0);
-        }
-        if let Some(mat) = mats.get_mut(&m) {
-            mat.u = beam_uniform(&FLAME, 2.0, now, 2.0 * burner, 1.0, 2.0, 0.0);
-        }
-    }
-    if !fx.roared && state.phase != UltimatePhase::ThrIgnite {
-        fx.roared = true;
-        commands.spawn((AudioPlayer::<AudioSource>(assets.load("ships/thrto/sounds/wave_b01.wav")), PlaybackSettings::DESPAWN));
-        if let Some(s) = shake.as_mut() {
-            s.add(0.3);
-        }
-    }
-    let (r, drawn) = ring(state.phase, t);
-    let centre = render_pos(state.thr_center, focus);
-    // Embers rising off the ring.
-    let Some(kit) = kit else { return };
-    if drawn > 0.0 && state.phase != UltimatePhase::ThrIgnite {
-        for k in 0..6u32 {
-            fx.n = fx.n.wrapping_add(1);
-            let a = state.thr_angle0 + h01(fx.n, k) * std::f32::consts::TAU * drawn;
-            let p = centre + Vec2::from_angle(a) * (r + BAND * (h01(fx.n, k + 9) - 0.5));
-            spawn_ember(&mut commands, &kit, p, Vec2::from_angle(a) * (40.0 + 120.0 * h01(fx.n, k + 5)), Ember {
-                life: 0.5,
-                size0: 6.0,
-                size1: 1.0,
-                col0: LinearRgba::new(2.2, 1.0, 0.3, 1.0),
-                col1: LinearRgba::new(0.9, 0.15, 0.02, 0.0),
-                damp: 1.0,
-                z: 0.47,
-                ..default()
-            });
-        }
-    }
+#[derive(Default)]
+struct Fx {
+    pool: Pool,
+    cues: Cues,
+    emit: f32,
+    n: u32,
 }
 
-/// The heat of the ring, and the firestorm as it snaps shut.
-fn draw_firestorm(mut stage: Stage, mut pool: Local<Pool>, mut cues: Local<Cues>) {
+fn draw(mut stage: Stage, mut fx: Local<Fx>, ships: Query<(Entity, &Ship, &Position, &Rotation)>) {
+    let fx = &mut *fx;
     let phase = stage.state.phase;
-    let on = stage.state.variant == UltimateVariant::Thraddash
-        && matches!(phase, UltimatePhase::ThrIgnite | UltimatePhase::ThrLap | UltimatePhase::ThrShrink);
-    let Some(key) = stage.state.key().filter(|_| on) else {
-        stage.sweep(&mut pool);
+    let on = stage.state.variant == UltimateVariant::Thraddash && matches!(phase, UltimatePhase::ThrIgnite | UltimatePhase::ThrBlast);
+    let me = stage.state.player_entity.filter(|_| on).and_then(|p| ships.get(p).ok());
+    let (Some(key), Some((_, ship, pos, rot))) = (stage.state.key(), me) else {
+        stage.sweep(&mut fx.pool);
         return;
     };
-    let t = stage.t();
-    let at = stage.place(stage.state.thr_center);
-    if phase != UltimatePhase::ThrIgnite {
-        let (r, drawn) = ring(phase, t);
-        stage.warp.lens(Kind::Haze, at, r + 90.0, 3.2 * drawn, 0.0);
-        let half = r + BAND * 5.0;
-        let dim = 0.35 + 0.65 * (r / 120.0).min(1.0);
-        stage.quad(&mut pool, 0, &FIRE, Quad {
-            rot: stage.state.thr_angle0,
-            p: Vec2::new(r / half, drawn),
-            lag: Some(Vec2::new(0.0, BAND * 1.15 / half)),
-            ..Quad::round(at, 0.46, half * 2.0, FIREWALL, 1.1 * dim)
+    let (t, now, dt) = (stage.t(), stage.now(), stage.dt());
+    let back = Vec2::new(rot.sin, -rot.cos);
+    let tail = stage.place(pos.0) + back * TAIL;
+    if phase == UltimatePhase::ThrIgnite {
+        // Heat pours into the nozzle.
+        let k = (t / THR_IGNITE_S).clamp(0.0, 1.0);
+        stage.quad(&mut fx.pool, 0, &FIRE, Quad::round(tail, 0.52, 50.0 + 170.0 * k * k, FLARE, 0.6 + 1.5 * k));
+        stage.warp.lens(Kind::Haze, tail, 120.0, 4.0 * k, 0.0);
+        stage.shake(0.35 * k);
+        stage.sweep(&mut fx.pool);
+        return;
+    }
+    if fx.cues.first(key, 1) {
+        stage.warp.shock(tail, 420.0, 0.6, 36.0);
+        stage.burst(tail, 110, 760.0, &FIRE, 3);
+        stage.light(tail, FIRE.core, 700.0, 3.2, 0.3);
+        stage.shake(0.9);
+    }
+    // Full power at once, a stutter now and then, choking out at the end.
+    let end = ((THR_BLAST_S - t) / 0.35).clamp(0.0, 1.0);
+    let choke = 1.0 - 0.3 * ((now * 23.0).sin() * (now * 9.1).sin()).max(0.0);
+    let power = (t / 0.07).min(1.0) * end * choke;
+    let len = BEAM_LEN * (t / 0.12).min(1.0) * (0.35 + 0.65 * end);
+    let tip = tail + back * len;
+    let width = HALF_W * 2.0 / 0.42 * (0.55 + 0.45 * end) * (1.0 + 0.10 * (now * 31.0).sin());
+    stage.quad(&mut fx.pool, 1, &FIRE, Quad {
+        seed: 3.0,
+        p: Vec2::new((-t * 8.0).exp(), 0.42),
+        ..Quad::between(tail - back * 8.0, tip, 0.46, width, 0.0, 1.35 * power)
+    });
+    stage.quad(&mut fx.pool, 0, &FIRE, Quad::round(tail, 0.52, 210.0 * (0.8 + 0.2 * choke), FLARE, 1.9 * power));
+    // The ring of fire it lights with.
+    let k = t / 0.55;
+    if k < 1.0 {
+        let r = 30.0 + 330.0 * (1.0 - (1.0 - k).powi(3));
+        let half = r + 150.0;
+        stage.quad(&mut fx.pool, 2, &FIRE, Quad {
+            p: Vec2::new(r / half, 1.0),
+            lag: Some(Vec2::new(0.0, 34.0 * (1.0 - 0.6 * k) / half)),
+            ..Quad::round(tail, 0.45, half * 2.0, FIREWALL, 1.1 * (1.0 - k))
         });
-        stage.warp.grade(Vec3::new(1.3, 0.8, 0.55), 0.25 * drawn, 0.3 * drawn);
     }
-    let since = t - shut_tick() as f32 * DT;
-    if phase == UltimatePhase::ThrShrink && since >= 0.0 {
-        if cues.first(key, 1) {
-            stage.warp.shock(at, 460.0, 0.6, 34.0);
-            stage.burst(at, 130, 700.0, &FIRE, 5);
-            stage.light(at, FIRE.mid, 620.0, 3.0, 0.35);
-            stage.shake(0.75);
-            crate::fxlab::spawn_show(&mut stage.commands, 0, at, 2.2);
+    for i in 0..4 {
+        stage.warp.lens(Kind::Haze, tail + back * (90.0 + 230.0 * i as f32), 150.0, 3.4 * power, 0.0);
+    }
+    stage.warp.grade(Vec3::new(1.3, 0.8, 0.55), 0.3 * power, 0.35 * power);
+    stage.shake(0.42 * power);
+    // Whoever the column is on lights up.
+    let fwd = -back;
+    for (e, s, p, _) in &ships {
+        let d = crate::physics::min_image(p.0 - pos.0) + fwd * TAIL;
+        let along = -d.dot(fwd);
+        if s.player_slot != ship.player_slot
+            && crate::ship::hostile(s.player_slot, ship.player_slot)
+            && (0.0..len).contains(&along)
+            && d.perp_dot(fwd).abs() < HALF_W + HULL_R
+        {
+            let at = stage.place(p.0);
+            stage.quad(&mut fx.pool, 100 + e.index_u32(), &FIRE, Quad::round(at, 0.6, 150.0 + 30.0 * (now * 40.0).sin(), FLARE, 1.1 * power));
         }
-        // A fireball swelling, then burning out.
-        let k = (since / (THR_SHRINK_S * (1.0 - CLOSE_AT))).clamp(0.0, 1.0);
-        let size = 150.0 + 330.0 * (1.0 - (1.0 - k).powi(3));
-        stage.quad(&mut pool, 1, &FIRE, Quad::round(at, 0.5, size, FLARE, 1.7 * (1.0 - k)));
     }
-    stage.sweep(&mut pool);
+    // Burning gouts thrown off the column, left hanging where it lashed.
+    fx.emit += dt * 190.0 * power;
+    while fx.emit >= 1.0 {
+        fx.emit -= 1.0;
+        fx.n = fx.n.wrapping_add(1);
+        let r = |k: u32| h01(fx.n, k);
+        let side = back.perp() * (r(1) - 0.5) * 2.0;
+        let c = if r(2) < 0.3 { FIRE.core } else { FIRE.mid } * (0.6 + 0.6 * r(3));
+        let big = r(4) < 0.35;
+        stage.ember(tail + back * len * r(5) * 0.92 + side * HALF_W, back * (150.0 + 450.0 * r(6)) + side * (60.0 + 160.0 * r(7)), Ember {
+            life: 0.35 + 0.65 * r(8),
+            size0: if big { 30.0 + 22.0 * r(9) } else { 6.0 + 7.0 * r(9) },
+            size1: 2.0,
+            col0: rgba(c * if big { 0.55 } else { 1.4 }, if big { 0.5 } else { 1.0 }),
+            col1: rgba(FIRE.edge * 0.7, 0.0),
+            damp: 1.8,
+            stretch: if big { 0.0 } else { 0.014 },
+            z: 0.44,
+            ..default()
+        });
+    }
+    stage.sweep(&mut fx.pool);
 }
-
-const FIRE: Look = Look { core: FLAME.core, mid: FLAME.mid, edge: FLAME.edge };

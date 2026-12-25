@@ -1171,7 +1171,7 @@ fn phase_sound(variant: UltimateVariant, phase: UltimatePhase) -> Option<&'stati
         (V::Mycon, P::MycSpore) => Some("ultimate/mypo_spore.wav"),
         (V::Mycon, P::MycErupt) => Some("ultimate/mypo_rumble.wav"),
         (V::Thraddash, P::ThrIgnite) => Some("ultimate/thrto_roar.wav"),
-        (V::Thraddash, P::ThrLap) => Some("ultimate/thrto_fire.wav"),
+        (V::Thraddash, P::ThrBlast) => Some("ultimate/thrto_fire.wav"),
         (V::TauBomber, P::TauHush) => Some("ultimate/taubo_snow.wav"),
         (V::TauTorrent, P::StormGather) => Some("ultimate/mypo_rumble.wav"),
         (V::TauTorrent, P::StormStrike) => Some("ultimate/shosc_shatter.wav"),

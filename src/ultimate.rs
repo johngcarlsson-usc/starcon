@@ -261,9 +261,11 @@ pub struct UltimateState {
     pub myc_from: Vec2,
     pub myc_vent: Vec2,
     pub myc_radius: f32,
-    /// Thraddash ring of fire: its centre and the lap's start angle.
-    pub thr_center: Vec2,
-    pub thr_angle0: f32,
+    /// Thraddash afterburner: the bearing the nose holds, the phase of its
+    /// lashing, and the crew burnt so far.
+    pub thr_aim: f32,
+    pub thr_lash: f32,
+    pub thr_burnt: i32,
     ice: tauar::Ice,
     signal: [tauem::Receiver; 4],
     storm: taust::Storm,
@@ -791,13 +793,11 @@ pub enum UltimatePhase {
     MycSpore,
     /// Unpaused. The planet erupts lava at the opponent.
     MycErupt,
-    // ---- Thraddash ring of fire ----
+    // ---- Thraddash runaway afterburner ----
     /// Paused. The afterburner ignites.
     ThrIgnite,
-    /// Unpaused. The Torch races a lap round the opponent, laying fire.
-    ThrLap,
-    /// Unpaused. The ring of fire shrinks; the pilot flies free.
-    ThrShrink,
+    /// Unpaused. The column of fire out of the tail; the ship runs wild.
+    ThrBlast,
     IceAim,
     IceSweep,
     IceBind,
@@ -1702,8 +1702,7 @@ fn phase_total_s(phase: UltimatePhase) -> f32 {
         MycSpore => mycon::MYC_SPORE_S,
         MycErupt => mycon::MYC_ERUPT_S,
         ThrIgnite => thraddash::THR_IGNITE_S,
-        ThrLap => thraddash::THR_LAP_S,
-        ThrShrink => thraddash::THR_SHRINK_S,
+        ThrBlast => thraddash::THR_BLAST_S,
         IceAim => 0.625,
         IceSweep => 1.0,
         IceBind => 1.25,
@@ -1841,8 +1840,7 @@ fn next_phase(phase: UltimatePhase, variant: UltimateVariant) -> Option<Ultimate
         (P::MelCharge, _) => P::MelBall,
         (P::AndCloud, _) => P::AndPinball,
         (P::MycSpore, _) => P::MycErupt,
-        (P::ThrIgnite, _) => P::ThrLap,
-        (P::ThrLap, _) => P::ThrShrink,
+        (P::ThrIgnite, _) => P::ThrBlast,
         (P::IceAim, _) => P::IceSweep,
         (P::IceSweep, _) => P::IceBind,
         (P::IceBind, _) => P::IceBurst,

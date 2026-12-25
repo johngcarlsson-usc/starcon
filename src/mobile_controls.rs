@@ -209,6 +209,8 @@ pub struct Fingers {
     down: Vec<(TouchAction, f64)>,
     /// Tilt: the left side is held, which thrusts like GO does.
     hold: bool,
+    /// The steering finger has the engine on: the stick's rim lights up.
+    thrusting: bool,
 }
 
 /// Left (false) or right (true) stick: rim and knob.
@@ -744,6 +746,7 @@ fn drive_virtual_input(
         fit_ship(&mut s, &hands, m, class);
     }
 
+    f.thrusting = s.buttons & INPUT_THRUST != 0 || (s.absolute && !s.coast && s.aim != Vec2::ZERO);
     let target_key = if f.down.iter().any(|d| d.0 == TouchAction::Target) { FLAG_TARGET_NEXT } else { 0 };
     *virt = VirtualInput {
         held: PlayerInput { buttons: s.buttons, flags: target_key, ..default() },
@@ -1063,20 +1066,24 @@ fn draw_controls(
         let show = if used { Display::Flex } else { Display::None };
         let centre = stick.map_or(stick_rest(a.right, win.width(), win.height()), |s| s.origin);
         let v = stick.map_or(Vec2::ZERO, |s| s.vec());
+        let thrust = !a.right && stick.is_some() && fingers.thrusting;
         let (r, at) = if a.knob {
             (KNOB * 0.5, centre + Vec2::new(v.x, -v.y) * STICK_R)
         } else {
-            (STICK_R, centre)
+            // The rim jumps outward when the engine lights.
+            (if thrust { STICK_R * 1.14 } else { STICK_R }, centre)
         };
         let (left, top) = (Val::Px(at.x - r), Val::Px(at.y - r));
         if node.left != left || node.top != top || node.display != show {
             (node.left, node.top, node.display) = (left, top, show);
+            (node.width, node.height) = (Val::Px(r * 2.0), Val::Px(r * 2.0));
+            node.border = UiRect::all(Val::Px(if thrust && !a.knob { 3.5 } else { 1.5 }));
         }
-        let tint = if a.right { Color::srgb(1.0, 0.55, 0.35) } else { Color::srgb(0.45, 0.72, 1.0) };
-        let firing = a.right && v.length() > FIRE_PUSH;
+        let tint = if thrust { Color::srgb(1.0, 0.62, 0.22) } else if a.right { Color::srgb(1.0, 0.55, 0.35) } else { Color::srgb(0.45, 0.72, 1.0) };
+        let firing = thrust || (a.right && v.length() > FIRE_PUSH);
         let (fill, rim, light) = match (stick.is_some(), a.knob) {
             (true, true) if firing => (0.75, 1.0, 0.60),
-            (true, false) if firing => (0.16, 0.90, 0.30),
+            (true, false) if firing => (0.06, 1.0, 0.22),
             (true, true) => (0.45, 0.80, 0.35),
             (true, false) => (0.07, 0.40, 0.10),
             (false, true) => (0.16, 0.35, 0.0),

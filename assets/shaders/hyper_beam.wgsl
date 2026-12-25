@@ -28,7 +28,7 @@
 //            wings unfurled 0..1, params2.w = wing beat phase; params2.y
 //            and params.w = how far wingtips and tail trail behind a turn
 //            (radians).
-//   style 13 wall of fire (Thraddash): a ring, or the part of it burning so
+//   style 13 wall of fire (Thraddash ignition): a ring, or the part of it burning so
 //            far; see firewall().
 //
 // Output is premultiplied and added to the frame (see fxlab::additive).
