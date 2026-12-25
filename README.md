@@ -76,7 +76,7 @@ Default keys (rebind under **Key bindings** in the menu):
 | Special | `.` | `Left Shift` | `M` | `NumEnter` |
 | Hyper combo (hold together) | `←` + `→` + `↓` | `A` + `D` + `S` | `J` + `L` + `K` | `Num4` + `Num6` + `Num2` |
 
-Online play uses the Player 1 keys. Phones and tablets get on-screen controls at the first touch; the chip in the top-left corner switches how you steer: Fly (push where you want to travel), Aim stick, Two-stage, Stick + GO, Twin stick, Follow finger, Tilt or Turn stick. Holding FIRE without steering turns the ship toward the nearest enemy (Aim help, in the settings).
+Online play uses the Player 1 keys. Phones and tablets get on-screen controls at the first touch; the chip in the top-left corner switches how you steer: Two-stage (the default: a light push turns, a full push flies), Fly (push where you want to travel), Aim stick, Stick + GO, Twin stick, Follow finger, Tilt or Turn stick. Holding FIRE without steering turns the ship toward the nearest enemy (Aim help, in the settings).
 
 Other keys: `R` rematch / ready between rounds, `Tab` cycle your ship between rounds, `M` cycle
 steering, `C` camera auto-follow / manual (mouse wheel zooms toward the cursor, right or middle

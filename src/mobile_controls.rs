@@ -107,9 +107,9 @@ pub enum MobileScheme {
 
 impl MobileScheme {
     pub const ALL: [(MobileScheme, &'static str); 8] = [
+        (MobileScheme::TwoStage, "twostage"),
         (MobileScheme::Fly, "fly"),
         (MobileScheme::Aim, "aim"),
-        (MobileScheme::TwoStage, "twostage"),
         (MobileScheme::GoButton, "go"),
         (MobileScheme::Twin, "twin"),
         (MobileScheme::Follow, "follow"),
@@ -123,17 +123,17 @@ impl MobileScheme {
     }
 
     fn key(self) -> &'static str {
-        Self::ALL.iter().find(|s| s.0 == self).map_or("fly", |s| s.1)
+        Self::ALL.iter().find(|s| s.0 == self).map_or("twostage", |s| s.1)
     }
 }
 
 impl Default for MobileScheme {
-    /// `?touch=NAME`, else the saved choice, else Fly.
+    /// `?touch=NAME`, else the saved choice, else Two-stage.
     fn default() -> Self {
         crate::physics::url_param("touch")
             .or_else(|| load_pref(SCHEME_KEY))
             .and_then(|k| Self::ALL.iter().find(|s| s.1 == k).map(|s| s.0))
-            .unwrap_or(MobileScheme::Fly)
+            .unwrap_or(MobileScheme::TwoStage)
     }
 }
 
@@ -1148,6 +1148,12 @@ mod tests {
         // Drifting right: point left of up.
         let s = steer(MobileScheme::Fly, &left(Vec2::Y), me(Vec2::new(80.0, 0.0)), None);
         assert!(s.aim.x < -0.2 && s.aim.y > 0.8);
+    }
+
+    #[test]
+    fn two_stage_is_the_default_and_first_in_the_cycle() {
+        assert_eq!(MobileScheme::default(), MobileScheme::TwoStage);
+        assert_eq!(MobileScheme::ALL[0].0, MobileScheme::TwoStage);
     }
 
     #[test]
