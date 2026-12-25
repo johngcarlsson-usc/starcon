@@ -1160,8 +1160,10 @@ impl Plugin for UltimatePlugin {
                 sync_ultimate_fx,
                 (
                     detect_portrait_aspect,
-                    drive_camera_during_ultimate,
-                    drive_portrait_and_beams,
+                    drive_camera_during_ultimate
+                        .after(crate::starfield::follow_ships_with_camera)
+                        .after(crate::starfield::smooth_zoom_scale),
+                    drive_portrait_and_beams.after(drive_camera_during_ultimate),
                     tick_beam_trails,
                     tick_lightspeed_glow,
                     tick_blast_trails,
@@ -1227,28 +1229,43 @@ pub struct UltimateFx {
     played: std::collections::VecDeque<(Entity, u64)>,
 }
 
-/// Sub-tick render clock: real seconds since the sim tick last
-/// advanced (capped at one tick), so cinematic tweens driven by tick
-/// counters move smoothly between 64 Hz ticks.
+/// Sub-tick render clock: runs evenly on real time and is only steered
+/// gently toward the sim's clock, so cinematic tweens driven by tick counters
+/// move by the same amount every frame at any refresh rate. (Restarting it at
+/// each tick, as it did, made the zoom stutter: 6.9, 6.9, 1.7 ms steps on a
+/// 144 Hz screen.)
 #[derive(Resource, Default)]
 pub struct UltRenderClock {
-    last_tick: u64,
-    since: f32,
+    /// Sim time and drawn time, in seconds.
+    sim: f64,
+    shown: f64,
 }
 
 impl UltRenderClock {
+    /// Drawn time past the last sim tick, in seconds (can be a little
+    /// negative).
     pub fn frac(&self) -> f32 {
-        self.since.min(DT)
+        (self.shown - self.sim) as f32
+    }
+
+    fn advance(&mut self, tick: u64, dt: f64) {
+        const TICK: f64 = DT as f64;
+        self.sim = tick as f64 * TICK;
+        // On average the last tick is half a tick old.
+        let off = self.sim + 0.5 * TICK - (self.shown + dt);
+        if off.abs() > 0.15 {
+            // Another match, or a long hitch.
+            self.shown = self.sim;
+            return;
+        }
+        let next = self.shown + dt + off * (dt * 2.5).min(1.0);
+        // Never backwards, and never far ahead of a paused sim.
+        self.shown = next.min(self.sim + 2.0 * TICK).max(self.shown);
     }
 }
 
 fn tick_render_clock(time: Res<Time<Real>>, tick: Res<SimTick>, mut clock: ResMut<UltRenderClock>) {
-    if tick.0 != clock.last_tick {
-        clock.last_tick = tick.0;
-        clock.since = 0.0;
-    } else {
-        clock.since += time.delta_secs();
-    }
+    clock.advance(tick.0, time.delta_secs_f64());
 }
 
 /// Smooth time into the current phase, for render tweens.
@@ -1256,7 +1273,7 @@ fn render_phase_t(state: &UltimateState, clock: &UltRenderClock) -> f32 {
     if !state.active() {
         return 0.0;
     }
-    (state.phase_timer_s + clock.frac()).min(phase_total_s(state.phase))
+    (state.phase_timer_s + clock.frac()).max(0.0).min(phase_total_s(state.phase))
 }
 
 /// Where to draw a sim position: its periodic image nearest the camera
@@ -4220,8 +4237,8 @@ fn draw_mmrxf_mega(
     let ship_at = render_pos(pos.0, focus);
     // Seconds since the assembly began.
     let t = match state.phase {
-        UltimatePhase::MmrxfTransform => state.phase_ticks as f32 * DT + clock.since,
-        _ => MMRXF_TRANSFORM_S + state.phase_ticks as f32 * DT + clock.since,
+        UltimatePhase::MmrxfTransform => state.phase_ticks as f32 * DT + clock.frac(),
+        _ => MMRXF_TRANSFORM_S + state.phase_ticks as f32 * DT + clock.frac(),
     };
     // Impact recoil: ship-local offset plus a little yaw (visual only).
     let k = (t * 60.0) as usize;
@@ -5292,6 +5309,24 @@ mod split_conflict_tests {
     use super::*;
     // B0001 probes for the cinematic systems that touch the camera and
     // ships. See starfield::split_conflict_tests.
+    #[test]
+    fn render_clock_steps_evenly() {
+        for hz in [60.0f64, 90.0, 120.0, 144.0] {
+            let mut c = UltRenderClock::default();
+            let (mut t, mut last) = (0.0f64, 0.0f64);
+            for frame in 0..(hz as usize * 6) {
+                t += 1.0 / hz;
+                c.advance((t / DT as f64) as u64, 1.0 / hz);
+                let step = c.shown - last;
+                last = c.shown;
+                if frame > hz as usize * 2 {
+                    assert!((step * hz - 1.0).abs() < 0.08, "{hz} Hz: step {:.2} ms", step * 1000.0);
+                    assert!(c.frac().abs() < 0.03);
+                }
+            }
+        }
+    }
+
     #[test]
     fn ultimate_systems_have_no_query_conflict() {
         let mut world = World::new();

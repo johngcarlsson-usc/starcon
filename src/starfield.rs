@@ -431,11 +431,18 @@ fn handle_zoom_input(
 /// offset for the entire tween — i.e. scroll-wheel zoom centres on
 /// the cursor, not on screen-centre. Pivot clears when the scale
 /// settles.
-fn smooth_zoom_scale(
+pub(crate) fn smooth_zoom_scale(
     time: Res<Time>,
     mut zoom_state: ResMut<ZoomState>,
     mut camera_q: Query<(&mut Projection, &mut Transform), With<crate::starfield::PrimaryCamera>>,
+    ultimate: Option<Res<crate::ultimate::UltimateState>>,
 ) {
+    // A hyper combo's close-up owns the camera: pulling the scale back
+    // toward the ordinary fit here made its zoom jitter.
+    if ultimate.is_some_and(|u| crate::ultimate::is_cinematic_camera_phase(u.phase)) {
+        zoom_state.pivot = None;
+        return;
+    }
     let dt = time.delta_secs();
     let blend = (SMOOTHING_RATE * dt).min(1.0);
     let mut settled = true;
@@ -601,7 +608,7 @@ fn toggle_camera_follow_mode(
 /// The lerps make the follow feel weighty rather than snapping.
 /// The cinematic-aware skip is so the Ultimate's dramatic zoom-in
 /// isn't fought by this system.
-fn follow_ships_with_camera(
+pub(crate) fn follow_ships_with_camera(
     time: Res<Time>,
     mode: Res<CameraFollowMode>,
     ultimate: Option<Res<crate::ultimate::UltimateState>>,
