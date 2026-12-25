@@ -10,7 +10,8 @@
   "keep_height": true
  },
  "andgu": {
-  "keep_height": true
+  "route": "primitives",
+  "orient": "fixed"
  },
  "mycpo": {
   "keep_height": true,
