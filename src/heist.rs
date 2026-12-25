@@ -526,8 +526,8 @@ fn spawn_heist(
         ..default()
     };
 
-    // Far background: a seamless nebula behind the stars (3x3 tiles cover
-    // the widest zoom).
+    // Far background: a seamless nebula (3x3 tiles cover the widest zoom)
+    // and a ringed planet slightly nearer, both behind the stars.
     commands.spawn((
         BossPart,
         HeistBackdrop { anchor: Vec2::ZERO, depth: 0.12, tile: NEBULA_TILE },
@@ -539,6 +539,18 @@ fn spawn_heist(
             ..default()
         },
         Transform::from_xyz(0.0, 0.0, -12.0),
+    ));
+
+    commands.spawn((
+        BossPart,
+        HeistBackdrop { anchor: Vec2::new(-820.0, -420.0), depth: 0.22, tile: 9000.0 },
+        Sprite {
+            image: asset_server.load("heist/backdrop/planet.png"),
+            color: Color::srgb(0.6, 0.63, 0.7),
+            custom_size: Some(Vec2::splat(900.0)),
+            ..default()
+        },
+        Transform::from_xyz(0.0, 0.0, -11.0),
     ));
 
     // The ship around the station: two halves, open where the rooms are.
@@ -741,7 +753,7 @@ fn spawn_heist(
         TextColor(Color::srgb(0.9, 0.95, 1.0)),
         TextLayout::new_with_justify(Justify::Left),
         // Clear of the settings buttons (left) and player panels (right).
-        Node { position_type: PositionType::Absolute, top: Val::Px(12.0), left: Val::Px(120.0), ..default() },
+        Node { position_type: PositionType::Absolute, top: Val::Px(12.0), left: Val::Px(156.0), ..default() },
     ));
 
     commands.insert_resource(assets);
