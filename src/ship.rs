@@ -5131,7 +5131,7 @@ fn modes_for(
                         frames: base_frames.to_vec(),
                         frames_scale: frames_scale(class),
                         abilities: tform_abilities,
-                        batt_drain_per_tick: 0,
+                        batt_drain_period_s: 0.0,
                         revert_on_empty: false,
                         thrust_locked: false,
                         collide_damage: 0,
@@ -5143,7 +5143,7 @@ fn modes_for(
                         frames: yform_frames,
                         frames_scale: 1.0,
                         abilities: yform_abilities,
-                        batt_drain_per_tick: 0,
+                        batt_drain_period_s: 0.0,
                         revert_on_empty: false,
                         thrust_locked: false,
                         collide_damage: 0,
@@ -5162,7 +5162,7 @@ fn modes_for(
         //   Mode 1 = Blazer  — no weapon (can't fire while in form),
         //     stats from .ini [Special]: SpeedMax=60, Mass=5,
         //     TurnRate=0.9, Damage=3. Auto-thrusts (thrust_locked),
-        //     drains 1 SC2-frame battery per tick (canonical
+        //     loses 1 battery per RechargeRate period (canon
         //     recharge_amount = -1), exits when battery is empty.
         ShipClass::Andgu => {
             let normal_derived = base_derived.clone();
@@ -5233,7 +5233,7 @@ fn modes_for(
                         frames: base_frames.to_vec(),
                         frames_scale: frames_scale(class),
                         abilities: normal_abilities,
-                        batt_drain_per_tick: 0,
+                        batt_drain_period_s: 0.0,
                         revert_on_empty: false,
                         thrust_locked: false,
                         collide_damage: 0,
@@ -5247,9 +5247,9 @@ fn modes_for(
                         frames: blazer_frames,
                         frames_scale: 1.0,
                         abilities: blazer_abilities,
-                        // canonical `recharge_amount = -1` (per-frame
-                        // drain). Matches our 1 SC2-frame-per-tick.
-                        batt_drain_per_tick: 1,
+                        // Canon `recharge_amount = -1`: loses 1 battery
+                        // per RechargeRate period, not per frame.
+                        batt_drain_period_s: frames_s(stats.recharge_rate),
                         revert_on_empty: true,
                         thrust_locked: true,
                         // .ini Special Damage=3 — landed in a follow-up
@@ -7265,7 +7265,7 @@ fn tick_battery_recharge(
         // battery the Blazer is supposed to be burning down.
         if modes
             .and_then(|m| m.modes.get(m.current))
-            .is_some_and(|m| m.batt_drain_per_tick > 0)
+            .is_some_and(|m| m.batt_drain_period_s > 0.0)
         {
             continue;
         }
@@ -7576,10 +7576,7 @@ pub struct ShipModes {
     /// `current == 0` (e.g. swapping in fresh `frames`/`abilities`
     /// that weren't built at spawn).
     pub applied: Option<usize>,
-    /// Fractional battery-drain carry. A mode draining 1 SC2-frame/tick
-    /// only loses ~0.33 battery per 60 Hz physics tick, so flooring each
-    /// tick independently rounded to 0 and the Blazer never drained.
-    /// Accumulate the fraction and spend it once it crosses a whole unit.
+    /// Seconds since a draining mode last took a unit of battery.
     pub drain_accum: f32,
 }
 
@@ -7592,11 +7589,11 @@ pub struct Mode {
     /// `ShipFrames::scale` for `frames`.
     pub frames_scale: f32,
     pub abilities: crate::ability::ShipAbilities,
-    /// SC2-frames-per-tick of battery drain. Positive = drain;
-    /// negative = bonus recharge; 0 = no effect.
-    pub batt_drain_per_tick: i32,
-    /// Auto-revert to mode 0 when battery hits 0. Canonical Andro
-    /// Blazer (exits when battery exhausted).
+    /// Seconds per unit of battery drained while in this mode (and no
+    /// recharge); 0 = recharges normally.
+    pub batt_drain_period_s: f32,
+    /// Auto-revert to mode 0 when a drain finds the battery empty.
+    /// Canonical Andro Blazer (exits at `batt == -1`).
     pub revert_on_empty: bool,
     /// Thrust is forced ON every tick — the player can't coast.
     /// Canonical Andro Blazer (auto-thrusts as a comet).
@@ -7633,7 +7630,7 @@ fn process_mode_toggle_requests(
 ///   - On `current` change: replace ShipPhysicsDerived, Mass,
 ///     ShipFrames, ShipAbilities with the new mode's values.
 ///   - Every tick: drain battery if mode says so; auto-revert
-///     when battery hits 0 if mode says so.
+///     when a drain finds it empty if mode says so.
 fn tick_ship_modes(
     mut commands: Commands,
     time: Res<Time<Physics>>,
@@ -7646,7 +7643,7 @@ fn tick_ship_modes(
         &mut ShipPhysicsDerived,
     )>,
 ) {
-    let dt_frames = time.delta_secs() / 0.050;
+    let dt = time.delta_secs();
     for (entity, mut modes, mut batt, mut mass, mut frames, mut derived) in &mut q {
         // Pre-extract the values we'll need so we don't borrow modes
         // mutably twice.
@@ -7658,7 +7655,7 @@ fn tick_ship_modes(
             new_mass,
             new_frames,
             new_abilities,
-            batt_drain,
+            drain_period,
             revert_on_empty,
         ) = {
             let m = &modes.modes[idx];
@@ -7667,7 +7664,7 @@ fn tick_ship_modes(
                 m.mass,
                 (m.frames.clone(), m.frames_scale),
                 m.abilities.clone(),
-                m.batt_drain_per_tick,
+                m.batt_drain_period_s,
                 m.revert_on_empty,
             )
         };
@@ -7687,25 +7684,22 @@ fn tick_ship_modes(
             modes.applied = Some(idx);
         }
 
-        // Per-tick battery drain, with a fractional carry. At 60 Hz a
-        // `batt_drain` of 1 SC2-frame/tick is only ~0.33/physics-tick, so
-        // rounding each tick alone floored to 0 and the Blazer never
-        // consumed battery (canon `recharge_amount = -1`). Accumulate the
-        // fraction and spend whole units. `tick_battery_recharge` skips
-        // draining modes so it can't refill against this.
-        if batt_drain != 0 {
-            modes.drain_accum += batt_drain as f32 * dt_frames;
-            let whole = modes.drain_accum.floor();
-            if whole != 0.0 {
-                modes.drain_accum -= whole;
-                batt.current = (batt.current - whole as i32).clamp(0, batt.max);
+        // Battery drain. `tick_battery_recharge` skips draining modes so
+        // it can't refill against this.
+        let mut empty = false;
+        if drain_period > 0.0 {
+            modes.drain_accum += dt;
+            while modes.drain_accum >= drain_period {
+                modes.drain_accum -= drain_period;
+                empty |= batt.current <= 0;
+                batt.current = (batt.current - 1).max(0);
             }
         } else {
             modes.drain_accum = 0.0;
         }
 
         // Auto-revert when battery is exhausted (Andro Blazer).
-        if revert_on_empty && idx != 0 && batt.current <= 0 {
+        if revert_on_empty && idx != 0 && empty {
             info!("mode reverts: {} → {} (battery empty)", modes.modes[idx].name, modes.modes[0].name);
             modes.current = 0;
         }
