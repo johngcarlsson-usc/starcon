@@ -57,6 +57,8 @@ pub struct Seat {
     place: Option<Place>,
     cursor: u8,
     lost: u16,
+    /// Hyper meter (`hypermeter`).
+    meter: u16,
 }
 
 /// What a player tells the others about the battle they are in.
@@ -154,12 +156,13 @@ fn fleet(catalog: &ShipCatalog) -> Vec<ShipClass> {
 pub(super) struct Field<'w, 's> {
     ships: Query<'w, 's, (&'static Ship, &'static ShipClass, &'static Crew, &'static Battery, &'static Position, &'static Rotation, &'static LinearVelocity)>,
     fleet: Res<'w, FleetMatch>,
+    meter: Res<'w, crate::hypermeter::HyperMeter>,
 }
 
 impl Field<'_, '_> {
     fn seat(&self, slot: usize) -> Seat {
         let slot = slot.min(3);
-        let mut seat = Seat { cursor: self.fleet.cursor[slot] as u8, lost: self.fleet.lost[slot], ..default() };
+        let mut seat = Seat { cursor: self.fleet.cursor[slot] as u8, lost: self.fleet.lost[slot], meter: self.meter.level[slot], ..default() };
         // Clones share a slot: the real ship is the one with the most crew.
         let ship = self.ships.iter().filter(|s| s.0.player_slot == slot && s.2.current > 0).max_by_key(|s| s.2.current);
         if let Some((_, class, crew, batt, pos, rot, vel)) = ship {
@@ -250,7 +253,7 @@ fn tick(
             let plan = Plan { id: fastrand::u32(..), members: vec![me], mode: MODE_BATTLE, ai: 0, canon_arena, steering };
             battle.epoch = 1;
             battle.since = now;
-            battle.seats = vec![Seat::default()];
+            battle.seats = vec![Seat { meter: handoff.launch.meter * (crate::hypermeter::FULL / 100), ..default() }];
             handoff.begin_battle(&mut commands, channel, true, &plan, 1, vec![lobby.name.clone()], me, ships);
         }
         return;
@@ -264,7 +267,7 @@ fn tick(
             Some(Msg::Hello(p)) => hear(lobby, &mut log, now, from, Some(&p)),
             Some(Msg::Start(plan)) => {
                 let missing =
-                    plan.members.iter().find(|m| **m != me && !lobby.remotes.get(m).is_some_and(|r| r.linked)).copied();
+                    plan.members.iter().find(|m| **m != me && !lobby.remotes.get(m).is_some_and(|r| r.linked && r.hello.is_some())).copied();
                 let refuse = if lobby.pending.is_some() || battle.queued.is_some() {
                     "is busy joining".to_string()
                 } else if plan.mode != MODE_BATTLE || !plan.members.contains(&me) {
@@ -371,15 +374,19 @@ fn tick(
     }
 
     // ---- hello
-    if now - lobby.last_hello >= HELLO_EVERY_S {
-        lobby.last_hello = now;
+    let greeting = |lobby: &Lobby, battle: &Battle| {
         let slot = battle.members.iter().position(|m| *m == me).unwrap_or(0);
         let mut seat = field.seat(slot);
         seat.place = None;
         let mut hello = lobby.presence(now, true);
         hello.battle = Some(BattleInfo { members: battle.members.clone(), epoch: battle.epoch, broken: broken.0, seat });
+        Msg::Hello(hello)
+    };
+    if now - lobby.last_hello >= HELLO_EVERY_S {
+        lobby.last_hello = now;
         let to: Vec<PeerId> = lobby.links().iter().map(|l| l.0).collect();
-        send(&mut socket, to, &Msg::Hello(hello));
+        let hello = greeting(lobby, battle);
+        send(&mut socket, to, &hello);
     }
 
     // ---- regroup?
@@ -451,6 +458,9 @@ fn tick(
     let mut members = stays;
     members.extend(came);
     let plan = Plan { id: fastrand::u32(..), members, mode: MODE_BATTLE, ai: 0, canon_arena, steering };
+    // They may not have heard from us yet: introduce ourselves first.
+    let hello = greeting(lobby, battle);
+    send(&mut socket, plan.members.iter().copied().filter(|m| *m != me), &hello);
     send(&mut socket, plan.members.iter().copied().filter(|m| *m != me), &Msg::Start(plan.clone()));
     lobby.pending = Some(Pending { plan, at: now, accepted: Vec::new(), ours: true });
 }
@@ -482,6 +492,7 @@ fn take_seats(
     mut commands: Commands,
     mut battle: ResMut<Battle>,
     mut fleet: ResMut<FleetMatch>,
+    mut meter: ResMut<crate::hypermeter::HyperMeter>,
     mut rng: ResMut<crate::rng::GameRng>,
     catalog: Res<ShipCatalog>,
     assets: Res<AssetServer>,
@@ -495,6 +506,7 @@ fn take_seats(
     let mut occupied: Vec<Vec2> = seats.iter().filter_map(|s| s.place).map(|p| Vec2::from(p.pos)).collect();
     for (slot, seat) in seats.iter().enumerate().take(4) {
         fleet.lost[slot] = seat.lost;
+        meter.level[slot] = seat.meter;
         fleet.cursor[slot] = (seat.cursor as usize).min(fleet.pool[slot].len().saturating_sub(1));
         let Some((class, crew, batt)) = seat.ship else { continue };
         let (pos, rot, vel) = match seat.place {
@@ -773,6 +785,7 @@ mod tests {
             place: Some(Place { pos: [1.5, -2.0], vel: [0.1, 0.2], rot: 0.3 }),
             cursor: 4,
             lost: 2,
+            meter: 77,
         };
         match decode(&encode(&Msg::Enter { id: 1, epoch: 9, seats: vec![seat.clone()] })) {
             Some(Msg::Enter { epoch: 9, seats, .. }) => assert_eq!(seats, vec![seat]),

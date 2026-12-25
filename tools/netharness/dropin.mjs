@@ -65,6 +65,8 @@ async function join(name) {
     if (b) { p.members = b[1]; p.epoch = Number(b[2]); }
     if (/rollnet: session started/.test(t)) { p.sessions++; p.first ??= (Date.now() - p.at) / 1000; }
     if (/DESYNC/.test(t)) p.desyncs.push(p.epoch);
+    const u = t.match(/ULTIMATE: (P\d+)/);
+    if (u) (p.ults ??= new Set()).add(u[1]);
     const d = t.match(/melee: P\d deployed (\w+)/);
     if (d) p.deployed = d[1];
   });
@@ -72,6 +74,7 @@ async function join(name) {
   if (args.sizes === '1') page.on('response', async (r) => { const n = (await r.body().catch(() => '')).length; fetched[new URL(r.url()).pathname] = n; });
   const q = new URLSearchParams({ battle: CODE, name, signal: `ws://127.0.0.1:${SIGNAL_PORT}`, turn: 'none' });
   if (args.netsim) q.set('netsim', args.netsim);
+  if (name === 'Ann') q.set('meter', '100');
   await page.goto(`http://127.0.0.1:${HTTP_PORT}/?${q}`);
   peers.push(p);
   return p;
@@ -102,10 +105,16 @@ async function pick(p, right) {
   await hold(p, 'Enter', 150);
 }
 // Everyone flies about and shoots while the steps go on.
-let flying = true;
+let flying = true, paused = false;
+async function chord(p) {
+  for (const k of ['ArrowLeft', 'ArrowRight', 'ArrowDown']) await p.page.keyboard.down(k);
+  await sleep(400);
+  for (const k of ['ArrowLeft', 'ArrowRight', 'ArrowDown']) await p.page.keyboard.up(k);
+}
 async function fly(p, k) {
   const keys = ['ArrowUp', 'ArrowLeft', 'Slash', 'Enter', 'ArrowRight', 'ArrowUp', 'Slash'];
-  for (let i = k; flying && !p.gone; i++) { await hold(p, keys[i % keys.length], 150 + (i * 53) % 400).catch(() => {}); await sleep(60); }
+  for (let i = k; flying && !p.gone; i++) {
+    if (paused) { await sleep(100); continue; } await hold(p, keys[i % keys.length], 150 + (i * 53) % 400).catch(() => {}); await sleep(60); }
 }
 const here = () => peers.filter((p) => !p.gone);
 const together = (names) => () => here().every((p) => p.members && p.members.split(', ').sort().join() === [...names].sort().join()) && new Set(here().map((p) => p.epoch)).size === 1;
@@ -126,6 +135,18 @@ await until('Bob has a ship', () => bob.deployed);
 loops.push(fly(bob, 3));
 await sleep(3000);
 await shot(ann, '3-two');
+
+// Ann came with a full hyper meter, Bob hasn't earned his.
+paused = true;
+await sleep(700);
+await chord(bob);
+await sleep(1000);
+if (bob.ults?.size) failures.push('Bob had a combo with an empty meter');
+await chord(ann);
+await until('Ann\'s combo on both screens', () => ann.ults?.has('P1') && bob.ults?.has('P1'), 15);
+await sleep(2500);
+await shot(bob, '3b-combo');
+paused = false;
 
 const cat = await join('Cat');
 await until('Cat in the battle', together(['Ann', 'Bob', 'Cat']));

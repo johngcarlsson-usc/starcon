@@ -1048,6 +1048,9 @@ fn draw_controls(
     windows: Query<&Window>,
     mut art: Query<(&StickArt, &mut Node, &mut BackgroundColor, &mut BorderColor, &mut BoxShadow), Without<TouchAction>>,
     mut buttons: Query<(&TouchAction, &mut BackgroundColor, &mut BorderColor, &mut BoxShadow)>,
+    fleet: Res<crate::melee::FleetMatch>,
+    meter: Res<crate::hypermeter::HyperMeter>,
+    local: Option<Res<crate::netcode::LocalHandle>>,
 ) {
     let Ok(win) = windows.single() else { return };
     for (a, mut node, mut bg, mut border, mut glow) in &mut art {
@@ -1084,7 +1087,14 @@ fn draw_controls(
     for (a, mut bg, mut border, mut glow) in &mut buttons {
         let on = fingers.down.iter().any(|d| d.0 == *a) || (*a == TouchAction::Go && fingers.hold);
         let c = button_color(*a);
-        let (fill, rim, light) = if on { (0.50, 0.90, 0.40) } else { (0.13, 0.42, 0.0) };
+        // In an open battle the hyper button lights up once it is earned.
+        let earned = *a == TouchAction::Ultimate && fleet.endless;
+        let (fill, rim, light) = match (on, earned) {
+            (true, _) => (0.50, 0.90, 0.40),
+            (_, true) if meter.ready(local.as_ref().map_or(0, |l| l.0)) => (0.45, 1.0, 0.70),
+            (_, true) => (0.04, 0.18, 0.0),
+            _ => (0.13, 0.42, 0.0),
+        };
         paint(c, fill, rim, light, &mut bg, &mut border, &mut glow);
     }
 }

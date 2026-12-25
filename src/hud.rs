@@ -22,16 +22,40 @@ struct BatteryBarFill {
 }
 
 #[derive(Component, Clone)]
+struct MeterBarFill {
+    slot: usize,
+}
+impl InsertMarker for MeterBarFill {}
+
+/// A bar's empty part. The crew one is as long as the ship is tough.
+#[derive(Component, Clone)]
+struct BarTrack {
+    slot: usize,
+    kind: StatKind,
+}
+
+/// A whole row, or its text line: what a phone leaves out when it is
+/// crowded (`compact_hud_for_touch`).
+#[derive(Component, Clone)]
+struct StatRow {
+    slot: usize,
+    kind: StatKind,
+    line: bool,
+}
+
+#[derive(Component, Clone)]
 struct StatLabel {
     slot: usize,
     kind: StatKind,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 enum StatKind {
     Name,
     Crew,
     Battery,
+    /// Hyper meter (open battle).
+    Meter,
 }
 
 #[derive(Component, Clone)]
@@ -137,6 +161,28 @@ const PANEL_BG_COMPACT: Color = Color::srgba(0.08, 0.10, 0.16, 0.45);
 const BAR_BG: Color = Color::srgb(0.12, 0.14, 0.18);
 const CREW_COLOR: Color = Color::srgb(0.35, 0.95, 0.50);
 const BATT_COLOR: Color = Color::srgb(0.45, 0.75, 1.00);
+const METER_COLOR: Color = Color::srgb(0.95, 0.58, 0.16);
+/// Crew that makes a full-length bar (the toughest classic ships). A weaker
+/// ship's bar is shorter, but never under a quarter.
+const CREW_PER_BAR: i32 = 42;
+/// More crew than that wraps onto another layer in the next colour, drawn
+/// over the last one, like a fighting game boss.
+const CREW_LAYERS: [Color; 4] =
+    [CREW_COLOR, Color::srgb(0.20, 0.80, 0.95), Color::srgb(0.70, 0.50, 1.00), Color::srgb(1.00, 0.80, 0.30)];
+
+/// The crew bar: length of the whole bar, length of the filled part within
+/// it, and which layer of crew is on top.
+fn crew_bar(current: i32, max: i32) -> (f32, f32, usize) {
+    let track = (max as f32 / CREW_PER_BAR as f32).clamp(0.25, 1.0);
+    if current <= 0 || max <= 0 {
+        return (track, 0.0, 0);
+    }
+    if max <= CREW_PER_BAR {
+        return (track, (current as f32 / max as f32).min(1.0), 0);
+    }
+    let layer = (current - 1) / CREW_PER_BAR;
+    (track, (current - layer * CREW_PER_BAR) as f32 / CREW_PER_BAR as f32, layer as usize)
+}
 
 /// Marker on the root HUD nodes so OnExit can despawn them in
 /// one recursive pass without having to remember each child id.
@@ -158,8 +204,24 @@ struct HudPanel;
 fn compact_hud_for_touch(
     touch: Res<crate::mobile_controls::TouchButtonsVisible>,
     mut columns: Query<&mut Node, With<HudColumn>>,
-    mut panels: Query<&mut BackgroundColor, With<HudPanel>>,
+    mut panels: Query<(&mut BackgroundColor, &mut Node), (With<HudPanel>, Without<HudColumn>, Without<StatRow>)>,
+    mut rows: Query<(&StatRow, &mut Node), (Without<HudColumn>, Without<HudPanel>)>,
+    battle: Res<crate::netlobby::battle::Battle>,
+    local: Option<Res<crate::netcode::LocalHandle>>,
 ) {
+    // A battle of three or four on a phone: opponents show their name, crew
+    // and a bare meter; only our own panel has everything.
+    let crowded = touch.0 && battle.active() && panels.iter().len() > 2;
+    let me = local.map_or(0, |l| l.0);
+    for (row, mut node) in &mut rows {
+        let hide = crowded
+            && if row.line { row.kind == StatKind::Meter } else { row.kind == StatKind::Battery && row.slot != me };
+        let show = if hide { Display::None } else { Display::Flex };
+        if node.display != show {
+            node.display = show;
+        }
+    }
+    let pad = UiRect::all(Val::Px(if crowded { 5.0 } else { 10.0 }));
     // Runs every frame but only writes on an actual change, so it picks
     // up both toggles and the initial state when the HUD first spawns
     // without re-triggering a layout pass each frame.
@@ -170,7 +232,10 @@ fn compact_hud_for_touch(
         }
     }
     let bg = if touch.0 { PANEL_BG_COMPACT } else { PANEL_BG };
-    for mut color in &mut panels {
+    for (mut color, mut node) in &mut panels {
+        if node.padding != pad {
+            node.padding = pad;
+        }
         if color.0 != bg {
             color.0 = bg;
         }
@@ -203,7 +268,7 @@ fn setup_hud(mut commands: Commands, config: Res<crate::ship::MatchConfig>, batt
         ))
         .with_children(|column| {
             for slot in 0..n {
-                spawn_player_panel(column, slot, &fonts);
+                spawn_player_panel(column, slot, battle.active(), &fonts);
             }
         });
 
@@ -242,7 +307,7 @@ fn despawn_hud(mut commands: Commands, q: Query<Entity, With<HudNode>>) {
     }
 }
 
-fn spawn_player_panel(parent: &mut ChildSpawnerCommands, slot: usize, fonts: &crate::ui_theme::UiFonts) {
+fn spawn_player_panel(parent: &mut ChildSpawnerCommands, slot: usize, meter: bool, fonts: &crate::ui_theme::UiFonts) {
     let player_label = crate::ui_theme::player_color(slot);
 
     parent
@@ -291,6 +356,17 @@ fn spawn_player_panel(parent: &mut ChildSpawnerCommands, slot: usize, fonts: &cr
                 BATT_COLOR,
                 |bar| BatteryBarFill { slot }.insert_marker(bar),
             );
+
+            if meter {
+                spawn_stat_row(
+                    panel,
+                    slot,
+                    StatKind::Meter,
+                    "HYPER",
+                    METER_COLOR,
+                    |bar| MeterBarFill { slot }.insert_marker(bar),
+                );
+            }
         });
 }
 
@@ -305,18 +381,18 @@ fn spawn_stat_row<F>(
     F: FnMut(&mut EntityCommands),
 {
     panel
-        .spawn(Node {
+        .spawn((StatRow { slot, kind, line: false }, Node {
             flex_direction: FlexDirection::Column,
             row_gap: Val::Px(2.0),
             ..default()
-        })
+        }))
         .with_children(|row| {
             // Top: "Crew  18/18"
-            row.spawn(Node {
+            row.spawn((StatRow { slot, kind, line: true }, Node {
                 flex_direction: FlexDirection::Row,
                 justify_content: JustifyContent::SpaceBetween,
                 ..default()
-            })
+            }))
             .with_children(|line| {
                 line.spawn((
                     Text::new(label_text),
@@ -333,6 +409,7 @@ fn spawn_stat_row<F>(
 
             // Bottom: the bar (BG + fill child)
             row.spawn((
+                BarTrack { slot, kind },
                 Node {
                     // Track the column width (it shrinks in compact mode)
                     // instead of a fixed pixel width.
@@ -369,14 +446,25 @@ impl InsertMarker for CrewBarFill {}
 impl InsertMarker for BatteryBarFill {}
 
 fn update_stat_labels(
-    ships: Query<(&Ship, &Crew, &Battery)>,
+    ships: Query<(&Ship, &Crew, &Battery), Without<crate::ultimate::PkunkClone>>,
+    meter: Res<crate::hypermeter::HyperMeter>,
+    touch: Res<crate::mobile_controls::TouchButtonsVisible>,
+    battle: Res<crate::netlobby::battle::Battle>,
     mut labels: Query<(&mut Text, &StatLabel)>,
 ) {
     for (mut text, label) in &mut labels {
         let ship_data = ships.iter().find(|(s, _, _)| s.player_slot == label.slot);
         text.0 = match (ship_data, label.kind) {
+            // A phone in a battle has no room for the long name.
+            (Some((ship, _, _)), StatKind::Name) if touch.0 && battle.active() => {
+                format!("P{}  {}", label.slot + 1, crate::melee::short_name(&ship.stats.name))
+            }
             (Some((ship, _, _)), StatKind::Name) => {
                 format!("P{}  {}", label.slot + 1, ship.stats.name)
+            }
+            (_, StatKind::Meter) if meter.ready(label.slot) => "READY".into(),
+            (_, StatKind::Meter) => {
+                format!("{}%", meter.level.get(label.slot).map_or(0, |l| l / (crate::hypermeter::FULL / 100)))
             }
             (Some((_, crew, _)), StatKind::Crew) => {
                 format!("{:>2}/{:>2}", crew.current, crew.max)
@@ -390,38 +478,45 @@ fn update_stat_labels(
     }
 }
 
+#[allow(clippy::type_complexity)]
 fn update_bar_fills(
-    ships: Query<(&Ship, &Crew, &Battery)>,
-    mut crew_fills: Query<(&mut Node, &CrewBarFill), Without<BatteryBarFill>>,
-    mut batt_fills: Query<(&mut Node, &BatteryBarFill), Without<CrewBarFill>>,
+    ships: Query<(&Ship, &Crew, &Battery), Without<crate::ultimate::PkunkClone>>,
+    meter: Res<crate::hypermeter::HyperMeter>,
+    time: Res<Time<Real>>,
+    mut fills: ParamSet<(
+        Query<(&mut Node, &mut BackgroundColor, &BarTrack)>,
+        Query<(&mut Node, &mut BackgroundColor, &CrewBarFill)>,
+        Query<(&mut Node, &BatteryBarFill)>,
+        Query<(&mut Node, &mut BackgroundColor, &MeterBarFill)>,
+    )>,
 ) {
-    for (mut node, fill) in &mut crew_fills {
-        let ratio = ships
-            .iter()
-            .find(|(s, _, _)| s.player_slot == fill.slot)
-            .map(|(_, c, _)| {
-                if c.max > 0 {
-                    (c.current as f32 / c.max as f32).clamp(0.0, 1.0)
-                } else {
-                    0.0
-                }
-            })
-            .unwrap_or(0.0);
+    let of = |slot: usize| ships.iter().find(|(s, _, _)| s.player_slot == slot);
+    let crew = |slot: usize| of(slot).map_or((1.0, 0.0, 0), |(_, c, _)| crew_bar(c.current, c.max));
+    let colour = |layer: usize| CREW_LAYERS[layer % CREW_LAYERS.len()];
+    for (mut node, mut bg, track) in &mut fills.p0() {
+        if track.kind == StatKind::Crew {
+            let (length, _, layer) = crew(track.slot);
+            node.width = Val::Percent(length * 100.0);
+            bg.set_if_neq(BackgroundColor(if layer > 0 { colour(layer - 1) } else { BAR_BG }));
+        }
+    }
+    for (mut node, mut bg, fill) in &mut fills.p1() {
+        let (_, full, layer) = crew(fill.slot);
+        node.width = Val::Percent(full * 100.0);
+        bg.set_if_neq(BackgroundColor(colour(layer)));
+    }
+    for (mut node, fill) in &mut fills.p2() {
+        let ratio = of(fill.slot)
+            .filter(|(_, _, b)| b.max > 0)
+            .map_or(0.0, |(_, _, b)| (b.current as f32 / b.max as f32).clamp(0.0, 1.0));
         node.width = Val::Percent(ratio * 100.0);
     }
-    for (mut node, fill) in &mut batt_fills {
-        let ratio = ships
-            .iter()
-            .find(|(s, _, _)| s.player_slot == fill.slot)
-            .map(|(_, _, b)| {
-                if b.max > 0 {
-                    (b.current as f32 / b.max as f32).clamp(0.0, 1.0)
-                } else {
-                    0.0
-                }
-            })
-            .unwrap_or(0.0);
-        node.width = Val::Percent(ratio * 100.0);
+    for (mut node, mut bg, fill) in &mut fills.p3() {
+        let level = meter.level.get(fill.slot).copied().unwrap_or(0);
+        node.width = Val::Percent(level as f32 / crate::hypermeter::FULL as f32 * 100.0);
+        // Full: breathes between amber and white gold.
+        let k = if meter.ready(fill.slot) { 0.5 + 0.5 * (time.elapsed_secs() * 5.0).sin() } else { 0.0 };
+        bg.set_if_neq(BackgroundColor(METER_COLOR.mix(&Color::srgb(1.0, 0.93, 0.66), k)));
     }
 }
 
@@ -675,4 +770,29 @@ pub(crate) fn register_rollback(app: &mut App) {
     app
         .rollback_resource::<MatchPhase>()
         .rollback_resource::<MatchOutcome>();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn crew_bar_shows_how_tough_a_ship_is() {
+        assert_eq!(crew_bar(42, 42), (1.0, 1.0, 0));
+        assert_eq!(crew_bar(21, 21).0, 0.5);
+        // Never under a quarter, but still filled in proportion.
+        assert_eq!(crew_bar(3, 6), (0.25, 0.5, 0));
+        // More than a bar: a second layer, then back to the first.
+        assert_eq!(crew_bar(63, 84), (1.0, 0.5, 1));
+        assert_eq!(crew_bar(42, 84), (1.0, 1.0, 0));
+        assert_eq!(crew_bar(0, 84).1, 0.0);
+    }
+
+    #[test]
+    fn hud_systems_have_no_query_conflict() {
+        let mut world = World::new();
+        let mut sched = Schedule::default();
+        sched.add_systems((update_bar_fills, compact_hud_for_touch, update_stat_labels));
+        let _ = sched.initialize(&mut world);
+    }
 }

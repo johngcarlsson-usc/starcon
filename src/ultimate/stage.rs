@@ -51,11 +51,13 @@ pub(super) struct Quad {
     pub seed: f32,
     /// Style-specific parameters (`params2.zw`).
     pub p: Vec2,
+    /// Phoenix: how far wingtips and tail trail behind a turn (radians).
+    pub lag: Option<Vec2>,
 }
 
 impl Quad {
     pub fn round(at: Vec2, z: f32, size: f32, style: f32, glow: f32) -> Self {
-        Self { at, z, rot: 0.0, size: Vec2::splat(size), style, glow, seed: 1.0, p: Vec2::ZERO }
+        Self { at, z, rot: 0.0, size: Vec2::splat(size), style, glow, seed: 1.0, p: Vec2::ZERO, lag: None }
     }
     /// A beam from `a` to `b`.
     pub fn between(a: Vec2, b: Vec2, z: f32, width: f32, style: f32, glow: f32) -> Self {
@@ -68,7 +70,7 @@ impl Quad {
             style,
             glow,
             seed: 1.0,
-            p: Vec2::ZERO,
+            p: Vec2::ZERO, lag: None,
         }
     }
 }
@@ -170,8 +172,8 @@ impl Stage<'_, '_> {
     pub fn quad(&mut self, pool: &mut Pool, key: u32, look: &Look, q: Quad) {
         let u = look_uniform(
             [look.core, look.mid, look.edge],
-            Vec4::new(self.time.elapsed_secs(), q.glow, q.style, q.size.y / q.size.x.max(1.0)),
-            Vec4::new(q.seed, 0.42, q.p.x, q.p.y),
+            Vec4::new(self.time.elapsed_secs(), q.glow, q.style, q.lag.map_or(q.size.y / q.size.x.max(1.0), |l| l.y)),
+            Vec4::new(q.seed, q.lag.map_or(0.42, |l| l.x), q.p.x, q.p.y),
         );
         let xf = Transform::from_translation(q.at.extend(q.z))
             .with_rotation(Quat::from_rotation_z(q.rot))

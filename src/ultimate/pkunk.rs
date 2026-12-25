@@ -17,7 +17,10 @@ struct Fx {
     /// Clones on show: last place, how far unfurled, and a small id.
     birds: std::collections::HashMap<Entity, (Vec2, f32, u32)>,
     next: u32,
+    /// Headings the wingtips and the tail still have, per bird.
+    lags: std::collections::HashMap<Entity, Vec2>,
     emit: f32,
+    sweep: f32,
     n: u32,
 }
 
@@ -40,6 +43,7 @@ fn draw(
         fx.birds.iter().filter(|(e, _)| !clones.contains(**e)).map(|(e, b)| (*e, b.0, b.1)).collect();
     for (e, at, open) in gone {
         fx.birds.remove(&e);
+        fx.lags.remove(&e);
         if open > 0.5 && !leader.is_empty() {
             stage.warp.shock(at, 380.0, 0.5, 26.0);
             stage.burst(at, 90, 620.0, &PHOENIX, e.index_u32());
@@ -74,14 +78,43 @@ fn draw(
         let life = (clone.remaining_s / clone.total_s).clamp(0.0, 1.0);
         let ease = open * open * (3.0 - 2.0 * open);
         let strength = (0.55 + 0.45 * life) * (life * 12.0).min(1.0);
+        // The fire turns late: wingtips a little, the tail more.
+        let heading = (-fwd.x).atan2(fwd.y);
+        let wrap = |a: f32| (a + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU) - std::f32::consts::PI;
+        let old = fx.lags.entry(e).or_insert(Vec2::splat(heading));
+        old.x += wrap(heading - old.x) * (1.0 - (-dt / 0.11).exp());
+        old.y += wrap(heading - old.y) * (1.0 - (-dt / 0.24).exp());
+        let lag = Vec2::new(wrap(old.x - heading).clamp(-0.9, 0.9), wrap(old.y - heading).clamp(-1.3, 1.3));
+        // Where the wingtips swept, fire hangs in space for a moment.
+        fx.sweep += dt * lag.x.abs() * 190.0 * ease;
+        while fx.sweep >= 1.0 {
+            fx.sweep -= 1.0;
+            fx.n = fx.n.wrapping_add(1);
+            let r = |k: u32| hypers::h01(fx.n, k);
+            let side = if fx.n % 2 == 0 { 1.0 } else { -1.0 };
+            let arm = Vec2::from_angle(lag.x * r(8)).rotate(fwd.perp() * side * (62.0 + 42.0 * r(1)) + fwd * (8.0 - 26.0 * r(2)));
+            let c = PHOENIX.mid * (0.7 + 0.5 * r(3)) * strength;
+            stage.ember(at + arm, arm.normalize_or_zero() * (15.0 + 30.0 * r(4)), Ember {
+                life: 0.35 + 0.4 * r(5),
+                size0: 15.0 + 9.0 * r(6),
+                size1: 3.0,
+                col0: LinearRgba::new(c.x, c.y, c.z, 0.8),
+                col1: LinearRgba::new(0.7, 0.06, 0.1, 0.0),
+                damp: 1.5,
+                stretch: 0.0,
+                z: 0.09,
+                ..default()
+            });
+        }
         let beat = now * 7.5 + id as f32 * 1.7;
         stage.quad(&mut fx.pool, id, &PHOENIX, Quad {
             rot: fwd.y.atan2(fwd.x) - std::f32::consts::FRAC_PI_2,
             seed: id as f32 * 3.1,
             p: Vec2::new(ease, beat),
-            ..Quad::round(at - fwd * 14.0, 0.1, 250.0, BIRD, 1.05 * strength)
+            lag: Some(lag),
+            ..Quad::round(at - fwd * 14.0, 0.1, 240.0, BIRD, 0.78 * strength)
         });
-        stage.warp.lens(Kind::Haze, at - fwd * 30.0, 130.0, 5.0 * strength * ease, 0.0);
+        stage.warp.lens(Kind::Haze, at - fwd * 30.0, 130.0, 3.6 * strength * ease, 0.0);
         perches.push((at, fwd, strength));
     }
     if reveal {
@@ -90,7 +123,7 @@ fn draw(
         } else {
             1.0 - ((t / PKUNK_PAN_S - 0.75) / 0.25).clamp(0.0, 1.0)
         };
-        stage.warp.grade(Vec3::new(1.35, 0.8, 0.5), 0.45 * k, 0.55 * k);
+        stage.warp.grade(Vec3::new(1.35, 0.8, 0.5), 0.32 * k, 0.4 * k);
         // The Fury itself blazes up before the first clone appears.
         if let Some((p, r)) = stage.state.player_entity.and_then(|e| leader.get(e).ok()) {
             let fwd = Vec2::new(-r.sin, r.cos);
@@ -98,14 +131,15 @@ fn draw(
             stage.quad(&mut fx.pool, u32::MAX, &PHOENIX, Quad {
                 rot: fwd.y.atan2(fwd.x) - std::f32::consts::FRAC_PI_2,
                 p: Vec2::new(k, now * 6.0),
-                ..Quad::round(at - fwd * 14.0, 0.1, 250.0, BIRD, k)
+                lag: Some(Vec2::ZERO),
+                ..Quad::round(at - fwd * 14.0, 0.1, 240.0, BIRD, 0.75 * k)
             });
-            stage.warp.lens(Kind::Haze, at, 150.0, 5.0 * k, 0.0);
+            stage.warp.lens(Kind::Haze, at, 150.0, 3.6 * k, 0.0);
         }
     }
     // Burning feathers drifting off the wings.
     if !perches.is_empty() {
-        fx.emit += dt * 34.0 * perches.len() as f32;
+        fx.emit += dt * 24.0 * perches.len() as f32;
         while fx.emit >= 1.0 {
             fx.emit -= 1.0;
             fx.n = fx.n.wrapping_add(1);

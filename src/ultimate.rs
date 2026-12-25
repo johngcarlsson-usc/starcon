@@ -1476,17 +1476,17 @@ fn voice_path(variant: UltimateVariant) -> &'static str {
         UltimateVariant::Mycon => "ultimate/mypo_voi.wav",
         UltimateVariant::Druuge => "ultimate/druma_voi.wav",
         UltimateVariant::Thraddash => "ultimate/thrto_voi.wav",
-        UltimateVariant::Archon => "ultimate/supbl_bloom.wav",
-        UltimateVariant::TauEmp => "ultimate/meltr_ping.wav",
+        UltimateVariant::Archon => "ultimate/hyper_surge.wav",
+        UltimateVariant::TauEmp => "ultimate/hyper_surge.wav",
         UltimateVariant::TauStorm => "ultimate/mypo_rumble.wav",
         UltimateVariant::TauLeviathan => "ultimate/utwju_roar.wav",
-        UltimateVariant::TauHunter => "ultimate/meltr_ping.wav",
+        UltimateVariant::TauHunter => "ultimate/hyper_surge.wav",
         UltimateVariant::TauMercury => "ultimate/andgu_comet.wav",
         UltimateVariant::TauFiend => "ultimate/utwju_roar.wav",
-        UltimateVariant::TauSlider => "ultimate/meltr_ping.wav",
-        UltimateVariant::TauMissileCruiser => "ultimate/meltr_ping.wav",
+        UltimateVariant::TauSlider => "ultimate/hyper_surge.wav",
+        UltimateVariant::TauMissileCruiser => "ultimate/hyper_surge.wav",
         UltimateVariant::TauDagger => "ultimate/kohma_blades.wav",
-        UltimateVariant::TauGladius => "ultimate/meltr_ping.wav",
+        UltimateVariant::TauGladius => "ultimate/hyper_surge.wav",
         UltimateVariant::TauTurbo => "ultimate/shosc_comet.wav",
         UltimateVariant::TauTorrent => "ultimate/druma_turbine.wav",
         UltimateVariant::Melnorme => "ultimate/meltr_voi.wav",
@@ -1903,6 +1903,8 @@ pub fn hyper_trigger(
     mut commands: Commands,
     online: Option<Res<crate::rollnet::OnlineMatch>>,
     rollback_net: Option<Res<crate::rollnet::RollChannel>>,
+    fleet: Res<crate::melee::FleetMatch>,
+    mut meter: ResMut<crate::hypermeter::HyperMeter>,
 ) {
     // Host-authoritative (snapshot) netplay can't run cinematics — the
     // guest doesn't simulate. Rollback netplay simulates everything on
@@ -1920,13 +1922,20 @@ pub fn hyper_trigger(
     let Some((entity, ship, class, pos, rot, xf)) = ships
         .iter()
         .filter(|(_, s, ..)| {
-            slot_inputs.just_pressed(s.player_slot, crate::input::INPUT_ULTIMATE)
+            (slot_inputs.just_pressed(s.player_slot, crate::input::INPUT_ULTIMATE)
+                // In an open battle it has to be earned (`hypermeter`).
+                && (!fleet.endless || meter.ready(s.player_slot)))
                 || (forced && s.player_slot == 0)
         })
         .min_by_key(|(_, s, _, p, ..)| (s.player_slot, crate::rng::ship_key(s.player_slot, p.0)))
     else {
         return;
     };
+    if fleet.endless {
+        if let Some(l) = meter.level.get_mut(ship.player_slot) {
+            *l = 0;
+        }
+    }
     let variant = variant_for_class(*class);
     *state = UltimateState {
         phase: UltimatePhase::DramaticZoomIn,

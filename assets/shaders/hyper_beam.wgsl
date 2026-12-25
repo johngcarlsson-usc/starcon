@@ -25,7 +25,9 @@
 //   style 11 crystal cluster (Chenjesu): params2.z = growth, params2.w =
 //            cracks 0..1.
 //   style 12 phoenix (Pkunk): a bird of flame facing +Y; params2.z =
-//            wings unfurled 0..1, params2.w = wing beat phase.
+//            wings unfurled 0..1, params2.w = wing beat phase; params2.y
+//            and params.w = how far wingtips and tail trail behind a turn
+//            (radians).
 //
 // Output is premultiplied and added to the frame (see fxlab::additive).
 #import bevy_sprite::mesh2d_vertex_output::VertexOutput
@@ -410,7 +412,15 @@ fn phoenix(uv: vec2<f32>) -> vec3<f32> {
     let seed = b.params2.x;
     let open = clamp(b.params2.z, 0.0, 1.0);
     let beat = sin(b.params2.w);
-    let p = vec2<f32>(uv.x - 0.5, 0.5 - uv.y) * 2.0;
+    var p = vec2<f32>(uv.x - 0.5, 0.5 - uv.y) * 2.0;
+    // Flames don't turn with the bird: the farther out, the more they still
+    // point the old way, and the faster the turn the more ragged they get.
+    let far = length(p);
+    let lag = mix(b.params2.y, b.params.w, smoothstep(0.1, -0.45, p.y));
+    let rag = fbm(p * 4.0 + vec2<f32>(seed, t * 4.0)) - 0.5;
+    let th = lag * pow(far, 1.25) * (1.0 + 1.1 * rag);
+    p = vec2<f32>(cos(th) * p.x + sin(th) * p.y, cos(th) * p.y - sin(th) * p.x);
+    p = p + normalize(p + vec2<f32>(0.0001, 0.0)) * rag * min(abs(lag), 1.0) * far * 0.35;
     let q = vec2<f32>(abs(p.x), p.y);
     // Fire flows back toward the tail.
     let n = fbm(vec2<f32>(p.x * 5.0 + seed, p.y * 3.5 + t * 3.2));

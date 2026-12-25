@@ -13,6 +13,7 @@ mod rollnet;
 mod hdart;
 mod heist;
 mod hud;
+mod hypermeter;
 mod lobby;
 mod netcode;
 mod indicator;
@@ -159,6 +160,7 @@ pub(crate) fn add_game(app: &mut App) {
         .add_plugins(bladefx::BladeFxPlugin)
         .add_plugins(wakefx::WakeFxPlugin)
         .add_plugins(iontrail::IonTrailPlugin)
+        .add_plugins(hypermeter::build)
         .add_plugins((
             ship::ShipPlugin,
             ability::AbilityPlugin,

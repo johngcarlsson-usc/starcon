@@ -112,6 +112,8 @@ pub struct NetLaunchParams {
     pub join: bool,
     /// `?battle=CODE`: the open battle's invite link.
     pub battle: Option<String>,
+    /// `?meter=PERCENT`: hyper meter to enter an open battle with (tests).
+    pub meter: u16,
     pub humans: Option<usize>,
     pub ai: Option<usize>,
     pub melee: bool,
@@ -151,6 +153,7 @@ impl NetLaunchParams {
     fn apply(&mut self, key: &str, val: &str) {
         match key {
             "room" => self.set_room(val),
+            "meter" => self.meter = val.parse().unwrap_or(0).min(100),
             "battle" => {
                 self.battle = Self::code(val);
                 self.join |= self.battle.is_some();

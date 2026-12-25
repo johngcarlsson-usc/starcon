@@ -37,6 +37,7 @@ are in `docs/` (index at the end of this file).
 | boss (in `ship.rs`) | Boss co-op: `BossPart`, `BossHealth`, tuning block "Boss encounter tuning knobs"; `minimap.rs` and `powerhud.rs` are its UI |
 | `ultimate.rs` + `ultimate/*.rs` | Hyper combos (see `docs/HYPER_COMBOS.md`). `ultimate.rs` holds the phase machine and some original combos; the others have their own file. `warp.rs` (screen distortion) and `stage.rs` (drawing helpers) are shared. |
 | `fxlab.rs`, `vfx.rs`, `bladefx.rs`, `wakefx.rs` | Render-only effects: explosion styles and the `?fxlab=1` lab, bevy_enoki particles, the Arilou blade smoke, the Earthling wake |
+| `hypermeter.rs` | Hyper meter of the open battle: earned by dealing (most), taking and asteroids; `hyper_trigger` spends it |
 | `iontrail.rs` | The dots a thrusting ship leaves (render only) |
 | `starfield.rs` | Background stars, **camera** follow/zoom/manual pan, `apply_toroidal_render_offset`, `PrimaryCamera` |
 | `ai.rs`, `ai_obs.rs`, `ai_policy.rs` | Scripted AI (from ini `[AI3_Default]`), difficulty; observation vector shared with training; trained-policy pilots (`assets/ai/*.pol`) |
@@ -210,7 +211,7 @@ itself; pass `--dist=DIR` if it isn't the default `target/netharness-dist`.
 | `?aidemo=a+b+c,d+e+f` | AI-vs-AI fleet melee for captures; `demohp=N`, `demotgt=N`, `demozoom=W`, `nohud` |
 | `?arena=canon\|classic`, `?steer=classic\|default\|inertial` | override the saved settings |
 | `?room=CODE&join=1`, `?name=NAME`, `?melee=1`, `?mission=heist` | online invite links; `humans=N&ai=M` starts by itself once N humans are ready |
-| `?battle=CODE` | open battle: straight into a running fight with everyone else on that link (Star Control 1+2 ships, at most 4 players) |
+| `?battle=CODE` | open battle: straight into a running fight with everyone else on that link (Star Control 1+2 ships, at most 4 players); `meter=100` enters with a full hyper meter |
 | `?net=host` | legacy host-authoritative online mode (no hyper combos) |
 | `?netsim=LAT,JIT,LOSS`, `?god=1`, `?killat=TICK`, `?ships=a,b\|all` | online test helpers |
 | `?touch=fly\|aim\|twostage\|go\|twin\|follow\|tilt\|turn`, `?aimhelp=0` | touch steering scheme and aim help, over the saved ones |

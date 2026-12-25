@@ -64,11 +64,20 @@ pub const FLAG_AIM_COAST: u8 = 1 << 4;
 /// (slot, fleet index, ticks left to send it).
 static PENDING_PICK: std::sync::Mutex<Option<(usize, u8, u8)>> = std::sync::Mutex::new(None);
 
-/// Queue a picker click for `slot` (sent for a few ticks so it can't be
-/// missed between input samples).
+/// Queue a picker click for `slot` (sent until the ship is out, at most
+/// about a second: see `pick_done`).
 pub fn request_pick(slot: usize, index: usize) {
     if let Ok(mut p) = PENDING_PICK.lock() {
-        *p = Some((slot, index.min(100) as u8, 6));
+        *p = Some((slot, index.min(100) as u8, 64));
+    }
+}
+
+/// This slot has its ship: stop sending the click.
+pub fn pick_done(slot: usize) {
+    if let Ok(mut p) = PENDING_PICK.lock() {
+        if p.is_some_and(|(s, ..)| s == slot) {
+            *p = None;
+        }
     }
 }
 

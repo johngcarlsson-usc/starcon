@@ -1030,6 +1030,17 @@ fn melee_pick_input(
     }
 }
 
+/// One word for a ship, for small tiles and panels.
+pub(crate) fn short_name(name: &str) -> String {
+    let mut words = name.split(' ');
+    match words.next().unwrap_or("") {
+        // Two of them: Kzer-Za and Kohr-Ah.
+        "Urquan" => words.next().unwrap_or("Urquan").to_string(),
+        "Arilouileelay" => "Arilou".into(),
+        w => w.to_string(),
+    }
+}
+
 /// Columns of the open battle's ship grid (up and down move a row).
 const GRID_COLS: usize = 9;
 
@@ -1252,7 +1263,13 @@ fn melee_picker_click(
     // Open battle: people reach for Enter or Space, whatever they fire with.
     if let (true, Some(slot)) = (fleet.endless, local.map(|l| l.0.min(3))) {
         if fleet.choosing[slot] && keys.any_just_pressed([KeyCode::Enter, KeyCode::Space]) {
+            info!("melee: Enter picks {}", fleet.cursor[slot]);
             crate::input::request_pick(slot, fleet.cursor[slot]);
+        }
+    }
+    for slot in 0..4 {
+        if !fleet.choosing[slot] {
+            crate::input::pick_done(slot);
         }
     }
     for (i, t) in &tiles {
@@ -1420,12 +1437,7 @@ fn melee_picker_ui(
                                     Node { height: Val::Px(if big { cell_h - 22.0 } else { 48.0 }), max_width: Val::Px(if big { cell_w - 6.0 } else { 76.0 }), ..default() },
                                 ));
                                 if big {
-                                    let name = match class {
-                                        ShipClass::Kzedr => "Kzer-Za".to_string(),
-                                        ShipClass::Kohma => "Kohr-Ah".to_string(),
-                                        ShipClass::Arisk => "Arilou".to_string(),
-                                        _ => catalog.name_of(class).split(' ').next().unwrap_or("").to_string(),
-                                    };
+                                    let name = short_name(&catalog.name_of(class));
                                     tile.spawn((
                                         Text::new(name),
                                         fonts.body(11.0),

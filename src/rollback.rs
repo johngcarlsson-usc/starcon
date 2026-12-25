@@ -367,6 +367,7 @@ impl Plugin for RollbackPlugin {
         crate::timeflow::register_rollback(app);
         crate::hud::register_rollback(app);
         crate::netcode::register_rollback(app);
+        crate::hypermeter::register_rollback(app);
         crate::melee::register_rollback(app);
         crate::heist::register_rollback(app);
     }
