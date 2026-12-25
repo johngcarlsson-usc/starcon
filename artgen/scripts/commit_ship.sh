@@ -11,7 +11,7 @@ done
 git add assets/ships_hd/index.json
 git commit -qm "$* (HD ships)
 
-Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Co-Authored-By: Claude Code <noreply@anthropic.com>
 Claude-Session: https://claude.ai/code/session_01JCHPdEutYYkoMbXSx5PAbN"
 git push -q origin art/hd-ships
 git log --oneline -1
