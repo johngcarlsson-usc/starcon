@@ -97,6 +97,10 @@ async function scheme(name) {
     t.check('tilting alone does not thrust', !(t.now.buttons & THRUST));
     await t.down(1, 120, h - 150); await t.fresh();
     await t.reach('holding the left side thrusts', () => t.now.buttons & THRUST);
+    await t.up(1); await t.fresh();
+    await t.reach('letting go coasts', () => !(t.now.buttons & THRUST));
+    await t.down(1, 82, h - 82); await t.fresh();
+    await t.reach('GO thrusts', () => t.now.buttons & THRUST);
   } else if (name === 'follow') {
     // The camera frames both ships, so go for a corner far from ours.
     await t.down(1, w * 0.5, h * 0.5); await t.move(1, w * 0.45, h - 40); await sleep(1500); await t.fresh();
@@ -130,8 +134,13 @@ async function scheme(name) {
   // The point of it all: a second finger fires while the first steers.
   if (name === 'twin') {
     const [x, y] = [w - 144 - 62, h - 16 - 62];
-    await t.down(2, x, y); await t.move(2, x - side[0] * 50, y + side[1] * 50); await sleep(1300); await t.fresh();
-    await t.reach('right stick aims and fires while the left is held', () => t.now.fingers === 2 && t.now.buttons & FIRE && dot(t.now.fwd, side) < -0.9);
+    const aim = (len) => t.move(2, x - side[0] * len, y + side[1] * len);
+    await t.down(2, x, y); await aim(34); await sleep(1300); await t.fresh();
+    await t.reach('right stick aims while the left is held', () => t.now.fingers === 2 && dot(t.now.fwd, side) < -0.9);
+    t.check('a part push does not fire', !(t.now.buttons & FIRE));
+    t.check('facing away from the left stick coasts', !(t.now.buttons & THRUST) && dot(t.now.vel, side) > 0);
+    await aim(56); await t.fresh();
+    await t.reach('a full push fires', () => t.now.buttons & FIRE && !(t.now.buttons & THRUST));
   } else {
     await t.down(2, ...fire); await t.fresh();
     await t.reach('FIRE works while steering', () => t.now.fingers === 2 && t.now.buttons & FIRE);

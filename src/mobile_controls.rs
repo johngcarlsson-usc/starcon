@@ -215,6 +215,8 @@ pub struct Fingers {
     /// Buttons down now, and until when a short tap still counts (a tap can
     /// be shorter than a frame, or fall between two simulation ticks).
     down: Vec<(TouchAction, f64)>,
+    /// Tilt: the left side is held, which thrusts like GO does.
+    hold: bool,
 }
 
 /// Left (false) or right (true) stick: rim and knob.
@@ -375,6 +377,11 @@ const STICK_R: f32 = 56.0;
 const STICK_DEAD: f32 = 0.22;
 /// Two-stage: deflection from which it thrusts.
 const FULL_PUSH: f32 = 0.78;
+/// Twin stick: right-stick deflection from which it fires.
+const FIRE_PUSH: f32 = 0.86;
+/// Twin stick: while aiming, thrust only if the nose is within 45 degrees
+/// of where the left stick points (cosine).
+const NOSE_ON_COURSE: f32 = 0.707;
 /// Turn stick: angle off straight up that gives the full turn rate.
 const STICK_FULL_TURN_DEG: f32 = 30.0;
 /// Follow finger: closer than this it only turns / does nothing (px).
@@ -461,8 +468,13 @@ fn steer(scheme: MobileScheme, h: &Hands, me: Option<Me>, target: Option<Vec2>) 
         MobileScheme::Twin => {
             if let Some(d) = push(h.right) {
                 s.aim = d.normalize();
-                s.buttons |= INPUT_FIRE;
-                if left.is_some() {
+                if d.length() > FIRE_PUSH {
+                    s.buttons |= INPUT_FIRE;
+                }
+                // The ship has one nose, and the right stick has it: the
+                // left one thrusts when that helps, else the ship coasts.
+                let nose = me.map_or(s.aim, |m| m.forward);
+                if left.is_some_and(|l| l.normalize().dot(nose) > NOSE_ON_COURSE) {
                     s.buttons |= INPUT_THRUST;
                 }
             } else if let Some(d) = left {
@@ -690,6 +702,7 @@ fn drive_virtual_input(
         }
     }
     busy.extend(free_id);
+    f.hold = hands.hold;
     f.busy = busy;
 
     let target = me.filter(|_| help.0).and_then(|m| {
@@ -969,6 +982,8 @@ fn button_place(scheme: MobileScheme, a: TouchAction) -> Option<(f32, f32, f32)>
         TouchAction::Special if twin => (70.0, 134.0, 0.0),
         TouchAction::Special => (70.0, 98.0, 0.0),
         TouchAction::Go if go => (80.0, 4.0, 98.0),
+        // Under the left thumb: `layout_buttons` moves it there.
+        TouchAction::Go if scheme == MobileScheme::Tilt => (100.0, 0.0, 0.0),
         TouchAction::Ultimate if twin => (52.0, 128.0, 84.0),
         TouchAction::Ultimate if go => (52.0, 94.0, 84.0),
         TouchAction::Ultimate => (52.0, 72.0, 92.0),
@@ -1002,7 +1017,12 @@ fn layout_buttons(
             continue;
         }
         match button_place(*scheme, *a) {
-            Some((d, r, b)) => {
+            Some((d, mut r, mut b)) => {
+                if *a == TouchAction::Go && *scheme == MobileScheme::Tilt {
+                    let at = stick_rest(false, win.width(), win.height());
+                    r = win.width() - right - at.x - d * 0.5;
+                    b = win.height() - bottom - at.y - d * 0.5;
+                }
                 n.display = Display::Flex;
                 (n.width, n.height, n.right, n.bottom) = (Val::Px(d), Val::Px(d), Val::Px(r), Val::Px(b));
             }
@@ -1041,7 +1061,10 @@ fn draw_controls(
             (node.left, node.top, node.display) = (left, top, show);
         }
         let tint = if a.right { Color::srgb(1.0, 0.55, 0.35) } else { Color::srgb(0.45, 0.72, 1.0) };
+        let firing = a.right && v.length() > FIRE_PUSH;
         let (fill, rim, light) = match (stick.is_some(), a.knob) {
+            (true, true) if firing => (0.75, 1.0, 0.60),
+            (true, false) if firing => (0.16, 0.90, 0.30),
             (true, true) => (0.45, 0.80, 0.35),
             (true, false) => (0.07, 0.40, 0.10),
             (false, true) => (0.16, 0.35, 0.0),
@@ -1050,7 +1073,7 @@ fn draw_controls(
         paint(tint, fill, rim, light, &mut bg, &mut border, &mut glow);
     }
     for (a, mut bg, mut border, mut glow, kids) in &mut buttons {
-        let on = fingers.down.iter().any(|d| d.0 == *a);
+        let on = fingers.down.iter().any(|d| d.0 == *a) || (*a == TouchAction::Go && fingers.hold);
         let c = button_color(*a);
         let (fill, rim, light) = if on { (0.50, 0.90, 0.40) } else { (0.13, 0.42, 0.0) };
         paint(c, fill, rim, light, &mut bg, &mut border, &mut glow);
@@ -1138,10 +1161,16 @@ mod tests {
     }
 
     #[test]
-    fn right_stick_aims_and_fires_over_the_left() {
-        let h = Hands { left: Some(Vec2::X), right: Some(-Vec2::X), ..default() };
-        let s = steer(MobileScheme::Twin, &h, me(Vec2::ZERO), None);
-        assert_eq!((s.aim, s.buttons), (-Vec2::X, INPUT_FIRE | INPUT_THRUST));
+    fn right_stick_aims_and_only_fires_at_its_edge() {
+        // `me` faces up.
+        let go = |l: Vec2, r: Vec2| {
+            let s = steer(MobileScheme::Twin, &Hands { left: Some(l), right: Some(r), ..default() }, me(Vec2::ZERO), None);
+            (s.aim, s.buttons, s.coast)
+        };
+        assert_eq!(go(Vec2::X, Vec2::Y * 0.6), (Vec2::Y, 0, true)); // aims, coasts
+        assert_eq!(go(Vec2::X, Vec2::Y), (Vec2::Y, INPUT_FIRE, true));
+        assert_eq!(go(Vec2::Y, Vec2::Y * 0.6), (Vec2::Y, INPUT_THRUST, true));
+        assert_eq!(go(Vec2::Y, Vec2::Y), (Vec2::Y, INPUT_THRUST | INPUT_FIRE, true));
     }
 
     #[test]

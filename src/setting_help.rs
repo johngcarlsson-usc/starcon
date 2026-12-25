@@ -107,9 +107,9 @@ pub fn steer_mode_help(v: MobileScheme) -> &'static str {
         MobileScheme::Aim => "Touch, Aim stick: the ship points where you push the stick, and goes.",
         MobileScheme::TwoStage => "Touch, Two-stage: a light push only turns the ship, a full push flies.",
         MobileScheme::GoButton => "Touch, Stick + GO: the stick only turns the ship, GO thrusts.",
-        MobileScheme::Twin => "Touch, Twin stick: the left stick flies, the right stick aims and fires.",
+        MobileScheme::Twin => "Touch, Twin stick: the left stick flies, the right stick aims; push it to the edge to fire.",
         MobileScheme::Follow => "Touch, Follow finger: the ship heads for your finger; close to the ship it only turns.",
-        MobileScheme::Tilt => "Touch, Tilt: tilt the phone to turn, hold the left side of the screen to thrust.",
+        MobileScheme::Tilt => "Touch, Tilt: tilt the phone to turn, hold GO (or anywhere on the left) to thrust.",
         MobileScheme::Turn => "Touch, Turn stick: left / right turns, up thrusts, like the keyboard.",
     }
 }
