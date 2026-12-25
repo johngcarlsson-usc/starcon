@@ -662,7 +662,7 @@ fn drive_trail(
 // ----------------------------------------------------------------
 
 #[derive(Resource, Default)]
-struct FxPanelOpen(bool);
+struct FxPanelOpen(bool); // F2 only: a developer tool, so no button
 
 #[derive(Component)]
 struct FxUiRoot;
@@ -672,7 +672,6 @@ struct FxPanel;
 
 #[derive(Component, Clone, Copy, PartialEq)]
 enum FxButton {
-    Toggle,
     Dec(Param),
     Inc(Param),
     Test,
@@ -745,31 +744,6 @@ fn spawn_fx_ui(mut commands: Commands, mut open: ResMut<FxPanelOpen>) {
     open.0 = false;
     commands.spawn((FxUiRoot, Node::default())).with_children(|root| {
         root.spawn((
-            Button,
-            FxButton::Toggle,
-            Node {
-                position_type: PositionType::Absolute,
-                top: Val::Px(16.0),
-                left: Val::Px(100.0),
-                width: Val::Px(40.0),
-                height: Val::Px(30.0),
-                justify_content: JustifyContent::Center,
-                align_items: AlignItems::Center,
-                border: UiRect::all(Val::Px(2.0)),
-                border_radius: BorderRadius::all(Val::Px(8.0)),
-                ..default()
-            },
-            BackgroundColor(Color::srgba(0.4, 0.4, 0.4, 0.30)),
-            BorderColor::all(BORDER),
-        ))
-        .with_children(|b| {
-            b.spawn((
-                Text::new("FX"),
-                TextFont::from_font_size(15.0),
-                TextColor(Color::srgba(1.0, 1.0, 1.0, 0.95)),
-            ));
-        });
-        root.spawn((
             FxPanel,
             Visibility::Hidden,
             Node {
@@ -820,7 +794,6 @@ fn despawn_fx_ui(mut commands: Commands, q: Query<Entity, With<FxUiRoot>>) {
 fn handle_fx_buttons(
     time: Res<Time<Real>>,
     buttons: Query<(&Interaction, &FxButton)>,
-    mut open: ResMut<FxPanelOpen>,
     mut fx: ResMut<BladeFx>,
     mut held: Local<(Option<usize>, f32)>,
 ) {
@@ -852,7 +825,6 @@ fn handle_fx_buttons(
         return;
     }
     match b {
-        FxButton::Toggle => open.0 = !open.0,
         FxButton::Dec(p) => {
             let v = fx.get(p) - p.spec().3;
             fx.set(p, v);

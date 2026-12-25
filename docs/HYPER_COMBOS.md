@@ -117,7 +117,7 @@ Other materials in `ultimate.rs`: `PortraitMaterial`, `GlowMaterial` (`lightspee
 6. **Assets:** portrait and voice in `assets/ultimate/` + entries in `portrait_path` /
    `voice_path`; phase sounds + entries in `phase_sound`.
 7. **Test:**
-   - Offline: `F2` opens the FX panel, whose "Test combo" button fires slot 0's combo.
+   - Offline: `F2` (no on-screen button) opens the FX panel, whose "Test combo" button fires slot 0's combo.
    - `node tools/netharness/shiptest.mjs --ships=<code> --opt=ult=60 --rollback=8` (add `mash`
      to keep firing during the combo): `sync=0` is required.
    - `node tools/netharness/run.mjs --ult=6`: both peers must log the same triggers.

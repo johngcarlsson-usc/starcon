@@ -3,7 +3,7 @@
 // with a second finger at the same time, and checks that both register and
 // that the ship turns and moves the way the scheme says. Also: buttons are
 // ignored while hidden, a very short tap counts, one thumb slides between
-// FIRE and SPEC, the chip cycles schemes, aim help, and the ships that move
+// FIRE and SPEC, the settings page picks a scheme, aim help, and the ships that move
 // their own way (Arilou, Andro Blazer, Supox). One to two minutes.
 //
 //   node tools/netharness/touch.mjs [--dist=DIR] [--out=DIR] [--only=fly,tilt]
@@ -42,10 +42,10 @@ async function open(scheme, { w = 844, h = 390, name = scheme, help = 0, ship = 
   page.on('console', (m) => {
     const s = m.text();
     if (/panicked at/.test(s)) { t.panics++; t.fails.push(s.slice(0, 200)); }
-    const x = s.match(/touch: scheme=(\w+) fingers=(\d+) buttons=(\d+) turn=(\S+) aim=\((\S+),(\S+)\) fwd=\((\S+),(\S+)\) vel=\((\S+),(\S+)\) max=(\d+) pos=\((\S+),(\S+)\) taps=(\d+) enemy=\((\S+),(\S+)\)/);
+    const x = s.match(/touch: scheme=(\w+) fingers=(\d+) buttons=(\d+) turn=(\S+) aim=\((\S+),(\S+)\) fwd=\((\S+),(\S+)\) vel=\((\S+),(\S+)\) max=(\d+) pos=\((\S+),(\S+)\) taps=(\d+) enemy=\((\S+),(\S+)\) turret=(\S+) shot=\((\S+),(\S+)\)/);
     if (x) {
       const n = x.slice(2).map(Number);
-      t.now = { scheme: x[1], fingers: n[0], buttons: n[1], turn: n[2], aim: [n[3], n[4]], fwd: [n[5], n[6]], vel: [n[7], n[8]], max: n[9], pos: [n[10], n[11]], taps: n[12], enemy: [n[13], n[14]] };
+      t.now = { scheme: x[1], fingers: n[0], buttons: n[1], turn: n[2], aim: [n[3], n[4]], fwd: [n[5], n[6]], vel: [n[7], n[8]], max: n[9], pos: [n[10], n[11]], taps: n[12], enemy: [n[13], n[14]], turret: n[15], shot: [n[16], n[17]] };
       t.lines++;
     }
   });
@@ -171,9 +171,15 @@ async function buttons() {
   await t.reach('one thumb between them holds both', () => (t.now.buttons & (FIRE | SPECIAL)) === (FIRE | SPECIAL));
   await t.up(1);
   await t.page.screenshot({ path: path.join(OUT, 'portrait.png') });
-  // The scheme chip, then hide the controls.
-  await t.down(1, 70, 69); await t.up(1); await sleep(300); await t.fresh();
-  await t.reach('chip switches scheme', () => t.now.scheme === 'twostage');
+  // Set > Touch controls > Turn stick, close, then hide the controls.
+  const tap = async (x, y) => { await t.down(1, x, y); await sleep(150); await t.up(1); await sleep(350); };
+  await tap(74, 31);
+  await t.page.screenshot({ path: path.join(OUT, 'settings-portrait.png') });
+  await tap(160, 247);
+  await tap(220, 247); await t.fresh();
+  await t.page.screenshot({ path: path.join(OUT, 'settings-touch-portrait.png') });
+  await t.reach('the touch page picks a scheme', () => t.now.scheme === 'turn');
+  await tap(74, 31);
   await t.down(1, 31, 31); await sleep(100); await t.up(1); await sleep(300);
   await t.down(1, ...fire); await t.fresh();
   t.check('hidden buttons do nothing', !t.now.buttons);
@@ -199,6 +205,9 @@ async function help() {
   await t.page.screenshot({ path: path.join(OUT, 'settings.png') });
   await t.down(3, 150, t.h / 2); await t.fresh();
   t.check('settings panel swallows touches', t.now.fingers === 1 && speed(t.now.aim) === 0 && !t.now.buttons);
+  await t.up(3); await sleep(200);
+  await t.down(3, 160, 230); await sleep(150); await t.up(3); await sleep(400);
+  await t.page.screenshot({ path: path.join(OUT, 'settings-touch.png') });
   return t;
 }
 
@@ -227,6 +236,20 @@ async function special(ship) {
     await t.move(1, ...stick(f, 30));
     await t.reach('and a light push steers it', () => dot(t.now.vel, f) > v + 100);
     await t.up(1);
+  } else if (ship === 'orzne') { // SPEC + stick turns the turret, not the ship
+    await t.down(2, ...spec); await t.down(1, ...p0); await t.move(1, ...stick(side, 56)); await sleep(1500); await t.fresh();
+    await t.reach('SPEC + stick points the turret there', () => Math.abs(t.now.turret + Math.PI / 2) < 0.08);
+    t.check('the ship neither turns nor flies off', dot(t.now.fwd, f) > 0.99 && speed(t.now.vel) < 20);
+    await t.move(1, ...stick([-side[0], -side[1]], 56));
+    await t.reach('and follows to the other side', () => Math.abs(t.now.turret - Math.PI / 2) < 0.08);
+    await t.page.screenshot({ path: path.join(OUT, 'orzne.png') });
+    await t.up(1); await t.up(2);
+  } else if (ship === 'fiear') { // FIRE held: the missile goes where the ship points
+    await t.down(1, ...p0); await t.move(1, ...stick(f, 30)); await t.down(2, ...t.at(88, 0, 0));
+    await t.reach('missile leaves along the nose', () => dot(t.now.shot, f) > 0.9);
+    await t.move(1, ...stick(side, 30));
+    await t.reach('turning with FIRE held steers the missile', () => dot(t.now.shot, side) > 0.9);
+    await t.up(1); await t.up(2);
   } else { // Supox: Special slides sideways
     await t.down(2, ...spec); await t.down(1, ...p0); await t.move(1, ...stick(side, 56)); await sleep(1200); await t.fresh();
     await t.reach('Special + stick slides without turning', () => dot(t.now.fwd, f) > 0.99 && dot(t.now.vel, side) > 50);
@@ -236,11 +259,11 @@ async function special(ship) {
 }
 
 const all = ['fly', 'aim', 'twostage', 'go', 'twin', 'follow', 'tilt', 'turn'];
-const names = args.only ? args.only.split(',') : [...all, 'buttons', 'aimhelp', 'arisk', 'andgu', 'supbl'];
+const names = args.only ? args.only.split(',') : [...all, 'buttons', 'aimhelp', 'arisk', 'andgu', 'supbl', 'orzne', 'fiear'];
 const jobs = [...names];
 await Promise.all(Array.from({ length: Number(args.par ?? 4) }, async () => {
   for (let n; (n = jobs.shift());) {
-    const t = await (n === 'buttons' ? buttons() : n === 'aimhelp' ? help() : ['arisk', 'andgu', 'supbl'].includes(n) ? special(n) : scheme(n)).catch((e) => ({ name: n, fails: [e.message] }));
+    const t = await (n === 'buttons' ? buttons() : n === 'aimhelp' ? help() : ['arisk', 'andgu', 'supbl', 'orzne', 'fiear'].includes(n) ? special(n) : scheme(n)).catch((e) => ({ name: n, fails: [e.message] }));
     results.push(t);
     console.log(t.fails.length ? 'FAIL' : 'ok  ', t.name, t.fails.join('\n       '));
     await t.page?.context().close();

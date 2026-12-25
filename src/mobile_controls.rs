@@ -26,7 +26,7 @@ use bevy::ui::UiGlobalTransform;
 use crate::input::{
     PlayerInput, VirtualInput, FLAG_TARGET_NEXT, INPUT_FIRE, INPUT_LEFT, INPUT_RIGHT, INPUT_SPECIAL, INPUT_THRUST, INPUT_ULTIMATE,
 };
-use crate::ship::{BossHealth, Invisible, Ship, ShipPhysicsDerived};
+use crate::ship::{BossHealth, Invisible, Ship, ShipClass, ShipPhysicsDerived};
 use crate::AppState;
 
 #[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
@@ -42,8 +42,6 @@ pub enum TouchAction {
     CycleNext,
     /// Cycle P1's homing-missile lock to the next target.
     Target,
-    /// Next control scheme.
-    Scheme,
     /// Show / hide every other touch button; always visible itself.
     ToggleButtons,
     /// Restart / rematch — stands in for the `R` key. Only shown during
@@ -75,15 +73,14 @@ impl TouchAction {
             TouchAction::CyclePrev => "<<",
             TouchAction::CycleNext => ">>",
             TouchAction::Target => "TGT",
-            TouchAction::Scheme => "",
             TouchAction::ToggleButtons => "+",
             TouchAction::Rematch => "REMATCH",
         }
     }
 }
 
-/// How the fingers steer, cycled from the settings panel or the chip at the
-/// top of the screen. Saved in the browser.
+/// How the fingers steer, picked in the settings panel under Touch controls.
+/// Saved in the browser.
 #[derive(Resource, Clone, Copy, PartialEq, Eq, Debug)]
 pub enum MobileScheme {
     /// The stick says where to *travel*: the ship leans against its drift
@@ -116,11 +113,6 @@ impl MobileScheme {
         (MobileScheme::Tilt, "tilt"),
         (MobileScheme::Turn, "turn"),
     ];
-
-    pub fn next(self) -> Self {
-        let i = Self::ALL.iter().position(|s| s.0 == self).unwrap_or(0);
-        Self::ALL[(i + 1) % Self::ALL.len()].0
-    }
 
     fn key(self) -> &'static str {
         Self::ALL.iter().find(|s| s.0 == self).map_or("twostage", |s| s.1)
@@ -526,6 +518,34 @@ fn steer(scheme: MobileScheme, h: &Hands, me: Option<Me>, target: Option<Vec2>) 
     s
 }
 
+/// Holding SPECIAL locks these hulls and turns a turret instead.
+fn special_turns_turret(class: ShipClass) -> bool {
+    matches!(class, ShipClass::Orzne | ShipClass::Taumc | ShipClass::Trige)
+}
+
+/// Fit stick steering to ships that do more than turn with the turn keys.
+fn fit_ship(s: &mut Steer, h: &Hands, me: Me, class: ShipClass) {
+    if !s.absolute {
+        return;
+    }
+    if special_turns_turret(class) && s.buttons & INPUT_SPECIAL != 0 {
+        // The stick is the turret's: point it exactly there, and don't fly
+        // off on a full push (GO still thrusts).
+        if let Some(d) = h.right.or(h.left).or(h.finger).filter(|d| d.length() > STICK_DEAD) {
+            s.aim = d.normalize();
+        }
+        s.coast = true;
+        s.buttons = (s.buttons & !INPUT_THRUST) | (h.buttons & INPUT_THRUST);
+    } else if s.aim != Vec2::ZERO {
+        // Side thrusters, strafing, banking and the like read the turn
+        // keys: hold the one that turns toward the stick.
+        let off = me.forward.angle_to(s.aim);
+        if off.abs() > 0.1 {
+            s.buttons |= if off > 0.0 { INPUT_LEFT } else { INPUT_RIGHT };
+        }
+    }
+}
+
 /// One finger (or the mouse) on the screen, in logical px.
 struct Finger {
     id: u64,
@@ -540,7 +560,7 @@ const MOUSE: u64 = u64::MAX;
 fn drive_virtual_input(
     mut virt: ResMut<VirtualInput>,
     mut visible: ResMut<TouchButtonsVisible>,
-    mut scheme: ResMut<MobileScheme>,
+    scheme: Res<MobileScheme>,
     mut fingers: ResMut<Fingers>,
     (help, tilt, state, time, local, settings): (
         Res<AimHelp>,
@@ -558,12 +578,12 @@ fn drive_virtual_input(
         (&ComputedNode, &UiGlobalTransform, &InheritedVisibility),
         (Or<(With<Button>, With<crate::settings_menu::SettingsPanel>)>, Without<TouchAction>),
     >,
-    ships: Query<(&Ship, &Position, &LinearVelocity, &Rotation, &ShipPhysicsDerived, &GlobalTransform, Has<Invisible>)>,
+    ships: Query<(&Ship, &Position, &LinearVelocity, &Rotation, &ShipPhysicsDerived, &GlobalTransform, Has<Invisible>, &ShipClass)>,
     boss: Query<&Position, With<BossHealth>>,
     camera: Query<(&Camera, &GlobalTransform), With<crate::starfield::PrimaryCamera>>,
     mut mouse_start: Local<Option<Vec2>>,
     mut seen_touch: Local<bool>,
-    (mut log_in, shots): (Local<f32>, Res<TestShots>),
+    (mut log_in, shots, turrets, bolts): (Local<f32>, Res<TestShots>, Query<&crate::ship::OrzTurret>, Query<(&crate::ship::Projectile, &LinearVelocity)>),
 ) {
     let Ok(window) = windows.single() else { return };
     let (w, h, scale) = (window.width(), window.height(), window.scale_factor());
@@ -659,7 +679,7 @@ fn drive_virtual_input(
     }
     let was: Vec<TouchAction> = f.down.iter().map(|d| d.0).collect();
     let edge = |a: TouchAction| down.contains(&a) && !was.contains(&a);
-    let (toggle, next_scheme) = (edge(TouchAction::ToggleButtons), edge(TouchAction::Scheme));
+    let toggle = edge(TouchAction::ToggleButtons);
     let edges = [TouchAction::Ultimate, TouchAction::CycleNext, TouchAction::CyclePrev, TouchAction::Rematch].map(edge);
     f.down.retain_mut(|(a, until)| down.contains(a) || now < *until);
     for a in &down {
@@ -675,7 +695,7 @@ fn drive_virtual_input(
         })
     };
     let me_ship = ships.iter().find(|s| s.0.player_slot == local.0);
-    let me = me_ship.map(|(_, p, v, r, d, _, _)| Me {
+    let me = me_ship.map(|(_, p, v, r, d, _, _, _)| Me {
         pos: p.0,
         vel: v.0,
         forward: Vec2::new(-r.sin, r.cos),
@@ -714,11 +734,15 @@ fn drive_virtual_input(
             .map(|p| crate::physics::min_image(p - m.pos))
             .min_by(|a, b| a.length_squared().total_cmp(&b.length_squared()))
     });
-    let s = if controls {
+    let mut s = if controls {
         steer(*scheme, &hands, me, target)
     } else {
         Steer { buttons: hands.buttons, ..default() }
     };
+
+    if let Some((m, class)) = me.zip(me_ship.map(|x| *x.7)) {
+        fit_ship(&mut s, &hands, m, class);
+    }
 
     let target_key = if f.down.iter().any(|d| d.0 == TouchAction::Target) { FLAG_TARGET_NEXT } else { 0 };
     *virt = VirtualInput {
@@ -735,10 +759,6 @@ fn drive_virtual_input(
     if toggle {
         visible.0 = !visible.0;
     }
-    if next_scheme {
-        *scheme = scheme.next();
-        info!("touch controls: {}", scheme.key());
-    }
 
     // `?touchtest=`: what the harness checks.
     if let Some(m) = me.filter(|_| touch_test().is_some()) {
@@ -749,9 +769,11 @@ fn drive_virtual_input(
             .map_or(Vec2::ZERO, |s| crate::physics::min_image(s.1 .0 - m.pos).normalize_or_zero());
         if *log_in <= 0.0 {
             *log_in = 0.1;
+            let turret = turrets.iter().next().map_or(0.0, |t| t.offset_rad);
+            let shot = bolts.iter().next().map_or(Vec2::ZERO, |b| b.1 .0.normalize_or_zero());
             info!(
-                "touch: scheme={} fingers={} buttons={} turn={:.2} aim=({:.2},{:.2}) fwd=({:.2},{:.2}) vel=({:.0},{:.0}) max={:.0} pos=({:.0},{:.0}) taps={} enemy=({:.2},{:.2})",
-                scheme.key(), on_screen.len(), s.buttons, s.turn, s.aim.x, s.aim.y, m.forward.x, m.forward.y, m.vel.x, m.vel.y, m.speed_max, m.pos.x, m.pos.y, shots.0, to_enemy.x, to_enemy.y
+                "touch: scheme={} fingers={} buttons={} turn={:.2} aim=({:.2},{:.2}) fwd=({:.2},{:.2}) vel=({:.0},{:.0}) max={:.0} pos=({:.0},{:.0}) taps={} enemy=({:.2},{:.2}) turret={:.2} shot=({:.2},{:.2})",
+                scheme.key(), on_screen.len(), s.buttons, s.turn, s.aim.x, s.aim.y, m.forward.x, m.forward.y, m.vel.x, m.vel.y, m.speed_max, m.pos.x, m.pos.y, shots.0, to_enemy.x, to_enemy.y, turret, shot.x, shot.y
             );
         }
     }
@@ -826,7 +848,6 @@ fn button_color(a: TouchAction) -> Color {
         TouchAction::Target | TouchAction::CyclePrev | TouchAction::CycleNext | TouchAction::Rematch => {
             Color::srgb(0.35, 0.9, 0.55)
         }
-        TouchAction::Scheme => Color::srgb(0.45, 0.75, 1.0),
         TouchAction::ToggleButtons => Color::srgb(0.6, 0.65, 0.75),
     }
 }
@@ -900,17 +921,6 @@ fn spawn_touch_controls(mut commands: Commands) {
             for a in [TouchAction::CyclePrev, TouchAction::CycleNext] {
                 spawn_button(row, a, sized(CHIP_BTN), 15.0);
             }
-        });
-
-    // Scheme chip, under the knob and the settings button.
-    commands
-        .spawn((
-            TouchButtonCluster,
-            Node { position_type: PositionType::Absolute, top: Val::Px(54.0), left: Val::Px(MARGIN), ..default() },
-            Visibility::Hidden,
-        ))
-        .with_children(|root| {
-            spawn_button(root, TouchAction::Scheme, Node { width: Val::Px(124.0), height: Val::Px(30.0), ..default() }, 14.0);
         });
 
     // The knob that shows / hides the rest.
@@ -1031,14 +1041,13 @@ fn layout_buttons(
     }
 }
 
-/// Sticks under the fingers, buttons lit while pressed, the scheme's name.
+/// Sticks under the fingers, buttons lit while pressed.
 fn draw_controls(
     fingers: Res<Fingers>,
     scheme: Res<MobileScheme>,
     windows: Query<&Window>,
     mut art: Query<(&StickArt, &mut Node, &mut BackgroundColor, &mut BorderColor, &mut BoxShadow), Without<TouchAction>>,
-    mut buttons: Query<(&TouchAction, &mut BackgroundColor, &mut BorderColor, &mut BoxShadow, &Children)>,
-    mut texts: Query<&mut Text>,
+    mut buttons: Query<(&TouchAction, &mut BackgroundColor, &mut BorderColor, &mut BoxShadow)>,
 ) {
     let Ok(win) = windows.single() else { return };
     for (a, mut node, mut bg, mut border, mut glow) in &mut art {
@@ -1072,21 +1081,11 @@ fn draw_controls(
         };
         paint(tint, fill, rim, light, &mut bg, &mut border, &mut glow);
     }
-    for (a, mut bg, mut border, mut glow, kids) in &mut buttons {
+    for (a, mut bg, mut border, mut glow) in &mut buttons {
         let on = fingers.down.iter().any(|d| d.0 == *a) || (*a == TouchAction::Go && fingers.hold);
         let c = button_color(*a);
         let (fill, rim, light) = if on { (0.50, 0.90, 0.40) } else { (0.13, 0.42, 0.0) };
         paint(c, fill, rim, light, &mut bg, &mut border, &mut glow);
-        if *a == TouchAction::Scheme {
-            let name = crate::setting_help::steer_mode_name(*scheme);
-            for k in kids.iter() {
-                if let Ok(mut t) = texts.get_mut(k) {
-                    if t.0 != name {
-                        t.0 = name.into();
-                    }
-                }
-            }
-        }
     }
 }
 
@@ -1151,9 +1150,28 @@ mod tests {
     }
 
     #[test]
-    fn two_stage_is_the_default_and_first_in_the_cycle() {
+    fn two_stage_is_the_default_and_first_in_the_list() {
         assert_eq!(MobileScheme::default(), MobileScheme::TwoStage);
         assert_eq!(MobileScheme::ALL[0].0, MobileScheme::TwoStage);
+    }
+
+    #[test]
+    fn special_gives_the_stick_to_the_turret() {
+        // Pushed all the way left with SPEC held; `me` faces up.
+        let h = Hands { left: Some(-Vec2::X), buttons: INPUT_SPECIAL, ..default() };
+        let fit = |scheme, class| {
+            let m = me(Vec2::new(0.0, 90.0));
+            let mut s = steer(scheme, &h, m, None);
+            fit_ship(&mut s, &h, m.unwrap(), class);
+            s
+        };
+        for scheme in [MobileScheme::TwoStage, MobileScheme::Fly, MobileScheme::Aim] {
+            let s = fit(scheme, ShipClass::Orzne);
+            assert_eq!((s.aim, s.coast, s.buttons), (-Vec2::X, true, INPUT_SPECIAL));
+        }
+        // Everyone else flies on, with the turn key that matches.
+        let s = fit(MobileScheme::TwoStage, ShipClass::Earcr);
+        assert_eq!(s.buttons, INPUT_SPECIAL | INPUT_THRUST | INPUT_LEFT);
     }
 
     #[test]

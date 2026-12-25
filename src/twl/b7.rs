@@ -1723,7 +1723,11 @@ fn tick_trige(
                 st.acc -= TW_FRAME;
                 let left = inputs.pressed(slot, input::INPUT_LEFT);
                 let rgt = inputs.pressed(slot, input::INPUT_RIGHT);
-                if left && st.bank < TRIGE_TURRET_MAX {
+                if let Some(to) = crate::ship::aim_turret(&inputs.held[slot.min(3)], rot, st.bank, st.ang_speed, TRIGE_TURRET_MAX) {
+                    // Touch stick: turn to where it points, same ramp-up.
+                    st.ang_speed = if to == st.bank { TRIGE_SPEED_MIN } else { (st.ang_speed * 4.0 + TRIGE_SPEED_MAX) / 5.0 };
+                    st.bank = to;
+                } else if left && st.bank < TRIGE_TURRET_MAX {
                     st.bank += st.ang_speed;
                     st.ang_speed = (st.ang_speed * 4.0 + TRIGE_SPEED_MAX) / 5.0;
                 } else if rgt && st.bank > -TRIGE_TURRET_MAX {

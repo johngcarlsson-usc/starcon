@@ -8721,14 +8721,14 @@ fn tick_orz_turret(
             // a different thing turning."
             ang_vel.0 = 0.0;
             torque.0 = 0.0;
-            let dir = if left {
-                1.0
+            let step = derived.target_omega * dt;
+            if let Some(to) = aim_turret(&input, rot, turret.offset_rad, step, PI) {
+                turret.offset_rad = to;
+            } else if left {
+                turret.offset_rad += step;
             } else if right {
-                -1.0
-            } else {
-                0.0
-            };
-            turret.offset_rad += dir * derived.target_omega * dt;
+                turret.offset_rad -= step;
+            }
             if turret.offset_rad > PI {
                 turret.offset_rad -= TAU;
             } else if turret.offset_rad < -PI {
@@ -9353,6 +9353,26 @@ fn tick_tauem_special(
     }
 }
 
+/// A hull-mounted turret under a touch stick: turn it from `offset` (radians
+/// left of the nose) toward the stick by at most `step`, staying within
+/// `limit` of the nose. `None` without stick steering (use the turn keys).
+pub(crate) fn aim_turret(input: &input::PlayerInput, rot: &Rotation, offset: f32, step: f32, limit: f32) -> Option<f32> {
+    use std::f32::consts::{PI, TAU};
+    if !input.pressed(input::INPUT_ABSOLUTE) {
+        return None;
+    }
+    let aim = input.aim_vec();
+    if aim.length() <= 0.25 {
+        return Some(offset);
+    }
+    let want = Vec2::new(-rot.sin, rot.cos).angle_to(aim).clamp(-limit, limit);
+    let mut err = want - offset;
+    if limit >= PI {
+        err -= TAU * (err / TAU).round();
+    }
+    Some(offset + err.clamp(-step, step))
+}
+
 /// Enforce active `ControlJam`s: clear the jammed button bits from the
 /// victim's gathered input each tick, then age the jam out. Runs right
 /// after `gather_slot_inputs` (same set) so every downstream consumer
@@ -9867,14 +9887,14 @@ fn tick_taumc_turret(
             // wrote it from the turn keys) and swivel the turret instead.
             ang_vel.0 = 0.0;
             torque.0 = 0.0;
-            let dir = if input.pressed(input::INPUT_LEFT) {
-                1.0
+            let step = derived.target_omega * turret_omega_scale * dt;
+            if let Some(to) = aim_turret(&input, rot, st.turret_rad, step, PI) {
+                st.turret_rad = to;
+            } else if input.pressed(input::INPUT_LEFT) {
+                st.turret_rad += step;
             } else if input.pressed(input::INPUT_RIGHT) {
-                -1.0
-            } else {
-                0.0
-            };
-            st.turret_rad += dir * derived.target_omega * turret_omega_scale * dt;
+                st.turret_rad -= step;
+            }
             if st.turret_rad > PI {
                 st.turret_rad -= TAU;
             } else if st.turret_rad < -PI {
