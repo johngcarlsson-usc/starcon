@@ -288,3 +288,11 @@ tentacles). If the concept was made rotated (`concept_rot`, or drawn upside down
 Fixed a bug: marching cubes ran only inside the mouths loop.
 Not fixable with any rigid model (original frames are not rotations of frame 0): yusra, sefn2@ship_x,
 sefn2@ship_y; they need an owner-approved `iou_exempt` like strsc.
+
+## Sea monster for "The Deep" (Tau Leviathan hyper)
+
+- Designs: Qwen Rapid AIO v23 text-to-image, 1024 px, 6 steps, black background (`scripts/leviathan_concepts.py`). Picked `eel_2`; the angler's spines leave the frame.
+- Keyframes: a Qwen edit gives the jaws-shut version of the same head; the far keyframe is that image at 20% size and 35% brightness.
+- Motion: MiniMax H3 (`h3-video -q good --size 704x704 --seed 5`) with first and last keyframes. Rise 2.9 s (far -> open), bite 1.5 s (open -> shut). About 3 minutes for both.
+- `scripts/leviathan_sheets.py` turns the frames into back.png and front.png (8x4 cells of 512), manifest.json and a preview. Front frames 0-7 have the mouth cut out, teeth kept, so the victim shows between the jaws. Frame 8 is shut, at 2.5 s.
+- Frames are spaced by how much the picture changes, not evenly; the game must use `time_s`.
