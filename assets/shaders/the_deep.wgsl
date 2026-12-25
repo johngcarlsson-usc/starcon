@@ -1,5 +1,6 @@
 // The Deep. Sunbeams and plankton live in the water column (screen space).
-// The animal and the warning ring share the simulation's world-space radius.
+// The warning ring uses the simulation's world-space radius. The animal is
+// drawn between the two layers (leviathan.wgsl).
 #import bevy_sprite::mesh2d_vertex_output::VertexOutput
 @group(2) @binding(0) var<uniform> ring: vec4<f32>;
 @group(2) @binding(1) var<uniform> timing: vec4<f32>;
@@ -63,24 +64,6 @@ fn medusa(q:vec2<f32>,t:f32) -> vec3<f32> {
     return col+blue*halo(dome,0.64)*0.32;
 }
 
-// Curved, tapered fangs distributed along each elliptical jaw.
-fn teeth(p:vec2<f32>,row:f32) -> vec3<f32> {
-    let angle = atan2(abs(p.y),p.x+0.00001);
-    let phase = angle*row/3.14159265;
-    let n = floor(phase);
-    let seed = hash(vec2<f32>(n,row));
-    let inward = 1.-length(p);
-    let depth = 0.14+0.17*seed+0.14*pow(abs(sin(n*1.57)),6.);
-    let f = clamp(inward/depth,0.,1.);
-    let curve = (0.11+0.17*seed)*f*f*sign(p.x);
-    let x = fract(phase)-0.5+curve;
-    let width = 0.425*(1.-f)*(1.-0.36*f);
-    let sdf = max((abs(x)-width)/row*3.14,max(inward-depth,-inward));
-    let ivory = mix(vec3<f32>(0.06,0.32,0.47),bone,sqrt(f));
-    let enamel = ivory*(0.58+0.44*halo(x+width*0.61,0.115));
-    return enamel*(1.-smoothstep(-0.006,0.006,sdf))+aqua*halo(sdf,0.009)*0.26;
-}
-
 @fragment
 fn fragment(in:VertexOutput) -> @location(0) vec4<f32> {
     let t = timing.x;
@@ -107,57 +90,19 @@ fn fragment(in:VertexOutput) -> @location(0) vec4<f32> {
     var alpha = 0.32+0.12*depth;
 
     let p = (in.world_position.xy-ring.xy)/ring.z;
-    // The arena camera centres the duel. If the mouth is near the top,
-    // tuck the eyes out to the sides so the lid stays in the viewport.
-    let yScale = dpdy(uv.y)/dpdy(p.y);
-    let room = (1.-uv.y)/yScale+p.y;
-    let tuck = 1.-smoothstep(1.1,1.6,room);
     let r = length(p);
     let a = atan2(p.y,p.x+0.00001);
-    let rise = smoothstep(0.20,1.68,t);
     let warning = 1.-smoothstep(0.,0.92,left);
-    let close = 1.-smoothstep(-0.04,0.20,left);
     let flash = halo(snap,0.125)*select(0.,1.,left<=0.);
-    if r<2.65 {
-        // A deep-sea predator rising beneath the ring. The mouth closes
-        // vertically. Its orbit and the bubble boundary never follow prey.
-        let scale = 0.72+0.28*rise;
-        let head = p/scale;
-        // Move each jaw toward the midline, preserving fang length.
-        // The hinges at either side stay fixed through the snap.
-        let x = head.x/1.46;
-        let hinge = sqrt(max(0.,1.-x*x));
-        let lift = 0.86*close*hinge;
-        let jaw = vec2<f32>(x,abs(head.y)/(1.32+0.06*sin(t*6.))+lift);
-        let mouth = length(jaw);
-        let skull = length(head/vec2<f32>(1.85,1.79));
-        let hide = 1.-smoothstep(0.82,1.14,skull);
-        let throat = 1.-smoothstep(0.86,1.03,mouth);
+    // Drawn twice: the sea behind the ships (0), the ring and froth in
+    // front of them and of the animal (1).
+    let front = timing.w>0.5;
+    if front {
+        col = vec3<f32>(0.);
+        alpha = 0.;
+    }
+    if front && r<2.65 {
         let folds = sin(22.*a+3.*sin(r*8.+t));
-        let stripes = pow(abs(cos(19.*a+2.2*r)),8.);
-        let gills = halo(skull-0.87-0.015*folds,0.028);
-        var skin = (vec3<f32>(0.019,0.026,0.12)+blue*stripes*0.11)*hide;
-        skin += (aqua*0.24+lilac*0.32)*gills;
-        skin += aqua*halo(mouth-1.05,0.055)*0.42 + lilac*halo(mouth-1.,0.16)*0.42;
-        skin += (0.3+0.7*stripes)*halo(skull-0.97,0.024)*aqua*0.62;
-        let inside = vec3<f32>(0.012,0.004,0.035)+lilac*pow(min(1.,mouth),5.)*0.28;
-        skin = mix(skin,inside,throat);
-        if mouth<1.12 {
-            skin += teeth(jaw/0.90,17.)*0.29 + teeth(jaw,13.)*1.16;
-        }
-        // Slanted amber eyes with black slit pupils and a cyan brow.
-        let eye = vec2<f32>(abs(head.x)-1.05-0.36*tuck,head.y-1.09+0.43*tuck+0.32*close);
-        let pupil = vec2<f32>(eye.x,eye.y-0.59*eye.x);
-        let iris = length(pupil/vec2<f32>(0.31,0.114));
-        let slit = length(pupil/vec2<f32>(0.030,0.122));
-        let lid = 1.-smoothstep(0.78,1.04,iris);
-        skin += (amber*halo(iris,1.27)*0.74+vec3<f32>(1.0,0.68,0.14)*lid)
-            *smoothstep(0.69,1.04,slit);
-        skin += aqua*halo(iris-1.45,0.13)*smoothstep(0.,0.14,pupil.y);
-        let reveal = rise*(1.-smoothstep(0.06,0.42,snap));
-        col = mix(col,skin,reveal*max(hide,throat));
-        alpha = mix(alpha,0.77-0.60*throat,reveal*hide);
-
         let ringFade = 1.-smoothstep(0.,0.30,snap);
         let tone = mix(aqua,amber,warning);
         let rim = abs(r-1.);
@@ -174,9 +119,9 @@ fn fragment(in:VertexOutput) -> @location(0) vec4<f32> {
         // The closing jaws kick up a ring of froth and radial shafts.
         let foam = r-0.22-2.67*snap-0.035*folds;
         let burst = pow(abs(sin(27.*a+sin(12.*a))),9.);
-        col += flash*(aqua*(0.23+burst*0.44)+bone*halo(p.y,0.079))*halo(r,1.2);
+        col += flash*(aqua*(0.16+burst*0.4)+bone*halo(p.y,0.05)*0.6)*halo(r,1.2)*smoothstep(2.6,1.3,r);
         col += (aqua*halo(foam,0.037)+blue*halo(foam,0.15))*smoothstep(0.,0.07,snap);
     }
-    let opacity = max(alpha,min(1.,0.91*max(col.x,max(col.y,col.z))));
+    let opacity = max(max(alpha,0.001),min(1.,0.91*max(col.x,max(col.y,col.z))));
     return vec4<f32>(col/opacity,opacity*wet);
 }
