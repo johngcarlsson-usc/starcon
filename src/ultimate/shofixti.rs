@@ -12,12 +12,16 @@
 //! 3. **Impact** (frozen freeze-frame, 0.45 s): a blinding flash swells
 //!    over the planet while everything holds still.
 //! 4. **Burst** (time running): the planet shatters into 50 shards cut
-//!    from its own texture that fly out at varied speeds and spins; 35
-//!    are flung toward the enemy (wherever it is), scattered around it,
-//!    the rest everywhere. Each shard that touches an enemy
-//!    ship deals 2-3 damage and explodes; shards and asteroids destroy
-//!    each other. The Scout dies in the impact (one combined spectacle:
-//!    its own death blast is suppressed).
+//!    from its own texture. 42 burst out in a wide fan and then curve
+//!    toward the enemy for a second, each at its own spot around where the
+//!    enemy will be, so they rake a whole patch of space; the rest fly
+//!    everywhere. A shard that touches an enemy ship deals 2-3 damage and
+//!    explodes; shards and asteroids destroy each other. After that second
+//!    they fly straight: change course late and the pattern misses.
+//! 5. **Aftermath** (time running, 3.4 s): the Scout is gone from sight and
+//!    can't act or be hit, but isn't counted dead until this ends, so the
+//!    shards get to land before the round is decided. If they finish the
+//!    last enemy, both ships die together (a draw).
 //!
 //! The planet is gone while the shards fly and re-forms 13 s later (it
 //! fades back in), so the gravity well returns for the rest of the match.
@@ -32,6 +36,7 @@ use bevy::prelude::*;
 
 use super::hypers::{beam_uniform, h01, BeamSpec, HyperBeamMaterial, HyperBeamQuad, HyperBeamUniform, KZER};
 use super::{render_phase_t, render_pos, UltRenderClock, UltimateMeshes, UltimatePhase, UltimateState, UltimateVariant, DT};
+use super::warp::Kind;
 use crate::fxlab::{spawn_ember, Ember, FxKit, ShotFx};
 use crate::rollback::{SimDespawnExt, SimTick};
 use crate::ship::{Planet, Ship};
@@ -41,13 +46,21 @@ pub(super) const SHOSC_COMET_S: f32 = 0.75;
 pub(super) const SHOSC_IMPACT_S: f32 = 0.45;
 /// Time running after the burst, before the cinematic lets go.
 pub(super) const SHOSC_BURST_S: f32 = 0.6;
+/// The shards hunt; the Scout is counted dead when this is over.
+pub(super) const SHOSC_AFTERMATH_S: f32 = 3.4;
 
 const SHARDS: usize = 50;
 /// Of which this many are thrown toward nearby enemies.
 const AIMED_SHARDS: usize = 42;
 /// Enemies within this range of the impact draw aimed shards.
 const AIM_RANGE: f32 = 4000.0;
-const AIM_JITTER: f32 = 0.35;
+/// Half-width of the fan they burst out in (radians).
+const AIM_FAN: f32 = 1.1;
+/// How long they curve toward the enemy, and how sharply (rad/s).
+const SEEK_S: f32 = 1.1;
+const SEEK_TURN: f32 = 2.6;
+/// Radius of the patch round the enemy they rake.
+const RAKE: f32 = 420.0;
 const SHARD_SPEED_MIN: f32 = 350.0;
 const SHARD_SPEED_MAX: f32 = 1250.0;
 /// Shards never expire: they drift round the arena until they hit
@@ -83,6 +96,16 @@ pub struct PlanetShard {
     pub owner_slot: usize,
     pub damage: i32,
     pub life_s: f32,
+    /// Seconds left curving toward the nearest enemy.
+    pub seek_s: f32,
+    /// The spot it aims for, relative to that enemy.
+    pub miss: Vec2,
+}
+
+/// Is the Scout out of sight (shattered with its planet, not yet dead)?
+pub(super) fn vanished(state: &UltimateState) -> bool {
+    state.variant == UltimateVariant::Shofixti
+        && matches!(state.phase, UltimatePhase::ShofixtiNova | UltimatePhase::ShofixtiAftermath)
 }
 
 pub(super) fn build(app: &mut App) {
@@ -92,7 +115,15 @@ pub(super) fn build(app: &mut App) {
         .add_systems(OnEnter(crate::AppState::Resetting), reset_shatter)
         .add_systems(
             FixedUpdate,
-            (tick_shosc_comet, tick_shosc_burst, tick_planet_shards, handle_shard_hits, tick_planet_reform)
+            mute_vanished
+                .in_set(crate::input::SlotInputProducerSet)
+                .after(crate::input::gather_slot_inputs)
+                .after(crate::detcheck::scripted_inputs)
+                .run_if(in_state(crate::AppState::InMatch)),
+        )
+        .add_systems(
+            FixedUpdate,
+            (tick_shosc_comet, tick_shosc_burst, tick_planet_shards, handle_shard_hits, hold_vanished, tick_planet_reform)
                 .chain()
                 .run_if(crate::netcode::role_is_authoritative)
                 .run_if(in_state(crate::AppState::InMatch)),
@@ -107,6 +138,44 @@ pub(super) fn register_rollback(app: &mut App) {
 
 fn reset_shatter(mut s: ResMut<PlanetShatter>) {
     *s = PlanetShatter::default();
+}
+
+/// The vanished Scout takes no orders.
+fn mute_vanished(state: Res<UltimateState>, ships: Query<&Ship>, mut inputs: ResMut<crate::input::SlotInputs>) {
+    if !vanished(&state) {
+        return;
+    }
+    let Some(slot) = state.player_entity.and_then(|e| ships.get(e).ok()).map(|s| s.player_slot.min(3)) else { return };
+    inputs.held[slot] = default();
+    inputs.just_pressed[slot] = default();
+}
+
+/// Keep the vanished Scout still, untouchable and on its last crew member
+/// until the aftermath ends (`exit_cinematic` then ends it) or until no
+/// enemy is left to hit, when it goes with them.
+#[allow(clippy::type_complexity)]
+fn hold_vanished(
+    state: Res<UltimateState>,
+    mut commands: Commands,
+    mut ships: Query<(Entity, &Ship, &mut crate::ship::Crew, &mut LinearVelocity, &mut AngularVelocity, Has<super::Swallowed>)>,
+) {
+    if !vanished(&state) {
+        return;
+    }
+    let Some(p1) = state.player_entity else { return };
+    let Some(slot) = ships.get(p1).ok().map(|s| s.1.player_slot) else { return };
+    let enemy_left = ships.iter().any(|(_, s, c, ..)| c.current > 0 && crate::ship::hostile(s.player_slot, slot));
+    let Ok((_, _, mut crew, mut v, mut w, held)) = ships.get_mut(p1) else { return };
+    if !held {
+        // Its collision layers are emptied while it wears this (`zfp`).
+        commands.entity(p1).try_insert(super::Swallowed { by: p1 });
+    }
+    v.0 = Vec2::ZERO;
+    w.0 = 0.0;
+    let left = i32::from(enemy_left);
+    if crew.current != left {
+        crew.current = left;
+    }
 }
 
 fn wrap_pos(p: Vec2) -> Vec2 {
@@ -203,7 +272,6 @@ fn tick_shosc_burst(
     assets: Res<AssetServer>,
     rand: crate::rng::SimRand,
     ships: Query<(Entity, &Ship, &Position)>,
-    mut crews: Query<&mut crate::ship::Crew>,
     planets: Query<(&Position, &Planet, Option<&Sprite>), Without<Ship>>,
 ) {
     if state.variant != UltimateVariant::Shofixti || state.phase != UltimatePhase::ShofixtiNova || state.phase_ticks != 0 {
@@ -241,16 +309,18 @@ fn tick_shosc_burst(
     let image = image.map(|p| assets.load::<Image>(p));
     for i in 0..SHARDS {
         let base = if i < AIMED_SHARDS && !enemies.is_empty() {
-            // Toward the enemy, scattered: the sum of two uniforms gives a
-            // spread that clusters on the target and thins out to the sides.
+            // A wide fan toward the enemy; `tick_planet_shards` curves them in.
             let d = enemies[i % enemies.len()].2;
-            d.y.atan2(d.x) + (rng.signed_unit() + rng.signed_unit()) * 0.5 * AIM_JITTER
+            d.y.atan2(d.x) + rng.signed_unit() * AIM_FAN
         } else {
             rng.f32() * std::f32::consts::TAU
         };
         let dir = Vec2::from_angle(base);
-        // Aimed shards fly fast enough to reach the enemy in their lifetime.
-        let speed_min = if i < AIMED_SHARDS && !enemies.is_empty() { 750.0 } else { SHARD_SPEED_MIN };
+        let aimed = i < AIMED_SHARDS && !enemies.is_empty();
+        // Fast enough to arrive before the aftermath ends.
+        let speed_min = if aimed { 750.0 } else { SHARD_SPEED_MIN };
+        // Denser near the enemy, thinning out to the edge of the patch.
+        let miss = Vec2::from_angle(rng.f32() * std::f32::consts::TAU) * rng.f32().powf(0.7) * RAKE;
         let speed = speed_min + rng.f32() * (SHARD_SPEED_MAX - speed_min);
         let size = 12.0 + rng.f32() * 18.0;
         let spin = (2.0 + rng.f32() * 9.0) * if rng.bool() { 1.0 } else { -1.0 };
@@ -272,7 +342,7 @@ fn tick_shosc_burst(
             },
         };
         commands.spawn((
-            PlanetShard { owner_slot: slot, damage: if size > 24.0 { 4 } else { 3 }, life_s: SHARD_LIFE_S },
+            PlanetShard { owner_slot: slot, damage: if size > 24.0 { 3 } else { 2 }, life_s: SHARD_LIFE_S, seek_s: if aimed { SEEK_S } else { 0.0 }, miss },
             ShotFx { color: Vec3::new(2.0, 0.9, 0.35), flash: 0.0, tracer: size * 0.7, smoke: true },
             sprite,
             Transform::from_translation(at.extend(0.48)),
@@ -289,17 +359,37 @@ fn tick_shosc_burst(
             CollisionEventsEnabled,
         ));
     }
-    // The Glory Device's spirit: the Scout goes with the planet.
-    if let Ok(mut crew) = crews.get_mut(p1) {
-        crew.current = 0;
-    }
 }
 
-/// Count shards down; spent ones vanish (they fade on the render side).
+/// Curve seeking shards toward their spot round the nearest enemy, leading
+/// it. Count shards down; spent ones vanish (they fade on the render side).
 /// With `SHARD_LIFE_S` infinite this never fires, but keeps a finite
 /// lifetime easy to restore.
-fn tick_planet_shards(mut commands: Commands, mut q: Query<(Entity, &mut PlanetShard)>) {
-    for (e, mut s) in &mut q {
+#[allow(clippy::type_complexity)]
+fn tick_planet_shards(
+    mut commands: Commands,
+    mut q: Query<(Entity, &mut PlanetShard, &Position, &mut LinearVelocity), Without<Ship>>,
+    ships: Query<(&Ship, &Position, &LinearVelocity), Without<crate::ship::Invisible>>,
+) {
+    for (e, mut s, pos, mut vel) in &mut q {
+        if s.seek_s > 0.0 {
+            s.seek_s -= DT;
+            let target = ships
+                .iter()
+                .filter(|(ship, ..)| crate::ship::hostile(ship.player_slot, s.owner_slot))
+                .map(|(ship, p, v)| (crate::physics::min_image(p.0 - pos.0), ship.player_slot, crate::rng::ship_key(ship.player_slot, p.0), v.0))
+                .min_by(|a, b| a.0.length_squared().total_cmp(&b.0.length_squared()).then(a.1.cmp(&b.1)).then(a.2.cmp(&b.2)));
+            let speed = vel.0.length();
+            if let (Some((d, _, _, tv)), true) = (target, speed > 1.0) {
+                let d = d + s.miss;
+                let lead = super::intercept_time(d, tv, speed).unwrap_or(0.0).min(2.5);
+                let aim = d + tv * lead;
+                let turn = vel.0.angle_to(aim).clamp(-SEEK_TURN * DT, SEEK_TURN * DT);
+                if turn.is_finite() {
+                    vel.0 = Vec2::from_angle(turn).rotate(vel.0);
+                }
+            }
+        }
         s.life_s -= DT;
         if s.life_s <= 0.0 {
             if let Ok(mut ec) = commands.get_entity(e) {
@@ -476,13 +566,14 @@ fn drive_shosc_fx(
     kit: Option<Res<FxKit>>,
     mut shake: Option<ResMut<crate::fxlab::Shake>>,
     mut wrecks: Option<ResMut<crate::fxlab::Wrecks>>,
+    mut warp: ResMut<super::warp::Warp>,
 ) {
     use std::f32::consts::TAU;
     let phase = state.phase;
     let active = state.variant == UltimateVariant::Shofixti
         && matches!(
             phase,
-            UltimatePhase::ShofixtiCharging | UltimatePhase::ShofixtiComet | UltimatePhase::ShofixtiImpact | UltimatePhase::ShofixtiNova
+            UltimatePhase::ShofixtiCharging | UltimatePhase::ShofixtiComet | UltimatePhase::ShofixtiImpact | UltimatePhase::ShofixtiNova | UltimatePhase::ShofixtiAftermath
         );
     let key = state.key();
     if !active || fx.key != key {
@@ -498,7 +589,7 @@ fn drive_shosc_fx(
     }
     let Some(p1) = state.player_entity else { return };
     // Its own death blast would double the impact: skip it.
-    if matches!(phase, UltimatePhase::ShofixtiImpact | UltimatePhase::ShofixtiNova) {
+    if matches!(phase, UltimatePhase::ShofixtiImpact | UltimatePhase::ShofixtiNova | UltimatePhase::ShofixtiAftermath) {
         if let Some(w) = wrecks.as_mut() {
             w.suppress(p1);
         }
@@ -571,6 +662,11 @@ fn drive_shosc_fx(
             if let Some(s) = shake.as_mut() {
                 s.pin(0.3 + 0.6 * k * k);
             }
+            // Space itself sags toward the overloading hull.
+            warp.lens(Kind::Haze, at, 160.0 + 260.0 * k, 4.0 + 12.0 * k, 0.0);
+            warp.lens(Kind::Lens, at, 220.0 + 380.0 * k, -50.0 * k * k, 0.0);
+            warp.grade(Vec3::new(1.35, 0.72, 0.5), 0.55 * k, 0.65 * k);
+            warp.split(7.0 * k * k);
             let look = BeamSpec {
                 core: Vec3::new(1.0, 0.6 + 0.4 * k, 0.4 + 0.6 * k),
                 mid: Vec3::new(1.0, 0.25 + 0.5 * k, 0.05 + 0.3 * k),
@@ -620,6 +716,9 @@ fn drive_shosc_fx(
             if let Some(s) = shake.as_mut() {
                 s.pin(0.7);
             }
+            warp.lens(Kind::Haze, at, 190.0, 14.0, 0.0);
+            warp.grade(Vec3::new(1.3, 0.8, 0.55), 0.4, 0.5);
+            warp.split(9.0);
             let (_, d) = bezier(&state, comet_u(t));
             let dir = d.normalize_or(Vec2::Y);
             let speed = d.length() / SHOSC_COMET_S;
@@ -702,6 +801,10 @@ fn drive_shosc_fx(
             if let Some(s) = shake.as_mut() {
                 s.pin(1.1);
             }
+            warp.lens(Kind::Lens, at, 700.0, 70.0 * k.sqrt(), 0.0);
+            warp.grade(Vec3::new(1.3, 0.95, 0.7), 0.5, 0.4);
+            warp.flash(0.45 * (1.0 - k));
+            warp.split(14.0);
             hide(tail_e, &mut quads);
             hide(glow_e, &mut quads);
             if let Ok((mut xf, mut v)) = quads.get_mut(flash_e) {
@@ -718,12 +821,37 @@ fn drive_shosc_fx(
         }
         // ---- Burst: shockwaves and a storm of debris (fire-and-forget,
         // since the cinematic ends with the Scout).
-        UltimatePhase::ShofixtiNova => {
+        UltimatePhase::ShofixtiNova | UltimatePhase::ShofixtiAftermath => {
+            let since = if phase == UltimatePhase::ShofixtiNova { t } else { SHOSC_BURST_S + t };
+            let ease = (1.0 - since / (SHOSC_BURST_S + SHOSC_AFTERMATH_S)).clamp(0.0, 1.0);
+            warp.grade(Vec3::new(1.25, 0.85, 0.65), 0.45 * ease, 0.4 * ease);
+            warp.split(10.0 * (1.0 - since / 1.2).max(0.0));
+            warp.flash(0.4 * (1.0 - since / 0.25).max(0.0));
+            // The planet's molten heart lingers, cooling.
+            warp.lens(Kind::Haze, fx.impact_at, 320.0, 13.0 * ease, 0.0);
+            fx.emit += dt * 90.0 * ease;
+            while fx.emit >= 1.0 {
+                fx.emit -= 1.0;
+                fx.n = fx.n.wrapping_add(1);
+                let dir = Vec2::from_angle(h01(fx.n, 1) * TAU);
+                spawn_ember(&mut commands, &kit, fx.impact_at + dir * 110.0 * h01(fx.n, 2), dir * (30.0 + 90.0 * h01(fx.n, 3)), Ember {
+                    life: 0.7 + 0.9 * h01(fx.n, 4),
+                    size0: 6.0 + 12.0 * h01(fx.n, 5),
+                    size1: 1.0,
+                    col0: LinearRgba::new(2.2, 0.9 * ease + 0.3, 0.2, 1.0),
+                    col1: LinearRgba::new(0.7, 0.08, 0.02, 0.0),
+                    damp: 0.8,
+                    z: 0.45,
+                    ..default()
+                });
+            }
             hide(tail_e, &mut quads);
             hide(glow_e, &mut quads);
             hide(flash_e, &mut quads);
             if once(4, &mut fx) {
                 let at = fx.impact_at;
+                warp.shock(at, 3000.0, 1.5, 110.0);
+                warp.shock(at, 1700.0, 1.1, 70.0);
                 if let Some(s) = shake.as_mut() {
                     s.pin(1.1);
                 }

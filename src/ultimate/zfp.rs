@@ -64,11 +64,11 @@ const SPIT_SPEED: f32 = 1500.0;
 /// The Stinger wallows while the combo plays.
 const STINGER_MAX_SPEED: f32 = 200.0;
 
-/// On a ship the Stinger has swallowed (rolled back).
+/// On a ship the Stinger has swallowed (rolled back). The vanished Shofixti
+/// Scout wears it too, with itself as `by`.
 #[derive(Component, Debug, Clone)]
 pub struct Swallowed {
     /// The Stinger it is inside.
-    #[allow(dead_code)]
     pub by: Entity,
 }
 
@@ -413,7 +413,9 @@ fn draw_zfp_bodies(
     let swelling = combo && matches!(state.phase, P::ZfpGulp | P::ZfpHold | P::ZfpSpit);
     let stinger = state.player_entity.filter(|_| swelling);
     let victim_inside = state.zfp_victim.filter(|_| combo && !state.zfp_released && matches!(state.phase, P::ZfpGulp | P::ZfpHold) && (state.phase != P::ZfpGulp || t > 0.08));
-    let hide_now: Vec<Entity> = stinger.into_iter().chain(victim_inside).collect();
+    // The Shofixti Scout, vanished with its planet, is hidden the same way.
+    let scout = state.player_entity.filter(|_| super::shofixti::vanished(&state));
+    let hide_now: Vec<Entity> = stinger.into_iter().chain(victim_inside).chain(scout).collect();
     // Put back whatever we hid that shouldn't be hidden any more.
     hidden.retain(|(e, col)| {
         let parent = overlays.get(*e).ok().map(|o| o.1.parent);

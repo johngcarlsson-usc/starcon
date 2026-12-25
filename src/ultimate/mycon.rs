@@ -100,7 +100,7 @@ fn tick_volcano(
             let size = 16.0 + rng.f32() * 10.0;
             let from = wrap_pos(vent + dir * (state.myc_radius + size));
             commands.spawn((
-                PlanetShard { owner_slot: slot, damage: BLOB_DAMAGE, life_s: BLOB_LIFE_S },
+                PlanetShard { owner_slot: slot, damage: BLOB_DAMAGE, life_s: BLOB_LIFE_S, seek_s: 0.0, miss: Vec2::ZERO },
                 ShotFx { color: Vec3::new(2.0, 0.7, 0.15), flash: 18.0, tracer: size * 0.8, smoke: true },
                 Sprite {
                     image: assets.load("ships/mycpo/sprites/shot_a01.png"),

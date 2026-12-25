@@ -34,7 +34,7 @@ are in `docs/` (index at the end of this file).
 | `melee.rs` | Fleet melee: team builder, in-match opening pick, reinforcements, `register_rollback` |
 | `heist.rs` | Co-op heist mission "Starbase Vault" (see `docs/coop-missions.md`) |
 | boss (in `ship.rs`) | Boss co-op: `BossPart`, `BossHealth`, tuning block "Boss encounter tuning knobs"; `minimap.rs` and `powerhud.rs` are its UI |
-| `ultimate.rs` + `ultimate/*.rs` | Hyper combos (see `docs/HYPER_COMBOS.md`). `ultimate.rs` holds the phase machine and the original combos; each newer combo has its own file. |
+| `ultimate.rs` + `ultimate/*.rs` | Hyper combos (see `docs/HYPER_COMBOS.md`). `ultimate.rs` holds the phase machine and some original combos; the others have their own file. `warp.rs` (screen distortion) and `stage.rs` (drawing helpers) are shared. |
 | `fxlab.rs`, `vfx.rs`, `bladefx.rs`, `wakefx.rs` | Render-only effects: explosion styles and the `?fxlab=1` lab, bevy_enoki particles, the Arilou blade smoke, the Earthling wake |
 | `starfield.rs` | Background stars, **camera** follow/zoom/manual pan, `apply_toroidal_render_offset`, `PrimaryCamera` |
 | `ai.rs`, `ai_obs.rs`, `ai_policy.rs` | Scripted AI (from ini `[AI3_Default]`), difficulty; observation vector shared with training; trained-policy pilots (`assets/ai/*.pol`) |

@@ -33,7 +33,7 @@ Each file's `//!` header describes its combo in detail, with numbers.
 - **`variant_for_class(class)`** maps each `ShipClass` to an `UltimateVariant`. The match is
   exhaustive, so a new ship class must be added here (usually to the Arilou fallback).
 - **`needs_lock(variant)`**: whether the pilot is locked during the move (`HyperActive` + a
-  forced turn rate). Variants that return false keep normal flight control: Pkunk, Slylandro,
+  forced turn rate). Variants that return false keep normal flight control: Pkunk, Yehat, Slylandro,
   Mmrnmhrm, Thraddash, Orz, Zoq-Fot-Pik, Supox, VUX, Melnorme, Mycon, Tau Bomber, Tau EMP, Tau T-Storm, Tau Leviathan, Tau Fiend and Tau Slider.
 
 ### Schedules: how the freeze works
@@ -45,7 +45,7 @@ Each file's `//!` header describes its combo in detail, with numbers.
 advances and the netplay session keeps exchanging inputs), so the freeze is rollback-safe.
 
 - **`UltimateSim`** runs every tick, frozen or not: `advance_ultimate` (the phase clock) and the
-  effects of frozen phases (Earthling charge, Yehat summon, Slylandro, Chmmr swarm, Alary grow,
+  effects of frozen phases (Earthling charge, Slylandro, Chmmr swarm, Alary grow,
   and the frozen beats of newer combos).
 - **`FixedUpdate`** runs the action (unfrozen) phases with the rest of gameplay. `hyper_trigger`
   reads `INPUT_ULTIMATE` from `SlotInputs` here; the bit rides the input channel, so every peer
@@ -79,6 +79,21 @@ aspect, seed, flash)`. Styles:
 | 6 | comet teardrop: round white head tapering to a flickering tail | Shofixti comet |
 | 7 | prismatic column: white core, rainbow fringes | Utwig discharge |
 | 8 | chrysanthemum burst (Tau Bomber) | Tau Bomber |
+| 9 | forking lightning bolt | Slylandro |
+| 10 | five-pointed star drawn in one stroke, with a shield rim | Yehat |
+| 11 | crystal cluster that grows and cracks | Chenjesu |
+| 12 | phoenix with beating wings | Pkunk |
+
+### Screen warp and staging
+
+- **`warp.rs`** (`warp.wgsl`) bends the finished world image, below the UI. A combo's renderer asks
+  for effects each frame through `ResMut<Warp>`: `lens(kind, at, radius, strength, aux)` (lens or
+  pinch, heat haze, swirl, crystal facets), `shock(..)` (a refraction ring that runs by itself),
+  `grade`, `flash` and `split` (colour fringes). Eight lenses at most, rings first. Render only.
+- **`stage.rs`** saves boilerplate: the `Stage` system parameter (time, camera-relative placement,
+  shake, lights, embers, warp), a `Pool` of additive quads that vanish when not asked for,
+  `Cues` for one-shots, and `HyperTail` for glowing comet tails on combo shots. `spathi.rs`
+  and `yehat.rs` are good models for a new combo.
 
 Other materials in `ultimate.rs`: `PortraitMaterial`, `GlowMaterial` (`lightspeed_glow.wgsl`),
 `SoftBladeMaterial` (`soft_blade.wgsl`). Particles and explosions come from `fxlab`
@@ -132,18 +147,18 @@ Other materials in `ultimate.rs`: `PortraitMaterial`, `GlowMaterial` (`lightspee
 |---|---|---|---|---|
 | Arilou Skiff (`arisk`) | Spinning blade | Spins and slashes with a huge lightsaber while the camera pulls out | `ultimate.rs` | Stay out of the blade's reach |
 | Earthling Cruiser (`earcr`) | Light-speed ram | Glows, stretches like a spring, then blasts forward at 4x top speed for 3 s; contact deals massive damage | `ultimate.rs`, `wakefx.rs` | The direction is locked at launch: get off the line |
-| Yehat Terminator (`yehte`) | Battle fleet | Three fighters orbit the Terminator and fire missiles at the nearest enemy | `ultimate.rs` | Dodge the missiles |
-| Spathi Eluder (`spael`) | Missile storm | A barrage of homing missiles in every direction | `ultimate.rs` | Outrun or shoot down the missiles |
-| Chenjesu Broodhome (`chebr`) | Crystal tempest | Ring after ring of crystal shards radiating outward | `ultimate.rs` | Keep distance and slip through the gaps |
-| Shofixti Scout (`shosc`) | Glory comet | Overloads, flies into the planet as a comet and shatters it into 50 shards, 35 flung at the enemy; the Scout dies; the planet re-forms 13 s later | `shofixti.rs` | Dodge the shards; asteroids absorb them |
-| Pkunk Fury (`pkufu`) | Clone formation | Two clones join in a triangle; the player flies all three for a few seconds | `ultimate.rs` | Ordinary fighting: the clones expire |
-| Slylandro Probe (`slypr`) | Asteroid storm | Every asteroid glows, then launches at the enemy's predicted position | `ultimate.rs` | Change course after launch; shoot asteroids |
+| Yehat Terminator (`yehte`) | Royal Star | A star is drawn round the Terminator. For 4 s it swallows enemy shots that touch it, then throws back 5 homing bolts plus one per point of damage swallowed (18 at most, 2 damage each) | `yehat.rs` | Hold fire while the star is up, then out-turn or shoot the bolts |
+| Spathi Eluder (`spael`) | Panicked Retreat | Flees from the nearest enemy, weaving, and spills two braided ribbons of missiles for 1.7 s; each missile homes after about a second (2 damage) | `spathi.rs` | Get off its tail while the ribbons dance; out-turn or shoot the missiles |
+| Chenjesu Broodhome (`chebr`) | Crystal Resonance | A giant crystal cluster grows, then shatters in five waves of 16 shards. Each wave hangs glinting while light leaps between the shards, then darts at the enemy (2 damage a shard) | `chenjesu.rs` | A wave aims once, when the glint ends: move across it |
+| Shofixti Scout (`shosc`) | Glory comet | Overloads, flies into the planet as a comet and shatters it into 50 shards; 42 fan out and curve toward the enemy for a second, raking the space round it. The Scout vanishes but is counted dead only 4 s later, so the shards land first; the planet re-forms 13 s later | `shofixti.rs` | Change course after the shards straighten out; asteroids absorb them |
+| Pkunk Fury (`pkufu`) | Phoenix flight | Two clones are reborn on wings of flame and join in a triangle; the player flies all three for a few seconds | `ultimate.rs`, `pkunk.rs` (drawing) | Ordinary fighting: the clones expire |
+| Slylandro Probe (`slypr`) | Asteroid storm | Lightning leaps into every asteroid, then they launch at the enemy's predicted position | `ultimate.rs`, `slylandro.rs` (drawing) | Change course after launch; shoot asteroids |
 | Mmrnmhrm X-Form (`mmrxf`) | Mega ship | Transforms into a hammerhead mega ship with tracers, broadsides, a turret, a twin laser and missile salvos | `ultimate.rs`, `mmrxf_mega.rs` | Shoot pieces off the mega ship |
 | Chmmr Avatar (`chmav`) | Satellite swarm | Satellites spread round the enemy and fire laser pulses along a spanning tree, while time is frozen | `ultimate.rs` | None: time is frozen throughout (a gap against the counterplay rule) |
 | Druuge Mauler (`druma`) | Broadside | A short glow, then two wide seven-shell sprays straight ahead half a second apart, each with recoil | `druuge.rs` | Get off its nose |
 | Ur-Quan Kzer-Za (`kzedr`) | Fusion column | A thick sustained column of flame from the nose: heavy damage, burns shots and asteroids, shoves the target down the column | `hypers.rs` | Move out of the column |
 | Umgah Drone (`umgdr`) | Antimatter sprinkler | A huge, weaker antimatter cone; the Drone spins faster and faster, sweeping it round | `hypers.rs` | Keep out of the cone's reach |
-| Kohr-Ah Marauder (`kohma`) | Sanctified Slaughter | Every laid blade plus eight from the hull glow, then are flung at the enemy and home in (3 damage each) | `hypers.rs` | Out-turn the blades (they home weakly) |
+| Kohr-Ah Marauder (`kohma`) | Sanctified Slaughter | Every laid blade plus eight from the hull glow, then are flung at the enemy and home in weakly (1 damage each) | `hypers.rs` | Side-step the blades; they turn slowly |
 | Orz Nemesis (`orzne`) | Silver gunner | Half barrel roll to a silver underside whose turret auto-tracks and machine-guns; the pilot keeps flying | `orz.rs` | Out-turn the turret (its turn rate is capped) |
 | Zoq-Fot-Pik Stinger (`zfpst`) | Frog's tongue | Tongue (600 reach) grabs an enemy, swallows it (7 damage) and spits it at the planet | `zfp.rs` | Stay beyond the tongue's reach |
 | Ilwrath Avenger (`ilwav`) | Web of Torment | Six cloaked blink-jumps lay a burning web round the enemy, which then tightens | `ilwrath.rs` | Break out between the strands before it closes |

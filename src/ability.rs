@@ -708,6 +708,7 @@ fn apply_kind(ctx: &mut AbilityCtx, kind: &AbilityKind) {
                     speed: *speed,
                     damage_on_hit: *damage_on_hit,
                     batt_sap: *batt_sap,
+                    bounce_s: 0.0,
                 },
                 SubEntityAiSpec::AttachAndDrain {
                     turn_rate,

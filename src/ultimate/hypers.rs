@@ -196,11 +196,13 @@ pub(super) const KOHRAH_SLAUGHTER_S: f32 = 2.6;
 const KOHRAH_FAN_R: f32 = 95.0;
 const KOHRAH_FAN_S: f32 = 0.4;
 const KOHRAH_PLANTED: usize = 8;
-const KOHRAH_SPEED_MIN: f32 = 1700.0;
-const KOHRAH_SPEED_MAX: f32 = 2300.0;
+/// Slow enough to see coming and side-step.
+const KOHRAH_SPEED_MIN: f32 = 1000.0;
+const KOHRAH_SPEED_MAX: f32 = 1400.0;
 /// How hard a flung blade steers onto the enemy (rad/s).
-const KOHRAH_TURN: f32 = 2.0;
-const KOHRAH_BLADE_DAMAGE: i32 = 3;
+const KOHRAH_TURN: f32 = 1.0;
+/// Up to 17 blades fly (9 laid + 8), so one crew each is plenty.
+const KOHRAH_BLADE_DAMAGE: i32 = 1;
 
 fn spec_for(variant: UltimateVariant) -> Option<&'static BeamSpec> {
     match variant {
@@ -602,6 +604,17 @@ pub(super) fn beam_uniform(spec: &BeamSpec, style: f32, t: f32, intensity: f32, 
         edge: spec.edge.extend(1.0),
         params: Vec4::new(t, intensity, style, aspect),
         params2: Vec4::new(seed, spec.body_r, flash, spec.half_w / (spec.quad_w * 0.5)),
+    }
+}
+
+/// A uniform from plain colours and raw parameters (see the shader header).
+pub(super) fn look_uniform(colors: [Vec3; 3], params: Vec4, params2: Vec4) -> HyperBeamUniform {
+    HyperBeamUniform {
+        core: colors[0].extend(1.0),
+        mid: colors[1].extend(1.0),
+        edge: colors[2].extend(1.0),
+        params,
+        params2,
     }
 }
 
@@ -1129,6 +1142,13 @@ fn phase_sound(variant: UltimateVariant, phase: UltimatePhase) -> Option<&'stati
     use UltimatePhase as P;
     use UltimateVariant as V;
     match (variant, phase) {
+        (V::Yehat, P::YehatSummoning) => Some("ultimate/utwju_shield.wav"),
+        (V::Yehat, P::YehatVolley) => Some("ultimate/supbl_volley.wav"),
+        (V::Spathi, P::SpathiBarrage) => Some("ultimate/supbl_bloom.wav"),
+        (V::Chenjesu, P::ChenjesuCharging) => Some("ultimate/meltr_ping.wav"),
+        (V::Chenjesu, P::ChenjesuTempest) => Some("ultimate/shosc_shatter.wav"),
+        (V::Pkunk, P::PkunkSummoning) => Some("ultimate/thrto_fire.wav"),
+        (V::Slylandro, P::SlylandroCharging) => Some("ultimate/ilwav_web.wav"),
         (V::KzerZa, P::KzerZaCharging) => Some("ultimate/kzedr_cannon.wav"),
         (V::Umgah, P::UmgahCharging) => Some("ultimate/umgdr_cone.wav"),
         (V::KohrAh, P::KohrAhSharpening) => Some("ultimate/kohma_blades.wav"),

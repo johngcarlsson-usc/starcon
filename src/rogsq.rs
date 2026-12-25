@@ -467,7 +467,7 @@ pub(crate) fn fighter_contact(
     assets: &AssetServer,
     fighter: Entity,
     other: Entity,
-    subs: &mut Query<(&mut SubEntity, &SubEntityAi)>,
+    subs: &mut Query<(&mut SubEntity, &mut SubEntityAi)>,
     crews: &mut Query<&mut Crew>,
     ships: &Query<&Ship>,
     planets: &Query<(), With<Planet>>,

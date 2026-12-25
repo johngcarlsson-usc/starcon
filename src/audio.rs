@@ -117,10 +117,11 @@ fn start_combat_music(
 fn play_ship_death_boom(
     mut commands: Commands,
     assets: Res<AssetServer>,
-    q: Query<&Crew, (With<Ship>, Changed<Crew>)>,
+    q: Query<(Entity, &Crew, Option<&crate::ultimate::Swallowed>), (With<Ship>, Changed<Crew>)>,
 ) {
-    for crew in &q {
-        if crew.current <= 0 {
+    for (e, crew, gone) in &q {
+        // The Shofixti Scout already went up with its planet.
+        if crew.current <= 0 && gone.is_none_or(|g| g.by != e) {
             commands.spawn((
                 AudioPlayer::<AudioSource>(assets.load("sfx/boom_ship.wav")),
                 PlaybackSettings::DESPAWN,

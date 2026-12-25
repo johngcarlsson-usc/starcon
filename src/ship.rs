@@ -4635,7 +4635,6 @@ pub fn teardown_match(
                 With<Planet>,
                 With<AsteroidExplosion>,
                 With<ZapFlash>,
-                With<crate::ultimate::YehatOrb>,
                 // Covers the hull, turrets, and core (all are `BossPart`).
                 With<BossPart>,
             )>,
@@ -5948,7 +5947,8 @@ fn abilities_for(class: ShipClass) -> Option<crate::ability::ShipAbilities> {
                     color: Color::srgb(0.8, 0.9, 1.0),
                     // .ini Special Armour=3 → survives 3 hits.
                     hp: 3,
-                    lifetime_s: 15.0,
+                    // Canon: flies until it is shot down (or its ship dies).
+                    lifetime_s: 1.0e6,
                     ai: crate::ability::SubEntityAiSpec::HomeAndDetonate {
                         turn_rate: sc2_turning(2.0),
                         speed: 33.0 * SC2_VEL_SCALE,
@@ -7836,6 +7836,8 @@ pub enum SubEntityAi {
         speed: f32,
         damage_on_hit: i32,
         batt_sap: i32,
+        /// Seconds left coasting away after a bite, before it turns back.
+        bounce_s: f32,
     },
     /// Steer toward the nearest enemy; on contact deal heavy crew
     /// damage and consume the sub-entity. Models Orz marine
@@ -13403,6 +13405,9 @@ fn tick_sub_entities(
         let owner_slot = ships.get(sub.owner).ok().map(|(_, s, _)| s.player_slot);
 
         match &mut *ai {
+            SubEntityAi::HomeAndDetonate { bounce_s, .. } if *bounce_s > 0.0 => {
+                *bounce_s -= dt;
+            }
             SubEntityAi::HomeAndDetonate {
                 target,
                 turn_rate,
@@ -13583,7 +13588,7 @@ fn tick_sub_entities(
 fn handle_sub_entity_collisions(
     mut commands: Commands,
     mut reader: MessageReader<CollisionStart>,
-    mut subs: Query<(&mut SubEntity, &SubEntityAi)>,
+    mut subs: Query<(&mut SubEntity, &mut SubEntityAi)>,
     mut crews: Query<&mut Crew>,
     mut batteries: Query<&mut Battery>,
     ships: Query<&Ship>,
@@ -13591,6 +13596,7 @@ fn handle_sub_entity_collisions(
     planets: Query<(), With<Planet>>,
     asteroids: Query<(), With<Asteroid>>,
     (assets, asteroid_pos): (Res<AssetServer>, Query<&Position, (With<Asteroid>, Without<SubEntity>)>),
+    (hulls, mut velocities): (Query<&Position, With<Ship>>, Query<&mut LinearVelocity>),
 ) {
     for event in reader.read() {
         // A Rogue Squadron fighter in the pair is handled from its side
@@ -13612,7 +13618,7 @@ fn handle_sub_entity_collisions(
             );
             continue;
         }
-        let Ok((mut sub, ai)) = subs.get_mut(sub_entity) else {
+        let Ok((sub, mut ai)) = subs.get_mut(sub_entity) else {
             continue;
         };
         // Kzer-Za fighter: docking with parent refunds the 1 crew it
@@ -13620,7 +13626,7 @@ fn handle_sub_entity_collisions(
         // anything else just despawns the fighter — damage comes from
         // the periodic laser, not the bump. Handle here before the
         // generic owner-skip below.
-        if let SubEntityAi::KzerZaFighter { air_grace_s, .. } = ai {
+        if let SubEntityAi::KzerZaFighter { air_grace_s, .. } = &*ai {
             // Birth-frame collisions with the parent (the fighter
             // spawns inside the dreadnought's collider) must NOT
             // dock — let the launch velocity carry it clear first.
@@ -13644,7 +13650,7 @@ fn handle_sub_entity_collisions(
         // Crew pods: any ship collects, planet / asteroid kills. Handled
         // before the owner skip — the owner (the Syreen) is exactly who
         // should collect them.
-        if let SubEntityAi::DriftAndCollect { crew_value, grace_s, .. } = ai {
+        if let SubEntityAi::DriftAndCollect { crew_value, grace_s, .. } = &*ai {
             if let Ok(other_ship) = ships.get(other_entity) {
                 if *grace_s > 0.0 {
                     continue;
@@ -13674,27 +13680,39 @@ fn handle_sub_entity_collisions(
             continue;
         }
 
-        match ai {
+        match &mut *ai {
             SubEntityAi::HomeAndDetonate {
                 damage_on_hit,
                 batt_sap,
+                speed,
+                bounce_s,
                 ..
             } => {
+                if *bounce_s > 0.0 {
+                    continue;
+                }
                 if let Ok(mut crew) = crews.get_mut(other_entity) {
                     crew.current = (crew.current - *damage_on_hit).max(0);
                 }
                 if let Ok(mut batt) = batteries.get_mut(other_entity) {
                     batt.current = (batt.current - *batt_sap).max(0);
                 }
-                sub.hp -= 1;
-                // `tick_sub_entities` despawns when hp <= 0.
-                info!(
-                    "DOGI hit P{}: -{} crew, -{} batt (sub hp now {})",
-                    other_ship.player_slot + 1,
-                    damage_on_hit,
-                    batt_sap,
-                    sub.hp
-                );
+                // Canon `ChenjesuDOGI::inflict_damage`: the drone isn't hurt
+                // by its bite. It is thrown back at full speed, shoves the
+                // ship (v * 3 * mass 6 / ship mass, up to v), then has to
+                // come round again (reversing at AccelRate 20 takes 0.33 s).
+                if let (Ok(a), Ok(b)) = (sub_positions.get(sub_entity), hulls.get(other_entity)) {
+                    let to = crate::physics::min_image(b.0 - a.0).normalize_or(Vec2::Y);
+                    if let Ok(mut v) = velocities.get_mut(sub_entity) {
+                        v.0 = -to * *speed;
+                    }
+                    if let Ok(mut v) = velocities.get_mut(other_entity) {
+                        let shove = *speed * 3.0 * 6.0 / other_ship.stats.mass.max(1.0);
+                        let room = (*speed - v.0.dot(to)).clamp(0.0, shove);
+                        v.0 += to * room;
+                    }
+                }
+                *bounce_s = 0.33;
             }
             SubEntityAi::AttachAndDrain { crew_drain: _, .. } => {
                 // Canon: marine BOARDS the host and rolls stochastic

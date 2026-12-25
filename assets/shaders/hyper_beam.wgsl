@@ -19,6 +19,13 @@
 //            opening from params2.w (muzzle) to params2.y (far end) of the
 //            quad half-width, glittering static like the primary, violet
 //            body, cyan core and arcs of energy racing outward.
+//   style 9  lightning bolt: jagged, forking, re-striking 22 times a second.
+//   style 10 royal star (Yehat): a pentagram drawn in one stroke;
+//            params2.z = how much is drawn, params2.w = charge 0..1.
+//   style 11 crystal cluster (Chenjesu): params2.z = growth, params2.w =
+//            cracks 0..1.
+//   style 12 phoenix (Pkunk): a bird of flame facing +Y; params2.z =
+//            wings unfurled 0..1, params2.w = wing beat phase.
 //
 // Output is premultiplied and added to the frame (see fxlab::additive).
 #import bevy_sprite::mesh2d_vertex_output::VertexOutput
@@ -287,6 +294,157 @@ fn chrysanthemum(uv: vec2<f32>) -> vec3<f32> {
     return col * fade * smoothstep(1.0, 0.94, d);
 }
 
+fn jag(x: f32) -> f32 {
+    let i = floor(x);
+    return mix(hash(vec2<f32>(i, 3.7)), hash(vec2<f32>(i + 1.0, 3.7)), fract(x)) - 0.5;
+}
+
+fn bolt(along: f32, x: f32) -> vec3<f32> {
+    let k = floor(b.params.x * 22.0) * 17.3 + b.params2.x * 61.7;
+    let s = along * b.params.w;
+    let ends = min(1.0, along * (1.0 - along) * 9.0);
+    let path = (jag(s * 0.9 + k) * 1.1 + jag(s * 2.9 + k * 1.7) * 0.5 + jag(s * 8.0 + k * 2.3) * 0.2) * ends;
+    let d = abs(x - path);
+    // A fork that leaves the trunk part-way and dies out.
+    let root = 0.25 + 0.4 * fract(k * 0.137);
+    let fk = clamp((along - root) / 0.35, 0.0, 1.0);
+    let fd = abs(x - path - sign(jag(k)) * fk * 0.55 - jag(s * 5.0 + k) * 0.3 * fk);
+    let fork = step(root, along) * (1.0 - fk);
+    let flick = 0.65 + 0.35 * fract(k * 0.71);
+    let core = exp(-d * d * 1400.0) + 0.6 * fork * exp(-fd * fd * 2200.0);
+    let glow = exp(-d * 9.0) * 0.5 + exp(-d * d * 90.0) * 0.8 + fork * exp(-fd * fd * 160.0) * 0.4;
+    return (b.core.rgb * core * 2.4 + b.mid.rgb * glow) * flick * smoothstep(1.0, 0.7, abs(x));
+}
+
+fn star_tip(i: i32) -> vec2<f32> {
+    // One stroke: 0, 2, 4, 1, 3 round the five points, first one up.
+    let a = 1.5707963 + f32((i * 2) % 5) * 1.2566371;
+    return vec2<f32>(cos(a), sin(a)) * 0.74;
+}
+
+fn royal_star(uv: vec2<f32>) -> vec3<f32> {
+    let t = b.params.x;
+    let p = vec2<f32>(uv.x - 0.5, 0.5 - uv.y) * 2.0;
+    let r = length(p);
+    let drawn = clamp(b.params2.z, 0.0, 1.0) * 5.0;
+    let charge = clamp(b.params2.w, 0.0, 1.0);
+    var line = 0.0;
+    var halo = 0.0;
+    var run = 0.0;
+    for (var i = 0; i < 5; i = i + 1) {
+        let part = clamp(drawn - f32(i), 0.0, 1.0);
+        if (part > 0.0) {
+            let a = star_tip(i);
+            let e = star_tip(i + 1) - a;
+            let h = clamp(dot(p - a, e) / dot(e, e), 0.0, part);
+            let d = length(p - a - e * h);
+            line = line + exp(-d * d * 9000.0);
+            halo = max(halo, exp(-d * 16.0));
+            // Light racing along the stroke.
+            let q = fract(h + f32(i) * 0.37 - t * 1.3);
+            run = run + exp(-d * d * 2600.0) * pow(q, 9.0);
+            // The pen's burning tip.
+            if (part < 1.0) {
+                let w = length(p - a - e * part);
+                run = run + exp(-w * w * 500.0) * 2.0;
+            }
+        }
+    }
+    let whole = smoothstep(4.5, 5.0, drawn);
+    // Rim of the shield: a fine double ring with turning tick marks.
+    let ang = atan2(p.y, p.x);
+    let tick = smoothstep(0.75, 0.95, cos((ang + t * 0.25) * 30.0));
+    let rim = exp(-pow((r - 0.80) / 0.008, 2.0)) + exp(-pow((r - 0.86) / 0.005, 2.0)) * 0.6
+        + tick * smoothstep(0.80, 0.815, r) * smoothstep(0.86, 0.845, r) * 0.5;
+    let dir = p / max(r, 1e-3);
+    let mist = fbm(dir * 2.0 + p * 2.5 + vec2<f32>(0.0, t * 0.5));
+    let dome = smoothstep(0.82, 0.5, r) * (0.05 + 0.35 * charge * mist) + exp(-pow((r - 0.80) / 0.07, 2.0)) * (0.12 + 0.4 * charge * mist);
+    let col = b.core.rgb * (line * (1.0 + charge) + run * 1.6)
+        + b.mid.rgb * (halo * (0.5 + 0.8 * charge) + rim * whole * 0.7)
+        + b.edge.rgb * dome * whole;
+    return col * smoothstep(1.0, 0.88, r);
+}
+
+fn crystal(uv: vec2<f32>) -> vec3<f32> {
+    let t = b.params.x;
+    let seed = b.params2.x;
+    let grow = clamp(b.params2.z, 0.0, 1.0);
+    let crack = clamp(b.params2.w, 0.0, 1.0);
+    let p = vec2<f32>(uv.x - 0.5, 0.5 - uv.y) * 2.0;
+    let r = length(p);
+    var col = vec3<f32>(0.0);
+    for (var i = 0; i < 9; i = i + 1) {
+        let fi = f32(i);
+        let rnd = hash(vec2<f32>(fi, seed));
+        let a = fi * 0.6981317 + (rnd - 0.5) * 0.35;
+        let dir = vec2<f32>(cos(a), sin(a));
+        // Spikes shoot out one after another.
+        let g = smoothstep(rnd * 0.45, rnd * 0.45 + 0.5, grow);
+        let len = (0.42 + 0.42 * rnd) * g;
+        let u = dot(p, dir) / max(len, 0.01);
+        let v = p.x * dir.y - p.y * dir.x;
+        let w = (0.05 + 0.07 * (1.0 - rnd)) * g;
+        // A gem spar: widening, then cut to a point.
+        let prof = w * (0.7 + 0.3 * clamp(u / 0.3, 0.0, 1.0)) * clamp((1.0 - u) / 0.3, 0.0, 1.0);
+        let k = abs(v) / max(prof, 1e-4);
+        let inside = step(0.0, u) * smoothstep(1.0, 0.93, k);
+        // Two faces, one lit, with light sliding down them.
+        let face = select(0.22, 0.6, v > 0.0);
+        let slide = pow(0.5 + 0.5 * sin(u * 9.0 - t * 5.0 + fi * 2.1), 6.0);
+        let ridge = exp(-k * k * 60.0) + smoothstep(0.80, 0.97, k) * inside;
+        let fire = hue(fract(u * 0.6 + fi * 0.13 + t * 0.12));
+        col = col + inside * (mix(b.edge.rgb, b.mid.rgb, u) * face * 1.1 + fire * (0.05 + 0.22 * slide)) + b.core.rgb * inside * ridge * 0.55;
+        let tip = length(p - dir * len);
+        col = col + b.core.rgb * exp(-tip * tip * 900.0) * g * (0.6 + 0.6 * sin(t * 9.0 + fi * 4.0));
+    }
+    // Cracks of white light just before it goes.
+    let dirn = p / max(r, 1e-3);
+    let vein = 1.0 - smoothstep(0.0, 0.035, abs(noise(dirn * 5.0 + p * 6.0 + vec2<f32>(seed, 0.0)) - 0.5));
+    col = col + b.core.rgb * vein * crack * smoothstep(0.75, 0.1, r) * 1.6;
+    col = col + (b.mid.rgb * 0.35 + b.core.rgb * crack * 0.5) * exp(-r * r * (34.0 - 16.0 * crack)) * grow;
+    return col * smoothstep(1.0, 0.85, r);
+}
+
+fn phoenix(uv: vec2<f32>) -> vec3<f32> {
+    let t = b.params.x;
+    let seed = b.params2.x;
+    let open = clamp(b.params2.z, 0.0, 1.0);
+    let beat = sin(b.params2.w);
+    let p = vec2<f32>(uv.x - 0.5, 0.5 - uv.y) * 2.0;
+    let q = vec2<f32>(abs(p.x), p.y);
+    // Fire flows back toward the tail.
+    let n = fbm(vec2<f32>(p.x * 5.0 + seed, p.y * 3.5 + t * 3.2));
+    let n2 = fbm(vec2<f32>(p.x * 11.0 - seed, p.y * 7.0 + t * 5.5));
+    // Wing: a swept arc of long feathers.
+    let span = 0.12 + 0.78 * open;
+    let u = clamp(q.x / span, 0.0, 1.0);
+    let top = 0.14 + (0.52 + 0.16 * beat) * sin(u * 2.1) * open - 0.42 * u * u;
+    let finger = 0.5 + 0.5 * cos(u * 34.0 + n * 1.5);
+    let depth = (0.20 + 0.42 * sin(u * 2.6) * open) * (0.62 + 0.38 * finger) * (0.7 + 0.6 * n);
+    let v = (top - q.y) / max(depth, 0.02);
+    let wing = smoothstep(-0.06, 0.05, v) * smoothstep(1.0, 0.25, v) * smoothstep(1.0, 0.9, q.x / span);
+    let lead = exp(-pow(v / 0.13, 2.0)) * smoothstep(1.0, 0.8, q.x / span);
+    // Body, crest and three long streaming tail plumes.
+    let bx = p.x / (0.085 - 0.03 * p.y);
+    let body = exp(-bx * bx) * smoothstep(-0.45, -0.05, p.y) * smoothstep(0.52, 0.36, p.y);
+    var tail = 0.0;
+    for (var i = -1; i <= 1; i = i + 1) {
+        let fi = f32(i);
+        let y = clamp((0.05 - p.y) / 0.98, 0.0, 1.0);
+        let cx = fi * 0.24 * y + sin(y * 6.0 - t * 5.0 + fi) * 0.06 * y;
+        let w = 0.03 + 0.045 * sin(y * 3.14159);
+        tail = tail + exp(-pow((p.x - cx) / w, 2.0)) * step(p.y, 0.05) * smoothstep(1.0, 0.45, y) * (0.5 + 0.8 * n2);
+        let eye = vec2<f32>(p.x - cx, (y - 0.72) * 0.7);
+        tail = tail + exp(-dot(eye, eye) * 700.0) * 0.9;
+    }
+    let hot = wing * (0.35 + 0.9 * n2) + body + tail;
+    let col = b.edge.rgb * (wing * 0.8 + tail * 0.9) * (0.5 + n)
+        + b.mid.rgb * (hot * hot * 0.55 + lead * 0.7)
+        + b.core.rgb * (body * 0.9 + lead * lead * 0.7 + pow(hot * 0.5, 4.0));
+    let r = length(p);
+    return (col + b.edge.rgb * exp(-r * r * 7.0) * 0.18) * smoothstep(1.0, 0.86, r);
+}
+
 @fragment
 fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let style = b.params.z;
@@ -305,6 +463,14 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         col = flare(in.uv);
     } else if (style < 3.5) {
         col = lockline(along, x);
+    } else if (style > 11.5) {
+        col = phoenix(in.uv);
+    } else if (style > 10.5) {
+        col = crystal(in.uv);
+    } else if (style > 9.5) {
+        col = royal_star(in.uv);
+    } else if (style > 8.5) {
+        col = bolt(along, x);
     } else if (style > 7.5) {
         col = chrysanthemum(in.uv);
     } else if (style > 6.5) {

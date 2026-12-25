@@ -57,7 +57,14 @@ use crate::starfield::ZoomState;
 mod hypers;
 mod orz;
 mod druuge;
+mod chenjesu;
+mod pkunk;
 mod shofixti;
+mod slylandro;
+mod spathi;
+mod stage;
+mod warp;
+mod yehat;
 mod zfp;
 mod ilwrath;
 mod supox;
@@ -84,6 +91,7 @@ mod taugl;
 mod tautu;
 mod tauto;
 pub(crate) use tauem::SignalFilter;
+pub use zfp::Swallowed;
 
 /// One sim tick in seconds (`crate::rollback::SIM_DT`, 1/64 s).
 const DT: f32 = 1.0 / 64.0;
@@ -208,6 +216,10 @@ pub struct UltimateState {
     pub shosc_ctrl: Vec2,
     pub shosc_to: Vec2,
     pub shosc_planet: Option<Entity>,
+    /// Yehat star: damage swallowed so far.
+    pub yeh_absorbed: i32,
+    /// Spathi: the way it is fleeing.
+    pub spa_dir: Vec2,
     /// Zoq-Fot-Pik tongue: the swallowed ship, the tongue's length and
     /// direction, where the victim was grabbed (offset from the mouth),
     /// and whether it has been spat out.
@@ -436,19 +448,6 @@ pub struct YehatFighter {
     pub fire_cooldown_s: f32,
 }
 
-/// Persistent Yehat-ultimate orb. The cinematic spawns one; it then
-/// lives ~20 s in normal gameplay tracing a pentagram around its owner.
-/// Later steps add projectile/asteroid absorption (accumulating into
-/// `absorbed_damage`) and a homing-missile finish.
-#[derive(Component, Debug, Clone)]
-pub struct YehatOrb {
-    pub owner: Entity,
-    pub owner_slot: usize,
-    pub age_s: f32,
-    pub phase: f32,
-    pub absorbed_damage: i32,
-}
-
 /// One of the Mycon plasma orbs that orbits the Podship during the
 /// `MyconGathering` phase. Tracks its phase angle so the orbital
 /// motion is deterministic; `radius_t` is 0..1 across the gather
@@ -493,15 +492,14 @@ pub enum UltimateVariant {
     /// blasts forward at 4× top speed for 3 s, dealing massive
     /// contact damage.
     Earthling,
-    /// Yehat: summon a battle fleet — three fighter sub-entities
-    /// orbit the Terminator and auto-fire missiles at the nearest
-    /// enemy for the duration.
+    /// Yehat: Royal Star — a star shield swallows enemy shots, then
+    /// throws them back as homing bolts (see `yehat`).
     Yehat,
-    /// Spathi: missile storm — fires a barrage of BUTT-style
-    /// homing missiles in every direction at once.
+    /// Spathi: Panicked Retreat — flees, spilling braided ribbons of
+    /// missiles that then home in (see `spathi`).
     Spathi,
-    /// Chenjesu: crystal tempest — emits ring after ring of
-    /// crystal shards radiating outward.
+    /// Chenjesu: Crystal Resonance — a giant crystal shatters in waves
+    /// that hang, glint and dart at the enemy (see `chenjesu`).
     Chenjesu,
     /// Shofixti: Glory comet — overloads, flies into the planet as a
     /// comet and shatters it into deadly shards, dying in the impact
@@ -643,24 +641,22 @@ pub enum UltimatePhase {
     /// blasts forward at 4× top speed for 3 s. Anything in its
     /// path takes massive contact damage. Leaves a jagged trail.
     EarthlingBlasting,
-    // ---- Yehat battle fleet ----
-    /// Paused. Three fighter silhouettes materialise around the
-    /// Terminator.
+    // ---- Yehat Royal Star ----
+    /// Paused. The star is drawn round the Terminator.
     YehatSummoning,
-    /// Unpaused. Fighters orbit and auto-fire at the nearest enemy.
+    /// Unpaused. The star swallows enemy shots.
     YehatBattle,
+    /// Unpaused. It throws them back as homing bolts.
+    YehatVolley,
     // ---- Spathi missile storm ----
-    /// Paused. The Eluder visibly winds up — small reticles
-    /// flicker around it as it locks every direction.
+    /// Paused. The Eluder shudders with fright.
     SpathiLockOn,
-    /// Unpaused single moment: 30 homing missiles launch outward,
-    /// then the cinematic exits.
+    /// Unpaused. It flees, spilling ribbons of missiles.
     SpathiBarrage,
     // ---- Chenjesu crystal tempest ----
     /// Paused. Broodhome glows crystal-blue, charging.
     ChenjesuCharging,
-    /// Unpaused. Concentric rings of crystal shards emit from the
-    /// ship every few hundred ms.
+    /// Unpaused. The crystal shatters in five waves of shards.
     ChenjesuTempest,
     // ---- Shofixti Glory comet ----
     /// Paused. System overload: the Scout glows red- to white-hot.
@@ -669,8 +665,11 @@ pub enum UltimatePhase {
     ShofixtiComet,
     /// Paused. Freeze-frame flash at the moment of impact.
     ShofixtiImpact,
-    /// Unpaused. The planet shatters; the Scout is gone.
+    /// Unpaused. The planet shatters; the Scout vanishes with it.
     ShofixtiNova,
+    /// Unpaused. The shards hunt while the Scout is only out of sight; it
+    /// is counted dead when this ends, so the round doesn't end early.
+    ShofixtiAftermath,
     // ---- Pkunk clone formation ----
     /// Paused. Two clones spawn at the trailing vertices of an
     /// equilateral triangle. Their sprites fade in over the phase.
@@ -1049,6 +1048,13 @@ impl Plugin for UltimatePlugin {
         orz::build(app);
         druuge::build(app);
         shofixti::build(app);
+        warp::build(app);
+        stage::build(app);
+        yehat::build(app);
+        spathi::build(app);
+        chenjesu::build(app);
+        pkunk::build(app);
+        slylandro::build(app);
         zfp::build(app);
         ilwrath::build(app);
         supox::build(app);
@@ -1104,7 +1110,6 @@ impl Plugin for UltimatePlugin {
                 advance_ultimate,
                 (
                     tick_earthling_charge,
-                    tick_yehat_summon,
                     tick_slylandro_storm,
                     tick_chmmr_swarm,
                     tick_alary_grow,
@@ -1127,12 +1132,9 @@ impl Plugin for UltimatePlugin {
             (
                 tick_ultimate_beams,
                 tick_earthling_blast,
-                tick_spathi_barrage,
-                tick_chenjesu_tempest,
                 tick_pkunk_clones,
                 handle_slylandro_asteroid_hits,
                 tick_slylandro_launched,
-                tick_yehat_orb,
             )
                 .run_if(crate::netcode::role_is_authoritative),
         )
@@ -1164,7 +1166,6 @@ impl Plugin for UltimatePlugin {
                     tick_lightspeed_glow,
                     tick_blast_trails,
                     tick_pkunk_clone_visual,
-                    tick_pkunk_auras,
                     tick_slylandro_glow,
                     tick_asteroid_ghosts,
                     spawn_arilou_stinger_on_unleash,
@@ -1309,53 +1310,6 @@ const EARTH_BLAST_DMG_PER_SEC: f32 = 1200.0;
 /// Stretch ratio at peak: ship sprite is this many × longer along
 /// its forward axis at the moment of spring-release.
 const EARTH_STRETCH_PEAK: f32 = 2.4;
-
-// -- Yehat battle fleet --
-const YEHAT_SUMMON_S: f32 = 0.6;
-const YEHAT_BATTLE_S: f32 = 4.0;
-// -- Yehat orb (new ultimate) --
-/// Radius of the five outer points of the pentagram.
-const YEHAT_ORB_RADIUS: f32 = 200.0;
-/// Diameter of the orb sprite (circle mesh).
-const YEHAT_ORB_SIZE: f32 = 40.0;
-/// Pentagram laps per second (one full one-stroke star ≈ every 4 s).
-const YEHAT_ORB_STAR_RATE: f32 = 0.25;
-/// How long the orb lives before launching as a homing missile.
-const YEHAT_ORB_LIFE_S: f32 = 20.0;
-
-/// Point along a one-stroke 5-pointed star (pentagram) of the given
-/// point-radius, the way you'd draw it without lifting the pen: visit
-/// the five outer points in every-other order (0→2→4→1→3→0). The five
-/// long crossing lines form a pentagon in the middle with the ship at
-/// its centre. `phase` wraps every 1.0 (one full lap). One point of the
-/// star faces "up" (+y).
-fn star_point(phase: f32, radius: f32) -> Vec2 {
-    use std::f32::consts::{FRAC_PI_2, TAU};
-    let point = |k: usize| -> Vec2 {
-        let a = FRAC_PI_2 + (k as f32) * TAU / 5.0;
-        Vec2::new(a.cos(), a.sin()) * radius
-    };
-    // Draw order skips one point each step — that's what makes the
-    // crossing lines (and the central pentagon) instead of a pentagon
-    // outline.
-    const ORDER: [usize; 5] = [0, 2, 4, 1, 3];
-    let p = phase.rem_euclid(1.0) * 5.0; // 5 line segments
-    let seg = (p.floor() as usize).min(4);
-    let f = p - seg as f32;
-    point(ORDER[seg]).lerp(point(ORDER[(seg + 1) % 5]), f)
-}
-
-// -- Spathi missile storm --
-const SPATHI_LOCKON_S: f32 = 0.5;
-const SPATHI_BARRAGE_S: f32 = 0.6;
-const SPATHI_MISSILE_COUNT: usize = 30;
-
-// -- Chenjesu crystal tempest --
-const CHEBR_CHARGE_S: f32 = 0.6;
-const CHEBR_TEMPEST_S: f32 = 2.5;
-const CHEBR_RING_INTERVAL_S: f32 = 0.22;
-const CHEBR_RING_SIZE: usize = 16;
-
 
 // -- Pkunk formation --
 const PKUNK_SUMMON_S: f32 = 0.5;
@@ -1676,16 +1630,18 @@ fn phase_total_s(phase: UltimatePhase) -> f32 {
         EarthlingCharging => EARTH_CHARGE_S,
         EarthlingStretching => EARTH_STRETCH_S,
         EarthlingBlasting => EARTH_BLAST_S,
-        YehatSummoning => YEHAT_SUMMON_S,
-        YehatBattle => YEHAT_BATTLE_S,
-        SpathiLockOn => SPATHI_LOCKON_S,
-        SpathiBarrage => SPATHI_BARRAGE_S,
-        ChenjesuCharging => CHEBR_CHARGE_S,
-        ChenjesuTempest => CHEBR_TEMPEST_S,
+        YehatSummoning => yehat::SUMMON_S,
+        YehatBattle => yehat::SHIELD_S,
+        YehatVolley => yehat::VOLLEY_S,
+        SpathiLockOn => spathi::PANIC_S,
+        SpathiBarrage => spathi::BOLT_S,
+        ChenjesuCharging => chenjesu::GROW_S,
+        ChenjesuTempest => chenjesu::SHATTER_S,
         ShofixtiCharging => shofixti::SHOSC_OVERLOAD_S,
         ShofixtiComet => shofixti::SHOSC_COMET_S,
         ShofixtiImpact => shofixti::SHOSC_IMPACT_S,
         ShofixtiNova => shofixti::SHOSC_BURST_S,
+        ShofixtiAftermath => shofixti::SHOSC_AFTERMATH_S,
         PkunkSummoning => PKUNK_SUMMON_S,
         PkunkPan => PKUNK_PAN_S,
         PkunkFormation => PKUNK_FORMATION_S,
@@ -1836,11 +1792,13 @@ fn next_phase(phase: UltimatePhase, variant: UltimateVariant) -> Option<Ultimate
         (P::EarthlingCharging, _) => P::EarthlingStretching,
         (P::EarthlingStretching, _) => P::EarthlingBlasting,
         (P::YehatSummoning, _) => P::YehatBattle,
+        (P::YehatBattle, _) => P::YehatVolley,
         (P::SpathiLockOn, _) => P::SpathiBarrage,
         (P::ChenjesuCharging, _) => P::ChenjesuTempest,
         (P::ShofixtiCharging, _) => P::ShofixtiComet,
         (P::ShofixtiComet, _) => P::ShofixtiImpact,
         (P::ShofixtiImpact, _) => P::ShofixtiNova,
+        (P::ShofixtiNova, _) => P::ShofixtiAftermath,
         (P::PkunkSummoning, _) => P::PkunkPan,
         (P::PkunkPan, _) => P::PkunkFormation,
         (P::SlylandroCharging, _) => P::SlylandroPullback,
@@ -1890,6 +1848,7 @@ fn needs_lock(variant: UltimateVariant) -> bool {
     !matches!(
         variant,
         UltimateVariant::Pkunk
+            | UltimateVariant::Yehat
             | UltimateVariant::Slylandro
             | UltimateVariant::Mmrnmhrm
             | UltimateVariant::Thraddash
@@ -2141,8 +2100,13 @@ fn exit_cinematic(state: &mut UltimateState, commands: &mut Commands) {
         let scale = state.orig_ship_scale;
         let speed = state.thraddash_orig_speed_max;
         let unhide = variant == UltimateVariant::Mmrnmhrm;
+        // The Shofixti Scout has been gone since the impact; now it counts.
+        let spent = shofixti::vanished(state);
         commands.queue(move |w: &mut World| {
             let Ok(mut em) = w.get_entity_mut(p1) else { return };
+            if let (true, Some(mut crew)) = (spent, em.get_mut::<Crew>()) {
+                crew.current = 0;
+            }
             if let (Some(s), Some(mut xf)) = (scale, em.get_mut::<Transform>()) {
                 xf.scale = s;
             }
@@ -2915,218 +2879,6 @@ fn tick_blast_trails(
 }
 
 // ----------------------------------------------------------------
-// Yehat — battle fleet ultimate
-// ----------------------------------------------------------------
-
-/// One blue orb spawns on entry to `YehatSummoning` and traces a
-/// one-stroke 5-pointed star (pentagram) around the Terminator. Runs in
-/// `UltimateSim` (the summoning beat is frozen).
-fn tick_yehat_summon(
-    state: Res<UltimateState>,
-    mut commands: Commands,
-    mut meshes: ResMut<Assets<Mesh>>,
-    mut color_mats: ResMut<Assets<ColorMaterial>>,
-    ships: Query<(&Position, &Ship)>,
-) {
-    if state.variant != UltimateVariant::Yehat
-        || state.phase != UltimatePhase::YehatSummoning
-        || state.phase_ticks != 0
-    {
-        return;
-    }
-    let Some(p1) = state.player_entity else { return };
-    let Ok((ship_pos, ship)) = ships.get(p1) else { return };
-    let pos = ship_pos.0 + star_point(0.0, YEHAT_ORB_RADIUS);
-    let mesh = meshes.add(Circle::new(YEHAT_ORB_SIZE * 0.5));
-    let mat = color_mats.add(ColorMaterial::from(Color::srgb(0.35, 0.65, 1.0)));
-    commands.spawn((
-        YehatOrb {
-            owner: p1,
-            owner_slot: ship.player_slot,
-            age_s: 0.0,
-            phase: 0.0,
-            absorbed_damage: 0,
-        },
-        Mesh2d(mesh),
-        MeshMaterial2d(mat),
-        Transform::from_translation(pos.extend(0.45)),
-    ));
-}
-
-/// Persistent (sim): move the orb along its star path around the owner,
-/// age it, and despawn at the end of its life. Runs in normal gameplay,
-/// so the orb outlives the cinematic.
-fn tick_yehat_orb(
-    time: Res<Time>,
-    mut commands: Commands,
-    ships: Query<&Position, With<Ship>>,
-    mut orbs: Query<(Entity, &mut YehatOrb, &mut Transform)>,
-) {
-    let dt = time.delta_secs();
-    for (e, mut orb, mut xf) in &mut orbs {
-        // Owner ship gone (died / despawned) → the orb goes with it.
-        let Ok(owner_pos) = ships.get(orb.owner) else {
-            if let Ok(mut ec) = commands.get_entity(e) {
-                ec.sim_despawn();
-            }
-            continue;
-        };
-        orb.age_s += dt;
-        if orb.age_s >= YEHAT_ORB_LIFE_S {
-            if let Ok(mut ec) = commands.get_entity(e) {
-                ec.sim_despawn();
-            }
-            continue;
-        }
-        orb.phase += YEHAT_ORB_STAR_RATE * dt;
-        let world = owner_pos.0 + star_point(orb.phase, YEHAT_ORB_RADIUS);
-        xf.translation.x = world.x;
-        xf.translation.y = world.y;
-    }
-}
-
-// ----------------------------------------------------------------
-// Spathi — missile storm ultimate
-// ----------------------------------------------------------------
-
-/// Spawn `SPATHI_MISSILE_COUNT` homing missiles in every direction
-/// once, at the start of the Barrage phase. They use the existing
-/// projectile + Homing pipeline.
-fn tick_spathi_barrage(
-    state: Res<UltimateState>,
-    mut commands: Commands,
-    assets: Res<AssetServer>,
-    sim_rand: crate::rng::SimRand,
-    ships: Query<(&Position, &Ship)>,
-) {
-    if state.variant != UltimateVariant::Spathi
-        || state.phase != UltimatePhase::SpathiBarrage
-        // Fire once, on the phase's first tick.
-        || state.phase_ticks != 0
-    {
-        return;
-    }
-    let Some(p1) = state.player_entity else { return };
-    let Ok((ship_pos, ship)) = ships.get(p1) else { return };
-    let world = ship_pos.0;
-    let speed = 110.0 * crate::ship::SC2_VEL_SCALE;
-    let mut rng = sim_rand.keyed(
-        crate::rng::salt("ult_spathi_barrage"),
-        crate::rng::ship_key(ship.player_slot, world),
-    );
-
-    for i in 0..SPATHI_MISSILE_COUNT {
-        let theta = (i as f32) * std::f32::consts::TAU / SPATHI_MISSILE_COUNT as f32;
-        let jitter = rng.signed_unit() * 0.1;
-        let dir = Vec2::new((theta + jitter).cos(), (theta + jitter).sin());
-        let init_angle = dir.y.atan2(dir.x) - std::f32::consts::FRAC_PI_2;
-        commands.spawn((
-            crate::ship::Projectile {
-                owner: p1,
-                damage: 5,
-                lifetime: 3.5,
-            },
-            crate::ship::Homing {
-                target: None,
-                turn_rate: crate::ship::sc2_turning(2.5),
-            },
-            Sprite {
-                image: assets.load("ships/spael/sprites/shot_a01.png"),
-                color: Color::srgb(1.0, 0.7, 0.85),
-                custom_size: Some(Vec2::splat(10.0)),
-                ..default()
-            },
-            Transform::from_translation(world.extend(0.5)),
-            RigidBody::Dynamic,
-            Collider::circle(6.0),
-            Sensor,
-            Mass(0.5),
-            Position(world + dir * 30.0),
-            Rotation::radians(init_angle),
-            LinearVelocity(dir * speed),
-            AngularVelocity::ZERO,
-            LinearDamping(0.0),
-            AngularDamping(0.0),
-            CollisionEventsEnabled,
-        ));
-    }
-}
-
-// ----------------------------------------------------------------
-// Chenjesu — crystal tempest ultimate
-// ----------------------------------------------------------------
-
-/// Every CHEBR_RING_INTERVAL_S (in whole ticks) during ChenjesuTempest,
-/// emit a ring of CHEBR_RING_SIZE crystal shards radiating outward.
-fn tick_chenjesu_tempest(
-    state: Res<UltimateState>,
-    mut commands: Commands,
-    assets: Res<AssetServer>,
-    sim_rand: crate::rng::SimRand,
-    ships: Query<(&Position, &Ship)>,
-) {
-    if state.variant != UltimateVariant::Chenjesu
-        || state.phase != UltimatePhase::ChenjesuTempest
-    {
-        return;
-    }
-    // One ring every CHEBR_RING_INTERVAL_S, counted in whole ticks.
-    let interval = secs_to_ticks(CHEBR_RING_INTERVAL_S);
-    if (state.phase_ticks + 1) % interval != 0 {
-        return;
-    }
-    let Some(p1) = state.player_entity else { return };
-    let Ok((ship_pos, ship)) = ships.get(p1) else { return };
-
-    let world = ship_pos.0;
-    let speed = 80.0 * crate::ship::SC2_VEL_SCALE;
-    let mut rng = sim_rand.keyed(
-        crate::rng::salt("ult_chenjesu_tempest"),
-        crate::rng::ship_key(ship.player_slot, world),
-    );
-    let theta_offset = rng.f32() * std::f32::consts::TAU;
-    for i in 0..CHEBR_RING_SIZE {
-        let theta = theta_offset + (i as f32) * std::f32::consts::TAU / CHEBR_RING_SIZE as f32;
-        let dir = Vec2::new(theta.cos(), theta.sin());
-        let init_angle = dir.y.atan2(dir.x) - std::f32::consts::FRAC_PI_2;
-        let speed_mult = 0.7 + rng.f32() * 0.6;
-        let mut verts = [Vec2::ZERO; 3];
-        for (j, v) in verts.iter_mut().enumerate() {
-            let base_a = j as f32 * std::f32::consts::TAU / 3.0;
-            let a = base_a + rng.signed_unit() * 0.30;
-            let r = 4.0 + rng.f32() * 5.0;
-            *v = Vec2::new(a.cos() * r, a.sin() * r);
-        }
-        let ang_v = rng.signed_unit() * 6.0;
-        commands.spawn((
-            crate::ship::Projectile {
-                owner: p1,
-                damage: 2,
-                lifetime: 2.4,
-            },
-            // Canon Chenjesu crystal shard art (chebr spriteExtra,
-            // shot_e: 64 rotation frames).
-            crate::ship::rot_shot_from(
-                (0..64)
-                    .map(|i| assets.load(format!("ships/chebr/sprites/shot_e_{i:02}_tga.png")))
-                    .collect(),
-            ),
-            Transform::from_translation((world + dir * 24.0).extend(0.5)),
-            RigidBody::Dynamic,
-            Collider::triangle(verts[0], verts[1], verts[2]),
-            Sensor,
-            Mass(0.6),
-            Position(world + dir * 24.0),
-            Rotation::radians(init_angle),
-            LinearVelocity(dir * speed * speed_mult),
-            AngularVelocity(ang_v),
-            LinearDamping(0.0),
-            AngularDamping(0.0),
-            CollisionEventsEnabled,
-        ));
-    }
-}
-
 // The Shofixti combo (Glory comet) lives in `shofixti`.
 
 // ----------------------------------------------------------------
@@ -3175,68 +2927,6 @@ fn clone_warp(state: &UltimateState, t: f32, reveal_at: f32) -> f32 {
             } else {
                 1.0
             }
-        }
-    }
-}
-
-/// Ghostly aura behind each clone so the player can tell clones from
-/// the real Pkunk (render only: auras are spawned here, keyed by
-/// clone, and removed when their clone is gone).
-#[allow(clippy::too_many_arguments)]
-fn tick_pkunk_auras(
-    time: Res<Time<Real>>,
-    state: Res<UltimateState>,
-    clock: Res<UltRenderClock>,
-    meshes: Res<UltimateMeshes>,
-    mut commands: Commands,
-    mut by_clone: Local<std::collections::HashMap<Entity, Entity>>,
-    clone_pose: Query<(Entity, &Position, &PkunkClone), With<crate::ship::Ship>>,
-    camera: Query<&Transform, (With<crate::starfield::PrimaryCamera>, Without<PkunkAura>)>,
-    mut auras: Query<(&mut Transform, &MeshMaterial2d<GlowMaterial>), With<PkunkAura>>,
-    mut glow_mats: ResMut<Assets<GlowMaterial>>,
-) {
-    let t = time.elapsed_secs();
-    let pt = render_phase_t(&state, &clock);
-    let cinematic_active = matches!(
-        state.phase,
-        UltimatePhase::PkunkSummoning | UltimatePhase::PkunkPan | UltimatePhase::PkunkFormation
-    );
-    let focus = camera.single().ok().map(|c| c.translation.truncate());
-    // Clone gone → aura gone.
-    by_clone.retain(|clone, aura| {
-        let keep = clone_pose.get(*clone).is_ok();
-        if !keep {
-            commands.entity(*aura).try_despawn();
-        }
-        keep
-    });
-    for (clone_e, pos, clone) in &clone_pose {
-        let at = render_pos(pos.0, focus);
-        let aura_e = *by_clone.entry(clone_e).or_insert_with(|| {
-            let mat = glow_mats.add(GlowMaterial { params: Vec4::new(1.0, 0.0, 0.0, 0.0) });
-            commands
-                .spawn((
-                    PkunkAura { clone: clone_e },
-                    Mesh2d(meshes.quad.clone()),
-                    MeshMaterial2d(mat),
-                    // Soft halo ~2× ship footprint.
-                    Transform::from_scale(Vec3::new(180.0, 180.0, 1.0)).with_translation(at.extend(0.10)),
-                ))
-                .id()
-        });
-        let Ok((mut xf, mat_handle)) = auras.get_mut(aura_e) else { continue };
-        xf.translation.x = at.x;
-        xf.translation.y = at.y;
-        let base = if clone.retreating { 1.4 } else { 1.0 };
-        let pulse = 0.7 + 0.3 * (t * 5.0).sin();
-        let life = (clone.remaining_s / clone.total_s).clamp(0.0, 1.0);
-        let visible = if cinematic_active {
-            clone_warp(&state, pt, clone.reveal_at_pan_t) * life
-        } else {
-            0.0
-        };
-        if let Some(mat) = glow_mats.get_mut(mat_handle.id()) {
-            mat.params.x = base * pulse * visible;
         }
     }
 }
@@ -3572,8 +3262,10 @@ fn handle_slylandro_asteroid_hits(
             launch.damage
         };
         // Only damage ships — bounces off other asteroids or
-        // projectiles are physics-only.
-        if ships.get(ship_e).is_err() {
+        // projectiles are physics-only — and never a teammate.
+        let Ok(victim) = ships.get(ship_e) else { continue };
+        let firer = launched.get(asteroid).ok().and_then(|l| ships.get(l.owner).ok());
+        if firer.is_some_and(|f| !crate::ship::hostile(f.player_slot, victim.player_slot)) {
             continue;
         }
         let factor = shields.get(ship_e).map(|s| s.damage_factor).unwrap_or(1.0);
@@ -5608,6 +5300,9 @@ mod split_conflict_tests {
 pub(crate) fn register_rollback(app: &mut App) {
     use crate::rollback::RollbackAppExt;
     shofixti::register_rollback(app);
+    stage::register_rollback(app);
+    spathi::register_rollback(app);
+    chenjesu::register_rollback(app);
     taubo::register_rollback(app);
     tausl::register_rollback(app);
     zfp::register_rollback(app);
@@ -5621,7 +5316,6 @@ pub(crate) fn register_rollback(app: &mut App) {
         .rollback_component::<MmrxfSplitMissile>()
         .rollback_component::<PkunkClone>()
         .rollback_component::<SlylandroLaunched>()
-        .rollback_component::<YehatOrb>()
         .rollback_component::<MyconOrbit>()
         .rollback_component::<KohrAhBlade>()
         .rollback_component::<hypers::SpinDown>()
