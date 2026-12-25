@@ -84,6 +84,8 @@ aspect, seed, flash)`. Styles:
 | 11 | crystal cluster that grows and cracks | Chenjesu |
 | 12 | phoenix: a loose bird of flame, wings rolling | Pkunk |
 | 13 | ring-shaped wall of fire, whole or in part | Thraddash ignition |
+| 14 | flower with three whorls of petals | Supox |
+| 15 | writhing thorned vine | Supox |
 
 ### Hyper meter (open battle)
 
@@ -163,14 +165,14 @@ Other materials in `ultimate.rs`: `PortraitMaterial`, `GlowMaterial` (`lightspee
 | Slylandro Probe (`slypr`) | Asteroid storm | The asteroids glow as they gather, then launch with burning tails at the enemy's predicted position | `ultimate.rs`, `slylandro.rs` (drawing) | Change course after launch; shoot asteroids |
 | Mmrnmhrm X-Form (`mmrxf`) | Mega ship | Transforms into a hammerhead mega ship with tracers, broadsides, a turret, a twin laser and missile salvos | `ultimate.rs`, `mmrxf_mega.rs` | Shoot pieces off the mega ship |
 | Chmmr Avatar (`chmav`) | Satellite swarm | Satellites spread round the enemy and fire laser pulses along a spanning tree, while time is frozen | `ultimate.rs` | None: time is frozen throughout (a gap against the counterplay rule) |
-| Druuge Mauler (`druma`) | Broadside | A short glow, then two wide seven-shell sprays straight ahead half a second apart, each with recoil | `druuge.rs` | Get off its nose |
+| Druuge Mauler (`druma`) | Furnace Shot | Burns 2 of its own crew, swings onto the enemy and fires one giant shell straight through everything (20 damage, once); huge recoil | `druuge.rs` | Change course: it flies at where you were heading. A near miss only shoves |
 | Ur-Quan Kzer-Za (`kzedr`) | Fusion column | A thick sustained column of flame from the nose: heavy damage, burns shots and asteroids, shoves the target down the column | `hypers.rs` | Move out of the column |
 | Umgah Drone (`umgdr`) | Antimatter sprinkler | A huge, weaker antimatter cone; the Drone spins faster and faster, sweeping it round | `hypers.rs` | Keep out of the cone's reach |
 | Kohr-Ah Marauder (`kohma`) | Sanctified Slaughter | Every laid blade plus eight from the hull glow, then are flung at the enemy and home in weakly (1 damage each) | `hypers.rs` | Side-step the blades; they turn slowly |
 | Orz Nemesis (`orzne`) | Silver gunner | Half barrel roll to a silver underside whose turret auto-tracks and machine-guns; the pilot keeps flying | `orz.rs` | Out-turn the turret (its turn rate is capped) |
 | Zoq-Fot-Pik Stinger (`zfpst`) | Frog's tongue | Tongue (600 reach) grabs an enemy, swallows it (7 damage) and spits it at the planet | `zfp.rs` | Stay beyond the tongue's reach |
 | Ilwrath Avenger (`ilwav`) | Web of Torment | Six cloaked blink-jumps lay a burning web round the enemy, which then tightens | `ilwrath.rs` | Break out between the strands before it closes |
-| Supox Blade (`supbl`) | Bloom | Six afterimage copies strafe out to a ring and fire synchronised volleys for 3 s | `supox.rs` | Dodge the volleys |
+| Supox Blade (`supbl`) | Strangler Bloom | A giant flower opens and six thorned vines hunt the enemy for 4 s; each one that holds drags it in and drinks crew (22 at most) | `supox.rs` | Outrun their reach, or shoot the vines: any shot cuts one |
 | Utwig Jugger (`utwju`) | Ultron Discharge | A giant shield absorbs all shots for 1.2 s while the ship swings onto the enemy, then a sweeping beam scaled by what it soaked up (10 to 30 damage) | `utwig.rs` | Don't feed the shield; get in close and outrun the sweep |
 | Syreen Penetrator (`syrpe`) | Mass Hysteria | A 700-wide pink wave lures up to 8 enemy crew out; they orbit an eclipsed sun and are hurled back as homing kamikazes when the corona erupts | `syreen.rs`, `syreen/eclipse.rs` | Stay out of the wave; dodge the pods |
 | VUX Intruder (`vuxin`) | The Great Infestation | A giant limpet chases the enemy for up to 2.5 s; on contact limpets cover the hull, gnawing crew and slowing it | `vux.rs` | Out-run or out-turn the giant limpet |

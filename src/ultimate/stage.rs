@@ -40,6 +40,8 @@ pub(super) const STAR: f32 = 10.0;
 pub(super) const CRYSTAL: f32 = 11.0;
 pub(super) const BIRD: f32 = 12.0;
 pub(super) const FIREWALL: f32 = 13.0;
+pub(super) const BLOOM: f32 = 14.0;
+pub(super) const VINE: f32 = 15.0;
 
 /// One quad to draw this frame.
 pub(super) struct Quad {
@@ -127,6 +129,10 @@ pub(super) struct Stage<'w, 's> {
 impl Stage<'_, '_> {
     pub fn t(&self) -> f32 {
         render_phase_t(&self.state, &self.clock)
+    }
+    /// Seconds past the last sim tick (to draw moving things smoothly).
+    pub fn frac(&self) -> f32 {
+        self.clock.frac()
     }
     pub fn now(&self) -> f32 {
         self.time.elapsed_secs()

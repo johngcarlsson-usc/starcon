@@ -30,6 +30,9 @@
 //            (radians).
 //   style 13 wall of fire (Thraddash ignition): a ring, or the part of it burning so
 //            far; see firewall().
+//   style 14 flower (Supox): params2.z = open 0..1, params2.w = petals still
+//            on 0..1.
+//   style 15 thorned vine (Supox): params2.z = 1 while it drinks.
 //
 // Output is premultiplied and added to the frame (see fxlab::additive).
 #import bevy_sprite::mesh2d_vertex_output::VertexOutput
@@ -505,6 +508,75 @@ fn firewall(uv: vec2<f32>) -> vec3<f32> {
     return col * lit * smoothstep(1.0, 0.85, r);
 }
 
+// One whorl of `n` rounded petals: x how much petal, y how far along it.
+fn whorl(d: f32, ang: f32, n: f32, reach: f32, turn: f32) -> vec2<f32> {
+    let a = abs(cos((ang + turn) * n * 0.5));
+    let rim = reach * (0.30 + 0.70 * pow(a, 0.75));
+    let u = d / max(rim, 0.001);
+    return vec2<f32>(smoothstep(1.0, 0.86, u) * smoothstep(0.02, 0.25, a), u);
+}
+
+fn bloom(uv: vec2<f32>) -> vec3<f32> {
+    let t = b.params.x;
+    let seed = b.params2.x;
+    let open = clamp(b.params2.z, 0.0, 1.0);
+    let left = clamp(b.params2.w, 0.0, 1.0);
+    var p = vec2<f32>(uv.x - 0.5, 0.5 - uv.y) * 2.0;
+    // Petals ripple and curl a little, never quite still.
+    let sway = fbm(p * 2.2 + vec2<f32>(seed, t * 0.7)) - 0.5;
+    p = p * (1.0 + sway * 0.22);
+    let d = length(p);
+    let ang = atan2(p.y, p.x) + sway * 0.35 + (1.0 - open) * 2.2 * d;
+    let outer = whorl(d, ang, 6.0, 0.92 * open, 0.12 * sin(t * 1.1));
+    let middle = whorl(d, ang, 6.0, 0.64 * open, 0.5236 - 0.10 * sin(t * 1.4));
+    let inner = whorl(d, ang, 5.0, 0.36 * open, t * 0.25);
+    // Fine veins, brighter rims, darker throats.
+    let vein = 0.72 + 0.28 * sin(ang * 42.0 + sway * 9.0);
+    var col = b.edge.rgb * outer.x * (0.16 + 0.62 * pow(outer.y, 3.0)) * vein
+        + b.mid.rgb * outer.x * 0.16 * outer.y
+        + b.mid.rgb * middle.x * (0.18 + 0.70 * pow(middle.y, 2.5)) * vein
+        + mix(b.mid.rgb, b.core.rgb, 0.45) * inner.x * (0.25 + 0.65 * inner.y);
+    // Heart of gold with dancing stamens.
+    let st = pow(0.5 + 0.5 * cos(ang * 12.0 - t * 1.6), 14.0) * exp(-pow((d - 0.20 * open) / 0.035, 2.0));
+    col = col + b.core.rgb * (exp(-d * d * 60.0) * 0.8 + st * 1.3);
+    col = col + b.mid.rgb * exp(-d * d * 4.5) * 0.12;
+    let gone = smoothstep(left * 1.3, left * 1.3 - 0.3, fbm(p * 5.0 + seed) + 0.0001);
+    return col * mix(gone, 1.0, step(0.999, left)) * smoothstep(1.0, 0.9, length(uv - vec2<f32>(0.5)) * 2.0);
+}
+
+fn vine(along: f32, x: f32) -> vec3<f32> {
+    let t = b.params.x;
+    let seed = b.params2.x;
+    let s = along * b.params.w;
+    // It writhes, but both ends stay put.
+    let env = smoothstep(0.0, 0.25, along) * smoothstep(1.0, 0.75, along);
+    let c = env * (sin(s * 1.7 - t * 2.1 + seed) * 0.34 + sin(s * 4.3 + t * 3.0 + seed * 2.3) * 0.12);
+    let e = x - c;
+    let r = mix(0.115, 0.05, along) * (1.0 + 0.12 * sin(s * 9.0));
+    let tube = smoothstep(r, r * 0.55, abs(e));
+    let shine = exp(-pow((e + r * 0.35) / (r * 0.35), 2.0));
+    // Thorns, left and right in turn, hooked toward the tip.
+    let cell = s / 0.30;
+    let f = fract(cell);
+    let side = select(-1.0, 1.0, fract(floor(cell) * 0.5) < 0.25);
+    let out = e * side - r * 0.6;
+    let len = 0.17 * smoothstep(0.02, 0.12, along) * smoothstep(1.0, 0.9, along);
+    let half = 0.24 * clamp(1.0 - out / len, 0.0, 1.0);
+    let thorn = smoothstep(half, half * 0.4, abs(f - 0.45 - out * 1.2)) * step(0.0, out) * step(out, len);
+    // Leaves here and there.
+    let lc = s / 0.95 + seed;
+    let lside = select(-1.0, 1.0, fract(floor(lc) * 0.5) < 0.25);
+    let q = vec2<f32>((fract(lc) - 0.5) * 0.95 - (e * lside - 0.2) * 0.5, e * lside - 0.2);
+    let leaf = smoothstep(1.0, 0.75, length(q / vec2<f32>(0.085, 0.17))) * env;
+    let rib = exp(-pow(q.x / 0.012, 2.0));
+    // What it drinks runs home along it.
+    let gulp = b.params2.z * exp(-pow((fract(s * 0.42 + t * 1.5) - 0.5) / 0.13, 2.0));
+    var col = b.edge.rgb * (tube * 0.75 + leaf * (0.38 + 0.4 * rib) + exp(-pow(e / (r * 3.0), 2.0)) * 0.16)
+        + b.core.rgb * (shine * tube * 0.55 + gulp * tube * 1.1)
+        + b.mid.rgb * (thorn * (0.35 + 0.65 * clamp(out / len, 0.0, 1.0)) + gulp * exp(-pow(e / (r * 2.5), 2.0)) * 0.5);
+    return col * smoothstep(1.0, 0.9, abs(x)) * smoothstep(0.0, 0.03, along);
+}
+
 @fragment
 fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let style = b.params.z;
@@ -523,6 +595,10 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         col = flare(in.uv);
     } else if (style < 3.5) {
         col = lockline(along, x);
+    } else if (style > 14.5) {
+        col = vine(along, x);
+    } else if (style > 13.5) {
+        col = bloom(in.uv);
     } else if (style > 12.5) {
         col = firewall(in.uv);
     } else if (style > 11.5) {

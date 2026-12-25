@@ -205,10 +205,12 @@ pub struct UltimateState {
     pub mmrxf_gun_cd_s: [f32; 3],
     /// Volleys fired (cycles barrels and missile cells).
     pub mmrxf_volley: u32,
-    /// Druuge broadside sprays fired so far (`druuge`).
-    pub druuge_shots_fired: usize,
-    /// Leftover spin handed to `SpinDown` on exit (always 0 now).
-    pub druuge_omega: f32,
+    /// Druuge furnace shell: where it is and goes, the slots it has hit
+    /// (a bit each), and how many ships and rocks it has smashed.
+    pub drg_pos: Vec2,
+    pub drg_vel: Vec2,
+    pub drg_hit: u32,
+    pub drg_smashed: u32,
     /// Shofixti comet: start, Bézier control point and end of its arc
     /// (sim positions; the arc is built from minimum-image offsets),
     /// and the planet it is diving into.
@@ -233,8 +235,9 @@ pub struct UltimateState {
     pub ilw_center: Vec2,
     pub ilw_angle0: f32,
     pub ilw_jumps: u32,
-    /// Supox bloom: volleys fired so far.
-    pub sup_volleys: u32,
+    /// Supox bloom: its vines, and the crew they have drunk.
+    pub sup_vines: [supox::Vine; supox::VINES],
+    pub sup_drunk: i32,
     /// Utwig shield: damage absorbed so far.
     pub utw_absorbed: i32,
     /// Syreen hysteria: whether the wave has lured a crew yet, and whose.
@@ -706,14 +709,12 @@ pub enum UltimatePhase {
     /// splitting guided missiles. Normal Mmrxf abilities are
     /// suppressed for the duration via the MmrxfActive marker.
     MmrxfUnleashing,
-    // ---- Druuge Catherine wheel ----
-    /// Paused. Three copies swing out of the Mauler; the four settle on
-    /// a ring round where it stood, each facing along the rim.
+    // ---- Druuge furnace shot ----
+    /// Paused. The cannon heats up and the nose swings onto the enemy.
     DruugeCharging,
-    /// Unpaused. The wheel spins and every volley fires all four
-    /// cannons along the rim; the recoil spins it faster.
+    /// Unpaused. The giant shell flies.
     DruugeBarrage,
-    /// Unpaused. The copies fly back into the ship.
+    /// Unpaused. A short tail before the pilot has the ship back.
     DruugeCollapse,
     // ---- Kohr-Ah sanctified slaughter ----
     /// Paused. Every laid blade mine is swept up, eight more are
@@ -755,11 +756,11 @@ pub enum UltimatePhase {
     /// Unpaused. The web tightens.
     IlwTighten,
     // ---- Supox bloom ----
-    /// Unpaused. Six copies strafe out along petal curves.
+    /// Unpaused. The flower opens.
     SupBloom,
-    /// Unpaused. The ring of copies fires synchronised volleys.
+    /// Unpaused. The vines hunt and hold.
     SupVolley,
-    /// Unpaused. The copies collapse back into the Blade.
+    /// Unpaused. Vines and flower wither.
     SupCollapse,
     // ---- Utwig ultron discharge ----
     /// Unpaused. The giant shield soaks up all incoming fire.
@@ -2070,7 +2071,7 @@ fn advance_ultimate(
         // heading so the blast goes straight).
         // The Umgah cone spins the Drone up while it fires.
         // and the Druuge spins on the spot as its wheel collapses.
-        let forced = hypers::forced_spin(&state).or_else(|| druuge::forced_spin(&state));
+        let forced = hypers::forced_spin(&state);
         let spin = forced.unwrap_or(spin);
         av.0 = if state.variant == UltimateVariant::Arilou || forced.is_some() { spin } else { 0.0 };
         let want = HyperActive {
@@ -2113,10 +2114,6 @@ fn exit_cinematic(state: &mut UltimateState, commands: &mut Commands) {
                 // The Umgah's spin dies away rather than snapping off.
                 UltimateVariant::Umgah if state.phase == UltimatePhase::UmgahBlast => {
                     e.try_insert(hypers::SpinDown { w: hypers::UMGAH_SPIN_MAX });
-                }
-                // So does what's left of the Druuge wheel's.
-                UltimateVariant::Druuge if state.phase == UltimatePhase::DruugeCollapse => {
-                    e.try_insert(hypers::SpinDown { w: state.druuge_omega });
                 }
                 _ => {}
             }

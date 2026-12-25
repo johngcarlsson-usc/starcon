@@ -1,57 +1,54 @@
-//! Druuge hyper combo: the broadside.
+//! Druuge hyper combo: Furnace Shot.
 //!
-//! A short frozen beat while the cannon glows white-hot, then the Mauler
-//! lets loose two wide sprays of its shells straight ahead, half a second
-//! apart. Each spray kicks the ship back (the Mauler's famous recoil, but
-//! gentler than firing that many shells one by one would be).
+//!   stoke  0.9 s  time stopped: two of the Mauler's own crew go into the
+//!                 furnace, the cannon glows white-hot and the ship swings
+//!                 its nose toward where the nearest enemy will be.
+//!   shot   1.7 s  one gigantic shell, 1050 wu/s, straight on through
+//!                 everything: shots and asteroids in its way are gone, a
+//!                 ship takes 20 (once) and is flung aside. The recoil hurls
+//!                 the Mauler backwards across the arena.
 //!
-//! Sim (rolled back): spray count in `UltimateState::druuge_shots_fired`;
-//! the shells are real projectiles; the recoil is a velocity change.
-//! Render: a muzzle glow while charging, a flash, sound and shake per spray.
+//! Counterplay: it flies dead straight at where you were heading, so change
+//! course. A near miss still shoves you away from its path, unharmed.
+//!
+//! Sim: `stoke` (runs while time is stopped) and `fly`; the shell is plain
+//! state (`UltimateState::drg_*`). Everything else is drawing.
+use super::stage::*;
+use super::warp::Kind;
+use super::*;
+use crate::fxlab::Ember;
+use crate::ship::{hostile, Asteroid, Projectile};
 
-use avian2d::prelude::*;
-use bevy::prelude::*;
-
-use super::hypers::{beam_uniform, h01, BeamSpec, HyperBeamMaterial, HyperBeamQuad, HyperBeamUniform, KOHRAH_LOOK};
-use super::{render_phase_t, render_pos, UltimateMeshes, UltimatePhase, UltimateSim, UltimateState, UltimateVariant};
-use crate::fxlab::{spawn_ember, Ember, FxKit, ShotFx};
-use crate::ship::{Ship, SC2_RANGE_SCALE, SC2_VEL_SCALE};
-
-/// Frozen beat: the cannon charges.
-pub(super) const DRUUGE_CHARGE_S: f32 = 0.6;
-/// The two sprays, time running.
-pub(super) const DRUUGE_SPIN_S: f32 = 1.2;
-/// Short tail before the pilot gets the ship back.
+pub(super) const DRUUGE_CHARGE_S: f32 = 0.9;
+pub(super) const DRUUGE_SPIN_S: f32 = 1.7;
 pub(super) const DRUUGE_COLLAPSE_S: f32 = 0.15;
-
-const SPRAYS: usize = 2;
-const SPRAY_AT: [f32; SPRAYS] = [0.1, 0.6];
-/// Shells per spray and the fan's half-angle (rad).
-const SHELLS: usize = 7;
-const FAN: f32 = 0.42;
-/// Canon Druuge cannon: velocity 120, range 40, damage 6.
-const SHOT_SPEED: f32 = 120.0 * SC2_VEL_SCALE;
-const SHOT_LIFE: f32 = (40.0 * SC2_RANGE_SCALE) / SHOT_SPEED;
-const SHOT_DAMAGE: i32 = 6;
-const MUZZLE: f32 = 30.0;
-/// Recoil per spray: 1.5 canon shells' worth (DriftVelocity 375), not 7.
-const SPRAY_RECOIL: f32 = 1.5 * 375.0 * SC2_VEL_SCALE;
+const CREW_BURNT: i32 = 2;
+const SWING: f32 = 2.2;
+const SPEED: f32 = 1050.0;
+const SHELL_R: f32 = 44.0;
+const HULL_R: f32 = 26.0;
+const DAMAGE: i32 = 20;
+/// A near miss within this distance shoves.
+const WAKE_R: f32 = 170.0;
+const WAKE: f32 = 1500.0;
+const MUZZLE: f32 = 34.0;
+const RECOIL: f32 = 950.0;
 
 pub(super) fn build(app: &mut App) {
-    app.init_resource::<DruugeFx>()
-        .add_systems(
-            UltimateSim,
-            tick_druuge_sprays
-                .after(super::advance_ultimate)
-                .run_if(in_state(crate::AppState::InMatch))
-                .run_if(crate::netcode::role_is_authoritative),
-        )
-        .add_systems(Update, drive_druuge_fx.after(super::sync_ultimate_fx));
-}
-
-/// The broadside never spins the ship.
-pub(super) fn forced_spin(_state: &UltimateState) -> Option<f32> {
-    None
+    app.add_systems(
+        UltimateSim,
+        stoke
+            .after(super::advance_ultimate)
+            .run_if(in_state(crate::AppState::InMatch))
+            .run_if(crate::netcode::role_is_authoritative),
+    )
+    .add_systems(
+        FixedUpdate,
+        fly.after(crate::ship::apply_player_input)
+            .run_if(crate::netcode::role_is_authoritative)
+            .run_if(in_state(crate::AppState::InMatch)),
+    )
+    .add_systems(Update, draw.after(super::sync_ultimate_fx));
 }
 
 fn wrap_pos(p: Vec2) -> Vec2 {
@@ -60,176 +57,231 @@ fn wrap_pos(p: Vec2) -> Vec2 {
     Vec2::new(wrap(p.x), wrap(p.y))
 }
 
-/// Fire each spray when its time comes: a fan of shells from the nose,
-/// and a kick backwards.
-fn tick_druuge_sprays(
+/// Burn the crew and bring the nose round.
+fn stoke(
+    state: Res<UltimateState>,
+    mut ships: Query<(Entity, &Ship, &Position, &mut Rotation, &LinearVelocity)>,
+    mut crews: Query<&mut crate::ship::Crew>,
+) {
+    if state.variant != UltimateVariant::Druuge || state.phase != UltimatePhase::DruugeCharging {
+        return;
+    }
+    let Some(p1) = state.player_entity else { return };
+    if state.phase_ticks == 0 {
+        if let Ok(mut c) = crews.get_mut(p1) {
+            c.current = (c.current - CREW_BURNT).max(1.min(c.current));
+        }
+    }
+    let Ok((_, me, pos, rot, _)) = ships.get(p1) else { return };
+    let (slot, at, fwd) = (me.player_slot, pos.0, Vec2::new(-rot.sin, rot.cos));
+    let aim = ships
+        .iter()
+        .filter(|(e, s, ..)| *e != p1 && hostile(s.player_slot, slot))
+        .map(|(_, s, p, _, v)| {
+            let d = crate::physics::min_image(p.0 - at);
+            (d.length_squared(), s.player_slot, crate::rng::ship_key(s.player_slot, p.0), d + v.0 * (d.length() / SPEED))
+        })
+        .min_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)).then(a.2.cmp(&b.2)));
+    if let Some((.., d)) = aim {
+        let turn = fwd.angle_to(d).clamp(-SWING * DT, SWING * DT);
+        if let Ok((_, _, _, mut rot, _)) = ships.get_mut(p1) {
+            *rot = Rotation::radians(fwd.to_angle() + turn - std::f32::consts::FRAC_PI_2);
+        }
+    }
+}
+
+#[allow(clippy::type_complexity)]
+fn fly(
     mut state: ResMut<UltimateState>,
     mut commands: Commands,
-    assets: Res<AssetServer>,
-    mut ships: Query<(&Position, &Rotation, &mut LinearVelocity, &Mass), With<Ship>>,
+    mut ships: Query<(Entity, &Ship, &Position, &Rotation, &mut LinearVelocity)>,
+    shots: Query<(Entity, &Position, &Projectile), Without<Ship>>,
+    rocks: Query<(Entity, &Position, &Asteroid), Without<Ship>>,
+    shields: Query<&crate::ship::ShieldActive>,
+    mut crews: Query<&mut crate::ship::Crew>,
 ) {
-    if state.variant != UltimateVariant::Druuge {
-        return;
-    }
-    if state.phase == UltimatePhase::DruugeCharging && state.phase_ticks == 0 {
-        state.druuge_shots_fired = 0;
-        state.druuge_omega = 0.0;
-    }
-    if state.phase != UltimatePhase::DruugeBarrage {
-        return;
-    }
-    let k = state.druuge_shots_fired;
-    if k >= SPRAYS || state.phase_timer_s + 1e-4 < SPRAY_AT[k] {
+    if state.variant != UltimateVariant::Druuge || state.phase != UltimatePhase::DruugeBarrage {
         return;
     }
     let Some(p1) = state.player_entity else { return };
-    let Ok((pos, rot, mut vel, mass)) = ships.get_mut(p1) else { return };
-    let heading = rot.sin.atan2(rot.cos);
-    // The second spray fills the gaps of the first.
-    let stagger = if k % 2 == 1 { 0.5 } else { 0.0 };
-    for i in 0..SHELLS {
-        let f = (i as f32 + stagger) / (SHELLS as f32 - 1.0 + stagger * 2.0);
-        let th = heading + FAN * (2.0 * f - 1.0);
-        let face = Vec2::new(-th.sin(), th.cos());
-        let at = wrap_pos(pos.0 + face * MUZZLE);
-        commands.spawn((
-            crate::ship::Projectile { owner: p1, damage: SHOT_DAMAGE, lifetime: SHOT_LIFE },
-            ShotFx { color: Vec3::new(2.0, 0.85, 0.3), flash: 22.0, tracer: 12.0, smoke: false },
-            Sprite { image: assets.load("ships/druma/sprites/shot_a01.png"), custom_size: Some(Vec2::splat(12.0)), ..default() },
-            Transform::from_translation(at.extend(0.5)),
-            RigidBody::Dynamic,
-            Collider::circle(6.0),
-            Sensor,
-            Mass(1.0),
-            Position(at),
-            Rotation::radians(th),
-            LinearVelocity(face * SHOT_SPEED),
-            AngularVelocity::ZERO,
-            LinearDamping(0.0),
-            AngularDamping(0.0),
-            CollisionEventsEnabled,
-        ));
+    let Ok((_, me, pos, rot, mut vel)) = ships.get_mut(p1) else { return };
+    let slot = me.player_slot;
+    if state.phase_ticks == 0 {
+        let fwd = Vec2::new(-rot.sin, rot.cos);
+        state.drg_pos = wrap_pos(pos.0 + fwd * MUZZLE);
+        state.drg_vel = fwd * SPEED;
+        state.drg_hit = 0;
+        state.drg_smashed = 0;
+        vel.0 = -fwd * RECOIL;
     }
-    let fwd = Vec2::new(-rot.sin, rot.cos);
-    vel.0 -= fwd * SPRAY_RECOIL / mass.0.max(0.0001);
-    state.druuge_shots_fired += 1;
-}
-
-// ----------------------------------------------------------------
-// Render.
-// ----------------------------------------------------------------
-
-#[derive(Resource, Default)]
-struct DruugeFx {
-    key: Option<(Entity, u64)>,
-    glow: Option<(Entity, Handle<HyperBeamMaterial>)>,
-    volleys: usize,
-    n: u32,
-}
-
-const HUB_LOOK: BeamSpec = BeamSpec {
-    core: Vec3::new(1.0, 0.95, 0.75),
-    mid: Vec3::new(1.0, 0.5, 0.1),
-    edge: Vec3::new(0.8, 0.15, 0.05),
-    ..KOHRAH_LOOK
-};
-
-#[allow(clippy::too_many_arguments, clippy::type_complexity)]
-fn drive_druuge_fx(
-    state: Res<UltimateState>,
-    clock: Res<super::UltRenderClock>,
-    time: Res<Time<Real>>,
-    mut fx: ResMut<DruugeFx>,
-    mut commands: Commands,
-    meshes: Res<UltimateMeshes>,
-    assets: Res<AssetServer>,
-    mut mats: ResMut<Assets<HyperBeamMaterial>>,
-    ships: Query<(&Position, &Rotation), (With<Ship>, Without<HyperBeamQuad>)>,
-    camera: Query<&Transform, (With<crate::starfield::PrimaryCamera>, Without<HyperBeamQuad>, Without<Ship>)>,
-    mut quads: Query<(&mut Transform, &mut Visibility), (With<HyperBeamQuad>, Without<Ship>)>,
-    kit: Option<Res<FxKit>>,
-    mut shake: Option<ResMut<crate::fxlab::Shake>>,
-) {
-    let active = state.variant == UltimateVariant::Druuge
-        && matches!(
-            state.phase,
-            UltimatePhase::DruugeCharging | UltimatePhase::DruugeBarrage | UltimatePhase::DruugeCollapse
-        );
-    let key = state.key();
-    if !active || fx.key != key {
-        if let Some((e, _)) = fx.glow.take() {
-            commands.entity(e).try_despawn();
-        }
-        *fx = DruugeFx::default();
-        if !active {
-            return;
-        }
-        fx.key = key;
-    }
-    let Some(p1) = state.player_entity else { return };
-    let Ok((ship_pos, rot)) = ships.get(p1) else { return };
-    let focus = camera.single().ok().map(|c| c.translation.truncate());
-    let t = render_phase_t(&state, &clock);
-    let now = time.elapsed_secs();
-    let fwd = Vec2::new(-rot.sin, rot.cos);
-    let nose = render_pos(ship_pos.0, focus) + fwd * MUZZLE;
-
-    if fx.glow.is_none() {
-        let mat = mats.add(HyperBeamMaterial::new(HyperBeamUniform::default()));
-        let e = commands
-            .spawn((HyperBeamQuad, Mesh2d(meshes.quad.clone()), MeshMaterial2d(mat.clone()), Transform::from_translation(nose.extend(0.55))))
-            .id();
-        fx.glow = Some((e, mat));
-    }
-    // Muzzle glow: swells while charging, flares on each spray, then fades.
-    let since = state
-        .druuge_shots_fired
-        .checked_sub(1)
-        .map(|k| (t - SPRAY_AT[k]).max(0.0))
-        .filter(|_| state.phase == UltimatePhase::DruugeBarrage);
-    let k = match state.phase {
-        UltimatePhase::DruugeCharging => (t / DRUUGE_CHARGE_S).clamp(0.0, 1.0),
-        UltimatePhase::DruugeBarrage => 0.5 + since.map_or(0.0, |s| (1.0 - s * 4.0).max(0.0)),
-        _ => (1.0 - t / DRUUGE_COLLAPSE_S).clamp(0.0, 1.0) * 0.4,
-    };
-    if let Some((e, m)) = fx.glow.clone() {
-        if let Ok((mut xf, mut vis)) = quads.get_mut(e) {
-            *vis = Visibility::Visible;
-            let s = 70.0 * (0.3 + k) * (1.0 + 0.08 * (now * 37.0).sin());
-            xf.translation = nose.extend(0.55);
-            xf.rotation = Quat::from_rotation_z(now * 3.0);
-            xf.scale = Vec3::new(s, s, 1.0);
-        }
-        if let Some(mat) = mats.get_mut(&m) {
-            mat.u = beam_uniform(&HUB_LOOK, 2.0, now, 0.4 + 0.9 * k, 1.0, 3.0, 0.0);
-        }
-    }
-
-    // A cannon report, flash and sparks per spray (deduped against rollback).
-    if state.druuge_shots_fired > fx.volleys {
-        fx.volleys = state.druuge_shots_fired;
-        commands.spawn((AudioPlayer::<AudioSource>(assets.load("ships/druma/sounds/wave_a01.wav")), PlaybackSettings::DESPAWN));
-        if let Some(s) = shake.as_mut() {
-            s.add(0.18);
-        }
-        crate::fxlab::spawn_light_decay(&mut commands, nose, HUB_LOOK.mid, 200.0, 2.5, 0.12);
-        if let Some(kit) = kit.as_ref() {
-            for i in 0..24u32 {
-                fx.n = fx.n.wrapping_add(1);
-                let a = (h01(fx.n, i) - 0.5) * 1.2;
-                let dir = Vec2::from_angle(a).rotate(fwd);
-                spawn_ember(&mut commands, kit, nose, dir * (300.0 + 500.0 * h01(fx.n, i + 3)), Ember {
-                    life: 0.25 + 0.25 * h01(fx.n, 7),
-                    size0: 6.0,
-                    size1: 1.0,
-                    col0: LinearRgba::new(2.0, 1.6, 1.0, 1.0),
-                    col1: LinearRgba::new(1.0, 0.3, 0.05, 0.0),
-                    damp: 2.5,
-                    stretch: 0.015,
-                    z: 0.6,
-                    ..default()
-                });
+    state.drg_pos = wrap_pos(state.drg_pos + state.drg_vel * DT);
+    let (at, dir) = (state.drg_pos, state.drg_vel.normalize_or(Vec2::Y));
+    for (e, p, shot) in &shots {
+        let own = shot.owner == p1 || ships.get(shot.owner).is_ok_and(|(_, o, ..)| !hostile(o.player_slot, slot));
+        if !own && crate::physics::min_image(p.0 - at).length() < SHELL_R + 14.0 {
+            if let Ok(mut ec) = commands.get_entity(e) {
+                ec.sim_despawn();
             }
         }
     }
+    for (e, p, rock) in &rocks {
+        if crate::physics::min_image(p.0 - at).length() < SHELL_R + rock.radius {
+            state.drg_smashed += 1;
+            if let Ok(mut ec) = commands.get_entity(e) {
+                ec.sim_despawn();
+            }
+        }
+    }
+    for (e, s, p, _, mut v) in &mut ships {
+        if e == p1 || !hostile(s.player_slot, slot) {
+            continue;
+        }
+        let d = crate::physics::min_image(p.0 - at);
+        let side = dir.perp() * if dir.perp_dot(d) >= 0.0 { 1.0 } else { -1.0 };
+        let bit = 1u32 << (s.player_slot as u32 % 32);
+        if d.length() < SHELL_R + HULL_R {
+            if state.drg_hit & bit == 0 {
+                state.drg_hit |= bit;
+                state.drg_smashed += 1;
+                v.0 = dir * 420.0 + side * 260.0;
+                let dmg = (DAMAGE as f32 * shields.get(e).map_or(1.0, |s| s.damage_factor)).round() as i32;
+                if let Ok(mut c) = crews.get_mut(e) {
+                    c.current = (c.current - dmg.max(0)).max(0);
+                }
+            }
+        } else if d.length() < WAKE_R {
+            v.0 += side * WAKE * (1.0 - d.length() / WAKE_R) * DT;
+        }
+    }
+}
+
+const FURNACE: Look = Look {
+    core: Vec3::new(1.0, 0.93, 0.72),
+    mid: Vec3::new(1.0, 0.45, 0.08),
+    edge: Vec3::new(0.85, 0.1, 0.03),
+};
+
+#[derive(Default)]
+struct Fx {
+    pool: Pool,
+    cues: Cues,
+    smashed: u32,
+    emit: f32,
+    n: u32,
+}
+
+fn draw(mut stage: Stage, mut fx: Local<Fx>, assets: Res<AssetServer>, ships: Query<(&Position, &Rotation), With<Ship>>) {
+    let fx = &mut *fx;
+    let phase = stage.state.phase;
+    let on = matches!(phase, UltimatePhase::DruugeCharging | UltimatePhase::DruugeBarrage | UltimatePhase::DruugeCollapse);
+    let me = stage.state.player_entity.filter(|_| on).and_then(|e| ships.get(e).ok()).map(|(p, r)| (p.0, *r));
+    let (Some(key), Some((pos, rot))) = (stage.state.key(), me) else {
+        stage.sweep(&mut fx.pool);
+        return;
+    };
+    let (t, now, dt) = (stage.t(), stage.now(), stage.dt());
+    let fwd = Vec2::new(-rot.sin, rot.cos);
+    let ship = stage.place(pos);
+    let nose = ship + fwd * MUZZLE;
+    let mut sound = |stage: &mut Stage, path: &'static str| {
+        stage.commands.spawn((AudioPlayer::<AudioSource>(assets.load(path)), PlaybackSettings::DESPAWN));
+    };
+    if phase == UltimatePhase::DruugeCharging {
+        if fx.cues.first(key, 1) {
+            sound(&mut stage, "ultimate/hyper_surge.wav");
+        }
+        let k = (t / DRUUGE_CHARGE_S).clamp(0.0, 1.0);
+        stage.quad(&mut fx.pool, 0, &FURNACE, Quad { rot: now * 2.0, ..Quad::round(nose, 0.55, 40.0 + 240.0 * k * k, FLARE, 0.4 + 1.6 * k) });
+        // The furnace glows through the hull.
+        stage.quad(&mut fx.pool, 1, &FURNACE, Quad::round(ship - fwd * 10.0, 0.53, 110.0, FLARE, (0.35 + 0.2 * (now * 29.0).sin()) * (0.4 + k)));
+        stage.warp.lens(Kind::Lens, nose, 90.0 + 170.0 * k, -30.0 * k, 0.0);
+        stage.warp.grade(Vec3::new(1.25, 0.62, 0.35), 0.45 * k, 0.6 * k);
+        stage.shake(0.45 * k * k);
+        // Everything that glows is sucked into the muzzle.
+        fx.emit += dt * 170.0;
+        while fx.emit >= 1.0 {
+            fx.emit -= 1.0;
+            fx.n = fx.n.wrapping_add(1);
+            let r = |k: u32| hypers::h01(fx.n, k);
+            let dir = Vec2::from_angle(r(1) * std::f32::consts::TAU);
+            let (far, life) = (90.0 + 200.0 * r(2), 0.28 + 0.2 * r(3));
+            stage.ember(nose + dir * far, (-dir * far + dir.perp() * far * 0.35) / life, Ember {
+                life,
+                size0: 4.0 + 6.0 * r(4),
+                size1: 2.0,
+                col0: rgba(FURNACE.edge, 0.2),
+                col1: rgba(FURNACE.core * 1.6, 1.0),
+                damp: 0.0,
+                stretch: 0.02,
+                z: 0.54,
+                ..default()
+            });
+        }
+        fx.smashed = 0;
+        stage.sweep(&mut fx.pool);
+        return;
+    }
+    let shot = stage.state.drg_vel.normalize_or(fwd);
+    let ball = stage.place(stage.state.drg_pos + stage.state.drg_vel * stage.frac());
+    if phase == UltimatePhase::DruugeBarrage {
+        if fx.cues.first(key, 2) {
+            sound(&mut stage, "ultimate/kzedr_cannon.wav");
+            sound(&mut stage, "ships/druma/sounds/wave_a01.wav");
+            stage.warp.shock(nose, 560.0, 0.7, 44.0);
+            stage.warp.flash(0.5);
+            stage.burst(nose, 130, 820.0, &FURNACE, 21);
+            stage.light(nose, FURNACE.core, 900.0, 3.6, 0.35);
+            stage.shake(1.0);
+        }
+        let end = ((DRUUGE_SPIN_S - t) / 0.3).clamp(0.0, 1.0);
+        let muzzle = (1.0 - t / 0.45).max(0.0);
+        if muzzle > 0.0 {
+            stage.quad(&mut fx.pool, 0, &FURNACE, Quad::round(nose, 0.55, 300.0 * muzzle + 60.0, FLARE, 2.0 * muzzle));
+        }
+        // The shell: a white-hot heart in a halo, a long flaming tail, and
+        // space itself bent round it.
+        let throb = 1.0 + 0.08 * (now * 43.0).sin();
+        let tail = (560.0_f32).min(60.0 + SPEED * t);
+        stage.quad(&mut fx.pool, 2, &FURNACE, Quad {
+            ..Quad::between(ball + shot * SHELL_R * 1.4, ball - shot * tail, 0.58, SHELL_R * 3.4, COMET, 1.25 * end)
+        });
+        stage.quad(&mut fx.pool, 3, &FURNACE, Quad { rot: now * 5.0, ..Quad::round(ball, 0.6, SHELL_R * 5.4 * throb, FLARE, 1.7 * end) });
+        stage.warp.lens(Kind::Lens, ball, 260.0, 28.0 * end, 0.0);
+        stage.warp.lens(Kind::Swirl, ball, 230.0, 0.9 * end, 0.0);
+        for i in 1..4 {
+            stage.warp.lens(Kind::Haze, ball - shot * 130.0 * i as f32, 110.0, 3.4 * end, 0.0);
+        }
+        stage.light(ball, FURNACE.mid, 420.0, 1.1 * end, 0.05);
+        stage.warp.grade(Vec3::new(1.2, 0.75, 0.5), 0.25 * end, 0.35 * end);
+        stage.shake(0.35 * end);
+        if stage.state.drg_smashed > fx.smashed {
+            stage.warp.shock(ball, 480.0, 0.6, 40.0);
+            stage.burst(ball, 120, 760.0, &FURNACE, 40 + fx.smashed);
+            stage.light(ball, FURNACE.core, 700.0, 3.2, 0.3);
+            stage.shake(0.95);
+            sound(&mut stage, "ultimate/shosc_shatter.wav");
+        }
+        fx.smashed = stage.state.drg_smashed;
+        fx.emit += dt * 150.0 * end;
+        while fx.emit >= 1.0 {
+            fx.emit -= 1.0;
+            fx.n = fx.n.wrapping_add(1);
+            let r = |k: u32| hypers::h01(fx.n, k);
+            let side = shot.perp() * (r(1) - 0.5) * 2.0;
+            let big = r(2) < 0.4;
+            let c = FURNACE.mid.lerp(FURNACE.core, 0.5 * r(3));
+            stage.ember(ball + side * SHELL_R * 0.8 - shot * 90.0 * r(4), shot * SPEED * 0.12 * r(5) + side * (50.0 + 190.0 * r(6)), Ember {
+                life: 0.4 + 0.8 * r(7),
+                size0: if big { 34.0 + 22.0 * r(8) } else { 6.0 + 7.0 * r(8) },
+                size1: 2.0,
+                col0: rgba(c * if big { 0.5 } else { 1.4 }, if big { 0.5 } else { 1.0 }),
+                col1: rgba(FURNACE.edge * 0.6, 0.0),
+                damp: 1.5,
+                stretch: if big { 0.0 } else { 0.014 },
+                z: 0.45,
+                ..default()
+            });
+        }
+    }
+    stage.sweep(&mut fx.pool);
 }

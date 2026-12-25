@@ -1,193 +1,303 @@
-//! Supox hyper combo: Bloom.
+//! Supox hyper combo: Strangler Bloom.
 //!
-//! The Blade bursts into six translucent green afterimage copies that
-//! strafe outward along petal curves to a ring 140 out round it. The ring
-//! follows the Blade (the pilot keeps flying) and every 0.5 s for 3 s all
-//! six copies fire the Supox primary at the opponent at once; then they
-//! collapse back into the ship.
+//!   bloom    0.5 s  a huge flower of light opens round the Blade.
+//!   strangle 4.0 s  six thorned vines whip out of its petals and hunt the
+//!                   nearest enemy, up to 640 away. One that reaches it holds
+//!                   on: it drags the ship toward the flower and drinks a
+//!                   crew every 0.625 s (22 at most in all). The pilot flies on.
+//!   wither   0.5 s  the vines whip back and the flower blows away.
 //!
-//! The copies are render-only (they can't be hit); their shots are real
-//! projectiles (the canon Supox shot: velocity 120, range 15, damage 1),
-//! spawned in the sim at the copies' ring positions (as sensors, so the
-//! stream doesn't shove the target out of range), which are worked out
-//! from the Blade's pose and the phase timer.
-
-use avian2d::prelude::*;
-use bevy::prelude::*;
-
-use super::{render_phase_t, render_pos, AsteroidGhost, UltRenderClock, UltimatePhase, UltimateState, UltimateVariant};
-use crate::ship::{Ship, SC2_RANGE_SCALE, SC2_VEL_SCALE};
+//! Counterplay: outrun them (they are slower than a fast ship in a straight
+//! line and snap beyond their reach), or shoot them: any enemy shot that
+//! meets a vine cuts it for good.
+//!
+//! Sim: `tick`; the vines are plain state (`UltimateState::sup_vines`).
+//! Everything else is drawing.
+use super::stage::*;
+use super::warp::Kind;
+use super::*;
+use crate::fxlab::Ember;
+use crate::ship::{hostile, Projectile};
 
 pub(super) const SUP_BLOOM_S: f32 = 0.5;
-pub(super) const SUP_VOLLEY_S: f32 = 3.0;
-pub(super) const SUP_COLLAPSE_S: f32 = 0.35;
-const COPIES: usize = 6;
-const RING_R: f32 = 140.0;
-/// Sideways bulge of the petal path on the way out / back (wu).
-const PETAL: f32 = 55.0;
-/// A volley every 32 ticks (0.5 s): 6 volleys, 36 shots at most.
-const VOLLEY_TICKS: u32 = 32;
-const SHOT_SPEED: f32 = 120.0 * SC2_VEL_SCALE;
-const SHOT_LIFE: f32 = (15.0 * SC2_RANGE_SCALE) / SHOT_SPEED;
-const SHOT_DAMAGE: i32 = 1;
+pub(super) const SUP_VOLLEY_S: f32 = 4.0;
+pub(super) const SUP_COLLAPSE_S: f32 = 0.5;
+pub const VINES: usize = 6;
+const REACH: f32 = 640.0;
+const SPEED: f32 = 480.0;
+const TURN: f32 = 4.5;
+const GRAB_R: f32 = 34.0;
+const CUT_R: f32 = 24.0;
+/// A held vine drinks a crew this often; all together at most this many.
+const DRINK_TICKS: u32 = 40;
+const DRINK_MAX: i32 = 22;
+/// Per vine: how much of its speed the enemy loses a second, and the pull.
+const DRAG: f32 = 0.28;
+const PULL: f32 = 45.0;
+/// Vines sprout one after another.
+const SPROUT_TICKS: u32 = 5;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum Grip {
+    #[default]
+    Seeking,
+    Holding(Entity),
+    Cut,
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Vine {
+    /// Where the tip is from the Blade, and which way it grows.
+    pub tip: Vec2,
+    pub dir: f32,
+    pub grip: Grip,
+}
 
 pub(super) fn build(app: &mut App) {
     app.add_systems(
         FixedUpdate,
-        tick_volleys.run_if(crate::netcode::role_is_authoritative).run_if(in_state(crate::AppState::InMatch)),
+        tick.after(crate::ship::apply_player_input)
+            .run_if(crate::netcode::role_is_authoritative)
+            .run_if(in_state(crate::AppState::InMatch)),
     )
-    .add_systems(Update, draw_copies.after(super::sync_ultimate_fx));
+    .add_systems(Update, draw.after(super::sync_ultimate_fx));
 }
 
-/// Copy `k`'s offset from the Blade at time `t` into `phase`, given the
-/// Blade's heading `h`. Petal curve: out along its spoke with a sideways
-/// bulge, hold the ring, then back the other way round.
-fn copy_offset(phase: UltimatePhase, t: f32, h: f32, k: usize) -> Option<Vec2> {
-    let a = h + std::f32::consts::FRAC_PI_2 + k as f32 * std::f32::consts::TAU / COPIES as f32;
-    let spoke = Vec2::from_angle(a);
-    let side = spoke.perp();
-    let (u, sign) = match phase {
-        UltimatePhase::SupBloom => ((t / SUP_BLOOM_S).clamp(0.0, 1.0), 1.0),
-        UltimatePhase::SupVolley => (1.0, 0.0),
-        UltimatePhase::SupCollapse => (1.0 - (t / SUP_COLLAPSE_S).clamp(0.0, 1.0), -1.0),
-        _ => return None,
-    };
-    let e = 1.0 - (1.0 - u).powi(2);
-    Some(spoke * RING_R * e + side * PETAL * sign * (u * std::f32::consts::PI).sin())
+/// How far `p` is from the straight line 0..`tip`.
+fn off_line(p: Vec2, tip: Vec2) -> f32 {
+    let k = (p.dot(tip) / tip.length_squared().max(1.0)).clamp(0.0, 1.0);
+    p.distance(tip * k)
 }
 
-fn active(state: &UltimateState) -> bool {
-    state.variant == UltimateVariant::Supox
-        && matches!(state.phase, UltimatePhase::SupBloom | UltimatePhase::SupVolley | UltimatePhase::SupCollapse)
-}
-
-fn wrap_pos(p: Vec2) -> Vec2 {
-    let h = crate::physics::arena_half();
-    let wrap = |v: f32| (v + h).rem_euclid(2.0 * h) - h;
-    Vec2::new(wrap(p.x), wrap(p.y))
-}
-
-/// Synchronised volleys from the six copies at the nearest opponent.
-fn tick_volleys(
+fn tick(
     mut state: ResMut<UltimateState>,
     mut commands: Commands,
-    assets: Res<AssetServer>,
-    ships: Query<(Entity, &Ship, &Position, &Rotation, &LinearVelocity)>,
+    mut ships: Query<(Entity, &Ship, &Position, &Rotation, &mut LinearVelocity)>,
+    shots: Query<(Entity, &Position, &Projectile), Without<Ship>>,
+    shields: Query<&crate::ship::ShieldActive>,
+    mut crews: Query<&mut crate::ship::Crew>,
 ) {
-    if state.variant != UltimateVariant::Supox || state.phase != UltimatePhase::SupVolley || state.phase_ticks % VOLLEY_TICKS != 0 {
+    if state.variant != UltimateVariant::Supox || state.phase != UltimatePhase::SupVolley {
         return;
     }
     let Some(p1) = state.player_entity else { return };
-    let Ok((_, me, pos, rot, vel)) = ships.get(p1) else { return };
-    let (slot, at, h, v) = (me.player_slot, pos.0, rot.sin.atan2(rot.cos), vel.0);
-    let target = ships
-        .iter()
-        .filter(|(e, s, ..)| *e != p1 && crate::ship::hostile(s.player_slot, slot))
-        .map(|(_, s, p, ..)| (crate::physics::min_image(p.0 - at), s.player_slot, crate::rng::ship_key(s.player_slot, p.0)))
-        .min_by(|a, b| a.0.length_squared().total_cmp(&b.0.length_squared()).then(a.1.cmp(&b.1)).then(a.2.cmp(&b.2)))
-        .map(|t| t.0);
-    for k in 0..COPIES {
-        let Some(off) = copy_offset(state.phase, state.phase_timer_s, h, k) else { continue };
-        let from = at + off;
-        let dir = match target {
-            Some(d) => (d - off).normalize_or(Vec2::new(-h.sin(), h.cos())),
-            None => Vec2::new(-h.sin(), h.cos()),
-        };
-        let muzzle = wrap_pos(from + dir * 24.0);
-        commands.spawn((
-            crate::ship::Projectile { owner: p1, damage: SHOT_DAMAGE, lifetime: SHOT_LIFE },
-            Sprite {
-                image: assets.load("ships/supbl/sprites/shot_a01.png"),
-                custom_size: Some(Vec2::splat(6.0)),
-                ..default()
-            },
-            Transform::from_translation(muzzle.extend(0.5)),
-            RigidBody::Dynamic,
-            Collider::circle(3.0),
-            // A sensor, unlike the normal shot: 24 hits a second of
-            // physical impacts would shove the target out of range.
-            Sensor,
-            Mass(0.5),
-            Position(muzzle),
-            Rotation::radians((-dir.x).atan2(dir.y)),
-            LinearVelocity(v + dir * SHOT_SPEED),
-            AngularVelocity::ZERO,
-            LinearDamping(0.0),
-            AngularDamping(0.0),
-            CollisionEventsEnabled,
-        ));
+    let Ok((_, me, pos, rot, _)) = ships.get(p1) else { return };
+    let (slot, at) = (me.player_slot, pos.0);
+    let now = state.phase_ticks;
+    if now == 0 {
+        let h = rot.sin.atan2(rot.cos);
+        state.sup_drunk = 0;
+        for (k, v) in state.sup_vines.iter_mut().enumerate() {
+            let dir = h + (k as f32 + 0.5) * std::f32::consts::TAU / VINES as f32;
+            *v = Vine { tip: Vec2::from_angle(dir) * 40.0, dir, grip: Grip::Seeking };
+        }
     }
-    state.sup_volleys += 1;
+    let prey = nearest_enemy(ships.iter().map(|(_, s, p, ..)| (s, p, false)), slot, at);
+    for k in 0..VINES {
+        let mut v = state.sup_vines[k];
+        if now < k as u32 * SPROUT_TICKS {
+            continue;
+        }
+        if let Grip::Holding(e) = v.grip {
+            match ships.get(e) {
+                Ok((_, _, p, ..)) if crate::physics::min_image(p.0 - at).length() < REACH + 110.0 => {
+                    v.tip = crate::physics::min_image(p.0 - at);
+                    v.dir = v.tip.to_angle();
+                }
+                Ok(_) => v.grip = Grip::Cut,
+                Err(_) => v.grip = Grip::Seeking,
+            }
+        }
+        if v.grip == Grip::Seeking {
+            if let Some(d) = prey {
+                let way = d - v.tip;
+                v.dir += Vec2::from_angle(v.dir).angle_to(way).clamp(-TURN * DT, TURN * DT);
+            }
+            v.tip = (v.tip + Vec2::from_angle(v.dir) * SPEED * DT).clamp_length_max(REACH);
+            // The enemy whose hull it touches (ties by slot).
+            let caught = ships
+                .iter()
+                .filter(|(e, s, p, ..)| {
+                    *e != p1 && hostile(s.player_slot, slot) && crate::physics::min_image(p.0 - at).distance(v.tip) < GRAB_R
+                })
+                .min_by_key(|(_, s, p, ..)| (s.player_slot, crate::rng::ship_key(s.player_slot, p.0)));
+            if let Some((e, ..)) = caught {
+                v.grip = Grip::Holding(e);
+            }
+        }
+        state.sup_vines[k] = v;
+    }
+    // Enemy shots cut what they meet, one vine a shot.
+    let mut blades: Vec<(u64, Entity, Vec2)> = shots
+        .iter()
+        .filter(|(_, _, shot)| shot.owner != p1 && ships.get(shot.owner).is_ok_and(|(_, o, ..)| hostile(o.player_slot, slot)))
+        .map(|(e, p, _)| (crate::rng::pos_key(p.0), e, crate::physics::min_image(p.0 - at)))
+        .filter(|(_, _, d)| d.length() > 60.0 && d.length() < REACH + 60.0)
+        .collect();
+    blades.sort_by_key(|b| b.0);
+    for (_, e, d) in blades {
+        // Not at the muzzle: a held ship has to aim at the vines.
+        let hit = state.sup_vines.iter().position(|v| {
+            v.grip != Grip::Cut && v.tip.length() > 60.0 && d.distance(v.tip) > 45.0 && off_line(d, v.tip) < CUT_R
+        });
+        if let Some(k) = hit {
+            state.sup_vines[k].grip = Grip::Cut;
+            if let Ok(mut ec) = commands.get_entity(e) {
+                ec.sim_despawn();
+            }
+        }
+    }
+    for k in 0..VINES {
+        let Grip::Holding(e) = state.sup_vines[k].grip else { continue };
+        if let Ok((.., mut vel)) = ships.get_mut(e) {
+            let home = -state.sup_vines[k].tip.normalize_or_zero();
+            vel.0 = vel.0 * (1.0 - DRAG * DT) + home * PULL * DT;
+        }
+        if (now + k as u32 * 7) % DRINK_TICKS == 0 && state.sup_drunk < DRINK_MAX {
+            state.sup_drunk += 1;
+            let dmg = shields.get(e).map_or(1.0, |s| s.damage_factor).round() as i32;
+            if let Ok(mut c) = crews.get_mut(e) {
+                c.current = (c.current - dmg.max(0)).max(0);
+            }
+        }
+    }
 }
 
-/// The copies: translucent green Blades on their petals, each with a
-/// fading green afterimage trail, facing the way the Blade faces. A volley
-/// report is played per volley.
-#[derive(Component)]
-struct SupCopy;
+const FLOWER: Look = Look {
+    core: Vec3::new(1.0, 0.9, 0.5),
+    mid: Vec3::new(1.0, 0.26, 0.62),
+    edge: Vec3::new(0.55, 0.16, 0.95),
+};
+const LEAF: Look = Look {
+    core: Vec3::new(0.85, 1.0, 0.6),
+    mid: Vec3::new(1.0, 0.4, 0.65),
+    edge: Vec3::new(0.12, 0.8, 0.28),
+};
 
-#[allow(clippy::too_many_arguments, clippy::type_complexity)]
-fn draw_copies(
-    state: Res<UltimateState>,
-    clock: Res<UltRenderClock>,
-    mut commands: Commands,
-    assets: Res<AssetServer>,
-    mut copies: Local<Vec<Entity>>,
-    mut volleys: Local<(Option<(Entity, u64)>, u32)>,
-    ships: Query<(&Position, &Rotation, &crate::ship::ShipFrames, &Sprite, &Transform), (With<Ship>, Without<SupCopy>)>,
-    camera: Query<&Transform, (With<crate::starfield::PrimaryCamera>, Without<SupCopy>, Without<Ship>)>,
-    mut drawn: Query<(&mut Sprite, &mut Transform, &mut Visibility), (With<SupCopy>, Without<Ship>)>,
-) {
-    let Some(p1) = state.player_entity.filter(|_| active(&state)) else {
-        for e in copies.drain(..) {
-            commands.entity(e).try_despawn();
-        }
+#[derive(Default)]
+struct Fx {
+    pool: Pool,
+    cues: Cues,
+    /// How each vine was last seen, for its snap and its grab.
+    was: [Grip; VINES],
+    emit: f32,
+    n: u32,
+}
+
+fn draw(mut stage: Stage, mut fx: Local<Fx>, assets: Res<AssetServer>, ships: Query<&Position, With<Ship>>) {
+    let fx = &mut *fx;
+    let phase = stage.state.phase;
+    let on = matches!(phase, UltimatePhase::SupBloom | UltimatePhase::SupVolley | UltimatePhase::SupCollapse);
+    let pos = stage.state.player_entity.filter(|_| on).and_then(|e| ships.get(e).ok()).map(|p| p.0);
+    let (Some(key), Some(pos)) = (stage.state.key(), pos) else {
+        fx.was = Default::default();
+        stage.sweep(&mut fx.pool);
         return;
     };
-    let Ok((pos, rot, frames, ship_sprite, ship_xf)) = ships.get(p1) else { return };
-    if frames.frames.is_empty() {
-        return;
+    let at = stage.place(pos);
+    let (t, now, dt) = (stage.t(), stage.now(), stage.dt());
+    let (open, there) = match phase {
+        UltimatePhase::SupBloom => {
+            let k = (t / SUP_BLOOM_S).clamp(0.0, 1.0);
+            (1.0 - (1.0 - k).powi(3), 1.0)
+        }
+        UltimatePhase::SupVolley => (1.0, 1.0),
+        _ => {
+            let k = (t / SUP_COLLAPSE_S).clamp(0.0, 1.0);
+            (1.0 + 0.5 * k, 1.0 - k)
+        }
+    };
+    if fx.cues.first(key, 1) {
+        stage.warp.shock(at, 380.0, 0.7, 24.0);
+        stage.burst(at, 60, 380.0, &FLOWER, 11);
+        stage.light(at, FLOWER.mid, 460.0, 2.0, 0.3);
     }
-    if volleys.0 != state.key() {
-        *volleys = (state.key(), 0);
+    if phase == UltimatePhase::SupCollapse && fx.cues.first(key, 2) {
+        stage.warp.shock(at, 420.0, 0.6, 22.0);
+        stage.burst(at, 120, 520.0, &FLOWER, 12);
     }
-    if state.sup_volleys > volleys.1 {
-        volleys.1 = state.sup_volleys;
-        commands.spawn((AudioPlayer::<AudioSource>(assets.load("ships/supbl/sounds/wave_a01.wav")), PlaybackSettings::DESPAWN));
+    let size = 400.0 * open * (1.0 + 0.025 * (now * 5.0).sin());
+    stage.quad(&mut fx.pool, 0, &FLOWER, Quad {
+        rot: now * 0.22,
+        p: Vec2::new(open.min(1.0), there),
+        ..Quad::round(at, 0.12, size, BLOOM, 0.85 * there)
+    });
+    stage.warp.grade(Vec3::new(1.0, 0.72, 1.05), 0.22 * there * open.min(1.0), 0.3 * there);
+    if phase != UltimatePhase::SupBloom {
+        let vines = stage.state.sup_vines;
+        let ticks = stage.state.phase_ticks;
+        let mut held: Vec<(Entity, u32)> = Vec::new();
+        for (k, v) in vines.iter().enumerate() {
+            let tip = v.tip * there;
+            let sprouted = phase == UltimatePhase::SupCollapse || ticks >= k as u32 * SPROUT_TICKS;
+            if v.grip != fx.was[k] {
+                match v.grip {
+                    Grip::Cut => {
+                        for i in 0..7 {
+                            stage.burst(at + v.tip * (0.2 + 0.12 * i as f32), 7, 260.0, &LEAF, (k * 9 + i) as u32);
+                        }
+                    }
+                    Grip::Holding(_) => {
+                        stage.warp.shock(at + v.tip, 150.0, 0.35, 16.0);
+                        stage.burst(at + v.tip, 18, 260.0, &FLOWER, k as u32 + 60);
+                        stage.shake(0.3);
+                        if fx.cues.first(key, 10 + k as u32) {
+                            stage.commands.spawn((AudioPlayer::<AudioSource>(assets.load("ultimate/ilwav_snap.wav")), PlaybackSettings::DESPAWN));
+                        }
+                    }
+                    Grip::Seeking => {}
+                }
+                fx.was[k] = v.grip;
+            }
+            if v.grip == Grip::Cut || !sprouted || tip.length() < 20.0 {
+                continue;
+            }
+            let holding = matches!(v.grip, Grip::Holding(_));
+            if let Grip::Holding(e) = v.grip {
+                match held.iter_mut().find(|h| h.0 == e) {
+                    Some(h) => h.1 += 1,
+                    None => held.push((e, 1)),
+                }
+            }
+            stage.quad(&mut fx.pool, 1 + k as u32, &LEAF, Quad {
+                seed: k as f32 * 2.7 + 1.0,
+                p: Vec2::new(holding as u8 as f32, 0.0),
+                ..Quad::between(at, at + tip, 0.47 + k as f32 * 0.002, 130.0, VINE, 1.0)
+            });
+        }
+        // Flowers open on whoever they hold.
+        for (e, n) in held {
+            let Ok(p) = ships.get(e) else { continue };
+            let k = n as f32 / VINES as f32;
+            let on = stage.place(p.0);
+            stage.quad(&mut fx.pool, 50 + e.index_u32(), &FLOWER, Quad {
+                rot: -now * 0.7,
+                seed: 4.0,
+                p: Vec2::new(1.0, there),
+                ..Quad::round(on, 0.56, 60.0 + 90.0 * k, BLOOM, (0.45 + 0.35 * k) * there)
+            });
+            stage.warp.lens(Kind::Haze, on, 90.0, 1.6 * k, 0.0);
+        }
     }
-    let focus = camera.single().ok().map(|c| c.translation.truncate());
-    let at = render_pos(pos.0, focus);
-    let h = rot.sin.atan2(rot.cos);
-    let t = render_phase_t(&state, &clock);
-    while copies.len() < COPIES {
-        copies.push(commands.spawn((SupCopy, Sprite::default(), Transform::default(), Visibility::Hidden)).id());
+    // Petals and pollen drifting off.
+    fx.emit += dt * 46.0 * there;
+    while fx.emit >= 1.0 {
+        fx.emit -= 1.0;
+        fx.n = fx.n.wrapping_add(1);
+        let r = |k: u32| hypers::h01(fx.n, k);
+        let dir = Vec2::from_angle(r(1) * std::f32::consts::TAU);
+        let c = if r(2) < 0.4 { FLOWER.core } else { FLOWER.mid } * (0.7 + 0.6 * r(3));
+        stage.ember(at + dir * size * 0.42 * r(4), dir * (30.0 + 70.0 * r(5)) + dir.perp() * 40.0, Ember {
+            life: 0.7 + 0.9 * r(6),
+            size0: 5.0 + 8.0 * r(7),
+            size1: 2.0,
+            col0: rgba(c, 0.9),
+            col1: rgba(FLOWER.edge, 0.0),
+            damp: 0.7,
+            stretch: 0.01,
+            z: 0.13,
+            ..default()
+        });
     }
-    use std::f32::consts::{PI, TAU};
-    let n = frames.frames.len();
-    let nf = n as f32;
-    let idx = (((-h) / TAU * nf).rem_euclid(nf).round() as usize) % n;
-    let mut residual = h + idx as f32 * TAU / nf;
-    if residual > PI {
-        residual -= TAU;
-    } else if residual < -PI {
-        residual += TAU;
-    }
-    let green = Color::srgba(0.45, 1.0, 0.55, 0.55);
-    for (k, &e) in copies.iter().enumerate() {
-        let Some(off) = copy_offset(state.phase, t, h, k) else { continue };
-        let Ok((mut s, mut xf, mut vis)) = drawn.get_mut(e) else { continue };
-        *vis = Visibility::Visible;
-        s.image = frames.frames[idx].clone();
-        s.custom_size = ship_sprite.custom_size;
-        s.color = green;
-        xf.translation = (at + off).extend(0.48);
-        xf.rotation = Quat::from_rotation_z(residual);
-        xf.scale = ship_xf.scale;
-        let ghost = Color::srgba(0.3, 1.0, 0.45, 0.3);
-        commands.spawn((
-            AsteroidGhost { remaining_s: 0.22, total_s: 0.22, base_color: ghost },
-            Sprite { image: frames.frames[idx].clone(), color: ghost, custom_size: ship_sprite.custom_size, ..default() },
-            Transform { translation: (at + off).extend(0.47), rotation: Quat::from_rotation_z(residual), scale: ship_xf.scale },
-        ));
-    }
+    stage.sweep(&mut fx.pool);
 }
