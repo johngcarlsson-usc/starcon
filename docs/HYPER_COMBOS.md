@@ -70,7 +70,7 @@ aspect, seed, flash)`. Styles:
 
 | Style | Look | Used by |
 |---|---|---|
-| 0 | fusion flame column: white-hot core, churning orange body, flame tongues, heat shimmer | Kzer-Za column; flame tubes of the Ilwrath web and Thraddash ring |
+| 0 | fusion flame column: white-hot core, churning orange body, flame tongues, heat shimmer | Kzer-Za column; flame tubes of the Ilwrath web |
 | 1 | antimatter beam: cyan core, twin helix, energy rings | Umgah (beam variant) |
 | 2 | radial flare / muzzle bloom, any colours | almost every combo (flares, halos, blasts) |
 | 3 | targeting line with racing dashes | Kohr-Ah blade locks |
@@ -82,7 +82,8 @@ aspect, seed, flash)`. Styles:
 | 9 | forking lightning bolt | (unused) |
 | 10 | five-pointed star drawn in one stroke, with a shield rim | Yehat |
 | 11 | crystal cluster that grows and cracks | Chenjesu |
-| 12 | phoenix with beating wings | Pkunk |
+| 12 | phoenix: a loose bird of flame, wings rolling | Pkunk |
+| 13 | ring-shaped wall of fire, drawn in one lap | Thraddash |
 
 ### Hyper meter (open battle)
 
@@ -170,13 +171,13 @@ Other materials in `ultimate.rs`: `PortraitMaterial`, `GlowMaterial` (`lightspee
 | Zoq-Fot-Pik Stinger (`zfpst`) | Frog's tongue | Tongue (600 reach) grabs an enemy, swallows it (7 damage) and spits it at the planet | `zfp.rs` | Stay beyond the tongue's reach |
 | Ilwrath Avenger (`ilwav`) | Web of Torment | Six cloaked blink-jumps lay a burning web round the enemy, which then tightens | `ilwrath.rs` | Break out between the strands before it closes |
 | Supox Blade (`supbl`) | Bloom | Six afterimage copies strafe out to a ring and fire synchronised volleys for 3 s | `supox.rs` | Dodge the volleys |
-| Utwig Jugger (`utwju`) | Ultron Discharge | A giant shield absorbs all shots for 2.5 s, then a beam scaled by what it soaked up (10 to 30 damage) | `utwig.rs` | Don't feed the shield; dodge the beam |
+| Utwig Jugger (`utwju`) | Ultron Discharge | A giant shield absorbs all shots for 1.2 s while the ship swings onto the enemy, then a sweeping beam scaled by what it soaked up (10 to 30 damage) | `utwig.rs` | Don't feed the shield; get in close and outrun the sweep |
 | Syreen Penetrator (`syrpe`) | Mass Hysteria | A 700-wide pink wave lures up to 8 enemy crew out; they orbit an eclipsed sun and are hurled back as homing kamikazes when the corona erupts | `syreen.rs`, `syreen/eclipse.rs` | Stay out of the wave; dodge the pods |
 | VUX Intruder (`vuxin`) | The Great Infestation | A giant limpet chases the enemy for up to 2.5 s; on contact limpets cover the hull, gnawing crew and slowing it | `vux.rs` | Out-run or out-turn the giant limpet |
 | Melnorme Trader (`meltr`) | Cosmic Billiards | A rainbow ball ricochets off the planet, asteroids, the table edges and the enemy for 5 s, 3 damage a hit | `melnorme.rs` | Dodge the ball |
 | Androsynth Guardian (`andgu`) | Chain Reaction | A 14-bubble acid cloud round the enemy, then the comet form pinballs through it, each bubble exploding | `androsynth.rs` | Get clear of the bubble cloud |
 | Mycon Podship (`mycpo`) | Volcanic World | A spore turns the planet volcanic; it erupts about 37 lava blobs at the enemy | `mycon.rs` | Dodge the blobs; use asteroids as cover |
-| Thraddash Torch (`thrto`) | Ring of Fire | Races a ring of fire round the enemy, then the ring shrinks shut | `thraddash.rs` | Break out through the flames before it closes |
+| Thraddash Torch (`thrto`) | Ring of Fire | Races a ring of fire round the enemy, then the ring shrinks shut after it and ends in a firestorm | `thraddash.rs` | Break out through the flames before it closes |
 | Alary Battle Cruiser (`alabc`) | Double size | Permanently doubles its size and collider (once per ship) | `ultimate.rs` | A bigger target |
 | Tau Archon (`tauar`) | Ice Age | A sweeping beam traps a ship in ice before an eight-crew burst | `tauar.rs` | Dodge the beam or hold Fire for 40 ticks |
 | Tau Dagger (`tauda`) | Iaijutsu | Dagger stops and marks a fixed line through the closest visible enemy. After 72 ticks the arena image splits for 44 ticks. The cut deals 12 damage once to enemies within 26 units of the line. | `tauda.rs` | Thrust sideways beyond either red boundary before impact. |

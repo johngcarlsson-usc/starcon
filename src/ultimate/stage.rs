@@ -39,6 +39,7 @@ pub(super) const COMET: f32 = 6.0;
 pub(super) const STAR: f32 = 10.0;
 pub(super) const CRYSTAL: f32 = 11.0;
 pub(super) const BIRD: f32 = 12.0;
+pub(super) const FIREWALL: f32 = 13.0;
 
 /// One quad to draw this frame.
 pub(super) struct Quad {

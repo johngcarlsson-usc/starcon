@@ -1,12 +1,13 @@
 //! Utwig hyper combo: Ultron Discharge.
 //!
 //! The Jugger raises an enormous glowing version of its absorbing shield
-//! for 2.5 s. Every enemy shot that reaches it is swallowed — no damage —
+//! for 1.2 s, swinging its nose onto the nearest enemy meanwhile. Every enemy shot that reaches it is swallowed — no damage —
 //! and charges the shield (it brightens and crackles; like the normal
 //! shield, each hit also tops up the battery). Then it lets go a massive
 //! forward beam whose width and damage scale with what it soaked up: 10
-//! damage in all with nothing absorbed, rising to 30 at 24+ points of
-//! absorbed damage, and 26 → 92 wide.
+//! damage in all with nothing absorbed, rising to 30 at 12+ points of
+//! absorbed damage, and 26 → 92 to either side. The beam sweeps after the
+//! enemy at 0.7 rad/s, which a fast ship close by outruns.
 //!
 //! Sim (rolled back): the absorbed total is `UltimateState::utw_absorbed`;
 //! shots are absorbed by distance (anything inside the shield radius is
@@ -23,13 +24,16 @@ use crate::fxlab::{spawn_ember, Ember, FxKit};
 use crate::rollback::SimDespawnExt;
 use crate::ship::Ship;
 
-pub(super) const UTW_SHIELD_S: f32 = 2.5;
+pub(super) const UTW_SHIELD_S: f32 = 1.2;
 pub(super) const UTW_BEAM_S: f32 = 1.2;
 const SHIELD_R: f32 = 110.0;
 const BEAM_LEN: f32 = 1100.0;
 const NOSE: f32 = 30.0;
 /// Absorbed damage at which the beam is at full strength.
-const FULL_CHARGE: i32 = 24;
+const FULL_CHARGE: i32 = 12;
+/// How fast the Jugger swings onto the enemy (rad/s): shield up, then firing.
+const SWING: f32 = 3.2;
+const SWEEP: f32 = 0.7;
 const BASE_DAMAGE: f32 = 10.0;
 const MAX_DAMAGE: f32 = 30.0;
 const HALF_W_MIN: f32 = 26.0;
@@ -60,7 +64,7 @@ fn half_width(state: &UltimateState) -> f32 {
 fn tick_utwig(
     mut state: ResMut<UltimateState>,
     mut commands: Commands,
-    ships: Query<(Entity, &Ship, &Position, &Rotation)>,
+    mut ships: Query<(Entity, &Ship, &Position, &mut Rotation)>,
     projectiles: Query<(Entity, &Position, &crate::ship::Projectile), Without<Ship>>,
     mut batteries: Query<&mut crate::ship::Battery>,
     shields: Query<&crate::ship::ShieldActive>,
@@ -71,7 +75,20 @@ fn tick_utwig(
     }
     let Some(p1) = state.player_entity else { return };
     let Ok((_, me, pos, rot)) = ships.get(p1) else { return };
-    let (slot, at, fwd) = (me.player_slot, pos.0, Vec2::new(-rot.sin, rot.cos));
+    let (slot, at, mut fwd) = (me.player_slot, pos.0, Vec2::new(-rot.sin, rot.cos));
+    let rate = match state.phase {
+        UltimatePhase::UtwShield => SWING,
+        UltimatePhase::UtwBeam => SWEEP,
+        _ => return,
+    };
+    // This hull turns far too slowly to aim by hand: it swings by itself.
+    if let Some(d) = super::stage::nearest_enemy(ships.iter().map(|(_, s, p, _)| (s, p, false)), slot, at) {
+        let turn = fwd.angle_to(d).clamp(-rate * DT, rate * DT);
+        fwd = Vec2::from_angle(turn).rotate(fwd).normalize_or(fwd);
+        if let Ok((.., mut rot)) = ships.get_mut(p1) {
+            *rot = Rotation::from_sin_cos(-fwd.x, fwd.y);
+        }
+    }
     match state.phase {
         UltimatePhase::UtwShield => {
             if state.phase_ticks == 0 {

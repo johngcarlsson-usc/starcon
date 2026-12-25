@@ -28,6 +28,8 @@
 //            wings unfurled 0..1, params2.w = wing beat phase; params2.y
 //            and params.w = how far wingtips and tail trail behind a turn
 //            (radians).
+//   style 13 wall of fire (Thraddash): a ring, or the part of it burning so
+//            far; see firewall().
 //
 // Output is premultiplied and added to the frame (see fxlab::additive).
 #import bevy_sprite::mesh2d_vertex_output::VertexOutput
@@ -421,38 +423,86 @@ fn phoenix(uv: vec2<f32>) -> vec3<f32> {
     let th = lag * pow(far, 1.25) * (1.0 + 1.1 * rag);
     p = vec2<f32>(cos(th) * p.x + sin(th) * p.y, cos(th) * p.y - sin(th) * p.x);
     p = p + normalize(p + vec2<f32>(0.0001, 0.0)) * rag * min(abs(lag), 1.0) * far * 0.35;
+    // The whole bird boils: the farther from its heart, the looser its shape.
+    let loose = smoothstep(0.08, 0.75, far);
+    let slow = vec2<f32>(
+        fbm(p * 2.3 + vec2<f32>(seed, t * 1.3)),
+        fbm(p * 2.3 + vec2<f32>(19.0 - seed, t * 1.6 + 7.0))) - 0.5;
+    let fast = vec2<f32>(
+        fbm(p * 6.0 + vec2<f32>(seed + 3.0, t * 3.4)),
+        fbm(p * 6.0 + vec2<f32>(31.0 + seed, t * 3.9))) - 0.5;
+    p = p + (slow * 0.44 + fast * 0.20) * loose;
     let q = vec2<f32>(abs(p.x), p.y);
-    // Fire flows back toward the tail.
-    let n = fbm(vec2<f32>(p.x * 5.0 + seed, p.y * 3.5 + t * 3.2));
-    let n2 = fbm(vec2<f32>(p.x * 11.0 - seed, p.y * 7.0 + t * 5.5));
-    // Wing: a swept arc of long feathers.
-    let span = 0.12 + 0.78 * open;
-    let u = clamp(q.x / span, 0.0, 1.0);
-    let top = 0.14 + (0.52 + 0.16 * beat) * sin(u * 2.1) * open - 0.42 * u * u;
-    let finger = 0.5 + 0.5 * cos(u * 34.0 + n * 1.5);
-    let depth = (0.20 + 0.42 * sin(u * 2.6) * open) * (0.62 + 0.38 * finger) * (0.7 + 0.6 * n);
-    let v = (top - q.y) / max(depth, 0.02);
-    let wing = smoothstep(-0.06, 0.05, v) * smoothstep(1.0, 0.25, v) * smoothstep(1.0, 0.9, q.x / span);
-    let lead = exp(-pow(v / 0.13, 2.0)) * smoothstep(1.0, 0.8, q.x / span);
-    // Body, crest and three long streaming tail plumes.
-    let bx = p.x / (0.085 - 0.03 * p.y);
-    let body = exp(-bx * bx) * smoothstep(-0.45, -0.05, p.y) * smoothstep(0.52, 0.36, p.y);
-    var tail = 0.0;
-    for (var i = -1; i <= 1; i = i + 1) {
-        let fi = f32(i);
-        let y = clamp((0.05 - p.y) / 0.98, 0.0, 1.0);
-        let cx = fi * 0.24 * y + sin(y * 6.0 - t * 5.0 + fi) * 0.06 * y;
-        let w = 0.03 + 0.045 * sin(y * 3.14159);
-        tail = tail + exp(-pow((p.x - cx) / w, 2.0)) * step(p.y, 0.05) * smoothstep(1.0, 0.45, y) * (0.5 + 0.8 * n2);
-        let eye = vec2<f32>(p.x - cx, (y - 0.72) * 0.7);
-        tail = tail + exp(-dot(eye, eye) * 700.0) * 0.9;
-    }
-    let hot = wing * (0.35 + 0.9 * n2) + body + tail;
-    let col = b.edge.rgb * (wing * 0.8 + tail * 0.9) * (0.5 + n)
-        + b.mid.rgb * (hot * hot * 0.55 + lead * 0.7)
-        + b.core.rgb * (body * 0.9 + lead * lead * 0.7 + pow(hot * 0.5, 4.0));
+    // Tongues of fire, drawn out along the way they flow: back and outward.
+    let lick = fbm(vec2<f32>(p.x * 7.0 - p.y * 1.5 * sign(p.x) + seed, p.y * 2.4 + t * 3.4));
+    let fine = fbm(vec2<f32>(p.x * 14.0 - seed, p.y * 6.0 + t * 6.0));
+    // Wings: a bright front that rolls out to the tips a little after the
+    // shoulders (each wing in its own time), with flame pouring off behind.
+    let span = 0.15 + 0.80 * open;
+    let u = q.x / span;
+    let roll = sin(b.params2.w - u * 1.9 + sign(p.x) * 0.3);
+    let spine = 0.10 + (0.46 + 0.22 * roll) * sin(min(u, 1.2) * 2.0) * open - 0.36 * u * u;
+    let d = spine - p.y;
+    let trail = 0.10 + 0.30 * open * (1.0 - 0.35 * u);
+    let sheet = select(exp(-d / trail), exp(-pow(d / 0.085, 2.0)), d < 0.0);
+    let fade = smoothstep(1.05, 0.35, u + (lick - 0.5) * 0.5);
+    let wing = smoothstep(0.24, 0.85, sheet * fade * (0.05 + 1.9 * lick));
+    // The front burns hottest, in broken patches.
+    let front = exp(-pow(d / 0.10, 2.0)) * fade * smoothstep(0.25, 0.7, lick + 0.25 * fine);
+    // Heart, head and one streaming tail that splits as it goes.
+    let bx = (p.x + slow.x * 0.10) / (0.10 - 0.05 * p.y);
+    let body = exp(-bx * bx) * smoothstep(-0.5, -0.05, p.y) * smoothstep(0.50, 0.28, p.y);
+    let y = clamp((0.08 - p.y) / 0.98, 0.0, 1.0);
+    let sway = sin(y * 5.0 - t * 4.6) * 0.10 * y;
+    let tw = 0.07 + 0.20 * y;
+    let plume = exp(-pow((p.x - sway) / tw, 2.0)) * step(0.001, y) * smoothstep(1.0, 0.35, y);
+    let tail = smoothstep(0.14, 0.75, plume * (0.25 + 1.5 * lick) * (1.0 - 0.25 * y));
+    let hot = wing * (0.25 + 1.0 * fine) + front * 0.75 + body + tail * (0.4 + 0.6 * fine);
+    let col = b.edge.rgb * (wing + tail) * (0.12 + 0.75 * lick)
+        + b.mid.rgb * hot * hot * 0.75
+        + b.core.rgb * (body * 0.75 + pow(hot * 0.62, 4.0));
+    let r = length(uv - vec2<f32>(0.5)) * 2.0;
+    return (col + b.edge.rgb * exp(-r * r * 6.0) * 0.16) * smoothstep(1.0, 0.8, r);
+}
+
+// A ring of fire, lit anticlockwise from local +X. params2.z = its radius and
+// params.w its thickness, as fractions of half the quad; params2.w = how much
+// of the circle burns.
+fn firewall(uv: vec2<f32>) -> vec3<f32> {
+    let t = b.params.x;
+    let bw = b.params.w;
+    let p = vec2<f32>(uv.x - 0.5, 0.5 - uv.y) * 2.0;
     let r = length(p);
-    return (col + b.edge.rgb * exp(-r * r * 7.0) * 0.18) * smoothstep(1.0, 0.86, r);
+    let dir = p / max(r, 0.001);
+    // Noise in units of the wall's thickness, streaming outward and round.
+    let w = p / bw;
+    let swirl = vec2<f32>(-dir.y, dir.x);
+    let slow = fbm(w * 0.35 - dir * t * 0.9 - swirl * t * 0.5);
+    let lick = fbm(w * 0.85 - dir * t * 2.6 + swirl * slow * 2.0);
+    let fine = fbm(w * 2.2 - dir * t * 4.5);
+    let d = (r - b.params2.z) / bw + (slow - 0.5) * 1.5 + (fine - 0.5) * 0.4;
+    // A sharp inner face; tongues reach outward.
+    let sheet = select(exp(-d / 1.15), exp(-pow(d / 0.5, 2.0)), d < 0.0);
+    let body = smoothstep(0.2, 0.85, sheet * (0.12 + 1.8 * lick));
+    let heart = exp(-pow(d / 0.42, 2.0)) * (0.45 + 0.8 * fine);
+    var lit = 1.0;
+    var fresh = 0.0;
+    if (b.params2.w < 0.999) {
+        let turn = 6.2831853;
+        let a = atan2(p.y, p.x);
+        let ahead = b.params2.w * turn - select(a, a + turn, a < 0.0);
+        lit = smoothstep(0.0, 0.10, ahead);
+        // The end lit first tapers off until the circle joins up.
+        let a0 = select(a, a + turn, a < 0.0);
+        lit = lit * mix(smoothstep(0.0, 0.35, a0), 1.0, pow(b.params2.w, 4.0));
+        fresh = lit * exp(-max(ahead, 0.0) * 1.8);
+    }
+    let hot = body * (0.3 + 0.8 * fine) + heart * (0.8 + 0.5 * fresh);
+    let col = b.edge.rgb * body * (0.2 + 0.8 * lick)
+        + b.mid.rgb * hot * hot * 0.8
+        + b.core.rgb * pow(hot * 0.62, 4.0)
+        + b.edge.rgb * exp(-abs(d) * 0.75) * 0.14;
+    return col * lit * smoothstep(1.0, 0.85, r);
 }
 
 @fragment
@@ -473,6 +523,8 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         col = flare(in.uv);
     } else if (style < 3.5) {
         col = lockline(along, x);
+    } else if (style > 12.5) {
+        col = firewall(in.uv);
     } else if (style > 11.5) {
         col = phoenix(in.uv);
     } else if (style > 10.5) {

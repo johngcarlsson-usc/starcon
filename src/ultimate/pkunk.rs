@@ -21,6 +21,7 @@ struct Fx {
     lags: std::collections::HashMap<Entity, Vec2>,
     emit: f32,
     sweep: f32,
+    peel: f32,
     n: u32,
 }
 
@@ -106,13 +107,34 @@ fn draw(
                 ..default()
             });
         }
+        // Loose flame peels off the wings and tail and stays behind in space.
+        fx.peel += dt * 46.0 * ease;
+        while fx.peel >= 1.0 {
+            fx.peel -= 1.0;
+            fx.n = fx.n.wrapping_add(1);
+            let r = |k: u32| hypers::h01(fx.n, k);
+            let out = (r(1) - 0.5) * 2.0;
+            let arm = Vec2::from_angle(lag.x * out.abs()).rotate(fwd.perp() * out * 92.0 + fwd * (22.0 * (1.0 - out * out) - 50.0 * r(2)));
+            let c = PHOENIX.mid.lerp(PHOENIX.edge, 0.5 * r(3)) * (0.35 + 0.3 * r(4)) * strength;
+            stage.ember(at + arm, -fwd * (25.0 + 45.0 * r(5)) + arm * 0.3, Ember {
+                life: 0.3 + 0.45 * r(6),
+                size0: 20.0 + 18.0 * r(7),
+                size1: 4.0,
+                col0: LinearRgba::new(c.x, c.y, c.z, 0.55),
+                col1: LinearRgba::new(0.6, 0.05, 0.05, 0.0),
+                damp: 1.2,
+                stretch: 0.0,
+                z: 0.09,
+                ..default()
+            });
+        }
         let beat = now * 7.5 + id as f32 * 1.7;
         stage.quad(&mut fx.pool, id, &PHOENIX, Quad {
             rot: fwd.y.atan2(fwd.x) - std::f32::consts::FRAC_PI_2,
             seed: id as f32 * 3.1,
             p: Vec2::new(ease, beat),
             lag: Some(lag),
-            ..Quad::round(at - fwd * 14.0, 0.1, 240.0, BIRD, 0.78 * strength)
+            ..Quad::round(at - fwd * 14.0, 0.1, 240.0, BIRD, 0.64 * strength)
         });
         stage.warp.lens(Kind::Haze, at - fwd * 30.0, 130.0, 3.6 * strength * ease, 0.0);
         perches.push((at, fwd, strength));
@@ -132,7 +154,7 @@ fn draw(
                 rot: fwd.y.atan2(fwd.x) - std::f32::consts::FRAC_PI_2,
                 p: Vec2::new(k, now * 6.0),
                 lag: Some(Vec2::ZERO),
-                ..Quad::round(at - fwd * 14.0, 0.1, 240.0, BIRD, 0.75 * k)
+                ..Quad::round(at - fwd * 14.0, 0.1, 240.0, BIRD, 0.6 * k)
             });
             stage.warp.lens(Kind::Haze, at, 150.0, 3.6 * k, 0.0);
         }
