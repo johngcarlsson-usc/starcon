@@ -24,7 +24,7 @@ impl Plugin for AudioPlugin {
             // a state with one, so the title theme doesn't bleed into
             // a match and vice versa.
             .add_systems(OnExit(AppState::MainMenu), stop_music)
-            .add_systems(OnExit(AppState::InMatch), stop_music)
+            .add_systems(OnExit(AppState::InMatch), stop_music.run_if(not(crate::netlobby::battle::hopping)))
             .add_systems(OnEnter(AppState::MainMenu), start_title_music)
             .add_systems(OnEnter(AppState::InMatch), start_combat_music)
             .add_systems(
@@ -85,7 +85,12 @@ fn start_title_music(
     mut commands: Commands,
     assets: Res<AssetServer>,
     mut track: ResMut<MusicTrack>,
+    launch: Res<crate::netplay::NetLaunchParams>,
 ) {
+    // An invite link passes through the menu without stopping.
+    if launch.battle.is_some() {
+        return;
+    }
     let e = commands
         .spawn((
             AudioPlayer::<AudioSource>(assets.load("music/title.mp3")),
@@ -102,6 +107,10 @@ fn start_combat_music(
     assets: Res<AssetServer>,
     mut track: ResMut<MusicTrack>,
 ) {
+    // Still playing: someone joined or left an open battle.
+    if track.0.is_some() {
+        return;
+    }
     let e = commands
         .spawn((
             AudioPlayer::<AudioSource>(assets.load("music/melee.mp3")),

@@ -101,7 +101,15 @@ pub struct RollChannel {
     /// the other end. Advances identically on every peer, because
     /// rematches are decided on confirmed inputs.
     pub epoch: u32,
+    /// An open battle: people come and go, so losing everyone or never
+    /// hearing from someone doesn't end it (`netlobby::battle` regroups).
+    pub open: bool,
 }
+
+/// The current session can't go on as it is: someone is gone, we fell out
+/// of sync, or a player never answered. Read by `netlobby::battle`.
+#[derive(Resource, Default)]
+pub struct SessionBroken(pub bool);
 
 impl RollChannel {
     pub fn name_of(&self, peer: PeerId) -> String {
@@ -303,6 +311,8 @@ const MAX_PREDICTION: usize = 12;
 const LEAVE_DELAY_S: f64 = 3.0;
 /// How long to wait for every player's session at the start of a match.
 const SYNC_GIVE_UP_S: f64 = 30.0;
+/// The same in an open battle, which then goes on without them.
+const OPEN_GIVE_UP_S: f64 = 8.0;
 
 /// A short on-screen network notice (opponent left, connection
 /// interrupted). Shown until `until` (real seconds); survives the
@@ -332,6 +342,7 @@ impl Plugin for RollnetPlugin {
         use crate::rollback::RollbackAppExt;
         app.init_resource::<RollbackInputs>()
             .init_resource::<Resimulating>()
+            .init_resource::<SessionBroken>()
             .rollback_resource::<RollbackInputs>()
             .init_resource::<RematchTick>()
             .rollback_resource::<RematchTick>()
@@ -420,7 +431,7 @@ fn show_notice(
     }
 }
 
-fn start_session(world: &mut World) {
+pub(crate) fn start_session(world: &mut World) {
     let Some(mut chan) = world.get_resource_mut::<RollChannel>() else {
         return;
     };
@@ -487,6 +498,7 @@ fn start_session(world: &mut World) {
         desynced: false,
         waiting_since: None,
     });
+    world.insert_resource(SessionBroken(false));
     world.insert_resource(rollback::RollbackActive);
     world.insert_resource(RollbackInputs::default());
     world.insert_resource(RematchTick::default());
@@ -619,7 +631,11 @@ fn drive_session(world: &mut World) {
 
     let now = world.resource::<Time<Real>>().elapsed_secs_f64();
     let remotes = rs.humans.saturating_sub(1);
-    if remotes > 0 && rs.gone.len() >= remotes {
+    let open = world.get_resource::<RollChannel>().is_some_and(|c| c.open);
+    if open && (rs.desynced || !rs.gone.is_empty()) {
+        world.resource_mut::<SessionBroken>().0 = true;
+    }
+    if !open && remotes > 0 && rs.gone.len() >= remotes {
         // Everyone else left: nothing to play for. Freeze, tell the
         // player, and go back to the menu shortly.
         let leave_at = *rs.leave_at.get_or_insert_with(|| {
@@ -660,7 +676,9 @@ fn drive_session(world: &mut World) {
             .map(|c| c.remotes().into_iter().filter(|p| !rs.synced.contains(p)).collect())
             .unwrap_or_default();
         let who = names_of(world, &missing);
-        if now - since > SYNC_GIVE_UP_S {
+        if open && now - since > OPEN_GIVE_UP_S {
+            world.resource_mut::<SessionBroken>().0 = true;
+        } else if !open && now - since > SYNC_GIVE_UP_S {
             let t = format!("No answer from {who}: back to the lobby");
             world.insert_resource(NetNotice::new(&t, now + 6.0));
             log_net(world, t);

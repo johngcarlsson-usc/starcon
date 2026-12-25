@@ -208,6 +208,28 @@ pub fn load_snapshot(world: &mut World, snap: &Snapshot) {
     }
 }
 
+/// The simulation's resources as they were before any match.
+#[derive(Resource)]
+struct Pristine(Snapshot);
+
+fn keep_pristine(world: &mut World) {
+    if !world.contains_resource::<Pristine>() {
+        let snap = save_snapshot(world);
+        world.insert_resource(Pristine(snap));
+    }
+}
+
+/// Forget everything earlier matches left behind in the simulation's
+/// resources. Players who join a running battle come from different
+/// histories; they must all start it from the same state. Call with the
+/// field already cleared.
+pub(crate) fn restore_pristine(world: &mut World) {
+    if let Some(p) = world.remove_resource::<Pristine>() {
+        load_snapshot(world, &p.0);
+        world.insert_resource(p);
+    }
+}
+
 /// Despawn sim entities whose death tick is at or before `tick` — they
 /// can no longer be revived by a rollback.
 pub fn finalize_dead(world: &mut World, tick: u64) {
@@ -330,6 +352,7 @@ impl Plugin for RollbackPlugin {
                 ),
             )
             .add_systems(OnExit(crate::AppState::InMatch), purge_dead)
+            .add_systems(OnEnter(crate::AppState::MainMenu), keep_pristine)
             .rollback_resource::<SimTick>()
             .rollback_resource::<Time<Fixed>>()
             .rollback_resource::<crate::rng::GameRng>()

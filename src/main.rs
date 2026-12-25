@@ -17,6 +17,7 @@ mod lobby;
 mod netcode;
 mod indicator;
 mod input;
+mod iontrail;
 mod keyconfig;
 mod melee;
 mod mmrxf_mega;
@@ -157,6 +158,7 @@ pub(crate) fn add_game(app: &mut App) {
         .add_plugins(alary_fx::AlaryFxPlugin)
         .add_plugins(bladefx::BladeFxPlugin)
         .add_plugins(wakefx::WakeFxPlugin)
+        .add_plugins(iontrail::IonTrailPlugin)
         .add_plugins((
             ship::ShipPlugin,
             ability::AbilityPlugin,
@@ -192,7 +194,7 @@ pub(crate) fn add_game(app: &mut App) {
             ship_select::ShipSelectPlugin,
         ))
         .init_resource::<ship::PreloadedAssets>()
-        .add_systems(Startup, (setup_camera, ship::preload_all_assets))
+        .add_systems(Startup, (setup_camera, ship::preload_all_assets.after(netplay::capture_signal_override)))
         .add_systems(OnEnter(AppState::Loading), ship::load_ship_catalog)
         .add_systems(OnEnter(AppState::InMatch), ship::spawn_match)
         .add_systems(OnEnter(AppState::InMatch), ship::spawn_capital_ship)
@@ -207,6 +209,7 @@ pub(crate) fn add_game(app: &mut App) {
                 advance_loading_to_menu.run_if(in_state(AppState::Loading)),
                 resume_from_reset.run_if(in_state(AppState::Resetting)),
                 request_rematch.run_if(in_state(AppState::InMatch)),
+                ship::preload_combo_art.run_if(in_state(AppState::InMatch)),
             ),
         );
 }

@@ -98,6 +98,8 @@ def main():
     html = page.read_text()
     if html.count("<!-- ASSET_PACKS -->") != 1:
         sys.exit("index.html has no <!-- ASSET_PACKS --> marker (already packed?)")
+    wasm = a.dist / "starcon_bg.wasm"  # for the loading bar
+    html = html.replace("__WASM_SIZE__", str(wasm.stat().st_size if wasm.exists() else 0))
     page.write_text(html.replace("<!-- ASSET_PACKS -->", "<script>\n" + js + "</script>"))
 
     shipped = [p for p in a.dist.rglob("*") if p.is_file()]

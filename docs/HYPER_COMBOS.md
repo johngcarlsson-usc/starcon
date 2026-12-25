@@ -79,7 +79,7 @@ aspect, seed, flash)`. Styles:
 | 6 | comet teardrop: round white head tapering to a flickering tail | Shofixti comet |
 | 7 | prismatic column: white core, rainbow fringes | Utwig discharge |
 | 8 | chrysanthemum burst (Tau Bomber) | Tau Bomber |
-| 9 | forking lightning bolt | Slylandro |
+| 9 | forking lightning bolt | (unused) |
 | 10 | five-pointed star drawn in one stroke, with a shield rim | Yehat |
 | 11 | crystal cluster that grows and cracks | Chenjesu |
 | 12 | phoenix with beating wings | Pkunk |
@@ -152,7 +152,7 @@ Other materials in `ultimate.rs`: `PortraitMaterial`, `GlowMaterial` (`lightspee
 | Chenjesu Broodhome (`chebr`) | Crystal Resonance | A giant crystal cluster grows, then shatters in five waves of 16 shards. Each wave hangs glinting while light leaps between the shards, then darts at the enemy (2 damage a shard) | `chenjesu.rs` | A wave aims once, when the glint ends: move across it |
 | Shofixti Scout (`shosc`) | Glory comet | Overloads, flies into the planet as a comet and shatters it into 50 shards; 42 fan out and curve toward the enemy for a second, raking the space round it. The Scout vanishes but is counted dead only 4 s later, so the shards land first; the planet re-forms 13 s later | `shofixti.rs` | Change course after the shards straighten out; asteroids absorb them |
 | Pkunk Fury (`pkufu`) | Phoenix flight | Two clones are reborn on wings of flame and join in a triangle; the player flies all three for a few seconds | `ultimate.rs`, `pkunk.rs` (drawing) | Ordinary fighting: the clones expire |
-| Slylandro Probe (`slypr`) | Asteroid storm | Lightning leaps into every asteroid, then they launch at the enemy's predicted position | `ultimate.rs`, `slylandro.rs` (drawing) | Change course after launch; shoot asteroids |
+| Slylandro Probe (`slypr`) | Asteroid storm | The asteroids glow as they gather, then launch with burning tails at the enemy's predicted position | `ultimate.rs`, `slylandro.rs` (drawing) | Change course after launch; shoot asteroids |
 | Mmrnmhrm X-Form (`mmrxf`) | Mega ship | Transforms into a hammerhead mega ship with tracers, broadsides, a turret, a twin laser and missile salvos | `ultimate.rs`, `mmrxf_mega.rs` | Shoot pieces off the mega ship |
 | Chmmr Avatar (`chmav`) | Satellite swarm | Satellites spread round the enemy and fire laser pulses along a spanning tree, while time is frozen | `ultimate.rs` | None: time is frozen throughout (a gap against the counterplay rule) |
 | Druuge Mauler (`druma`) | Broadside | A short glow, then two wide seven-shell sprays straight ahead half a second apart, each with recoil | `druuge.rs` | Get off its nose |

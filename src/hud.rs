@@ -177,12 +177,12 @@ fn compact_hud_for_touch(
     }
 }
 
-fn setup_hud(mut commands: Commands, config: Res<crate::ship::MatchConfig>, fonts: Res<crate::ui_theme::UiFonts>) {
+fn setup_hud(mut commands: Commands, config: Res<crate::ship::MatchConfig>, battle: Res<crate::netlobby::battle::Battle>, fonts: Res<crate::ui_theme::UiFonts>) {
     // Right-edge column with one panel per active slot stacked
     // vertically. Slot count comes from `MatchConfig` — the
     // current match's player count.
     // Co-op modes can be solo; versus always has at least two sides.
-    let min = if config.heist || config.boss { 1 } else { 2 };
+    let min = if config.heist || config.boss || battle.active() { 1 } else { 2 };
     let n = config.slot_count().clamp(min, 4);
     commands
         .spawn((
@@ -469,7 +469,7 @@ fn detect_winner(
     // Boss co-op has its own win/lose (`detect_boss_outcome`) — the human
     // slots are allies, so the normal "last slot standing" logic doesn't
     // apply.
-    if config.boss || config.heist {
+    if config.boss || config.heist || fleet.endless {
         return;
     }
     // Track which slots are still in play. In a melee a slot stays in

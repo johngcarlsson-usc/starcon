@@ -33,7 +33,7 @@ mkdir -p "$TARGET_DIR" "$DIST"
     "$TARGET_DIR/wasm32-unknown-unknown/$PROFILE_DIR/starcon.wasm"
 ) 9>"$TARGET_DIR/.wasm-build.lock"
 SHA=$(git rev-parse --short HEAD 2>/dev/null || echo local)
-sed "s|__BUILD_SHA__|${SHA}|g" web/index.html > "$DIST/index.html"
+sed "s|__BUILD_SHA__|${SHA}|g; s|__WASM_SIZE__|$(stat -c %s "$DIST/starcon_bg.wasm")|" web/index.html > "$DIST/index.html"
 sed "s|__BUILD_SHA__|${SHA}|g" web/manifest.json > "$DIST/manifest.json"
 # Link (not copy) assets — fast, and edits show up without a rebuild.
 ln -sfn "$(pwd)/assets" "$DIST/assets"

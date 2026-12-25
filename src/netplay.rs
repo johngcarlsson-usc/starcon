@@ -59,6 +59,9 @@ pub struct LobbyRequest {
     pub melee: bool,
     /// The match is the co-op heist mission (humans only, no AI slots).
     pub heist: bool,
+    /// Open battle (`netlobby::battle`) with this code: no lobby, straight
+    /// into a fight that others drop into.
+    pub battle: Option<String>,
     /// Go straight back into the lobby from the main menu (someone dropped
     /// out before the match began).
     pub rejoin: bool,
@@ -98,6 +101,7 @@ pub struct IceOverride {
 /// - `?humans=N&ai=M` — with `join`: start by itself once N humans are
 ///   ready, with M AI ships.
 /// - `?name=NAME`  — the name others see (`netlobby`).
+/// - `?battle=CODE` — open battle: straight into the fight.
 /// - `?melee=1`    — auto-join as a fleet melee (team select first).
 /// - `?netsim=LAT,JIT,LOSS` — debug network simulator: delay every
 ///   outgoing packet by LAT±JIT ms and drop LOSS percent of them. Lets
@@ -106,6 +110,8 @@ pub struct IceOverride {
 pub struct NetLaunchParams {
     pub room: Option<String>,
     pub join: bool,
+    /// `?battle=CODE`: the open battle's invite link.
+    pub battle: Option<String>,
     pub humans: Option<usize>,
     pub ai: Option<usize>,
     pub melee: bool,
@@ -133,14 +139,22 @@ impl NetLaunchParams {
     /// Room codes go into the signaling room name: keep them to a safe,
     /// case-insensitive alphabet. Empty = the public room.
     pub fn set_room(&mut self, val: &str) {
+        self.room = Self::code(val);
+    }
+
+    fn code(val: &str) -> Option<String> {
         let code: String = val.chars().filter(|c| c.is_ascii_alphanumeric()).take(16).collect::<String>().to_ascii_uppercase();
-        self.room = (!code.is_empty()).then_some(code);
+        (!code.is_empty()).then_some(code)
     }
 
     /// Apply one `key=value` pair (already URL-decoded).
     fn apply(&mut self, key: &str, val: &str) {
         match key {
             "room" => self.set_room(val),
+            "battle" => {
+                self.battle = Self::code(val);
+                self.join |= self.battle.is_some();
+            }
             "join" => self.join = matches!(val, "1" | "true" | "yes"),
             "humans" => self.humans = val.parse().ok().map(|n: usize| n.clamp(1, MAX_PLAYERS)),
             "ai" => self.ai = val.parse().ok().map(|n: usize| n.min(MAX_PLAYERS - 1)),
@@ -167,7 +181,10 @@ impl NetLaunchParams {
 /// Signaling room: just the room code. Mode, AI count, arena and steering
 /// are the host's choice, sent with the start, so nobody has to match
 /// settings to meet. The number is the lobby protocol's generation.
-pub fn room_path(room: Option<&str>, host_mode: bool) -> String {
+pub fn room_path(room: Option<&str>, battle: Option<&str>, host_mode: bool) -> String {
+    if let Some(code) = battle {
+        return format!("starcon-lobby1-b{code}");
+    }
     let kind = if host_mode { "-host" } else { "" };
     match room {
         Some(code) => format!("starcon-lobby1{kind}-r{code}"),
@@ -381,7 +398,7 @@ fn pick_signaling_url(over: &SignalingOverride) -> String {
 /// and stuffs any `?signal=...` value into `SignalingOverride`.
 /// On native it's a no-op (no browser URL to read).
 #[cfg(target_arch = "wasm32")]
-fn capture_signal_override(
+pub(crate) fn capture_signal_override(
     mut over: ResMut<SignalingOverride>,
     mut ice: ResMut<IceOverride>,
     mut launch: ResMut<NetLaunchParams>,
@@ -436,7 +453,7 @@ fn capture_signal_override(
 /// = url or `none`, `STARCON_ROOM`, `STARCON_JOIN`, `STARCON_HUMANS`,
 /// `STARCON_AI`, `STARCON_MELEE`, `STARCON_NETSIM`).
 #[cfg(not(target_arch = "wasm32"))]
-fn capture_signal_override(
+pub(crate) fn capture_signal_override(
     mut over: ResMut<SignalingOverride>,
     mut ice: ResMut<IceOverride>,
     mut launch: ResMut<NetLaunchParams>,
@@ -451,6 +468,7 @@ fn capture_signal_override(
     for (var, key) in [
         ("STARCON_ROOM", "room"),
         ("STARCON_JOIN", "join"),
+        ("STARCON_BATTLE", "battle"),
         ("STARCON_HUMANS", "humans"),
         ("STARCON_AI", "ai"),
         ("STARCON_MELEE", "melee"),
@@ -487,9 +505,10 @@ pub fn open_room(
     signal: &SignalingOverride,
     ice: &IceOverride,
     launch: &NetLaunchParams,
+    battle: Option<&str>,
     backup_relay: bool,
 ) -> (MatchboxSocket, &'static str) {
-    let url = format!("{}/{}", pick_signaling_url(signal), room_path(launch.room.as_deref(), launch.host_mode));
+    let url = format!("{}/{}", pick_signaling_url(signal), room_path(launch.room.as_deref(), battle, launch.host_mode));
     info!("netplay: opening matchbox socket → {url}");
     let (ice, relay) = build_ice_config(ice, backup_relay);
     info!("netplay: ICE servers: {:?}", ice.urls);
@@ -505,13 +524,14 @@ pub fn open_room(
 /// `?join=1` (once per page load) or a match that fell apart before it
 /// began: from the main menu straight into the lobby.
 fn auto_join_from_menu(
-    launch: Res<NetLaunchParams>,
+    mut launch: ResMut<NetLaunchParams>,
     mut req: ResMut<LobbyRequest>,
     mut next: ResMut<NextState<AppState>>,
 ) {
     if launch.join {
         req.melee = launch.melee;
         req.heist = launch.heist;
+        req.battle = launch.battle.take();
     } else if !req.rejoin {
         return;
     }
@@ -547,6 +567,15 @@ fn drop_socket(
     }
 }
 
+/// Same members, same plan: same seed everywhere.
+fn plan_seed(plan: &crate::netlobby::Plan) -> u64 {
+    use std::hash::{BuildHasher, Hash, Hasher};
+    let mut hasher = bevy::platform::hash::FixedHasher::default().build_hasher();
+    plan.members.hash(&mut hasher);
+    plan.id.hash(&mut hasher);
+    hasher.finish()
+}
+
 /// Everything needed to turn an agreed [`Plan`](crate::netlobby::Plan)
 /// into a match.
 #[derive(bevy::ecs::system::SystemParam)]
@@ -566,6 +595,62 @@ impl Handoff<'_> {
         (self.arena.canon, crate::ship::steering_key())
     }
 
+    fn use_rules(&mut self, plan: &crate::netlobby::Plan) {
+        use crate::ship::AngularControl;
+        self.arena.bypass_change_detection().canon = plan.canon_arena;
+        self.steering.0 = match plan.steering {
+            0 => None,
+            1 => Some(AngularControl::Classic),
+            _ => Some(AngularControl::Inertial),
+        };
+    }
+
+    /// An open battle (`netlobby::battle`) goes on with these players: the
+    /// first time with the socket's match channel, later on the same one.
+    pub fn begin_battle(
+        &mut self,
+        commands: &mut Commands,
+        channel: std::sync::Arc<std::sync::Mutex<crate::rollnet::Mux>>,
+        first: bool,
+        plan: &crate::netlobby::Plan,
+        epoch: u32,
+        names: Vec<String>,
+        our_id: PeerId,
+        fleet: Vec<crate::ship::ShipClass>,
+    ) {
+        use crate::ship::{PlayerKind, SlotConfig};
+        let Some(local_handle) = plan.members.iter().position(|p| *p == our_id) else { return };
+        if first {
+            commands.insert_resource(OwnRules(self.arena.canon, self.steering.0));
+            commands.insert_resource(crate::rollnet::OnlineMatch);
+            commands.insert_resource(crate::netcode::NetRole::Solo);
+        }
+        self.use_rules(plan);
+        commands.insert_resource(crate::netcode::NetIdAllocator::default());
+        commands.insert_resource(crate::rollnet::RollChannel {
+            channel,
+            peers: plan.members.clone(),
+            names,
+            local_handle,
+            netsim: self.launch.netsim,
+            // The session counts itself up by one when it starts.
+            epoch: epoch.wrapping_sub(1),
+            open: true,
+        });
+        commands.insert_resource(crate::netcode::LocalHandle(local_handle));
+        let config = &mut *self.config;
+        (config.boss, config.heist, config.invuln, config.melee) = (false, false, false, true);
+        config.slots = (0..plan.members.len())
+            .map(|i| SlotConfig {
+                fleet: fleet.clone(),
+                kind: if i == local_handle { PlayerKind::Human } else { PlayerKind::Remote },
+            })
+            .collect();
+        self.seed.0 = plan_seed(plan);
+        // `Resetting` clears the field, then the match starts again.
+        self.next.set(AppState::Resetting);
+    }
+
     /// Set up the match. Every member runs this with the same `plan`.
     pub fn begin(
         &mut self,
@@ -575,7 +660,7 @@ impl Handoff<'_> {
         names: Vec<String>,
         our_id: PeerId,
     ) -> Result<(), &'static str> {
-        use crate::ship::{AngularControl, PlayerKind, ShipClass, SlotConfig};
+        use crate::ship::{PlayerKind, ShipClass, SlotConfig};
         let peer_ids = plan.members.clone();
         let humans = peer_ids.len();
         let (melee, heist) = (plan.mode == 1, plan.mode == 2);
@@ -586,12 +671,7 @@ impl Handoff<'_> {
         // The host's arena and steering, for this match only: skipping
         // change detection keeps the arena out of the saved settings.
         commands.insert_resource(OwnRules(self.arena.canon, self.steering.0));
-        self.arena.bypass_change_detection().canon = plan.canon_arena;
-        self.steering.0 = match plan.steering {
-            0 => None,
-            1 => Some(AngularControl::Classic),
-            _ => Some(AngularControl::Inertial),
-        };
+        self.use_rules(plan);
 
         if self.launch.netsim.enabled() {
             info!("netplay: network simulator ON: {:?}", self.launch.netsim);
@@ -609,6 +689,7 @@ impl Handoff<'_> {
                 local_handle,
                 netsim: self.launch.netsim,
                 epoch: 0,
+                open: false,
             });
             commands.insert_resource(crate::netcode::NetRole::Solo);
         } else {
@@ -641,13 +722,7 @@ impl Handoff<'_> {
             .collect();
 
         // Same members, same plan: same seed everywhere.
-        {
-            use std::hash::{BuildHasher, Hash, Hasher};
-            let mut hasher = bevy::platform::hash::FixedHasher::default().build_hasher();
-            peer_ids.hash(&mut hasher);
-            plan.id.hash(&mut hasher);
-            self.seed.0 = hasher.finish();
-        }
+        self.seed.0 = plan_seed(plan);
         info!(
             "netplay: session up — role = {:?}, {} humans + {} AI, local handle = {}, seed = {:#x}, mode = {}",
             role,

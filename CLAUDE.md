@@ -27,6 +27,7 @@ are in `docs/` (index at the end of this file).
 | `rollback.rs` | Snapshot/restore of the sim, `SimEntity`, `SimDead`, `sim_despawn`, `RollbackAppExt` (`rollback_component` / `rollback_resource`), `run_sim_tick`, SyncTest |
 | `rollnet.rs` | GGRS P2P session driver (the default online mode), rematch on confirmed inputs, disconnects, `OnlineMatch`, `Resimulating` |
 | `netlobby.rs` | The online lobby: who is here and who can reach whom, host-picked mode and AI, two-phase start, automatic rejoin of failed links, `NetLog` / "Copy report". Lobby messages use WebRTC channel 1, the match channel 0. |
+| `netlobby/battle.rs` | Open battle (`?battle=CODE`): everyone flies at once in their own field, battles merge as links come up; each arrival or departure is a regroup into a new GGRS session from host-sent seats |
 | `netplay.rs` | Launch URL params, signaling and TURN, opening the socket, `Handoff::begin` (agreed plan → match) |
 | `netcode.rs` | Shared net types (`NetRole`, `LocalHandle`, `role_is_authoritative`) plus the legacy host-authoritative snapshot path |
 | `input.rs`, `keyconfig.rs`, `mobile_controls.rs` | `PlayerInput` POD bits, `SlotInputs`, default keymaps, the hyper chord, key rebinding, touch controls (every finger tracked by itself, eight steering schemes, aim help; all of it only produces ordinary inputs) |
@@ -36,6 +37,7 @@ are in `docs/` (index at the end of this file).
 | boss (in `ship.rs`) | Boss co-op: `BossPart`, `BossHealth`, tuning block "Boss encounter tuning knobs"; `minimap.rs` and `powerhud.rs` are its UI |
 | `ultimate.rs` + `ultimate/*.rs` | Hyper combos (see `docs/HYPER_COMBOS.md`). `ultimate.rs` holds the phase machine and some original combos; the others have their own file. `warp.rs` (screen distortion) and `stage.rs` (drawing helpers) are shared. |
 | `fxlab.rs`, `vfx.rs`, `bladefx.rs`, `wakefx.rs` | Render-only effects: explosion styles and the `?fxlab=1` lab, bevy_enoki particles, the Arilou blade smoke, the Earthling wake |
+| `iontrail.rs` | The dots a thrusting ship leaves (render only) |
 | `starfield.rs` | Background stars, **camera** follow/zoom/manual pan, `apply_toroidal_render_offset`, `PrimaryCamera` |
 | `ai.rs`, `ai_obs.rs`, `ai_policy.rs` | Scripted AI (from ini `[AI3_Default]`), difficulty; observation vector shared with training; trained-policy pilots (`assets/ai/*.pol`) |
 | `train_env.rs` | Headless RL environment binary (`--features train`), see `docs/AI_TRAINING.md` |
@@ -189,6 +191,8 @@ itself; pass `--dist=DIR` if it isn't the default `target/netharness-dist`.
   press the hyper chord; with rollback both must log the same triggers), `--heist=1`. Lobby
   failures with `--humans=3`: `--stagger=S`, `--breakLink=1` (one pair can't connect at first),
   `--lobbyLeave=S` (a player quits while ships are picked).
+- **`dropin.mjs`**: open battle with real WebRTC: one player flying alone, two more dropping in, one leaving
+  (`--leave=host|guest|none`, `--netsim=80,15,2`, `--mobile=1`, `--sizes=1` lists what the link downloads).
 - **`touch.mjs`**: phone controls with real multi-touch: every steering scheme, FIRE under a second finger,
   short taps, sliding between buttons, aim help; saves phone screenshots (`--only=fly,tilt`, `--out=DIR`).
 - **`shots.mjs`**: UI screenshots after scripted steps:
@@ -206,6 +210,7 @@ itself; pass `--dist=DIR` if it isn't the default `target/netharness-dist`.
 | `?aidemo=a+b+c,d+e+f` | AI-vs-AI fleet melee for captures; `demohp=N`, `demotgt=N`, `demozoom=W`, `nohud` |
 | `?arena=canon\|classic`, `?steer=classic\|default\|inertial` | override the saved settings |
 | `?room=CODE&join=1`, `?name=NAME`, `?melee=1`, `?mission=heist` | online invite links; `humans=N&ai=M` starts by itself once N humans are ready |
+| `?battle=CODE` | open battle: straight into a running fight with everyone else on that link (Star Control 1+2 ships, at most 4 players) |
 | `?net=host` | legacy host-authoritative online mode (no hyper combos) |
 | `?netsim=LAT,JIT,LOSS`, `?god=1`, `?killat=TICK`, `?ships=a,b\|all` | online test helpers |
 | `?touch=fly\|aim\|twostage\|go\|twin\|follow\|tilt\|turn`, `?aimhelp=0` | touch steering scheme and aim help, over the saved ones |

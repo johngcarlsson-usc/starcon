@@ -37,6 +37,8 @@ use crate::netplay::{self, IceOverride, LobbyRequest, NetLaunchParams, Signaling
 use crate::ui_theme as th;
 use crate::AppState;
 
+pub mod battle;
+
 /// Which build this is. Different builds can't play together (they would
 /// simulate differently), so the lobby says so instead of letting them.
 pub const BUILD: &str = match option_env!("GITHUB_SHA") {
@@ -62,12 +64,13 @@ const LOG_LINES: usize = 5;
 pub const MODES: [&str; 3] = ["Quick match", "Fleet melee", "Co-op heist"];
 const MODE_MELEE: u8 = 1;
 const MODE_HEIST: u8 = 2;
+const MODE_BATTLE: u8 = 3;
 
 // ---------------------------------------------------------------- protocol
 
 /// Bump when [`Msg`] changes shape. Unreadable messages show up as a
 /// version mismatch.
-const PROTO: &[u8] = b"SLB1";
+const PROTO: &[u8] = b"SLB2";
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct Presence {
@@ -80,12 +83,14 @@ pub struct Presence {
     pub ai: u8,
     /// Everyone this player is linked to: id, name, time in the room.
     pub links: Vec<(PeerId, String, u32)>,
+    /// The open battle they are in.
+    pub battle: Option<battle::BattleInfo>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct Plan {
     pub id: u32,
-    /// Sorted: index = player slot, the same on every machine.
+    /// Index = player slot. Sorted, or in an open battle in order of arrival.
     pub members: Vec<PeerId>,
     pub mode: u8,
     pub ai: u8,
@@ -102,6 +107,8 @@ enum Msg {
     Answer { id: u32, refuse: String },
     Go(u32),
     Cancel(u32),
+    /// Open battle: everyone accepted, go on from here.
+    Enter { id: u32, epoch: u32, seats: Vec<battle::Seat> },
 }
 
 fn encode(m: &Msg) -> Box<[u8]> {
@@ -266,6 +273,7 @@ impl Lobby {
             mode: self.mode,
             ai: self.ai,
             links: self.links(),
+            battle: None,
         }
     }
 
@@ -340,26 +348,34 @@ impl Plugin for NetLobbyPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<Lobby>()
             .init_resource::<NetLog>()
-            .add_systems(OnEnter(AppState::LobbyOnline), (enter_lobby, spawn_ui).chain())
+            .add_systems(OnEnter(AppState::LobbyOnline), (enter_lobby, spawn_ui.run_if(not(battle::active))).chain())
             .add_systems(OnExit(AppState::LobbyOnline), despawn_ui)
             .add_systems(
                 Update,
-                (buttons, open_when_ready, lobby_tick, update_ui).chain().run_if(in_state(AppState::LobbyOnline)),
+                (
+                    open_when_ready,
+                    (buttons, lobby_tick, update_ui).chain().run_if(not(battle::active)),
+                )
+                    .chain()
+                    .run_if(in_state(AppState::LobbyOnline)),
             )
             .add_systems(
                 Update,
                 stay_in_touch
                     .run_if(not(in_state(AppState::LobbyOnline)))
+                    .run_if(not(battle::active))
                     .run_if(resource_exists::<crate::rollnet::RollChannel>)
                     .run_if(resource_exists::<MatchboxSocket>),
             );
+        battle::build(app);
     }
 }
 
 fn enter_lobby(
     mut lobby: ResMut<Lobby>,
     mut launch: ResMut<NetLaunchParams>,
-    req: Res<LobbyRequest>,
+    mut req: ResMut<LobbyRequest>,
+    mut open_battle: ResMut<battle::Battle>,
     time: Res<Time<Real>>,
     signal: Res<SignalingOverride>,
     ice: Res<IceOverride>,
@@ -372,6 +388,7 @@ fn enter_lobby(
     } else {
         0
     };
+    open_battle.code = req.battle.take();
     lobby.tries = 0;
     lobby.gave_up = false;
     lobby.auto_humans = None;
@@ -395,6 +412,7 @@ fn open_when_ready(
     launch: Res<NetLaunchParams>,
     signal: Res<SignalingOverride>,
     ice: Res<IceOverride>,
+    open_battle: Res<battle::Battle>,
 ) {
     let now = time.elapsed_secs_f64();
     let Some(since) = lobby.open_since else { return };
@@ -404,10 +422,14 @@ fn open_when_ready(
     lobby.open_since = None;
     lobby.opened_at = now;
     diag::reset();
-    let (socket, relay) = netplay::open_room(&signal, &ice, &launch, lobby.tries % 2 == 1);
+    let (socket, relay) = netplay::open_room(&signal, &ice, &launch, open_battle.code.as_deref(), lobby.tries % 2 == 1);
     commands.insert_resource(socket);
     lobby.relay = relay;
-    let room = launch.room.as_deref().map_or("the public room".to_string(), |r| format!("room {r}"));
+    let room = match (&open_battle.code, &launch.room) {
+        (Some(c), _) => format!("battle {c}"),
+        (_, Some(r)) => format!("room {r}"),
+        _ => "the public room".to_string(),
+    };
     log.add(now, format!("Joining {room} (relay: {relay})"));
 }
 
@@ -449,6 +471,30 @@ fn hear(lobby: &mut Lobby, log: &mut NetLog, now: f64, from: PeerId, msg: Option
     r.hello = Some(p);
 }
 
+/// Bring the list of players up to date with the connection layer.
+fn sync_links(lobby: &mut Lobby, log: &mut NetLog, now: f64, d: &diag::Diag) {
+    // Links: everything the connection layer knows about, up or not.
+    for (id, l) in &d.peers {
+        let r = lobby.remotes.entry(*id).or_insert_with(|| {
+            Remote { first_seen: now, heard_at: now, hello: None, wrong_version: false, linked: false, ice: String::new(), we_retry: l.we_joined_later }
+        });
+        if l.open && !r.linked {
+            r.heard_at = now;
+        }
+        r.linked = l.open;
+        r.ice = l.ice.clone();
+    }
+    let gone: Vec<PeerId> = lobby.remotes.keys().filter(|id| !d.peers.contains_key(id)).copied().collect();
+    for id in gone {
+        let linked = lobby.remotes[&id].linked || lobby.remotes[&id].hello.is_some();
+        if linked {
+            let n = lobby.name_of(id);
+            log.add(now, format!("{n} left"));
+        }
+        lobby.remotes.remove(&id);
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn lobby_tick(
     mut commands: Commands,
@@ -486,26 +532,7 @@ fn lobby_tick(
         log.add(now, "In the room");
     }
 
-    // Links: everything the connection layer knows about, up or not.
-    for (id, l) in &d.peers {
-        let r = lobby.remotes.entry(*id).or_insert_with(|| {
-            Remote { first_seen: now, heard_at: now, hello: None, wrong_version: false, linked: false, ice: String::new(), we_retry: l.we_joined_later }
-        });
-        if l.open && !r.linked {
-            r.heard_at = now;
-        }
-        r.linked = l.open;
-        r.ice = l.ice.clone();
-    }
-    let gone: Vec<PeerId> = lobby.remotes.keys().filter(|id| !d.peers.contains_key(id)).copied().collect();
-    for id in gone {
-        let linked = lobby.remotes[&id].linked || lobby.remotes[&id].hello.is_some();
-        if linked {
-            let n = lobby.name_of(id);
-            log.add(now, format!("{n} left"));
-        }
-        lobby.remotes.remove(&id);
-    }
+    sync_links(lobby, &mut log, now, &d);
 
     let mut begin: Option<Plan> = None;
     for (from, msg) in receive(&mut socket) {
@@ -530,6 +557,7 @@ fn lobby_tick(
                 }
                 send(&mut socket, [from], &Msg::Answer { id: plan.id, refuse });
             }
+            Some(Msg::Enter { .. }) => {}
             Some(Msg::Answer { id, refuse }) => {
                 let Some(p) = lobby.pending.as_mut().filter(|p| p.ours && p.plan.id == id) else { continue };
                 if refuse.is_empty() {
@@ -894,8 +922,7 @@ fn buttons(
         let mut rejoin = false;
         match act {
             Act::NewRoom => {
-                const ABC: &[u8] = b"ABCDEFGHJKMNPQRSTUVWXYZ23456789";
-                handoff.launch.room = Some((0..4).map(|_| ABC[fastrand::usize(..ABC.len())] as char).collect());
+                handoff.launch.room = Some(new_code(4));
                 rejoin = true;
             }
             Act::EnterCode => {
@@ -1056,6 +1083,12 @@ fn report(lobby: &Lobby, log: &NetLog, room: Option<&str>, now: f64) -> String {
 }
 
 // ---------------------------------------------------------------- browser
+
+/// A random room code without lookalike characters.
+pub fn new_code(len: usize) -> String {
+    const ABC: &[u8] = b"ABCDEFGHJKMNPQRSTUVWXYZ23456789";
+    (0..len).map(|_| ABC[fastrand::usize(..ABC.len())] as char).collect()
+}
 
 fn clean_name(s: &str) -> String {
     let s: String = s.chars().filter(|c| c.is_ascii_graphic() || *c == ' ').take(16).collect();

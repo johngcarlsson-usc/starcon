@@ -36,7 +36,6 @@ const TAILS: [Look; 3] = [ROYAL, PANIC, ICE];
 pub(super) const FLARE: f32 = 2.0;
 pub(super) const THREAD: f32 = 3.0;
 pub(super) const COMET: f32 = 6.0;
-pub(super) const BOLT: f32 = 9.0;
 pub(super) const STAR: f32 = 10.0;
 pub(super) const CRYSTAL: f32 = 11.0;
 pub(super) const BIRD: f32 = 12.0;

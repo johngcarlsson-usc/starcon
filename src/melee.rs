@@ -18,7 +18,7 @@
 use bevy::prelude::*;
 
 use crate::collider::ShipColliders;
-use crate::input::{INPUT_FIRE, INPUT_LEFT, INPUT_RIGHT, INPUT_SPECIAL};
+use crate::input::{INPUT_BACKWARD, INPUT_THRUST, INPUT_FIRE, INPUT_LEFT, INPUT_RIGHT, INPUT_SPECIAL};
 use crate::ship::{
     spawn_class, MatchConfig, PlayerKind, Ship, ShipCatalog, ShipClass, SlotConfig, ALL_CLASSES,
 };
@@ -137,6 +137,10 @@ impl TeamBuilder {
 #[derive(Resource, Default, Clone)]
 pub struct FleetMatch {
     pub active: bool,
+    /// Open battle: every ship is always available and nobody is ever out.
+    pub endless: bool,
+    /// Ships lost per slot (counted in an open battle).
+    pub lost: [u16; 4],
     /// Ships still in reserve per slot (the deployed ship is not here).
     pub pool: [Vec<ShipClass>; 4],
     /// Slot is currently choosing its next ship (sim is paused).
@@ -845,9 +849,14 @@ pub(crate) fn melee_opening_pick(cfg: &crate::ship::SlotConfig) -> bool {
     cfg.fleet.len() > 1
 }
 
-fn init_fleet_pools(config: Res<MatchConfig>, mut fleet: ResMut<FleetMatch>) {
+pub(crate) fn init_fleet_pools(
+    config: Res<MatchConfig>,
+    battle: Res<crate::netlobby::battle::Battle>,
+    mut fleet: ResMut<FleetMatch>,
+) {
     *fleet = FleetMatch::default();
     fleet.active = config.melee;
+    fleet.endless = config.melee && battle.active();
     if !config.melee {
         return;
     }
@@ -906,7 +915,10 @@ fn melee_manage_respawn(
             info!("melee: P{} eliminated (fleet wiped)", slot + 1);
         } else {
             fleet.choosing[slot] = true;
-            fleet.cursor[slot] = 0;
+            fleet.lost[slot] = fleet.lost[slot].saturating_add(1);
+            if !fleet.endless {
+                fleet.cursor[slot] = 0;
+            }
             // Re-arm so the first pick tick captures a baseline instead
             // of acting on whatever's held at the instant of death.
             fleet.pick_armed[slot] = false;
@@ -928,6 +940,7 @@ fn melee_pick_input(
     mut commands: Commands,
     mut rng: ResMut<crate::rng::GameRng>,
     ships: Query<(&crate::ship::Ship, &avian2d::prelude::Position)>,
+    planets: Query<&avian2d::prelude::Position, With<crate::ship::Planet>>,
 ) {
     if !fleet.active {
         return;
@@ -971,6 +984,14 @@ fn melee_pick_input(
         if edge & INPUT_RIGHT != 0 {
             fleet.cursor[slot] = (fleet.cursor[slot] + 1) % len;
         }
+        if fleet.endless {
+            if edge & INPUT_THRUST != 0 && fleet.cursor[slot] >= GRID_COLS {
+                fleet.cursor[slot] -= GRID_COLS;
+            }
+            if edge & INPUT_BACKWARD != 0 && fleet.cursor[slot] + GRID_COLS < len {
+                fleet.cursor[slot] += GRID_COLS;
+            }
+        }
         if edge & (INPUT_FIRE | INPUT_SPECIAL) != 0 {
             deploy = Some(fleet.cursor[slot].min(len - 1));
         }
@@ -982,8 +1003,10 @@ fn melee_pick_input(
     }
 
     if let Some(idx) = deploy {
-        let class = fleet.pool[slot].remove(idx);
-        let (pos, rot) = if crate::physics::arena_canon() {
+        let class = if fleet.endless { fleet.pool[slot][idx] } else { fleet.pool[slot].remove(idx) };
+        let (pos, rot) = if fleet.endless {
+            near_the_fight(&mut rng, &occupied, planets.iter().next().map(|p| p.0))
+        } else if crate::physics::arena_canon() {
             // Canonical arena: reinforcements warp in at a random spot.
             crate::ship::canon_spawn_point(&mut rng, &occupied)
         } else {
@@ -1001,10 +1024,33 @@ fn melee_pick_input(
         }
         fleet.choosing[slot] = false;
         fleet.deploying[slot] = true;
-        fleet.cursor[slot] = 0;
+        fleet.cursor[slot] = if fleet.endless { idx } else { 0 };
         info!("melee: P{} deployed {:?}", slot + 1, class);
     }
     }
+}
+
+/// Columns of the open battle's ship grid (up and down move a row).
+const GRID_COLS: usize = 9;
+
+/// Where a ship enters an open battle: clear of the planet, about 800 from
+/// the nearest ship and facing it, so it is in the fight at once.
+pub(crate) fn near_the_fight(rng: &mut crate::rng::GameRng, occupied: &[Vec2], planet: Option<Vec2>) -> (Vec2, f32) {
+    let half = crate::physics::arena_half();
+    let away = |p: Vec2, o: &Vec2| crate::physics::min_image(*o - p);
+    let nearest = |p: Vec2| occupied.iter().map(|o| away(p, o)).min_by(|a, b| a.length().total_cmp(&b.length()));
+    let (mut best, mut cost) = (Vec2::ZERO, f32::INFINITY);
+    for _ in 0..32 {
+        let p = Vec2::new(rng.signed_unit() * half, rng.signed_unit() * half);
+        let near_planet = planet.map_or(0.0, |c| (500.0 - away(p, &c).length()).max(0.0));
+        let c = near_planet * 4.0 + nearest(p).map_or(0.0, |d| (d.length() - 800.0).abs());
+        if c < cost {
+            (best, cost) = (p, c);
+        }
+    }
+    let d = nearest(best).unwrap_or(Vec2::Y);
+    let step = std::f32::consts::TAU / 64.0;
+    (best, ((-d.x).atan2(d.y) / step).round() * step)
 }
 
 fn melee_cleanup(
@@ -1151,7 +1197,8 @@ fn update_melee_hud(
     ships: Query<&Ship>,
     mut text: Query<&mut Text, With<MeleeHudText>>,
 ) {
-    if !fleet.active {
+    // An open battle has its own list (`netlobby::battle`).
+    if !fleet.active || fleet.endless {
         return;
     }
     let mut has = [false; 4];
@@ -1196,7 +1243,18 @@ struct MeleePickTile {
 
 /// A clicked picker tile queues the pick on that slot's input; it is
 /// applied only if that slot is one this machine controls.
-fn melee_picker_click(tiles: Query<(&Interaction, &MeleePickTile), Changed<Interaction>>) {
+fn melee_picker_click(
+    tiles: Query<(&Interaction, &MeleePickTile), Changed<Interaction>>,
+    keys: Res<ButtonInput<KeyCode>>,
+    fleet: Res<FleetMatch>,
+    local: Option<Res<crate::netcode::LocalHandle>>,
+) {
+    // Open battle: people reach for Enter or Space, whatever they fire with.
+    if let (true, Some(slot)) = (fleet.endless, local.map(|l| l.0.min(3))) {
+        if fleet.choosing[slot] && keys.any_just_pressed([KeyCode::Enter, KeyCode::Space]) {
+            crate::input::request_pick(slot, fleet.cursor[slot]);
+        }
+    }
     for (i, t) in &tiles {
         if *i == Interaction::Pressed {
             crate::input::request_pick(t.slot, t.index);
@@ -1213,6 +1271,7 @@ fn melee_picker_ui(
     existing: Query<Entity, With<MeleePickerRoot>>,
     mut last: Local<Option<(usize, usize, usize)>>,
     config: Res<MatchConfig>,
+    windows: Query<&Window>,
 ) {
     // Online, an opponent's fleet stays secret: only local slots get the
     // picker. If only a remote player is choosing, show a waiting note.
@@ -1222,7 +1281,7 @@ fn melee_picker_ui(
     } else {
         None
     };
-    let waiting = active.is_none() && fleet.active && fleet.choosing.iter().enumerate().any(|(i, c)| *c && remote(i));
+    let waiting = active.is_none() && fleet.active && !fleet.endless && fleet.choosing.iter().enumerate().any(|(i, c)| *c && remote(i));
     if waiting {
         if *last != Some((usize::MAX, 0, 0)) {
             *last = Some((usize::MAX, 0, 0));
@@ -1270,7 +1329,7 @@ fn melee_picker_ui(
     let pool = &fleet.pool[slot];
     let cursor = fleet.cursor[slot].min(pool.len().saturating_sub(1));
     let key = (slot, cursor, pool.len());
-    if *last == Some(key) {
+    if *last == Some(key) && !existing.is_empty() {
         return; // unchanged
     }
     *last = Some(key);
@@ -1283,13 +1342,21 @@ fn melee_picker_ui(
 
     use crate::ui_theme as th;
     let color = th::player_color(slot);
+    // The open battle offers 25 ships at once: small tiles that fit a phone
+    // either way up.
+    let big = fleet.endless;
+    let (win_w, win_h) = windows.single().map_or((1280.0, 720.0), |w| (w.width(), w.height()));
+    let cols = if win_w > win_h { GRID_COLS } else { 5 } as f32;
+    let rows = (pool.len() as f32 / cols).ceil();
+    let cell_w = if big { ((win_w - 24.0) / cols - 5.0).min(96.0) } else { 92.0 };
+    let cell_h = ((win_h * 0.72 - 40.0) / rows - 5.0).clamp(44.0, 84.0);
     commands
         .spawn((
             MeleePickerRoot,
             GlobalZIndex(200),
             Node {
                 position_type: PositionType::Absolute,
-                bottom: Val::Px(36.0),
+                bottom: Val::Px(if big { 10.0 } else { 36.0 }),
                 width: Val::Percent(100.0),
                 justify_content: JustifyContent::Center,
                 ..default()
@@ -1299,11 +1366,11 @@ fn melee_picker_ui(
             outer
                 .spawn((
                     Node {
-                        max_width: Val::Px(680.0),
+                        max_width: Val::Px(if big { (cell_w + 5.0) * cols + 16.0 } else { 680.0 }),
                         flex_direction: FlexDirection::Column,
                         align_items: AlignItems::Center,
-                        row_gap: Val::Px(10.0),
-                        padding: UiRect::all(Val::Px(14.0)),
+                        row_gap: Val::Px(if big { 6.0 } else { 10.0 }),
+                        padding: UiRect::all(Val::Px(if big { 6.0 } else { 14.0 })),
                         border: UiRect::top(Val::Px(3.0)),
                         border_radius: BorderRadius::all(Val::Px(10.0)),
                         ..default()
@@ -1314,15 +1381,15 @@ fn melee_picker_ui(
                 ))
                 .with_children(|root| {
                     root.spawn((
-                        Text::new(format!("PLAYER {}  -  CHOOSE YOUR NEXT SHIP", slot + 1)),
+                        Text::new(if big { "CHOOSE YOUR SHIP".into() } else { format!("PLAYER {}  -  CHOOSE YOUR NEXT SHIP", slot + 1) }),
                         fonts.display_light(15.0),
                         TextColor(color),
                     ));
                     root.spawn(Node {
                         flex_wrap: FlexWrap::Wrap,
                         justify_content: JustifyContent::Center,
-                        column_gap: Val::Px(8.0),
-                        row_gap: Val::Px(8.0),
+                        column_gap: Val::Px(if big { 5.0 } else { 8.0 }),
+                        row_gap: Val::Px(if big { 5.0 } else { 8.0 }),
                         ..default()
                     })
                     .with_children(|row| {
@@ -1332,11 +1399,13 @@ fn melee_picker_ui(
                                 Button,
                                 MeleePickTile { slot, index: i },
                                 Node {
-                                    width: Val::Px(92.0),
+                                    width: Val::Px(cell_w),
+                                    height: if big { Val::Px(cell_h) } else { Val::Auto },
+                                    justify_content: JustifyContent::Center,
                                     flex_direction: FlexDirection::Column,
                                     align_items: AlignItems::Center,
                                     row_gap: Val::Px(2.0),
-                                    padding: UiRect::all(Val::Px(6.0)),
+                                    padding: UiRect::all(Val::Px(if big { 2.0 } else { 6.0 })),
                                     border: UiRect::all(Val::Px(1.5)),
                                     border_radius: BorderRadius::all(Val::Px(7.0)),
                                     ..default()
@@ -1348,8 +1417,22 @@ fn melee_picker_ui(
                             .with_children(|tile| {
                                 tile.spawn((
                                     ImageNode::new(assets.load(crate::ship_select::ship_art_path(class))),
-                                    Node { height: Val::Px(48.0), max_width: Val::Px(76.0), ..default() },
+                                    Node { height: Val::Px(if big { cell_h - 22.0 } else { 48.0 }), max_width: Val::Px(if big { cell_w - 6.0 } else { 76.0 }), ..default() },
                                 ));
+                                if big {
+                                    let name = match class {
+                                        ShipClass::Kzedr => "Kzer-Za".to_string(),
+                                        ShipClass::Kohma => "Kohr-Ah".to_string(),
+                                        ShipClass::Arisk => "Arilou".to_string(),
+                                        _ => catalog.name_of(class).split(' ').next().unwrap_or("").to_string(),
+                                    };
+                                    tile.spawn((
+                                        Text::new(name),
+                                        fonts.body(11.0),
+                                        TextColor(th::TEXT),
+                                    ));
+                                    return;
+                                }
                                 tile.spawn((
                                     Text::new(catalog.name_of(class)),
                                     fonts.body(13.0),
@@ -1364,6 +1447,9 @@ fn melee_picker_ui(
                             });
                         }
                     });
+                    if big {
+                        return;
+                    }
                     root.spawn((
                         Text::new("Click a ship to deploy it    or Turn keys: select, Fire: deploy"),
                         fonts.body(13.0),

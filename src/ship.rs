@@ -15055,31 +15055,13 @@ fn play_planet_crashes(
 #[derive(Resource, Default, Clone)]
 pub struct PreloadedAssets {
     pub handles: Vec<UntypedHandle>,
+    /// The hyper combos' portraits and voices are among them.
+    pub combo_art: bool,
 }
 
-/// Walk every class in the catalog + every shared asset (asteroids,
-/// ultimate portraits + voices, shaders) and `load` it now so the
-/// asset server has it cached by the time gameplay code asks.
-pub fn preload_all_assets(
-    assets: Res<AssetServer>,
-    mut preloaded: ResMut<PreloadedAssets>,
-) {
-    // KEEP THIS LIST TIGHT. Every asset path we list here becomes
-    // a fetch on first page load. Earlier versions speculatively
-    // requested 4000+ paths (mostly non-existent shot-sprite
-    // permutations) — every 404 still counts against GitHub
-    // Pages' rate limit and we tripped Cloudflare's 429 throttle.
-    // Only enumerate files we KNOW exist + are likely on the
-    // first match's critical path.
-
-    // Asteroid rotation frames (1..=64, all guaranteed to exist).
-    for i in 1..=64u32 {
-        let path = format!("asteroids/astero{:02}.png", i);
-        preloaded
-            .handles
-            .push(assets.load::<Image>(path).untyped());
-    }
-
+/// Captains' portraits and voices.
+fn load_combo_art(assets: &AssetServer, preloaded: &mut PreloadedAssets) {
+    preloaded.combo_art = true;
     // Ultimate portraits + voices. Preload EVERY captain's portrait (all
     // 25 files exist) so the first ultimate of a match doesn't flash a
     // blank frame while the texture decodes — previously only 8 were
@@ -15106,12 +15088,57 @@ pub fn preload_all_assets(
             .load::<AudioSource>("ultimate/arisk_stinger.mp3")
             .untyped(),
     );
+}
 
-    // Title + combat music and the global ship-death boom. Title
+/// Came in through an invite link: fetch the combo art once the fight has
+/// been going for a while and the ships are in.
+pub fn preload_combo_art(
+    assets: Res<AssetServer>,
+    mut preloaded: ResMut<PreloadedAssets>,
+    time: Res<Time<Real>>,
+    mut played: Local<f32>,
+) {
+    *played += time.delta_secs().min(0.1);
+    if !preloaded.combo_art && *played > 15.0 {
+        load_combo_art(&assets, &mut preloaded);
+    }
+}
+
+/// Walk every class in the catalog + every shared asset (asteroids,
+/// ultimate portraits + voices, shaders) and `load` it now so the
+/// asset server has it cached by the time gameplay code asks.
+pub fn preload_all_assets(
+    assets: Res<AssetServer>,
+    mut preloaded: ResMut<PreloadedAssets>,
+    launch: Option<Res<crate::netplay::NetLaunchParams>>,
+) {
+    // An invite link has to be playable at once: the 75 MB of hyper-combo
+    // portraits wait until the player is flying (`preload_combo_art`).
+    let menu_first = launch.is_none_or(|l| l.battle.is_none());
+    if menu_first {
+        load_combo_art(&assets, &mut preloaded);
+        preloaded.handles.push(assets.load::<AudioSource>("music/title.mp3").untyped());
+    }
+    // KEEP THIS LIST TIGHT. Every asset path we list here becomes
+    // a fetch on first page load. Earlier versions speculatively
+    // requested 4000+ paths (mostly non-existent shot-sprite
+    // permutations) — every 404 still counts against GitHub
+    // Pages' rate limit and we tripped Cloudflare's 429 throttle.
+    // Only enumerate files we KNOW exist + are likely on the
+    // first match's critical path.
+
+    // Asteroid rotation frames (1..=64, all guaranteed to exist).
+    for i in 1..=64u32 {
+        let path = format!("asteroids/astero{:02}.png", i);
+        preloaded
+            .handles
+            .push(assets.load::<Image>(path).untyped());
+    }
+
+    // Title (above) + combat music and the global ship-death boom. Title
     // music plays the moment the menu loads, so warming the handle
     // during the Loading state avoids a hitch at the transition.
     for path in [
-        "music/title.mp3",
         "music/melee.mp3",
         "sfx/boom_ship.wav",
     ] {

@@ -62,6 +62,8 @@ enum MenuAction {
     /// random AI opponents (`tour`).
     ShipTour,
     SoloVsThreeAi,
+    /// Open battle: fight at once, friends drop in by link.
+    OpenBattle,
     Online,
     /// Online fleet melee: connect, then build teams and exchange them.
     MeleeOnline,
@@ -185,6 +187,7 @@ fn spawn_menu(mut commands: Commands, windows: Query<&Window>, fonts: Res<UiFont
                     (MenuAction::HeistSolo, "Heist Solo", "Sneak into the Starbase Vault alone"),
                 ]);
                 mode_card(cards, &fonts, "ONLINE", ui_theme::player_color(2), s, c, &[
+                    (MenuAction::OpenBattle, "Open Battle", "Start now, send a link, friends drop in"),
                     (MenuAction::Online, "Quick Match", "2-4 players, rollback netcode"),
                     (MenuAction::MeleeOnline, "Fleet Melee", "Build your fleet, fight online"),
                     (MenuAction::HeistOnline, "Heist Co-op", "Team up online against the station"),
@@ -493,6 +496,11 @@ fn handle_menu_buttons(
                 config.melee = false;
                 config.boss = false;
                 next.set(AppState::ShipSelect);
+            }
+            MenuAction::OpenBattle => {
+                lobby_req.requested = true;
+                lobby_req.battle = Some(crate::netlobby::new_code(5));
+                next.set(AppState::LobbyOnline);
             }
             MenuAction::Online => {
                 lobby_req.requested = true;

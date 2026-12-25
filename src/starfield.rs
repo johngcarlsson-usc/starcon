@@ -612,6 +612,7 @@ fn follow_ships_with_camera(
     config: Res<crate::ship::MatchConfig>,
     mut cameras: Query<(&mut Transform, &mut Projection), With<crate::starfield::PrimaryCamera>>,
     sim_tick: Res<crate::rollback::SimTick>,
+    battle: Res<crate::netlobby::battle::Battle>,
     mut last_tick: Local<u64>,
 ) {
     // Ships move only on sim ticks; easing the camera every rendered
@@ -798,8 +799,8 @@ fn follow_ships_with_camera(
         1700.0
     } else if config.heist {
         1300.0
-    } else if hidden_any {
-        // Lost track of a cloaked opponent: hold a mid-range view rather
+    } else if hidden_any || (battle.active() && count == 1) {
+        // Alone in an open battle, or lost track of a cloaked opponent: hold a mid-range view rather
         // than zooming right in on the lone visible ship.
         900.0
     } else {

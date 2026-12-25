@@ -72,6 +72,13 @@ pub fn request_pick(slot: usize, index: usize) {
     }
 }
 
+/// Drop a queued click (the slots are about to change).
+pub fn clear_pick() {
+    if let Ok(mut p) = PENDING_PICK.lock() {
+        *p = None;
+    }
+}
+
 /// Fold a queued picker click into this slot's outgoing input.
 pub fn apply_pending_pick(input: &mut PlayerInput, slot: usize) {
     let Ok(mut p) = PENDING_PICK.lock() else { return };

@@ -22,7 +22,14 @@
     Bevy's asset server actually does (`fetch()` → `arrayBuffer()`),
     so the cached entry can be reused without a second download.
   -->
-  <link rel="preload" href="./assets/music/title.mp3" as="fetch" type="audio/mpeg" crossorigin="anonymous">
+  <script>
+    // An open battle's invite link never shows the title screen.
+    if (!/[?&]battle=/.test(location.search)) {
+      document.head.appendChild(Object.assign(document.createElement('link'), {
+        rel: 'preload', href: './assets/music/title.mp3', as: 'fetch', type: 'audio/mpeg', crossOrigin: 'anonymous',
+      }));
+    }
+  </script>
   <title>Starcon</title>
   <style>
     html, body {
@@ -46,6 +53,8 @@
       z-index: 10;
       pointer-events: none;
     }
+    #bar { width: 220px; height: 6px; margin: 14px auto 0; border-radius: 3px; background: #1b2230; overflow: hidden; }
+    #bar i { display: block; width: 0; height: 100%; border-radius: 3px; background: #ffb347; }
     #loading small { display: block; opacity: 0.6; margin-top: 0.5em; font-size: 14px; }
     canvas {
       display: block;
@@ -63,8 +72,9 @@
 </head>
 <body>
   <div id="loading">
-    Loading Starcon&hellip;
-    <small>first load is ~50 MB, subsequent loads are instant</small>
+    <span id="loadword">Loading Starcon&hellip;</span>
+    <div id="bar"><i></i></div>
+    <small id="loadnote">the first time takes a moment, then it's quick</small>
   </div>
   <script>
     // Browsers create AudioContext in 'suspended' state until a
@@ -150,7 +160,27 @@
     // starcon.js to returning visitors for ~10 min — which during
     // active iteration is "every visit feels broken".
     import init from './starcon.js?v=__BUILD_SHA__';
-    init('./starcon_bg.wasm?v=__BUILD_SHA__')
+    // The game's download, with a progress bar. Sizes are unpacked bytes
+    // (the server compresses it, so its content-length doesn't help).
+    const size = Number('__WASM_SIZE__') || 0;
+    const fill = document.querySelector('#bar i');
+    if (/[?&]battle=/.test(location.search)) document.getElementById('loadword').textContent = 'Joining the battle\u2026';
+    async function game() {
+      const res = await fetch('./starcon_bg.wasm?v=__BUILD_SHA__');
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      if (!size || !res.body || !window.TransformStream) return res;
+      let got = 0;
+      const count = new TransformStream({
+        transform(chunk, out) {
+          got += chunk.byteLength;
+          fill.style.width = Math.min(100, (100 * got) / size) + '%';
+          out.enqueue(chunk);
+        },
+        flush() { document.getElementById('loadnote').textContent = 'starting'; },
+      });
+      return new Response(res.body.pipeThrough(count), { headers: { 'content-type': 'application/wasm' } });
+    }
+    init({ module_or_path: game() })
       .then(() => {
         const el = document.getElementById('loading');
         if (el) el.remove();
