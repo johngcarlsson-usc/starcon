@@ -1,0 +1,7 @@
+Lk Sanctorum (Star Control 3)
+
+fire = rapid missiles (1 damage) with a slight random spread.
+
+special = phase out: while the special is recharging the Sanctorum
+collides with nothing (shots, ships, planets). Hold it to stay phased,
+at 2 battery per cycle.

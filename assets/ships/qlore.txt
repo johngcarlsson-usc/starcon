@@ -1,0 +1,11 @@
+Qlon Redeemer (TW-Light)
+
+fire = point lasers hit every enemy ship, enemy shot and asteroid within
+200 at once, for 1 damage each. No battery is spent if nothing is in
+reach.
+
+special = launch a limpet (range 2000). While the Redeemer has a
+target, the limpet flies wherever the Redeemer is pointing, so you
+steer it with your own heading. It does no damage, but the ship it
+sticks to is permanently slowed: lower top speed, acceleration and
+turning.

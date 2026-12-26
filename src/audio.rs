@@ -18,11 +18,13 @@ pub struct AudioPlugin;
 impl Plugin for AudioPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<MusicTrack>()
+            .init_resource::<MusicHush>()
+            .init_resource::<MusicRate>()
             // Stop the currently-playing music track whenever we leave
             // a state with one, so the title theme doesn't bleed into
             // a match and vice versa.
             .add_systems(OnExit(AppState::MainMenu), stop_music)
-            .add_systems(OnExit(AppState::InMatch), stop_music)
+            .add_systems(OnExit(AppState::InMatch), stop_music.run_if(not(crate::netlobby::battle::hopping)))
             .add_systems(OnEnter(AppState::MainMenu), start_title_music)
             .add_systems(OnEnter(AppState::InMatch), start_combat_music)
             .add_systems(
@@ -49,6 +51,26 @@ const DUCK_FADE_RATE: f32 = 3.0;
 #[derive(Resource, Default)]
 struct MusicTrack(Option<Entity>);
 
+/// Set by a cinematic that wants the music hushed (the Tau Bomber's
+/// requiem); ducks it like a voice line does.
+#[derive(Resource, Default)]
+pub struct MusicHush(pub bool);
+
+/// Playback speed and extra gain for the match music, set by cinematics
+/// (the Tau Slider's Rewind slows the track, then fades it out under its
+/// reversed copy). Render-only.
+#[derive(Resource)]
+pub struct MusicRate {
+    pub speed: f32,
+    pub gain: f32,
+}
+
+impl Default for MusicRate {
+    fn default() -> Self {
+        Self { speed: 1.0, gain: 1.0 }
+    }
+}
+
 fn stop_music(mut commands: Commands, mut track: ResMut<MusicTrack>) {
     if let Some(e) = track.0.take() {
         if let Ok(mut ec) = commands.get_entity(e) {
@@ -63,7 +85,12 @@ fn start_title_music(
     mut commands: Commands,
     assets: Res<AssetServer>,
     mut track: ResMut<MusicTrack>,
+    launch: Res<crate::netplay::NetLaunchParams>,
 ) {
+    // An invite link passes through the menu without stopping.
+    if launch.battle.is_some() {
+        return;
+    }
     let e = commands
         .spawn((
             AudioPlayer::<AudioSource>(assets.load("music/title.mp3")),
@@ -80,6 +107,10 @@ fn start_combat_music(
     assets: Res<AssetServer>,
     mut track: ResMut<MusicTrack>,
 ) {
+    // Still playing: someone joined or left an open battle.
+    if track.0.is_some() {
+        return;
+    }
     let e = commands
         .spawn((
             AudioPlayer::<AudioSource>(assets.load("music/melee.mp3")),
@@ -95,10 +126,11 @@ fn start_combat_music(
 fn play_ship_death_boom(
     mut commands: Commands,
     assets: Res<AssetServer>,
-    q: Query<&Crew, (With<Ship>, Changed<Crew>)>,
+    q: Query<(Entity, &Crew, Option<&crate::ultimate::Swallowed>), (With<Ship>, Changed<Crew>)>,
 ) {
-    for crew in &q {
-        if crew.current <= 0 {
+    for (e, crew, gone) in &q {
+        // The Shofixti Scout already went up with its planet.
+        if crew.current <= 0 && gone.is_none_or(|g| g.by != e) {
             commands.spawn((
                 AudioPlayer::<AudioSource>(assets.load("sfx/boom_ship.wav")),
                 PlaybackSettings::DESPAWN,
@@ -198,13 +230,19 @@ fn tick_music_ducking(
     time: Res<Time<Real>>,
     track: Res<MusicTrack>,
     voices: Query<(), With<crate::ultimate::UltimateVoicePlayer>>,
+    hush: Res<MusicHush>,
+    rate: Res<MusicRate>,
     mut sinks: Query<&mut AudioSink>,
 ) {
     let Some(music_entity) = track.0 else { return };
     let Ok(mut sink) = sinks.get_mut(music_entity) else {
         return;
     };
-    let target = if voices.is_empty() { 1.0 } else { DUCK_VOLUME };
+    let target = if voices.is_empty() && !hush.0 { 1.0 } else { DUCK_VOLUME } * rate.gain.clamp(0.0, 1.0);
+    let speed = rate.speed.clamp(0.05, 4.0);
+    if (sink.speed() - speed).abs() > 1e-3 {
+        sink.set_speed(speed);
+    }
     let current = sink.volume().to_linear();
     let dt = time.delta_secs();
     let next = if current < target {

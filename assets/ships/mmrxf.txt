@@ -1,0 +1,5 @@
+Weapon
+Twin short-range lasers in X-form. In Y-form, a pair of long-range homing missiles.
+
+Special
+Transforms between X-form (slow, agile, laser brawler) and Y-form (fast wing that fires missiles).

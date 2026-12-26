@@ -1,0 +1,8 @@
+Tridemin Gemini (TW-Light)
+
+fire = rapid long-range missiles (1 damage) from the turret module that
+rides off the port side, fired wherever the turret points.
+
+special = hold to turn the turret (up to 135 degrees either way, faster
+the longer you turn) with the turn keys; the ship itself stops turning
+meanwhile. Hits on the turret are taken by the ship.

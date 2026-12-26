@@ -1,0 +1,9 @@
+Klisru Dragon (TW-Light)
+
+fire = a torpedo that leaves slowly but accelerates harder and harder
+for 3 seconds, while its damage fades from 5 to 1. It hits hardest up
+close; far away it is fast but weak.
+
+special = a homing missile (1 damage) launched at the nearest enemy
+object within 580 units (your locked target first): ships, enemy shots
+or asteroids. Use it to swat incoming missiles.

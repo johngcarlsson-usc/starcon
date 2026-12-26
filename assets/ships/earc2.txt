@@ -1,0 +1,9 @@
+Earthling Crusader (TW-Light)
+
+fire = three fusion blasts (nose and 20 degrees either side, 2 damage
+each, range 1200). They fly almost straight at first and home on the
+target harder the further they've gone.
+
+special = point-defence laser: 1 damage to every enemy ship and
+destroys shots and asteroids within 240 (only costs battery if
+something is there).

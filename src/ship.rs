@@ -1,8 +1,10 @@
-use avian2d::dynamics::rigid_body::forces::{ConstantLocalForce, ConstantTorque};
+use avian2d::dynamics::rigid_body::forces::ConstantTorque;
 use avian2d::prelude::*;
 use bevy::prelude::*;
 use ini::Ini;
 use std::collections::HashMap;
+
+use crate::rollback::SimDespawnExt;
 
 use crate::input;
 
@@ -15,6 +17,8 @@ pub struct ShipStats {
     pub code: String,
     pub name: String,
     pub origin: String,
+    /// `.ini` `Coders`: who made the ship (fan ships; free text).
+    pub coders: String,
     pub crew_max: i32,
     /// Starting crew (`.ini` `Crew`), which can be below `crew_max` —
     /// the Syreen starts at 12 of 42 and absorbs enemy crew via its
@@ -22,19 +26,33 @@ pub struct ShipStats {
     /// `Crew`, so every other ship still starts full.
     pub crew_start: i32,
     pub batt_max: i32,
+    /// Starting battery (`.ini` `Batt`; canon `mship.cpp:316`). A few ships
+    /// start below `batt_max` (Utwig 10 of 20, Mekpi 8 of 16, ...).
+    pub batt_start: i32,
     pub speed_max: f32,
     pub accel_rate: f32,
     pub turn_rate: f32,
     pub recharge_amount: i32,
-    pub recharge_rate: i32,
+    pub recharge_rate: f32,
     pub weapon_drain: i32,
-    pub weapon_rate: i32,
+    /// SC2 frames; canon reads it as a float (`scale_frames(1.5)` = 125 ms).
+    pub weapon_rate: f32,
     pub special_drain: i32,
-    pub special_rate: i32,
+    pub special_rate: f32,
+    /// `.ini` `HotspotRate`: canon divides acceleration by `1 + HotspotRate`
+    /// (`mhelpers.cpp scale_acceleration`, `mship.cpp:339`).
+    pub hotspot_rate: f32,
     pub mass: f32,
     pub cost: i32,
     pub weapon_range: f32,
     pub weapon_damage: i32,
+    /// `.ini` `[Special] Damage`, for specials that fire damaging
+    /// projectiles; falls back to the weapon's damage when absent.
+    pub special_damage: i32,
+    /// `[Weapon]` / `[Special]` `Armour`: shots with 4+ block enemy shots
+    /// (see `ShotArmour`).
+    pub weapon_armour: i32,
+    pub special_armour: i32,
     pub description: String,
     /// Parsed `[AI3_Default]` block — drives `tick_ai_pilots` when this
     /// ship is `AiControlled`. See `AiTactics` for the canon-derived
@@ -185,14 +203,29 @@ impl ShipStats {
             .collect::<Vec<_>>()
             .join(" ");
 
+        // TW .ini values often carry trailing `; comments` (`SpeedMax = 25
+        // ;30`), and a few integer fields hold fractions (`WeaponRate =
+        // 1.5`). Strip the comment, then parse; if an integer field won't
+        // parse, fall back to the number truncated (Allegro `atoi`-like),
+        // instead of silently reading 0.
         fn g<T: std::str::FromStr + Default>(sec: &ini::Properties, k: &str) -> T {
-            sec.get(k).unwrap_or("").trim().parse().unwrap_or_default()
+            let raw = sec.get(k).unwrap_or("");
+            let v = raw.split(';').next().unwrap_or("").trim();
+            v.parse()
+                .ok()
+                .or_else(|| {
+                    let tok = v.split_whitespace().next()?;
+                    let f: f64 = tok.parse().ok()?;
+                    format!("{}", f.trunc() as i64).parse().ok().or_else(|| tok.parse().ok())
+                })
+                .unwrap_or_default()
         }
 
         Ok(Self {
             code: code.to_string(),
             name,
             origin: info.get("Origin").unwrap_or("").to_string(),
+            coders: info.get("Coders").unwrap_or("").split(';').next().unwrap_or("").trim().to_string(),
             crew_max: g(ship, "CrewMax"),
             crew_start: {
                 let cm: i32 = g(ship, "CrewMax");
@@ -200,6 +233,12 @@ impl ShipStats {
                 if c > 0 { c.min(cm) } else { cm }
             },
             batt_max: g(ship, "BattMax"),
+            batt_start: {
+                // Canon `batt = get_config_int("Ship", "Batt", 0)`. Our inis
+                // all carry `Batt`; fall back to full if one ever doesn't.
+                let bm: i32 = g(ship, "BattMax");
+                if ship.get("Batt").is_some() { g::<i32>(ship, "Batt").clamp(0, bm) } else { bm }
+            },
             speed_max: g(ship, "SpeedMax"),
             accel_rate: g(ship, "AccelRate"),
             turn_rate: g(ship, "TurnRate"),
@@ -209,13 +248,29 @@ impl ShipStats {
             weapon_rate: g(ship, "WeaponRate"),
             special_drain: g(ship, "SpecialDrain"),
             special_rate: g(ship, "SpecialRate"),
+            hotspot_rate: g(ship, "HotspotRate"),
             mass: {
                 let m: f32 = g(ship, "Mass");
                 if m == 0.0 { 1.0 } else { m }
             },
-            cost: g(ship, "Cost"),
+            // Fleet point value. The canonical TimeWarp melee cost lives
+            // in `[Info] TWCost` (mship.cpp loads `get_config_int("Info",
+            // "TWCost")`), NOT `[Ship] Cost` — which doesn't exist, so the
+            // old key silently parsed to 0 for every ship.
+            cost: g(info, "TWCost"),
             weapon_range: weapon.map(|w| g::<f32>(w, "Range")).unwrap_or(0.0),
             weapon_damage: weapon.map(|w| g::<i32>(w, "Damage")).unwrap_or(0),
+            special_damage: ini
+                .section(Some("Special"))
+                .filter(|sp| sp.get("Damage").is_some())
+                .map(|sp| g::<i32>(sp, "Damage"))
+                .unwrap_or_else(|| weapon.map(|w| g::<i32>(w, "Damage")).unwrap_or(0)),
+            weapon_armour: weapon.filter(|w| w.get("Armour").is_some()).map(|w| g::<f32>(w, "Armour") as i32).unwrap_or(0),
+            special_armour: ini
+                .section(Some("Special"))
+                .filter(|sp| sp.get("Armour").is_some())
+                .map(|sp| g::<f32>(sp, "Armour") as i32)
+                .unwrap_or(0),
             description: txt_str.to_string(),
             ai: parse_ai_tactics(&ini),
         })
@@ -343,11 +398,158 @@ const SHIP_INIS: &[(&str, &str, &str)] = &[
     ("umgdr", include_str!("../assets/ships/umgdr.ini"), include_str!("../assets/ships/umgdr.txt")),
     ("meltr", include_str!("../assets/ships/meltr.ini"), include_str!("../assets/ships/meltr.txt")),
     ("alabc", include_str!("../assets/ships/alabc.ini"), include_str!("../assets/ships/alabc.txt")),
+    ("bustr", include_str!("../assets/ships/bustr.ini"), include_str!("../assets/ships/bustr.txt")),
+    ("hadrv", include_str!("../assets/ships/hadrv.ini"), include_str!("../assets/ships/hadrv.txt")),
+    ("sigga", include_str!("../assets/ships/sigga.ini"), include_str!("../assets/ships/sigga.txt")),
+    ("taugl", include_str!("../assets/ships/taugl.ini"), include_str!("../assets/ships/taugl.txt")),
+    ("tauar", include_str!("../assets/ships/tauar.ini"), include_str!("../assets/ships/tauar.txt")),
+    ("tauem", include_str!("../assets/ships/tauem.ini"), include_str!("../assets/ships/tauem.txt")),
+    ("taule", include_str!("../assets/ships/taule.ini"), include_str!("../assets/ships/taule.txt")),
+    ("taumc", include_str!("../assets/ships/taumc.ini"), include_str!("../assets/ships/taumc.txt")),
+    ("taust", include_str!("../assets/ships/taust.ini"), include_str!("../assets/ships/taust.txt")),
+    ("neodr", include_str!("../assets/ships/neodr.ini"), include_str!("../assets/ships/neodr.txt")),
+    ("iceco", include_str!("../assets/ships/iceco.ini"), include_str!("../assets/ships/iceco.txt")),
+    ("leimu", include_str!("../assets/ships/leimu.ini"), include_str!("../assets/ships/leimu.txt")),
+    ("uxjba", include_str!("../assets/ships/uxjba.ini"), include_str!("../assets/ships/uxjba.txt")),
+    ("vioge", include_str!("../assets/ships/vioge.ini"), include_str!("../assets/ships/vioge.txt")),
+    ("hubde", include_str!("../assets/ships/hubde.ini"), include_str!("../assets/ships/hubde.txt")),
+    ("neccr", include_str!("../assets/ships/neccr.ini"), include_str!("../assets/ships/neccr.txt")),
+    ("yurpa", include_str!("../assets/ships/yurpa.ini"), include_str!("../assets/ships/yurpa.txt")),
+    ("glacr", include_str!("../assets/ships/glacr.ini"), include_str!("../assets/ships/glacr.txt")),
+    ("lyrwa", include_str!("../assets/ships/lyrwa.ini"), include_str!("../assets/ships/lyrwa.txt")),
+    ("vezba", include_str!("../assets/ships/vezba.ini"), include_str!("../assets/ships/vezba.txt")),
+    ("koapa", include_str!("../assets/ships/koapa.ini"), include_str!("../assets/ships/koapa.txt")),
+    ("sclfr", include_str!("../assets/ships/sclfr.ini"), include_str!("../assets/ships/sclfr.txt")),
+    ("ulzin", include_str!("../assets/ships/ulzin.ini"), include_str!("../assets/ships/ulzin.txt")),
+    ("alhdr", include_str!("../assets/ships/alhdr.ini"), include_str!("../assets/ships/alhdr.txt")),
+    ("gahmo", include_str!("../assets/ships/gahmo.ini"), include_str!("../assets/ships/gahmo.txt")),
+    ("hydcr", include_str!("../assets/ships/hydcr.ini"), include_str!("../assets/ships/hydcr.txt")),
+    ("rogsq", include_str!("../assets/ships/rogsq.ini"), include_str!("../assets/ships/rogsq.txt")),
+    ("dajem", include_str!("../assets/ships/dajem.ini"), include_str!("../assets/ships/dajem.txt")),
+    ("arkpi", include_str!("../assets/ships/arkpi.ini"), include_str!("../assets/ships/arkpi.txt")),
+    ("kolfl", include_str!("../assets/ships/kolfl.ini"), include_str!("../assets/ships/kolfl.txt")),
+    ("dakvi", include_str!("../assets/ships/dakvi.ini"), include_str!("../assets/ships/dakvi.txt")),
+    ("plopl", include_str!("../assets/ships/plopl.ini"), include_str!("../assets/ships/plopl.txt")),
+    ("ktacr", include_str!("../assets/ships/ktacr.ini"), include_str!("../assets/ships/ktacr.txt")),
+    ("vyrin", include_str!("../assets/ships/vyrin.ini"), include_str!("../assets/ships/vyrin.txt")),
+    ("exqen", include_str!("../assets/ships/exqen.ini"), include_str!("../assets/ships/exqen.txt")),
+    ("dooco", include_str!("../assets/ships/dooco.ini"), include_str!("../assets/ships/dooco.txt")),
+    ("clapi", include_str!("../assets/ships/clapi.ini"), include_str!("../assets/ships/clapi.txt")),
+    ("xchex", include_str!("../assets/ships/xchex.ini"), include_str!("../assets/ships/xchex.txt")),
+    ("harra", include_str!("../assets/ships/harra.ini"), include_str!("../assets/ships/harra.txt")),
+    ("lk_sa", include_str!("../assets/ships/lk_sa.ini"), include_str!("../assets/ships/lk_sa.txt")),
+    ("owavo", include_str!("../assets/ships/owavo.ini"), include_str!("../assets/ships/owavo.txt")),
+    ("aktgu", include_str!("../assets/ships/aktgu.ini"), include_str!("../assets/ships/aktgu.txt")),
+    ("alckr", include_str!("../assets/ships/alckr.ini"), include_str!("../assets/ships/alckr.txt")),
+    ("aritr", include_str!("../assets/ships/aritr.ini"), include_str!("../assets/ships/aritr.txt")),
+    ("artem", include_str!("../assets/ships/artem.ini"), include_str!("../assets/ships/artem.txt")),
+    ("ayrbs", include_str!("../assets/ships/ayrbs.ini"), include_str!("../assets/ships/ayrbs.txt")),
+    ("bahbu", include_str!("../assets/ships/bahbu.ini"), include_str!("../assets/ships/bahbu.txt")),
+    ("batde", include_str!("../assets/ships/batde.ini"), include_str!("../assets/ships/batde.txt")),
+    ("bipka", include_str!("../assets/ships/bipka.ini"), include_str!("../assets/ships/bipka.txt")),
+    ("bogce", include_str!("../assets/ships/bogce.ini"), include_str!("../assets/ships/bogce.txt")),
+    ("bubex", include_str!("../assets/ships/bubex.ini"), include_str!("../assets/ships/bubex.txt")),
+    ("chmba", include_str!("../assets/ships/chmba.ini"), include_str!("../assets/ships/chmba.txt")),
+    ("choex", include_str!("../assets/ships/choex.ini"), include_str!("../assets/ships/choex.txt")),
+    ("clofl", include_str!("../assets/ships/clofl.ini"), include_str!("../assets/ships/clofl.txt")),
+    ("conca", include_str!("../assets/ships/conca.ini"), include_str!("../assets/ships/conca.txt")),
+    ("conho", include_str!("../assets/ships/conho.ini"), include_str!("../assets/ships/conho.txt")),
+    ("crapl", include_str!("../assets/ships/crapl.ini"), include_str!("../assets/ships/crapl.txt")),
+    ("crore", include_str!("../assets/ships/crore.ini"), include_str!("../assets/ships/crore.txt")),
+    ("deees", include_str!("../assets/ships/deees.ini"), include_str!("../assets/ships/deees.txt")),
+    ("djila", include_str!("../assets/ships/djila.ini"), include_str!("../assets/ships/djila.txt")),
+    ("dragr", include_str!("../assets/ships/dragr.ini"), include_str!("../assets/ships/dragr.txt")),
+    ("ducla", include_str!("../assets/ships/ducla.ini"), include_str!("../assets/ships/ducla.txt")),
+    ("earc2", include_str!("../assets/ships/earc2.ini"), include_str!("../assets/ships/earc2.txt")),
+    ("earc3", include_str!("../assets/ships/earc3.ini"), include_str!("../assets/ships/earc3.txt")),
+    ("estgu", include_str!("../assets/ships/estgu.ini"), include_str!("../assets/ships/estgu.txt")),
+    ("fiear", include_str!("../assets/ships/fiear.ini"), include_str!("../assets/ships/fiear.txt")),
+    ("fopsl", include_str!("../assets/ships/fopsl.ini"), include_str!("../assets/ships/fopsl.txt")),
+    ("forsh", include_str!("../assets/ships/forsh.ini"), include_str!("../assets/ships/forsh.txt")),
+    ("fweav", include_str!("../assets/ships/fweav.ini"), include_str!("../assets/ships/fweav.txt")),
+    ("garty", include_str!("../assets/ships/garty.ini"), include_str!("../assets/ships/garty.txt")),
+    ("gerhe", include_str!("../assets/ships/gerhe.ini"), include_str!("../assets/ships/gerhe.txt")),
+    ("geror", include_str!("../assets/ships/geror.ini"), include_str!("../assets/ships/geror.txt")),
+    ("glads", include_str!("../assets/ships/glads.ini"), include_str!("../assets/ships/glads.txt")),
+    ("gluse", include_str!("../assets/ships/gluse.ini"), include_str!("../assets/ships/gluse.txt")),
+    ("herex", include_str!("../assets/ships/herex.ini"), include_str!("../assets/ships/herex.txt")),
+    ("ilwsp", include_str!("../assets/ships/ilwsp.ini"), include_str!("../assets/ships/ilwsp.txt")),
+    ("impka", include_str!("../assets/ships/impka.ini"), include_str!("../assets/ships/impka.txt")),
+    ("jnkla", include_str!("../assets/ships/jnkla.ini"), include_str!("../assets/ships/jnkla.txt")),
+    ("jurcu", include_str!("../assets/ships/jurcu.ini"), include_str!("../assets/ships/jurcu.txt")),
+    ("jygst", include_str!("../assets/ships/jygst.ini"), include_str!("../assets/ships/jygst.txt")),
+    ("kahbo", include_str!("../assets/ships/kahbo.ini"), include_str!("../assets/ships/kahbo.txt")),
+    ("klidr", include_str!("../assets/ships/klidr.ini"), include_str!("../assets/ships/klidr.txt")),
+    ("koaja", include_str!("../assets/ships/koaja.ini"), include_str!("../assets/ships/koaja.txt")),
+    ("korsn", include_str!("../assets/ships/korsn.ini"), include_str!("../assets/ships/korsn.txt")),
+    ("ktesa", include_str!("../assets/ships/ktesa.ini"), include_str!("../assets/ships/ktesa.txt")),
+    ("mekpi", include_str!("../assets/ships/mekpi.ini"), include_str!("../assets/ships/mekpi.txt")),
+    ("moisp", include_str!("../assets/ships/moisp.ini"), include_str!("../assets/ships/moisp.txt")),
+    ("narlu", include_str!("../assets/ships/narlu.ini"), include_str!("../assets/ships/narlu.txt")),
+    ("nisha", include_str!("../assets/ships/nisha.ini"), include_str!("../assets/ships/nisha.txt")),
+    ("oliha", include_str!("../assets/ships/oliha.ini"), include_str!("../assets/ships/oliha.txt")),
+    ("ostdi", include_str!("../assets/ships/ostdi.ini"), include_str!("../assets/ships/ostdi.txt")),
+    ("ostor", include_str!("../assets/ships/ostor.ini"), include_str!("../assets/ships/ostor.txt")),
+    ("panav", include_str!("../assets/ships/panav.ini"), include_str!("../assets/ships/panav.txt")),
+    ("phepa", include_str!("../assets/ships/phepa.ini"), include_str!("../assets/ships/phepa.txt")),
+    ("plala", include_str!("../assets/ships/plala.ini"), include_str!("../assets/ships/plala.txt")),
+    ("qlore", include_str!("../assets/ships/qlore.ini"), include_str!("../assets/ships/qlore.txt")),
+    ("quasi", include_str!("../assets/ships/quasi.ini"), include_str!("../assets/ships/quasi.txt")),
+    ("quawr", include_str!("../assets/ships/quawr.ini"), include_str!("../assets/ships/quawr.txt")),
+    ("raame", include_str!("../assets/ships/raame.ini"), include_str!("../assets/ships/raame.txt")),
+    ("radfi", include_str!("../assets/ships/radfi.ini"), include_str!("../assets/ships/radfi.txt")),
+    ("rekas", include_str!("../assets/ships/rekas.ini"), include_str!("../assets/ships/rekas.txt")),
+    ("samat", include_str!("../assets/ships/samat.ini"), include_str!("../assets/ships/samat.txt")),
+    ("sefn2", include_str!("../assets/ships/sefn2.ini"), include_str!("../assets/ships/sefn2.txt")),
+    ("sefna", include_str!("../assets/ships/sefna.ini"), include_str!("../assets/ships/sefna.txt")),
+    ("staba", include_str!("../assets/ships/staba.ini"), include_str!("../assets/ships/staba.txt")),
+    ("strsc", include_str!("../assets/ships/strsc.ini"), include_str!("../assets/ships/strsc.txt")),
+    ("taubo", include_str!("../assets/ships/taubo.ini"), include_str!("../assets/ships/taubo.txt")),
+    ("tauda", include_str!("../assets/ships/tauda.ini"), include_str!("../assets/ships/tauda.txt")),
+    ("taufi", include_str!("../assets/ships/taufi.ini"), include_str!("../assets/ships/taufi.txt")),
+    ("tauhu", include_str!("../assets/ships/tauhu.ini"), include_str!("../assets/ships/tauhu.txt")),
+    ("taume", include_str!("../assets/ships/taume.ini"), include_str!("../assets/ships/taume.txt")),
+    ("tausl", include_str!("../assets/ships/tausl.ini"), include_str!("../assets/ships/tausl.txt")),
+    ("tauto", include_str!("../assets/ships/tauto.ini"), include_str!("../assets/ships/tauto.txt")),
+    ("tautu", include_str!("../assets/ships/tautu.ini"), include_str!("../assets/ships/tautu.txt")),
+    ("telno", include_str!("../assets/ships/telno.ini"), include_str!("../assets/ships/telno.txt")),
+    ("tougr", include_str!("../assets/ships/tougr.ini"), include_str!("../assets/ships/tougr.txt")),
+    ("trige", include_str!("../assets/ships/trige.ini"), include_str!("../assets/ships/trige.txt")),
+    ("tulra", include_str!("../assets/ships/tulra.ini"), include_str!("../assets/ships/tulra.txt")),
+    ("uosli", include_str!("../assets/ships/uosli.ini"), include_str!("../assets/ships/uosli.txt")),
+    ("utwde", include_str!("../assets/ships/utwde.ini"), include_str!("../assets/ships/utwde.txt")),
+    ("velcr", include_str!("../assets/ships/velcr.ini"), include_str!("../assets/ships/velcr.txt")),
+    ("venke", include_str!("../assets/ships/venke.ini"), include_str!("../assets/ships/venke.txt")),
+    ("virli", include_str!("../assets/ships/virli.ini"), include_str!("../assets/ships/virli.txt")),
+    ("vuvji", include_str!("../assets/ships/vuvji.ini"), include_str!("../assets/ships/vuvji.txt")),
+    ("xilcr", include_str!("../assets/ships/xilcr.ini"), include_str!("../assets/ships/xilcr.txt")),
+    ("xxxas", include_str!("../assets/ships/xxxas.ini"), include_str!("../assets/ships/xxxas.txt")),
+    ("xxxma", include_str!("../assets/ships/xxxma.ini"), include_str!("../assets/ships/xxxma.txt")),
+    ("yevme", include_str!("../assets/ships/yevme.ini"), include_str!("../assets/ships/yevme.txt")),
+    ("yusra", include_str!("../assets/ships/yusra.ini"), include_str!("../assets/ships/yusra.txt")),
+    ("zeksh", include_str!("../assets/ships/zeksh.ini"), include_str!("../assets/ships/zeksh.txt")),
 ];
 
-#[derive(Resource, Debug, Default)]
+#[derive(Resource, Debug, Default, Clone)]
 pub struct ShipCatalog {
     pub ships: HashMap<String, ShipStats>,
+}
+
+impl ShipCatalog {
+    /// Stats for a class, looked up by its `.ini` code.
+    pub fn stats_of(&self, class: ShipClass) -> Option<&ShipStats> {
+        self.ships.get(class.code())
+    }
+    /// Fleet point value (TWCost) for a class; 0 if not loaded.
+    pub fn cost_of(&self, class: ShipClass) -> i32 {
+        self.stats_of(class).map(|s| s.cost).unwrap_or(0)
+    }
+    /// Display name for a class, falling back to the code.
+    pub fn name_of(&self, class: ShipClass) -> String {
+        self.stats_of(class)
+            .map(|s| s.name.clone())
+            .unwrap_or_else(|| class.code().to_string())
+    }
 }
 
 /// Who controls a given match slot. Drives input dispatch and
@@ -368,19 +570,32 @@ pub enum PlayerKind {
     Remote,
 }
 
-/// One slot in a match: which ship to fly + who's flying it.
-#[derive(Clone, Copy, Debug)]
+/// One slot in a match: the player's FLEET (in deploy order) + who's
+/// flying it. `fleet[0]` deploys first; in melee, when the active ship
+/// dies the player picks the next survivor from the remaining pool.
+/// Quick single-ship modes just use a one-element fleet.
+#[derive(Clone, Debug)]
 pub struct SlotConfig {
-    pub class: ShipClass,
+    pub fleet: Vec<ShipClass>,
     pub kind: PlayerKind,
 }
 
 impl SlotConfig {
     pub fn human(class: ShipClass) -> Self {
-        Self { class, kind: PlayerKind::Human }
+        Self { fleet: vec![class], kind: PlayerKind::Human }
     }
     pub fn ai(class: ShipClass) -> Self {
-        Self { class, kind: PlayerKind::Ai }
+        Self { fleet: vec![class], kind: PlayerKind::Ai }
+    }
+    pub fn fleet_human(fleet: Vec<ShipClass>) -> Self {
+        Self { fleet, kind: PlayerKind::Human }
+    }
+    pub fn fleet_ai(fleet: Vec<ShipClass>) -> Self {
+        Self { fleet, kind: PlayerKind::Ai }
+    }
+    /// The first ship to deploy (an empty fleet falls back to Earcr).
+    pub fn first(&self) -> ShipClass {
+        self.fleet.first().copied().unwrap_or(ShipClass::Earcr)
     }
 }
 
@@ -393,6 +608,22 @@ impl SlotConfig {
 #[derive(Resource, Debug, Clone)]
 pub struct MatchConfig {
     pub slots: Vec<SlotConfig>,
+    /// Fleet-melee match: each slot's `fleet` may hold several ships,
+    /// deployed one at a time with a mid-match pick on death. Off for
+    /// the quick single-ship modes.
+    pub melee: bool,
+    /// Co-op boss match: the human slots team up against a capital ship.
+    /// Spawns the `CapitalShip` and suppresses the normal player-vs-player
+    /// winner logic.
+    pub boss: bool,
+    /// Debug/test: player ships can't die or run out of battery (crew +
+    /// battery topped up every tick). Used by the "invincible" boss test
+    /// option to verify the fight is winnable. Only honoured in boss mode.
+    pub invuln: bool,
+    /// Co-op heist mission (`crate::heist`): the human slots raid a walled
+    /// station. Like `boss`, it replaces the player-vs-player winner logic
+    /// and clears the planet and asteroid field.
+    pub heist: bool,
 }
 
 impl MatchConfig {
@@ -401,20 +632,31 @@ impl MatchConfig {
     pub fn local_two(p1: ShipClass, p2: ShipClass) -> Self {
         Self {
             slots: vec![SlotConfig::human(p1), SlotConfig::human(p2)],
+            melee: false,
+            boss: false,
+            invuln: false,
+            heist: false,
         }
     }
     pub fn slot_count(&self) -> usize {
         self.slots.len()
     }
-    /// Compatibility shim: returns the class list for callers
-    /// that don't care about who controls each slot.
+    /// Compatibility shim: returns each slot's FIRST ship for callers
+    /// that don't care about who controls each slot or the full fleet.
     pub fn classes(&self) -> impl Iterator<Item = ShipClass> + '_ {
-        self.slots.iter().map(|s| s.class)
+        self.slots.iter().map(|s| s.first())
     }
-    /// Get a mutable handle to slot N's class. Returns None if
-    /// the slot doesn't exist in this config.
-    pub fn class_mut(&mut self, slot: usize) -> Option<&mut ShipClass> {
-        self.slots.get_mut(slot).map(|s| &mut s.class)
+    /// Slot N's first ship, if the slot exists.
+    pub fn first(&self, slot: usize) -> Option<ShipClass> {
+        self.slots.get(slot).map(|s| s.first())
+    }
+    /// Replace slot N's fleet with a single ship. Used by the local
+    /// class-picker keys and the online single-ship lobby vote, which
+    /// swap the whole (one-ship) fleet.
+    pub fn set_single(&mut self, slot: usize, class: ShipClass) {
+        if let Some(s) = self.slots.get_mut(slot) {
+            s.fleet = vec![class];
+        }
     }
     pub fn kind(&self, slot: usize) -> Option<PlayerKind> {
         self.slots.get(slot).map(|s| s.kind)
@@ -453,7 +695,7 @@ impl Default for MatchConfig {
 /// Stable order — picker keys (Digit1..0 for P1, F1..F10 for P2) map to
 /// `ALL_CLASSES[i]` by index. Don't reorder existing entries without
 /// updating the README key table.
-pub const ALL_CLASSES: [ShipClass; 26] = [
+pub const ALL_CLASSES: [ShipClass; 156] = [
     // bank 1 (unmodified picker keys)
     ShipClass::Earcr,
     ShipClass::Spael,
@@ -483,6 +725,137 @@ pub const ALL_CLASSES: [ShipClass; 26] = [
     ShipClass::Umgdr,
     ShipClass::Meltr,
     ShipClass::Alabc,
+    ShipClass::Taugl,
+    ShipClass::Tauar,
+    ShipClass::Tauem,
+    ShipClass::Taule,
+    ShipClass::Taumc,
+    ShipClass::Taust,
+    ShipClass::Neodr,
+    ShipClass::Iceco,
+    ShipClass::Leimu,
+    ShipClass::Uxjba,
+    ShipClass::Vioge,
+    ShipClass::Hubde,
+    ShipClass::Neccr,
+    ShipClass::Yurpa,
+    ShipClass::Glacr,
+    ShipClass::Lyrwa,
+    ShipClass::Vezba,
+    ShipClass::Koapa,
+    ShipClass::Sclfr,
+    ShipClass::Ulzin,
+    ShipClass::Alhdr,
+    ShipClass::Gahmo,
+    ShipClass::Hydcr,
+    ShipClass::Rogsq,
+    ShipClass::Dajem,
+    ShipClass::Arkpi,
+    ShipClass::Kolfl,
+    ShipClass::Dakvi,
+    ShipClass::Plopl,
+    ShipClass::Ktacr,
+    ShipClass::Vyrin,
+    ShipClass::Exqen,
+    ShipClass::Dooco,
+    ShipClass::Clapi,
+    ShipClass::Xchex,
+    ShipClass::Harra,
+    ShipClass::LkSa,
+    ShipClass::Owavo,
+    ShipClass::Aktgu,
+    ShipClass::Alckr,
+    ShipClass::Aritr,
+    ShipClass::Artem,
+    ShipClass::Ayrbs,
+    ShipClass::Bahbu,
+    ShipClass::Batde,
+    ShipClass::Bipka,
+    ShipClass::Bogce,
+    ShipClass::Bubex,
+    ShipClass::Chmba,
+    ShipClass::Choex,
+    ShipClass::Clofl,
+    ShipClass::Conca,
+    ShipClass::Conho,
+    ShipClass::Crapl,
+    ShipClass::Crore,
+    ShipClass::Deees,
+    ShipClass::Djila,
+    ShipClass::Dragr,
+    ShipClass::Ducla,
+    ShipClass::Earc2,
+    ShipClass::Earc3,
+    ShipClass::Estgu,
+    ShipClass::Fiear,
+    ShipClass::Fopsl,
+    ShipClass::Forsh,
+    ShipClass::Fweav,
+    ShipClass::Garty,
+    ShipClass::Gerhe,
+    ShipClass::Geror,
+    ShipClass::Glads,
+    ShipClass::Gluse,
+    ShipClass::Herex,
+    ShipClass::Ilwsp,
+    ShipClass::Impka,
+    ShipClass::Jnkla,
+    ShipClass::Jurcu,
+    ShipClass::Jygst,
+    ShipClass::Kahbo,
+    ShipClass::Klidr,
+    ShipClass::Koaja,
+    ShipClass::Korsn,
+    ShipClass::Ktesa,
+    ShipClass::Mekpi,
+    ShipClass::Moisp,
+    ShipClass::Narlu,
+    ShipClass::Nisha,
+    ShipClass::Oliha,
+    ShipClass::Ostdi,
+    ShipClass::Ostor,
+    ShipClass::Panav,
+    ShipClass::Phepa,
+    ShipClass::Plala,
+    ShipClass::Qlore,
+    ShipClass::Quasi,
+    ShipClass::Quawr,
+    ShipClass::Raame,
+    ShipClass::Radfi,
+    ShipClass::Rekas,
+    ShipClass::Samat,
+    ShipClass::Sefn2,
+    ShipClass::Sefna,
+    ShipClass::Staba,
+    ShipClass::Strsc,
+    ShipClass::Taubo,
+    ShipClass::Tauda,
+    ShipClass::Taufi,
+    ShipClass::Tauhu,
+    ShipClass::Taume,
+    ShipClass::Tausl,
+    ShipClass::Tauto,
+    ShipClass::Tautu,
+    ShipClass::Telno,
+    ShipClass::Tougr,
+    ShipClass::Trige,
+    ShipClass::Tulra,
+    ShipClass::Uosli,
+    ShipClass::Utwde,
+    ShipClass::Velcr,
+    ShipClass::Venke,
+    ShipClass::Virli,
+    ShipClass::Vuvji,
+    ShipClass::Xilcr,
+    ShipClass::Xxxas,
+    ShipClass::Xxxma,
+    ShipClass::Yevme,
+    ShipClass::Yusra,
+    ShipClass::Zeksh,
+    // New ships go last: the index is what the trained pilots know.
+    ShipClass::Sigga,
+    ShipClass::Bustr,
+    ShipClass::Hadrv,
 ];
 
 /// How rotation responds to forces.
@@ -508,19 +881,56 @@ pub enum AngularControl {
 }
 
 /// Optional global override of every ship's per-class `AngularControl`.
-/// `None` means "use what each class declares" (currently Classic for
-/// every stock class — matches original SC2). Toggle with `M`.
-#[derive(Resource, Default, Clone, Copy, Debug)]
+/// `None` means "use what each class declares" (Classic for every stock
+/// class — matches original SC2). Toggle with `M` / the settings panel.
+///
+/// Default is `Some(Inertial)`: angular momentum on for every ship out
+/// of the box (collisions leave you tumbling; turning has real inertia),
+/// which is the feel we want by default. Players can cycle back to
+/// per-class Default or Classic.
+#[derive(Resource, Clone, Copy, Debug)]
 pub struct AngularControlOverride(pub Option<AngularControl>);
 
+impl Default for AngularControlOverride {
+    fn default() -> Self {
+        // `?steer=classic|default|inertial` (test harness) picks the start value.
+        match crate::physics::url_param("steer").as_deref() {
+            Some("classic") => AngularControlOverride(Some(AngularControl::Classic)),
+            Some("default") => AngularControlOverride(None),
+            _ => AngularControlOverride(Some(AngularControl::Inertial)),
+        }
+    }
+}
+
+/// Mirror of the steering override for the signaling room key: peers
+/// must simulate the same steering model, so they only meet when it
+/// matches. 0 = per-class default, 1 = Classic, 2 = Inertial.
+static STEERING_KEY: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(2);
+
+pub fn steering_key() -> u8 {
+    STEERING_KEY.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+fn sync_steering_key(o: Res<AngularControlOverride>) {
+    let k = match o.0 {
+        None => 0,
+        Some(AngularControl::Classic) => 1,
+        Some(AngularControl::Inertial) => 2,
+    };
+    STEERING_KEY.store(k, std::sync::atomic::Ordering::Relaxed);
+}
+
 /// Marker + per-instance data for an in-match ship entity.
-/// `auto_add_rollback` hook tags every spawned ship for inclusion
-/// in the rollback snapshot pipeline.
-#[derive(Component, Debug)]
-#[component(on_add = auto_add_rollback)]
+#[derive(Component, Debug, Clone)]
 pub struct Ship {
     pub stats: ShipStats,
     pub player_slot: usize,
+    /// Manually-selected homing-missile lock (cycled with the target key).
+    /// `None` = let missiles auto-acquire the nearest candidate. Set
+    /// host-authoritatively by `cycle_homing_targets`; read by
+    /// `steer_homing_projectiles` when a fresh missile picks its target.
+    /// Points at an enemy ship OR a boss part (any `BossHealth` entity).
+    pub target: Option<Entity>,
 }
 
 /// Identifies the ship class for behaviour dispatch. Stat sheets live in
@@ -592,6 +1002,313 @@ pub enum ShipClass {
     /// auto-firing turrets. Passive absorbance shield halves
     /// incoming damage. Ultimate: doubles in size (once).
     Alabc,
+    /// Tau Gladius (TW-Light fan ship, author "Tau"). Light fighter.
+    /// Primary: a fast yellow laser bolt with quadratic spread. Special:
+    /// a side-alternating homing missile with cone-limited tracking.
+    Taugl,
+    /// Tau Archon (TW-Light fan ship, author "Tau"). Mid-heavy hull.
+    /// Primary: a charge-up freeze laser that saps battery. Special:
+    /// a fast defensive shot. (Weapons ported in following steps.)
+    Tauar,
+    /// Tau EMP (TW-Light fan ship, author "Tau"). Small, fast hull.
+    /// Primary: a rapid alternating-muzzle bolt. Special: a full-battery
+    /// EMP wave that jams enemy controls (ported in a following step).
+    Tauem,
+    /// Tau Leviathan (TW-Light fan ship, author "Tau"). Big bio-cruiser.
+    /// Primary: a corrosive "slime" gas that drops edible "food" pellets
+    /// when it kills crew — the food homes to the Leviathan and heals it.
+    /// Special: a homing missile that disables an enemy's engine on hit.
+    Taule,
+    /// Tau Missile Cruiser (TW-Light fan ship, author "Tau"). Slow heavy
+    /// hull. Primary: a lock-on homing torpedo with splash blast (must
+    /// hold aim on the target to lock). Special: a rapid burst of
+    /// auto-tracking missiles drawn from a small ammo pool.
+    Taumc,
+    /// Tau T-Storm (TW-Light fan ship, author "Tau"). Small, fast skirmisher
+    /// with two firing modes (primary = slow/long, special = fast/aggressive).
+    /// Both launch homing missiles that LATCH onto a hit ship and shove +
+    /// spin it with their engine thrust, then pop when their fuel runs out.
+    /// Firing recoils the ship backward.
+    Taust,
+    /// Neo Drain (TW-Light fan ship, author GeomanNL). Tiny Utwig-killer.
+    /// Primary: a short forward missile. Special: a battery-drain laser
+    /// (sap) — using it doubles the missile's own energy cost.
+    Neodr,
+    /// Iceci Confusion (TW-Light fan ship, author GeomanNL). Weak in a
+    /// straight fight. Primary: a lightly-homing pellet. Special: two side
+    /// darts that SCRAMBLE the victim's controls (a random key permutation)
+    /// for a few seconds.
+    Iceco,
+    /// Lei Mule (TW-Light fan ship, author GeomanNL). Primary: twin forward
+    /// shots; Special: a quad backward "REAL" volley. All its shots block
+    /// incoming weapons (they shoot down enemy fire).
+    Leimu,
+    /// Uxjoz Battleplatform (GeomanNL). Slow, heavy. Primary: a rapid mass
+    /// driver spraying a particle cloud. Special: two slow heavy homing
+    /// missiles from the flanks.
+    Uxjba,
+    /// Viogen Genesis (GeomanNL). Primary: two long-range homing missiles.
+    /// Special: a slow plasma cloud that eats incoming weapons.
+    Vioge,
+    /// Hellenian-Uberrace Devastator (GeomanNL). Primary: a heavy long-range
+    /// gun that slows the ship when fired. Special: a ring of mortar bursts.
+    Hubde,
+    /// Nechanzi Cruiser (Varith). Primary: twin forward missiles. Special:
+    /// a phalanx of unguided missiles fired in a forward spread.
+    Neccr,
+    /// Yuryul Patriot (Varith). Primary: a powerful unguided missile.
+    /// Special: two ion-stream cones from the flanks.
+    Yurpa,
+    /// Glavria Cruiser (Varith). Primary: a five-torpedo forward spread.
+    /// Special: a single backward torpedo.
+    Glacr,
+    /// Lyrmristu War Destroyer (Varith). Primary: a three-bolt spread.
+    /// Special: a force sphere (damage-soak shield).
+    Lyrwa,
+    /// Vezlagari Barge (Varith). Primary: two backward unguided missiles.
+    /// Special: reinforce the armour plate (damage-soak shield).
+    Vezba,
+    /// Koanua Patrol Ship (Varith). Primary: a backward delayed-thrust
+    /// missile. Special: an ionic turbocharger (speed burst).
+    Koapa,
+    /// Sclore Frigate (Varith). Primary: rapid twin short-range bolts.
+    /// Special: a rear-firing energy field (backward bolt stream).
+    Sclfr,
+    /// Ulzrak Interceptor (Varith). Primary: a fast forward missile.
+    /// Special: zoom drive — a ramming speed dash.
+    Ulzin,
+    /// Alhordian Dreadnought (Varith). Primary: a long-range torpedo.
+    /// Special: a sweep of two side lasers.
+    Alhdr,
+    /// Gahmur Monitor (Varith). Primary: a charge-up homing plasma (hold
+    /// fire to charge, release to launch — bigger charge hits harder).
+    /// Special: dump the charge as a three-way plasma burst.
+    Gahmo,
+    /// Hydra Cruiser (Varith). Primary: a five-beam fan. Special: launch a
+    /// station-keeping fighter that lasers nearby enemies.
+    Hydcr,
+    /// Rogue Squadron (GeomanNL). A squadron of eleven microfighters
+    /// flying in formation around an untouchable leader point. Primary:
+    /// every fighter fires a pulse laser. Special: next formation / regroup.
+    Rogsq,
+    /// Dajielka Cruiser (Varith). Primary: a pulse blaster. Special: a
+    /// protective sanctuary (damage-soak shield).
+    Dajem,
+    /// Arkanoid Pincer (Varith). Primary: a short-range pincer crush.
+    /// Special: scuttle mode (damage-soak shield).
+    Arkpi,
+    /// Sigma Gateway (original to this game). Primary: short twin bolts.
+    /// Special: a pair of linked doors (`ultimate::sigga`).
+    Sigga,
+    /// Kitamura Variable (original to this game). Primary: one of nine
+    /// weapons. Special: a barrel roll to the next (`ultimate::bustr`).
+    Bustr,
+    /// Hasegawa Dervish (original to this game). Primary: light bolts.
+    /// Special: a dodge, by the direction held (`ultimate::hadrv`).
+    Hadrv,
+    /// Kolory Flamer (GeomanNL). Primary: twin flame beams (fore + aft).
+    /// Special: a tractor field that drags/disrupts nearby ships.
+    Kolfl,
+    /// Daktaklakpak Vivisector (SC3). Primary: drill — rams latch on and grind 6 damage. Special: proximity mine that fires a missile.
+    Dakvi,
+    /// Ploxis Plunderer (SC3). Primary: long-range homing missile. Special: 1 s reflecting shield.
+    Plopl,
+    /// K'tang Crippler (SC3). Primary: four forward cannons. Special: proximity mine firing an 8-missile fan.
+    Ktacr,
+    /// Vyro-Ingo Invader (SC3). Primary (hold): damaging contact shield. Special: heavy damaging wake.
+    Vyrin,
+    /// Exquivan Enigma (SC3). Primary: screening barriers (max 16). Special: fling nearby enemies away.
+    Exqen,
+    /// Doog Constructor (SC3). Primary: lead-aimed missile. Special: build one crew.
+    Dooco,
+    /// Clairconctlar Pinnacle (SC3). Primary: five-way burst. Special: warp beacon — press to drop, release to jump.
+    Clapi,
+    /// Xchagger Exclave (SC3). Primary: twin rapid missiles. Special: dart that reverses left/right.
+    Xchex,
+    /// Harika/Yorn Ravager (SC3). Primary: laser lasso. Special: burn a crewman for a speed burst; crew regenerates.
+    Harra,
+    /// Lk Sanctorum (SC3). Primary: rapid jittery missiles. Special: phase out (intangible) while held.
+    LkSa,
+    /// Owa Voyager (SC3). Primary: homing missile bursting into homing shrapnel. Special: helm-locking dart.
+    Owavo,
+    /// TW-Light port (`crate::twl`).
+    Aktgu,
+    /// TW-Light port (`crate::twl`).
+    Alckr,
+    /// TW-Light port (`crate::twl`).
+    Aritr,
+    /// TW-Light port (`crate::twl`).
+    Artem,
+    /// TW-Light port (`crate::twl`).
+    Ayrbs,
+    /// TW-Light port (`crate::twl`).
+    Bahbu,
+    /// TW-Light port (`crate::twl`).
+    Batde,
+    /// TW-Light port (`crate::twl`).
+    Bipka,
+    /// TW-Light port (`crate::twl`).
+    Bogce,
+    /// TW-Light port (`crate::twl`).
+    Bubex,
+    /// TW-Light port (`crate::twl`).
+    Chmba,
+    /// TW-Light port (`crate::twl`).
+    Choex,
+    /// TW-Light port (`crate::twl`).
+    Clofl,
+    /// TW-Light port (`crate::twl`).
+    Conca,
+    /// TW-Light port (`crate::twl`).
+    Conho,
+    /// TW-Light port (`crate::twl`).
+    Crapl,
+    /// TW-Light port (`crate::twl`).
+    Crore,
+    /// TW-Light port (`crate::twl`).
+    Deees,
+    /// TW-Light port (`crate::twl`).
+    Djila,
+    /// TW-Light port (`crate::twl`).
+    Dragr,
+    /// TW-Light port (`crate::twl`).
+    Ducla,
+    /// TW-Light port (`crate::twl`).
+    Earc2,
+    /// TW-Light port (`crate::twl`).
+    Earc3,
+    /// TW-Light port (`crate::twl`).
+    Estgu,
+    /// TW-Light port (`crate::twl`).
+    Fiear,
+    /// TW-Light port (`crate::twl`).
+    Fopsl,
+    /// TW-Light port (`crate::twl`).
+    Forsh,
+    /// TW-Light port (`crate::twl`).
+    Fweav,
+    /// TW-Light port (`crate::twl`).
+    Garty,
+    /// TW-Light port (`crate::twl`).
+    Gerhe,
+    /// TW-Light port (`crate::twl`).
+    Geror,
+    /// TW-Light port (`crate::twl`).
+    Glads,
+    /// TW-Light port (`crate::twl`).
+    Gluse,
+    /// TW-Light port (`crate::twl`).
+    Herex,
+    /// TW-Light port (`crate::twl`).
+    Ilwsp,
+    /// TW-Light port (`crate::twl`).
+    Impka,
+    /// TW-Light port (`crate::twl`).
+    Jnkla,
+    /// TW-Light port (`crate::twl`).
+    Jurcu,
+    /// TW-Light port (`crate::twl`).
+    Jygst,
+    /// TW-Light port (`crate::twl`).
+    Kahbo,
+    /// TW-Light port (`crate::twl`).
+    Klidr,
+    /// TW-Light port (`crate::twl`).
+    Koaja,
+    /// TW-Light port (`crate::twl`).
+    Korsn,
+    /// TW-Light port (`crate::twl`).
+    Ktesa,
+    /// TW-Light port (`crate::twl`).
+    Mekpi,
+    /// TW-Light port (`crate::twl`).
+    Moisp,
+    /// TW-Light port (`crate::twl`).
+    Narlu,
+    /// TW-Light port (`crate::twl`).
+    Nisha,
+    /// TW-Light port (`crate::twl`).
+    Oliha,
+    /// TW-Light port (`crate::twl`).
+    Ostdi,
+    /// TW-Light port (`crate::twl`).
+    Ostor,
+    /// TW-Light port (`crate::twl`).
+    Panav,
+    /// TW-Light port (`crate::twl`).
+    Phepa,
+    /// TW-Light port (`crate::twl`).
+    Plala,
+    /// TW-Light port (`crate::twl`).
+    Qlore,
+    /// TW-Light port (`crate::twl`).
+    Quasi,
+    /// TW-Light port (`crate::twl`).
+    Quawr,
+    /// TW-Light port (`crate::twl`).
+    Raame,
+    /// TW-Light port (`crate::twl`).
+    Radfi,
+    /// TW-Light port (`crate::twl`).
+    Rekas,
+    /// TW-Light port (`crate::twl`).
+    Samat,
+    /// TW-Light port (`crate::twl`).
+    Sefn2,
+    /// TW-Light port (`crate::twl`).
+    Sefna,
+    /// TW-Light port (`crate::twl`).
+    Staba,
+    /// TW-Light port (`crate::twl`).
+    Strsc,
+    /// TW-Light port (`crate::twl`).
+    Taubo,
+    /// TW-Light port (`crate::twl`).
+    Tauda,
+    /// TW-Light port (`crate::twl`).
+    Taufi,
+    /// TW-Light port (`crate::twl`).
+    Tauhu,
+    /// TW-Light port (`crate::twl`).
+    Taume,
+    /// TW-Light port (`crate::twl`).
+    Tausl,
+    /// TW-Light port (`crate::twl`).
+    Tauto,
+    /// TW-Light port (`crate::twl`).
+    Tautu,
+    /// TW-Light port (`crate::twl`).
+    Telno,
+    /// TW-Light port (`crate::twl`).
+    Tougr,
+    /// TW-Light port (`crate::twl`).
+    Trige,
+    /// TW-Light port (`crate::twl`).
+    Tulra,
+    /// TW-Light port (`crate::twl`).
+    Uosli,
+    /// TW-Light port (`crate::twl`).
+    Utwde,
+    /// TW-Light port (`crate::twl`).
+    Velcr,
+    /// TW-Light port (`crate::twl`).
+    Venke,
+    /// TW-Light port (`crate::twl`).
+    Virli,
+    /// TW-Light port (`crate::twl`).
+    Vuvji,
+    /// TW-Light port (`crate::twl`).
+    Xilcr,
+    /// TW-Light port (`crate::twl`).
+    Xxxas,
+    /// TW-Light port (`crate::twl`).
+    Xxxma,
+    /// TW-Light port (`crate::twl`).
+    Yevme,
+    /// TW-Light port (`crate::twl`).
+    Yusra,
+    /// TW-Light port (`crate::twl`).
+    Zeksh,
 }
 
 impl ShipClass {
@@ -624,6 +1341,136 @@ impl ShipClass {
             ShipClass::Umgdr => "umgdr",
             ShipClass::Meltr => "meltr",
             ShipClass::Alabc => "alabc",
+            ShipClass::Taugl => "taugl",
+            ShipClass::Tauar => "tauar",
+            ShipClass::Tauem => "tauem",
+            ShipClass::Taule => "taule",
+            ShipClass::Taumc => "taumc",
+            ShipClass::Taust => "taust",
+            ShipClass::Neodr => "neodr",
+            ShipClass::Iceco => "iceco",
+            ShipClass::Leimu => "leimu",
+            ShipClass::Uxjba => "uxjba",
+            ShipClass::Vioge => "vioge",
+            ShipClass::Hubde => "hubde",
+            ShipClass::Neccr => "neccr",
+            ShipClass::Yurpa => "yurpa",
+            ShipClass::Glacr => "glacr",
+            ShipClass::Lyrwa => "lyrwa",
+            ShipClass::Vezba => "vezba",
+            ShipClass::Koapa => "koapa",
+            ShipClass::Sclfr => "sclfr",
+            ShipClass::Ulzin => "ulzin",
+            ShipClass::Alhdr => "alhdr",
+            ShipClass::Gahmo => "gahmo",
+            ShipClass::Hydcr => "hydcr",
+            ShipClass::Rogsq => "rogsq",
+            ShipClass::Dajem => "dajem",
+            ShipClass::Arkpi => "arkpi",
+            ShipClass::Sigga => "sigga",
+            ShipClass::Bustr => "bustr",
+            ShipClass::Hadrv => "hadrv",
+            ShipClass::Kolfl => "kolfl",
+            ShipClass::Dakvi => "dakvi",
+            ShipClass::Plopl => "plopl",
+            ShipClass::Ktacr => "ktacr",
+            ShipClass::Vyrin => "vyrin",
+            ShipClass::Exqen => "exqen",
+            ShipClass::Dooco => "dooco",
+            ShipClass::Clapi => "clapi",
+            ShipClass::Xchex => "xchex",
+            ShipClass::Harra => "harra",
+            ShipClass::LkSa => "lk_sa",
+            ShipClass::Owavo => "owavo",
+            ShipClass::Aktgu => "aktgu",
+            ShipClass::Alckr => "alckr",
+            ShipClass::Aritr => "aritr",
+            ShipClass::Artem => "artem",
+            ShipClass::Ayrbs => "ayrbs",
+            ShipClass::Bahbu => "bahbu",
+            ShipClass::Batde => "batde",
+            ShipClass::Bipka => "bipka",
+            ShipClass::Bogce => "bogce",
+            ShipClass::Bubex => "bubex",
+            ShipClass::Chmba => "chmba",
+            ShipClass::Choex => "choex",
+            ShipClass::Clofl => "clofl",
+            ShipClass::Conca => "conca",
+            ShipClass::Conho => "conho",
+            ShipClass::Crapl => "crapl",
+            ShipClass::Crore => "crore",
+            ShipClass::Deees => "deees",
+            ShipClass::Djila => "djila",
+            ShipClass::Dragr => "dragr",
+            ShipClass::Ducla => "ducla",
+            ShipClass::Earc2 => "earc2",
+            ShipClass::Earc3 => "earc3",
+            ShipClass::Estgu => "estgu",
+            ShipClass::Fiear => "fiear",
+            ShipClass::Fopsl => "fopsl",
+            ShipClass::Forsh => "forsh",
+            ShipClass::Fweav => "fweav",
+            ShipClass::Garty => "garty",
+            ShipClass::Gerhe => "gerhe",
+            ShipClass::Geror => "geror",
+            ShipClass::Glads => "glads",
+            ShipClass::Gluse => "gluse",
+            ShipClass::Herex => "herex",
+            ShipClass::Ilwsp => "ilwsp",
+            ShipClass::Impka => "impka",
+            ShipClass::Jnkla => "jnkla",
+            ShipClass::Jurcu => "jurcu",
+            ShipClass::Jygst => "jygst",
+            ShipClass::Kahbo => "kahbo",
+            ShipClass::Klidr => "klidr",
+            ShipClass::Koaja => "koaja",
+            ShipClass::Korsn => "korsn",
+            ShipClass::Ktesa => "ktesa",
+            ShipClass::Mekpi => "mekpi",
+            ShipClass::Moisp => "moisp",
+            ShipClass::Narlu => "narlu",
+            ShipClass::Nisha => "nisha",
+            ShipClass::Oliha => "oliha",
+            ShipClass::Ostdi => "ostdi",
+            ShipClass::Ostor => "ostor",
+            ShipClass::Panav => "panav",
+            ShipClass::Phepa => "phepa",
+            ShipClass::Plala => "plala",
+            ShipClass::Qlore => "qlore",
+            ShipClass::Quasi => "quasi",
+            ShipClass::Quawr => "quawr",
+            ShipClass::Raame => "raame",
+            ShipClass::Radfi => "radfi",
+            ShipClass::Rekas => "rekas",
+            ShipClass::Samat => "samat",
+            ShipClass::Sefn2 => "sefn2",
+            ShipClass::Sefna => "sefna",
+            ShipClass::Staba => "staba",
+            ShipClass::Strsc => "strsc",
+            ShipClass::Taubo => "taubo",
+            ShipClass::Tauda => "tauda",
+            ShipClass::Taufi => "taufi",
+            ShipClass::Tauhu => "tauhu",
+            ShipClass::Taume => "taume",
+            ShipClass::Tausl => "tausl",
+            ShipClass::Tauto => "tauto",
+            ShipClass::Tautu => "tautu",
+            ShipClass::Telno => "telno",
+            ShipClass::Tougr => "tougr",
+            ShipClass::Trige => "trige",
+            ShipClass::Tulra => "tulra",
+            ShipClass::Uosli => "uosli",
+            ShipClass::Utwde => "utwde",
+            ShipClass::Velcr => "velcr",
+            ShipClass::Venke => "venke",
+            ShipClass::Virli => "virli",
+            ShipClass::Vuvji => "vuvji",
+            ShipClass::Xilcr => "xilcr",
+            ShipClass::Xxxas => "xxxas",
+            ShipClass::Xxxma => "xxxma",
+            ShipClass::Yevme => "yevme",
+            ShipClass::Yusra => "yusra",
+            ShipClass::Zeksh => "zeksh",
         }
     }
 }
@@ -650,7 +1497,7 @@ pub struct Battery {
 /// recharge tick. When it reaches zero we add the ship's
 /// `recharge_amount` to its Battery and reset to `recharge_rate`.
 /// A `recharge_rate` of 0 means "no natural recharge" (Slylandro).
-#[derive(Component, Debug)]
+#[derive(Component, Debug, Clone)]
 pub struct RechargeTimer {
     /// Seconds until the next `recharge_amount` is added to battery.
     /// Kept in seconds (not SC2 frames) so the FixedUpdate dt
@@ -708,6 +1555,10 @@ impl ShipPhysicsDerived {
         const DISTANCE_RATIO: f32 = 0.48; // TW pixels per SC2 pixel
 
         let speed_max = stats.speed_max * DISTANCE_RATIO / TIME_RATIO_S;
+        // scale_acceleration divides by (1 + HotspotRate): mship.cpp:339.
+        // Canon `scale_acceleration` also divides by (1 + HotspotRate)
+        // (mship.cpp:339); the owner found that too sluggish, so
+        // HotspotRate is ignored here (see `sc2_accel`).
         let accel = stats.accel_rate * DISTANCE_RATIO / TIME_RATIO_S / TIME_RATIO_S;
 
         // scale_turning(t) = (2π/16) / (t+1) / time_ratio
@@ -756,6 +1607,12 @@ impl ShipPhysicsDerived {
     }
 }
 
+/// Lets a ship keep a speed above its `speed_max` (TW `accelerate(...,
+/// MAX_SPEED)` bursts). `cap_velocity` ratchets it down to the ship's
+/// actual speed each tick and drops it once under the normal cap.
+#[derive(Component, Debug, Clone, Copy)]
+pub struct OverspeedAllowance(pub f32);
+
 /// While present, the ship takes reduced damage from projectiles and rams.
 /// Timer decrements every FixedUpdate; the component is removed on expiry.
 #[derive(Component, Debug, Clone)]
@@ -782,27 +1639,9 @@ pub struct PointDefenseActive {
     /// physics tick), so it reads as visible pulses and doesn't deal
     /// 60-per-second damage.
     pub cooldown_s: f32,
-}
-
-/// Bevy component on-add hook: tag the new entity with
-/// `bevy_ggrs::Rollback` so its state is included in rollback
-/// snapshots. Used by every gameplay-relevant marker component
-/// (Projectile, DamageZone, SubEntity, ...) — beats remembering
-/// to add the marker at every spawn site.
-///
-/// Idempotent: if the entity already has `Rollback` (e.g.
-/// because two of these markers were inserted together), don't
-/// re-insert.
-fn auto_add_rollback(
-    _world: bevy::ecs::world::DeferredWorld,
-    _ctx: bevy::ecs::lifecycle::HookContext,
-) {
-    // No-op. Used to attach `bevy_ggrs::Rollback` for snapshotting.
-    // After the host/guest refactor there's no rollback to snapshot
-    // INTO, so the hook is left as a stub purely so the
-    // `#[component(on_add = auto_add_rollback)]` attributes scattered
-    // across this file keep compiling. Remove once those attrs are
-    // cleaned up.
+    /// Battery paid per volley that finds a target (the Earthling's own
+    /// special, one volley per press). 0 = free (the power-up sidekick).
+    pub drain: i32,
 }
 
 /// Bevy component on-add hook: stamp the entity with a fresh
@@ -869,6 +1708,21 @@ pub struct Projectile {
     pub lifetime: f32,
 }
 
+/// Androsynth bubble behaviour marker (canon `AndrosynthBubble::calculate`,
+/// shpandgu.cpp). The bubble flies forward at first, then every 150 ms
+/// re-aims to a fresh RANDOM direction and adds a half-speed nudge toward
+/// the nearest enemy — so it drifts about erratically while loosely
+/// chasing. `tick_andro_bubbles` drives it (host-authoritative; the guest
+/// sees the resulting motion through the projectile-mirror stream).
+#[derive(Component, Debug, Clone)]
+pub struct AndroBubble {
+    /// The bubble's cruise speed `v` (world units/sec) — magnitude of both
+    /// the random course and the half-speed enemy-seek nudge.
+    pub speed: f32,
+    /// Accumulator toward the 150 ms re-course interval.
+    pub course_s: f32,
+}
+
 /// Layer bits used by `CollisionLayers` to filter own-slot projectiles
 /// out of a ship's contact set. Bit 0 is the Avian DEFAULT layer (used
 /// by anything we don't tag explicitly: asteroids, planet, damage zones,
@@ -877,17 +1731,43 @@ pub struct Projectile {
 /// `filters` excludes the other's `memberships`, no contact happens, so
 /// it's enough to set the SHIP'S filter to exclude its own slot's
 /// projectile bit and the projectile is invisible to the firer.
+///
+/// In a co-op match (boss, heist) the ship filters out EVERY player
+/// projectile bit instead, so no player's collider-based weapon can touch
+/// (damage, push, latch onto) a teammate.
 pub(crate) fn ship_layers(slot: usize) -> CollisionLayers {
     let slot = slot.min(3) as u32;
     let memberships = 1u32 << (1 + slot);
-    let own_proj_bit = 1u32 << (5 + slot);
-    CollisionLayers::from_bits(memberships, 0xffff_ffffu32 & !own_proj_bit)
+    let proj_bits = if coop_match() { 0b1111u32 << 5 } else { 1u32 << (5 + slot) };
+    CollisionLayers::from_bits(memberships, 0xffff_ffffu32 & !proj_bits)
 }
 
+/// Whether the current match is co-op (boss or heist): every player slot
+/// is on one team. Set by `spawn_match` from `MatchConfig` before any ship
+/// spawns; both peers run the same config, so it's deterministic.
+static COOP_MATCH: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub(crate) fn coop_match() -> bool {
+    COOP_MATCH.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+pub(crate) fn set_coop_match(coop: bool) {
+    COOP_MATCH.store(coop, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Are ships in these two player slots enemies? Same slot never is; in a
+/// co-op match no two player slots are (no friendly fire). Every weapon's
+/// target pick, area damage and hit check goes through this.
+pub(crate) fn hostile(a_slot: usize, b_slot: usize) -> bool {
+    a_slot != b_slot && !coop_match()
+}
+
+/// In a co-op match a player projectile also ignores teammates' shots.
 pub(crate) fn projectile_layers(slot: usize) -> CollisionLayers {
     let slot = slot.min(3) as u32;
     let memberships = 1u32 << (5 + slot);
-    CollisionLayers::from_bits(memberships, 0xffff_ffffu32)
+    let ignored = if coop_match() { (0b1111u32 << 5) & !memberships } else { 0 };
+    CollisionLayers::from_bits(memberships, 0xffff_ffffu32 & !ignored)
 }
 
 /// On-add hook for `Projectile`: tag the entity for rollback and stamp
@@ -903,11 +1783,19 @@ fn projectile_on_add(
     // Fall back to slot 0 if the chain breaks (the firer was already
     // despawned, or the projectile is owned by a non-ship sub-entity).
     let owner = world.get::<Projectile>(ctx.entity).map(|p| p.owner);
-    let slot = owner
-        .and_then(|e| world.get::<Ship>(e).map(|s| s.player_slot))
-        .unwrap_or(0);
-    let layers = projectile_layers(slot);
-    let need_layers = world.get::<CollisionLayers>(ctx.entity).is_none();
+    let owner_slot = owner.and_then(|e| world.get::<Ship>(e).map(|s| s.player_slot));
+    let layers = projectile_layers(owner_slot.unwrap_or(0));
+    // `Collider` requires `CollisionLayers`, so a projectile spawned with
+    // its collider in the same bundle already carries the DEFAULT layers
+    // when this hook runs. Treat default as "not set" and stamp the slot
+    // layers; only layers a weapon chose on purpose (boss bolts, pre-
+    // stamped shots) are left alone.
+    // A shot whose owner isn't a ship (a fighter, a turret) keeps the
+    // default layers: stamping slot 0 would make player 1 immune to it.
+    let need_layers = owner_slot.is_some()
+        && world
+            .get::<CollisionLayers>(ctx.entity)
+            .is_none_or(|l| *l == CollisionLayers::default());
     // Stamp a cross-peer NetId so the host can stream this projectile
     // to the guest (which renders it as a `ProjectileMirror`). Only the
     // authoritative peer ever spawns real `Projectile`s — the guest's
@@ -921,6 +1809,16 @@ fn projectile_on_add(
     } else {
         None
     };
+    // Overcharge: if the firing ship is currently overcharged, scale this
+    // shot's damage up before it ever flies. Centralising it here means
+    // every weapon — bolts, missiles, shards, the lot — inherits the boost
+    // without touching each ship's fire system.
+    let overcharge = owner.and_then(|e| world.get::<OverchargeActive>(e).map(|o| o.factor));
+    if let Some(factor) = overcharge {
+        if let Some(mut proj) = world.get_mut::<Projectile>(ctx.entity) {
+            proj.damage = ((proj.damage as f32 * factor).round() as i32).max(proj.damage);
+        }
+    }
     let mut commands = world.commands();
     let mut ec = commands.entity(ctx.entity);
     if need_layers {
@@ -948,6 +1846,23 @@ pub struct Homing {
     pub turn_rate: f32,
 }
 
+/// Cone-limited tracking for a `Homing` projectile: it only steers toward
+/// the target while the target is within this half-angle (radians) of its
+/// heading; outside the cone the missile flies straight. Canonical Tau
+/// Gladius missile (`shptaugl.cpp:TauGladiusMissile::calculate`, the
+/// `proxy_angle` / TrackAngle limit). Absent = always home.
+#[derive(Component, Debug, Clone, Copy)]
+pub struct HomingCone(pub f32);
+
+/// On hitting a ship, drains `amount` from its battery — the Tau Archon
+/// freeze-laser's fuel sap. Crew damage rides separately on `Projectile`
+/// (canon reduces crew damage by what it sapped; we bake that by tagging
+/// sap pellets with 0 crew damage).
+#[derive(Component, Debug, Clone, Copy)]
+pub struct FuelSap {
+    pub amount: i32,
+}
+
 /// Circular area-of-effect damage source. Lives independently of ships
 /// and projectiles. Used for: Shofixti Glory Device burst, Kohr-Ah
 /// sawblade ring, Chenjesu DOGI mines, eventually Slylandro Probe
@@ -964,6 +1879,9 @@ pub struct DamageZone {
     pub damage_per_sec: f32,
     pub lifetime: f32,
     pub source: Option<Entity>,
+    /// Fractional damage carried between ticks, so a zone deals exactly
+    /// `damage_per_sec` per second instead of rounding every 64 Hz tick up.
+    pub accum: f32,
 }
 
 /// Spawns a damage zone as a sensor circle collider. Avian's
@@ -998,6 +1916,7 @@ pub(crate) fn spawn_damage_zone(
             damage_per_sec,
             lifetime,
             source,
+            accum: 0.0,
         },
         sprite,
         Transform::from_translation(pos.extend(0.2)),
@@ -1012,6 +1931,1203 @@ pub(crate) fn spawn_damage_zone(
         CollidingEntities::default(),
         Position(pos),
     ));
+}
+
+/// The co-op boss: a huge wedge "dreadnought". The hull is an
+/// indestructible wall; the fight is decided at the exposed bridge
+/// (`CapitalCore`) at the prow, reached by running the turret-lined
+/// flanks. The shield + recessed-core "apex" arrives in a later slice.
+/// The shape IS the level.
+#[derive(Component, Debug, Clone)]
+pub struct CapitalShip;
+
+/// Shared marker for every piece of the boss (hull, turrets, core) so a
+/// rematch tears them all down in one sweep.
+#[derive(Component, Debug, Clone)]
+pub struct BossPart;
+
+/// Hit points for a damageable boss piece. The hull has none (it's an
+/// indestructible wall); turrets and the core carry their own pools.
+#[derive(Component, Debug, Clone)]
+pub struct BossHealth {
+    pub hp: i32,
+    pub max: i32,
+}
+
+/// A little floating health bar pinned above a boss part, so you can see
+/// turret/core damage land. `part` is the boss entity it tracks; the bar
+/// despawns when that part is gone.
+#[derive(Component, Debug, Clone)]
+pub struct BossHpBar {
+    pub part: Entity,
+}
+
+/// The win target: the dreadnought's bridge at the prow.
+/// Destroy it and the co-op team wins.
+#[derive(Component, Debug, Clone)]
+pub struct CapitalCore;
+
+/// The core's vulnerability gate. The bridge is armoured shut (shots pop
+/// harmlessly) except while it's `open` — that's when it takes damage.
+/// `tick_core_shield` opens it only when the laser shield is breached AND
+/// a ship is down inside the bay, so the kill is a real trench-run apex
+/// rather than a flat HP grind.
+#[derive(Component, Debug, Default, Clone)]
+pub struct CoreAperture {
+    /// True while the bridge is open and vulnerable.
+    pub open: bool,
+}
+
+/// A translucent glow disc parented behind the core; `tick_core_aperture`
+/// pulses its alpha so the strike window flares.
+#[derive(Component, Debug, Clone)]
+pub struct CoreHalo;
+
+/// A turret's barrel child — `tick_boss_turrets` swivels it to track the
+/// nearest fighter so the cannons visibly aim before they fire.
+#[derive(Component, Debug, Clone)]
+pub struct TurretBarrel;
+
+/// Tags every top-level boss body (hull, turrets, core) with the world
+/// position it was spawned at. `drift_capital_ship` re-derives each
+/// part's live `Position` as `base + shared_offset(t)` every tick, so
+/// the whole dreadnought wallows along its patrol as one rigid group
+/// without any of the parts being parented to the hull. Storing the
+/// base (rather than integrating velocity) keeps the parts perfectly
+/// locked together and makes the motion identical on host and guest —
+/// it's a pure function of elapsed time, like the aperture pulse.
+#[derive(Component, Debug, Clone)]
+pub struct BossDrift {
+    pub base: Vec2,
+}
+
+/// The laser shield sealing the trench mouth in front of the core.
+/// `Up` it's a solid, fire-soaking barrier (its `BossHealth` is the bar
+/// the fleet must deplete) that also physically blocks ships from
+/// entering the bay. Shot to 0 HP it drops to `Down` for a timed window
+/// — collider goes `Sensor` so a small ship can dive through the breach,
+/// and the core becomes vulnerable while a ship is inside — then it
+/// slams back `Up`, refilled, forcing another run. Unlike turrets/core
+/// it never despawns at 0 HP; `tick_core_shield` owns the state machine.
+#[derive(Component, Debug, Clone)]
+pub struct CoreShield {
+    pub state: ShieldState,
+    /// Seconds left in the current `Down` window (unused while `Up`).
+    pub timer: f32,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum ShieldState {
+    Up,
+    Down,
+}
+
+/// A power-up's pulsing glow-ring child (`tick_powerup_visuals` breathes
+/// its alpha). Carries its own material so each pickup glows independently.
+#[derive(Component, Debug, Clone)]
+pub struct PowerUpGlow;
+
+/// A hull-mounted auto-cannon. Each `interval` seconds it fires a bolt
+/// at the nearest player ship within `range`.
+#[derive(Component, Debug, Clone)]
+pub struct Turret {
+    pub cooldown_s: f32,
+    pub interval: f32,
+    pub range: f32,
+}
+
+/// Marker for a bolt fired BY the boss (turret), so the damage path
+/// knows it must never scratch the boss itself.
+#[derive(Component, Debug, Clone)]
+pub struct BossProjectile;
+
+/// Collision membership bit for boss parts (hull/turrets/core).
+pub(crate) const BOSS_LAYER_BIT: u32 = 1 << 10;
+/// Collision membership bit for boss-fired bolts.
+pub(crate) const BOSS_PROJ_LAYER_BIT: u32 = 1 << 11;
+
+/// Boss parts collide with everything EXCEPT boss bolts and each other,
+/// so player fire and ship-bumps land but the boss can't self-damage.
+pub(crate) fn boss_part_layers() -> CollisionLayers {
+    CollisionLayers::from_bits(
+        BOSS_LAYER_BIT,
+        0xffff_ffffu32 & !BOSS_PROJ_LAYER_BIT & !BOSS_LAYER_BIT,
+    )
+}
+
+/// The HULL blocks ships (they bounce off the wall) but is TRANSPARENT to
+/// projectiles — player fire passes through it to strike the turrets and
+/// core mounted on/inside the wedge. Without this, the solid hull collider
+/// intercepts every shot before it can reach the parts sitting inside the
+/// triangle, making the turrets (and most of the core) impossible to hit.
+pub(crate) fn boss_hull_layers() -> CollisionLayers {
+    // Player projectiles are members of bits 5..=8 (one per slot); boss
+    // bolts are BOSS_PROJ_LAYER_BIT. Exclude all of those from the hull's
+    // filter so no projectile collides with the wall — only ships do.
+    let player_proj_bits = 0b1111u32 << 5;
+    CollisionLayers::from_bits(
+        BOSS_LAYER_BIT,
+        0xffff_ffffu32 & !BOSS_PROJ_LAYER_BIT & !BOSS_LAYER_BIT & !player_proj_bits,
+    )
+}
+
+/// Boss bolts collide with ships but never with boss parts or each other.
+pub(crate) fn boss_projectile_layers() -> CollisionLayers {
+    CollisionLayers::from_bits(
+        BOSS_PROJ_LAYER_BIT,
+        0xffff_ffffu32 & !BOSS_PROJ_LAYER_BIT & !BOSS_LAYER_BIT,
+    )
+}
+
+/// ===================================================================
+/// Boss encounter tuning knobs
+/// ===================================================================
+/// All the numbers that decide how the dreadnought fight *feels*, in one
+/// place so co-op balance can be dialled without spelunking. Reference
+/// scale: player ships carry 4–42 crew (HP), median ~20, and player
+/// weapons land 1–10 damage per shot.
+///
+/// To make the fight…
+///   • easier to survive  → lower `BOLT_DAMAGE` / raise `TURRET_INTERVAL`
+///   • a shorter gauntlet → lower `TURRET_HP`
+///   • a faster kill      → lower `CORE_HP` or raise the open window
+///   • a tenser rhythm    → shorten `CORE_CLOSED_S` / `CORE_OPEN_S`
+mod boss_tuning {
+    /// HP of each destructible flank turret. At 1–10 dmg/shot that's
+    /// roughly 8–80 hits — a few seconds of focused fire to silence one.
+    pub const TURRET_HP: i32 = 80;
+    /// Seconds between a turret's shots once it's tracking a target.
+    pub const TURRET_INTERVAL: f32 = 1.8;
+    /// Initial per-turret cooldown so the opening volley is staggered,
+    /// not a simultaneous wall of fire on the run-in.
+    pub const TURRET_COOLDOWN_START: f32 = 0.8;
+    /// How far a turret can see/shoot (world units).
+    pub const TURRET_RANGE: f32 = 1600.0;
+    /// Damage per turret bolt. Kept well under a small ship's crew so a
+    /// single hit stings without instantly gibbing a 4–8 crew scout;
+    /// sustained focus is still lethal, which is the gauntlet's point.
+    pub const BOLT_DAMAGE: i32 = 6;
+    /// Bolt travel speed — slow enough to weave through with good flying.
+    pub const BOLT_SPEED: f32 = 560.0;
+    /// Core (bridge) HP. Only ticks down while the breach is open and a
+    /// ship is inside the bay, so this is "damage that must land during
+    /// the trench runs", not raw DPS.
+    pub const CORE_HP: i32 = 400;
+
+    /// Lumbering drift: the whole dreadnought wallows along a slow
+    /// Lissajous patrol around the arena centre so it reads as a moving
+    /// battleship, not a turret platform. Amplitudes are world units of
+    /// sway from origin; periods are seconds for a full sweep on each
+    /// axis (deliberately mismatched so it traces a slow figure-eight).
+    /// Keep speeds tiny — this is "ponderous", not "drifting asteroid".
+    pub const DRIFT_AMP_X: f32 = 900.0;
+    pub const DRIFT_AMP_Y: f32 = 550.0;
+    pub const DRIFT_PERIOD_X: f32 = 70.0;
+    pub const DRIFT_PERIOD_Y: f32 = 47.0;
+
+    // --- Laser shield + trench run (breached-nose bay) ---
+    /// HP of the laser shield sealing the trench mouth. The fleet pounds
+    /// this down with massed fire to crack the breach open.
+    pub const SHIELD_HP: i32 = 240;
+    /// How long the breach stays open after the shield is shot down,
+    /// before it slams back up and refills. The dive-bomber has this long
+    /// to get inside and hurt the core.
+    pub const SHIELD_DOWN_S: f32 = 7.0;
+    /// Tail of the open window during which the shield flickers as a
+    /// "it's coming back!" telegraph so a pilot inside knows to bug out.
+    pub const SHIELD_REFORM_TELEGRAPH_S: f32 = 1.5;
+    /// Half-width of the trench slot. Sized so only small, agile hulls
+    /// (collider radius ≲ 20) physically fit down it — big tanks bonk on
+    /// the prongs, so they crack the shield while the scout makes the run.
+    pub const TRENCH_HALF_WIDTH: f32 = 23.0;
+    /// A friendly ship must be within this distance of the core (i.e.
+    /// actually down inside the bay, not loitering at the mouth) for the
+    /// core to be vulnerable. Paired with the breach being open.
+    pub const BAY_ZONE_RADIUS: f32 = 145.0;
+}
+
+/// Spawn the boss hull on entering a boss match. An elongated arrowhead
+/// wedge ~1550 wu long — a real battleship next to the ~30 wu fighters.
+/// Solid static body so fighters bounce off the hull; default collision
+/// layers collide with ships.
+pub fn spawn_capital_ship(
+    mut commands: Commands,
+    config: Res<MatchConfig>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<ColorMaterial>>,
+) {
+    if !config.boss {
+        return;
+    }
+    // Hull-local outline, prow toward +y (north). The prow is FORKED:
+    // two prongs flank a narrow trench slot down the centreline leading
+    // to the recessed core and sealed at the mouth by a laser shield.
+    // The slot is just wide enough for a small ship to thread — the run.
+    let bl = Vec2::new(-360.0, -700.0);
+    let br = Vec2::new(360.0, -700.0);
+    let hw = boss_tuning::TRENCH_HALF_WIDTH; // trench slot half-width
+    let floor_y = 560.0_f32; // bay floor / top of the solid hull body
+    let prow_y = 845.0_f32; // prong tips (trench mouth)
+    let body_hw = 67.0_f32; // hull half-width where the fork begins
+    let body_l = Vec2::new(-body_hw, floor_y);
+    let body_r = Vec2::new(body_hw, floor_y);
+    let notch_l = Vec2::new(-hw, floor_y);
+    let notch_r = Vec2::new(hw, floor_y);
+    let prong_lt = Vec2::new(-hw, prow_y);
+    let prong_rt = Vec2::new(hw, prow_y);
+    // The wedge minus its central slot, as four convex triangles: two for
+    // the solid stern body, one per prow prong. Mesh and collider share
+    // the exact same pieces, so there are no invisible walls or gaps.
+    let body1 = [bl, br, body_r];
+    let body2 = [bl, body_r, body_l];
+    let lprong = [body_l, notch_l, prong_lt];
+    let rprong = [body_r, notch_r, prong_rt];
+    let mat = materials.add(ColorMaterial::from(Color::srgb(0.16, 0.18, 0.24)));
+    let pos = Vec2::ZERO;
+    // Detailing handles, built once and shared by the child decals below.
+    let panel_mat = materials.add(ColorMaterial::from(Color::srgb(0.22, 0.25, 0.33)));
+    let stripe_mat = materials.add(ColorMaterial::from(Color::srgb(0.34, 0.40, 0.52)));
+    let spine_mat = materials.add(ColorMaterial::from(Color::srgb(0.45, 0.55, 0.72)));
+    let glow_mat = materials.add(ColorMaterial::from(Color::srgba(0.35, 0.7, 1.0, 0.5)));
+    let trench_mat = materials.add(ColorMaterial::from(Color::srgb(0.05, 0.06, 0.09)));
+    // A slightly inset, lighter wedge so the hull reads as plated, not
+    // flat. Tip pulled below the bay so it doesn't bridge the trench.
+    let panel_mesh = meshes.add(Triangle2d::new(
+        Vec2::new(0.0, 540.0),
+        Vec2::new(-300.0, -640.0),
+        Vec2::new(300.0, -640.0),
+    ));
+    // Flank stripes lie along the original wedge edge (prow at the old
+    // single tip) — cosmetic detailing on the broad sides only.
+    let tip = Vec2::new(0.0, 850.0);
+    let edge_len = (tip - bl).length();
+    let edge_angle = (tip - bl).y.atan2((tip - bl).x) - std::f32::consts::FRAC_PI_2;
+    commands
+        .spawn((
+            CapitalShip,
+            BossPart,
+            BossDrift { base: pos },
+            Mesh2d(meshes.add(Triangle2d::new(body1[0], body1[1], body1[2]))),
+            MeshMaterial2d(mat.clone()),
+            // Behind the fighters.
+            Transform::from_translation(pos.extend(-1.0)),
+            RigidBody::Static,
+            Collider::compound(vec![
+                (Vec2::ZERO, 0.0_f32, Collider::triangle(body1[0], body1[1], body1[2])),
+                (Vec2::ZERO, 0.0_f32, Collider::triangle(body2[0], body2[1], body2[2])),
+                (Vec2::ZERO, 0.0_f32, Collider::triangle(lprong[0], lprong[1], lprong[2])),
+                (Vec2::ZERO, 0.0_f32, Collider::triangle(rprong[0], rprong[1], rprong[2])),
+            ]),
+            boss_hull_layers(),
+            Position(pos),
+            Rotation::radians(0.0),
+        ))
+        .with_children(|hull| {
+            // The other three hull triangles (body half + the two prongs).
+            for tri in [body2, lprong, rprong] {
+                hull.spawn((
+                    Mesh2d(meshes.add(Triangle2d::new(tri[0], tri[1], tri[2]))),
+                    MeshMaterial2d(mat.clone()),
+                    Transform::from_translation(Vec3::ZERO),
+                ));
+            }
+            // Dark recessed trench floor so the slot reads as a channel
+            // gouged into the hull, not a hole punched clean through it.
+            hull.spawn((
+                Mesh2d(meshes.add(Rectangle::new(2.0 * hw, prow_y - floor_y))),
+                MeshMaterial2d(trench_mat.clone()),
+                Transform::from_translation(Vec3::new(0.0, (floor_y + prow_y) * 0.5, 0.03)),
+            ));
+            // Inset plating.
+            hull.spawn((
+                Mesh2d(panel_mesh.clone()),
+                MeshMaterial2d(panel_mat.clone()),
+                Transform::from_translation(Vec3::new(0.0, 0.0, 0.05)),
+            ));
+            // Central spine — runs from the stern up to the bay, stopping
+            // below the trench so it doesn't bridge the slot.
+            hull.spawn((
+                Mesh2d(meshes.add(Rectangle::new(16.0, 1190.0))),
+                MeshMaterial2d(spine_mat.clone()),
+                Transform::from_translation(Vec3::new(0.0, -55.0, 0.07)),
+            ));
+            // Left + right flank stripes, rotated to lie on the wedge edges.
+            for sign in [-1.0_f32, 1.0] {
+                hull.spawn((
+                    Mesh2d(meshes.add(Rectangle::new(10.0, edge_len * 0.92))),
+                    MeshMaterial2d(stripe_mat.clone()),
+                    Transform {
+                        translation: Vec3::new(sign * 178.0, 65.0, 0.06),
+                        rotation: Quat::from_rotation_z(-sign * edge_angle),
+                        scale: Vec3::ONE,
+                    },
+                ));
+            }
+            // Engine glow blobs hanging off the stern (in front of the hull
+            // so they read; squashed into ellipses via scale).
+            for ex in [-180.0_f32, 0.0, 180.0] {
+                hull.spawn((
+                    Mesh2d(meshes.add(Circle::new(60.0))),
+                    MeshMaterial2d(glow_mat.clone()),
+                    Transform {
+                        translation: Vec3::new(ex, -720.0, 0.04),
+                        rotation: Quat::IDENTITY,
+                        scale: Vec3::new(0.9, 0.5, 1.0),
+                    },
+                ));
+            }
+        });
+
+    // Hull-mounted auto-cannons along the flanks. They sit just inside
+    // the wedge edges so the player has to run the gauntlet up the
+    // sides to reach the prow. Each is its own destructible body, built
+    // up from a dark base ring, a metal housing, and a swivelling barrel.
+    let ring_mat = materials.add(ColorMaterial::from(Color::srgb(0.10, 0.11, 0.15)));
+    let housing_mat = materials.add(ColorMaterial::from(Color::srgb(0.58, 0.50, 0.28)));
+    let barrel_mat = materials.add(ColorMaterial::from(Color::srgb(0.30, 0.32, 0.38)));
+    let muzzle_mat = materials.add(ColorMaterial::from(Color::srgb(0.85, 0.80, 0.55)));
+    let ring_mesh = meshes.add(Circle::new(34.0));
+    let housing_mesh = meshes.add(Circle::new(26.0));
+    let barrel_mesh = meshes.add(Rectangle::new(12.0, 46.0));
+    let muzzle_mesh = meshes.add(Circle::new(8.0));
+    for tp in [
+        Vec2::new(-250.0, -500.0),
+        Vec2::new(250.0, -500.0),
+        Vec2::new(-180.0, 0.0),
+        Vec2::new(180.0, 0.0),
+    ] {
+        commands
+            .spawn((
+                BossPart,
+                BossDrift { base: tp },
+                BossHealth { hp: boss_tuning::TURRET_HP, max: boss_tuning::TURRET_HP },
+                Turret {
+                    cooldown_s: boss_tuning::TURRET_COOLDOWN_START,
+                    interval: boss_tuning::TURRET_INTERVAL,
+                    range: boss_tuning::TURRET_RANGE,
+                },
+                Mesh2d(ring_mesh.clone()),
+                MeshMaterial2d(ring_mat.clone()),
+                Transform::from_translation(tp.extend(0.0)),
+                RigidBody::Static,
+                Collider::circle(28.0),
+                boss_part_layers(),
+                Position(tp),
+                Rotation::radians(0.0),
+            ))
+            .with_children(|turret| {
+                // The swivelling barrel — its own parent node so the
+                // aim system can rotate the whole barrel+muzzle group.
+                turret
+                    .spawn((
+                        TurretBarrel,
+                        Transform::from_translation(Vec3::new(0.0, 0.0, 0.02)),
+                        Visibility::default(),
+                    ))
+                    .with_children(|barrel| {
+                        barrel.spawn((
+                            Mesh2d(barrel_mesh.clone()),
+                            MeshMaterial2d(barrel_mat.clone()),
+                            // Pushed forward so it pokes out the front.
+                            Transform::from_translation(Vec3::new(0.0, 22.0, 0.0)),
+                        ));
+                        barrel.spawn((
+                            Mesh2d(muzzle_mesh.clone()),
+                            MeshMaterial2d(muzzle_mat.clone()),
+                            Transform::from_translation(Vec3::new(0.0, 44.0, 0.01)),
+                        ));
+                    });
+                // Housing cap on top of the barrel pivot.
+                turret.spawn((
+                    Mesh2d(housing_mesh.clone()),
+                    MeshMaterial2d(housing_mat.clone()),
+                    Transform::from_translation(Vec3::new(0.0, 0.0, 0.03)),
+                ));
+            });
+    }
+
+    // The reactor core — the win target — now sits RECESSED in the bay
+    // at the bottom of the trench, not exposed on the nose. The only way
+    // to hurt it is to crack the laser shield and fly a small ship down
+    // the slot to it. `tick_core_shield` opens its aperture while the
+    // breach is down and a friendly ship is inside the bay.
+    let core_pos = Vec2::new(0.0, 600.0);
+    let halo_mat = materials.add(ColorMaterial::from(Color::srgba(1.0, 0.3, 0.26, 0.0)));
+    commands
+        .spawn((
+            BossPart,
+            CapitalCore,
+            BossDrift { base: core_pos },
+            CoreAperture::default(),
+            BossHealth { hp: boss_tuning::CORE_HP, max: boss_tuning::CORE_HP },
+            Mesh2d(meshes.add(Circle::new(32.0))),
+            // Starts shut → dim steel; `tick_core_aperture` recolours it.
+            MeshMaterial2d(materials.add(ColorMaterial::from(CORE_CLOSED_COLOR))),
+            // Drawn above the hull so the glowing weak point reads.
+            Transform::from_translation(core_pos.extend(0.5)),
+            RigidBody::Static,
+            Collider::circle(30.0),
+            boss_part_layers(),
+            Position(core_pos),
+            Rotation::radians(0.0),
+        ))
+        .with_children(|core| {
+            // Glow halo behind the core; alpha pulses with the strike
+            // window (driven by tick_core_aperture).
+            core.spawn((
+                CoreHalo,
+                Mesh2d(meshes.add(Circle::new(64.0))),
+                MeshMaterial2d(halo_mat),
+                Transform::from_translation(Vec3::new(0.0, 0.0, -0.05)),
+            ));
+            // A bright inner pip so the bridge has a focal point.
+            core.spawn((
+                Mesh2d(meshes.add(Circle::new(12.0))),
+                MeshMaterial2d(materials.add(ColorMaterial::from(Color::srgb(1.0, 0.92, 0.85)))),
+                Transform::from_translation(Vec3::new(0.0, 0.0, 0.02)),
+            ));
+        });
+
+    // The laser shield sealing the trench mouth. A glowing bar spanning
+    // the slot: a solid, destructible barrier while up (blocks ships AND
+    // soaks fire), a passable breach while down. `tick_core_shield` runs
+    // its up/down/regen cycle.
+    let shield_pos = Vec2::new(0.0, 805.0);
+    let shield_mat = materials.add(ColorMaterial::from(Color::srgba(0.45, 0.95, 1.0, 0.85)));
+    commands.spawn((
+        BossPart,
+        CoreShield { state: ShieldState::Up, timer: 0.0 },
+        BossDrift { base: shield_pos },
+        BossHealth { hp: boss_tuning::SHIELD_HP, max: boss_tuning::SHIELD_HP },
+        Mesh2d(meshes.add(Rectangle::new(2.0 * hw + 18.0, 14.0))),
+        MeshMaterial2d(shield_mat),
+        Transform::from_translation(shield_pos.extend(0.45)),
+        RigidBody::Static,
+        // Seals the slot a touch wider than the gap so nothing squeezes by.
+        Collider::rectangle(2.0 * hw + 8.0, 16.0),
+        boss_part_layers(),
+        Position(shield_pos),
+        Rotation::radians(0.0),
+        Visibility::Visible,
+    ));
+
+    info!("boss: capital ship hull + 4 turrets + shielded core bay spawned");
+}
+
+/// Boss auto-cannons: each `interval` seconds, every turret fires a bolt
+/// at the nearest player ship within range. Host-authoritative — the
+/// guest mirrors the resulting bolts through the projectile stream.
+fn tick_boss_turrets(
+    mut commands: Commands,
+    time: Res<Time<Physics>>,
+    role: Res<crate::netcode::NetRole>,
+    mut cached: Local<Option<(Handle<Mesh>, Handle<ColorMaterial>)>>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<ColorMaterial>>,
+    mut turrets: Query<(Entity, &Position, &mut Turret)>,
+    players: Query<&Position, With<Ship>>,
+    turret_children: Query<&Children>,
+    mut barrels: Query<&mut Transform, With<TurretBarrel>>,
+) {
+    if role.is_guest() {
+        return;
+    }
+    let dt = time.delta_secs();
+    // Cache one bolt mesh + material so we don't leak an asset per shot.
+    let (bolt_mesh, bolt_mat) = cached
+        .get_or_insert_with(|| {
+            (
+                meshes.add(Circle::new(7.0)),
+                materials.add(ColorMaterial::from(Color::srgb(1.0, 0.55, 0.2))),
+            )
+        })
+        .clone();
+    for (turret_entity, tpos, mut turret) in &mut turrets {
+        turret.cooldown_s -= dt;
+
+        // Nearest player ship by wrap-aware distance.
+        let mut best: Option<(f32, Vec2)> = None;
+        for p in &players {
+            let img = crate::physics::nearest_image(p.0, tpos.0);
+            let d2 = img.distance_squared(tpos.0);
+            if best.map_or(true, |(bd, _)| d2 < bd) {
+                best = Some((d2, img));
+            }
+        }
+        let Some((d2, target)) = best else { continue };
+        let dir = (target - tpos.0).normalize_or_zero();
+        if dir == Vec2::ZERO {
+            continue;
+        }
+
+        // Swivel the barrel to track the target every tick — the cannon
+        // visibly leads its shot, whether or not it's ready to fire.
+        let barrel_angle = dir.y.atan2(dir.x) - std::f32::consts::FRAC_PI_2;
+        if let Ok(children) = turret_children.get(turret_entity) {
+            for child in children.iter() {
+                if let Ok(mut bt) = barrels.get_mut(child) {
+                    bt.rotation = Quat::from_rotation_z(barrel_angle);
+                }
+            }
+        }
+
+        if turret.cooldown_s > 0.0 || d2 > turret.range * turret.range {
+            continue;
+        }
+        turret.cooldown_s = turret.interval;
+        use boss_tuning::BOLT_SPEED;
+        let muzzle = tpos.0 + dir * 34.0;
+        commands.spawn((
+            Projectile {
+                owner: Entity::PLACEHOLDER,
+                damage: boss_tuning::BOLT_DAMAGE,
+                lifetime: 4.0,
+            },
+            BossProjectile,
+            Mesh2d(bolt_mesh.clone()),
+            MeshMaterial2d(bolt_mat.clone()),
+            Transform::from_translation(muzzle.extend(0.4)),
+            RigidBody::Dynamic,
+            Collider::circle(7.0),
+            Sensor,
+            // Pre-stamp layers so `projectile_on_add` leaves them alone.
+            boss_projectile_layers(),
+            Position(muzzle),
+            Rotation::radians(0.0),
+            LinearVelocity(dir * BOLT_SPEED),
+            AngularVelocity::ZERO,
+            LinearDamping(0.0),
+            AngularDamping(0.0),
+        ));
+    }
+}
+
+// ---------------------------------------------------------------------
+// Power-ups
+//
+// Floating pickups that drift in the arena; fly a fighter into one and
+// it applies an effect. v1 ships four kinds, each reusing a mechanic the
+// engine already has, so the framework lands without new damage paths:
+//   Repair       — patch a chunk of crew back.
+//   Energy       — top the battery off.
+//   Shield       — a few seconds of `ShieldActive` (damage soak).
+//   PointDefense — a "sidekick": a few seconds of `PointDefenseActive`
+//                  (auto-shoots down incoming fire + zaps near enemies).
+// The showier ones the user asked for — strap-on bazooka, one-shot
+// nitrous, stronger-shots overcharge — layer on in later slices.
+// ---------------------------------------------------------------------
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum PowerUpKind {
+    Repair,
+    Energy,
+    Shield,
+    PointDefense,
+    /// Strap-on bazooka: a few seconds of auto-firing heavy rockets.
+    Bazooka,
+    /// One-shot nitrous: an instant forward dash with a brief speed-cap lift.
+    Nitrous,
+    /// Overcharge: a window where your own shots hit much harder.
+    Overcharge,
+}
+
+impl PowerUpKind {
+    /// All kinds in spawn-roll order.
+    const ALL: [PowerUpKind; 7] = [
+        PowerUpKind::Repair,
+        PowerUpKind::Energy,
+        PowerUpKind::Shield,
+        PowerUpKind::PointDefense,
+        PowerUpKind::Bazooka,
+        PowerUpKind::Nitrous,
+        PowerUpKind::Overcharge,
+    ];
+
+    /// Pickup body colour (also the glow the player learns to read,
+    /// and the minimap blip tint).
+    pub fn color(self) -> Color {
+        match self {
+            PowerUpKind::Repair => Color::srgb(0.30, 0.95, 0.40), // green cross
+            PowerUpKind::Energy => Color::srgb(1.00, 0.85, 0.20), // yellow bolt
+            PowerUpKind::Shield => Color::srgb(0.30, 0.65, 1.00), // blue
+            PowerUpKind::PointDefense => Color::srgb(0.95, 0.45, 0.95), // magenta
+            PowerUpKind::Bazooka => Color::srgb(1.00, 0.45, 0.12), // orange
+            PowerUpKind::Nitrous => Color::srgb(0.55, 1.00, 0.95), // cyan
+            PowerUpKind::Overcharge => Color::srgb(1.00, 0.20, 0.25), // red
+        }
+    }
+
+    /// Short all-caps name shown in the pickup toast / buff chip.
+    pub fn label(self) -> &'static str {
+        match self {
+            PowerUpKind::Repair => "REPAIR",
+            PowerUpKind::Energy => "ENERGY",
+            PowerUpKind::Shield => "SHIELD",
+            PowerUpKind::PointDefense => "POINT DEFENSE",
+            PowerUpKind::Bazooka => "BAZOOKA",
+            PowerUpKind::Nitrous => "NITROUS",
+            PowerUpKind::Overcharge => "OVERCHARGE",
+        }
+    }
+}
+
+/// Fired when a fighter grabs a power-up, so the HUD can pop a toast.
+/// (Instant pickups like Repair/Energy/Nitrous still toast — the chip
+/// strip only tracks the *timed* buffs.)
+#[derive(Message)]
+pub struct PowerUpPicked {
+    pub slot: usize,
+    pub kind: PowerUpKind,
+}
+
+/// Strap-on bazooka: bolted on by a pickup, it auto-launches a fat
+/// forward rocket every `interval` seconds for `remaining` seconds.
+/// The rockets are ordinary player-owned `Projectile`s, so they ride
+/// the existing `handle_projectile_hits` damage path (boss parts and
+/// enemies both) with no new mechanic.
+#[derive(Component, Debug, Clone)]
+pub struct BazookaActive {
+    pub remaining: f32,
+    pub cooldown_s: f32,
+    pub interval: f32,
+}
+
+/// One-shot nitrous: the kick is applied instantly at pickup; this
+/// marker just keeps the speed cap lifted (read by `cap_velocity`,
+/// like a gravity whip) so the dash isn't clamped before it coasts
+/// back down. Expires after `remaining` seconds.
+#[derive(Component, Debug, Clone)]
+pub struct NitrousActive {
+    pub remaining: f32,
+}
+
+/// Overcharge: while present on a ship, its outgoing projectiles get
+/// their `damage` scaled by `factor`. Applied centrally in
+/// `projectile_on_add`, so every ship class benefits with no
+/// per-weapon plumbing.
+#[derive(Component, Debug, Clone)]
+pub struct OverchargeActive {
+    pub remaining: f32,
+    pub factor: f32,
+}
+
+/// A floating pickup. Static sensor body — fighters pass through it and
+/// trigger a `CollisionStart`; it never pushes anything.
+#[derive(Component, Debug, Clone)]
+pub struct PowerUp {
+    pub kind: PowerUpKind,
+}
+
+/// Paces power-up spawning in boss co-op.
+#[derive(Resource, Clone)]
+pub struct PowerUpSpawner {
+    /// Seconds until the next spawn roll.
+    pub timer: f32,
+}
+
+impl Default for PowerUpSpawner {
+    fn default() -> Self {
+        // First pickup a little after the assault begins.
+        Self { timer: 8.0 }
+    }
+}
+
+/// Spawn a fresh power-up every so often (boss co-op only, host side),
+/// capped so the arena never floods with pickups.
+fn tick_powerup_spawner(
+    mut commands: Commands,
+    time: Res<Time<Physics>>,
+    config: Res<MatchConfig>,
+    mut spawner: ResMut<PowerUpSpawner>,
+    mut rng: ResMut<crate::rng::GameRng>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<ColorMaterial>>,
+    existing: Query<(), With<PowerUp>>,
+) {
+    if !config.boss {
+        return;
+    }
+    const MAX_ACTIVE: usize = 3;
+    const SPAWN_INTERVAL: f32 = 11.0;
+    spawner.timer -= time.delta_secs();
+    if spawner.timer > 0.0 {
+        return;
+    }
+    spawner.timer = SPAWN_INTERVAL;
+    if existing.iter().count() >= MAX_ACTIVE {
+        return;
+    }
+    let kind = PowerUpKind::ALL[rng.usize_range(0..PowerUpKind::ALL.len())];
+    // Drop it in the southern half where the fleet operates, clear of
+    // the dreadnought's hull (which fills the northern/centre arena).
+    let x = (rng.f32() - 0.5) * 1600.0;
+    let y = -1300.0 + rng.f32() * 900.0; // y ∈ [-1300, -400]
+    let pos = Vec2::new(x, y);
+    let c = kind.color().to_srgba();
+    commands
+        .spawn((
+            PowerUp { kind },
+            Mesh2d(meshes.add(Circle::new(20.0))),
+            MeshMaterial2d(materials.add(ColorMaterial::from(kind.color()))),
+            Transform::from_translation(pos.extend(0.3)),
+            RigidBody::Static,
+            Collider::circle(22.0),
+            Sensor,
+            Position(pos),
+            Rotation::radians(0.0),
+        ))
+        .with_children(|pu| {
+            // Soft outer glow ring — its own material so it can pulse
+            // independently (tick_powerup_visuals breathes the alpha).
+            pu.spawn((
+                PowerUpGlow,
+                Mesh2d(meshes.add(Circle::new(36.0))),
+                MeshMaterial2d(
+                    materials.add(ColorMaterial::from(Color::srgba(c.red, c.green, c.blue, 0.4))),
+                ),
+                Transform::from_translation(Vec3::new(0.0, 0.0, -0.05)),
+            ));
+            // Bright white core pip for a little sparkle.
+            pu.spawn((
+                Mesh2d(meshes.add(Circle::new(8.0))),
+                MeshMaterial2d(materials.add(ColorMaterial::from(Color::srgb(1.0, 1.0, 1.0)))),
+                Transform::from_translation(Vec3::new(0.0, 0.0, 0.02)),
+            ));
+        });
+    info!("powerup spawned: {:?} at ({:.0},{:.0})", kind, x, y);
+}
+
+/// Apply a power-up when a fighter flies into it.
+fn handle_powerup_pickup(
+    mut commands: Commands,
+    mut reader: MessageReader<CollisionStart>,
+    assets: Res<AssetServer>,
+    powerups: Query<&PowerUp>,
+    positions: Query<&Position>,
+    ships: Query<&Ship>,
+    mut crews: Query<&mut Crew>,
+    mut batteries: Query<&mut Battery>,
+    rotations: Query<&Rotation>,
+    deriveds: Query<&ShipPhysicsDerived>,
+    mut velocities: Query<&mut LinearVelocity>,
+    mut picked: MessageWriter<PowerUpPicked>,
+) {
+    let mut gone: bevy::platform::collections::HashSet<Entity> =
+        bevy::platform::collections::HashSet::default();
+    for event in reader.read() {
+        // Identify which side is the pickup, which is the ship.
+        let (pu_entity, ship_entity) = if powerups.get(event.collider1).is_ok() {
+            (event.collider1, event.collider2)
+        } else if powerups.get(event.collider2).is_ok() {
+            (event.collider2, event.collider1)
+        } else {
+            continue;
+        };
+        if gone.contains(&pu_entity) {
+            continue;
+        }
+        let Ok(ship) = ships.get(ship_entity) else {
+            continue; // pickup brushed a projectile / boss part — ignore.
+        };
+        let ship_slot = ship.player_slot;
+        let Ok(pu) = powerups.get(pu_entity) else {
+            continue;
+        };
+        match pu.kind {
+            PowerUpKind::Repair => {
+                if let Ok(mut crew) = crews.get_mut(ship_entity) {
+                    let heal = (crew.max / 2).max(1);
+                    crew.current = (crew.current + heal).min(crew.max);
+                    info!("powerup: repair → {}/{}", crew.current, crew.max);
+                }
+            }
+            PowerUpKind::Energy => {
+                if let Ok(mut batt) = batteries.get_mut(ship_entity) {
+                    batt.current = batt.max;
+                    info!("powerup: energy → battery full");
+                }
+            }
+            PowerUpKind::Shield => {
+                commands.entity(ship_entity).try_insert(ShieldActive {
+                    remaining: 8.0,
+                    damage_factor: 0.25,
+                });
+                info!("powerup: shield (8s)");
+            }
+            PowerUpKind::PointDefense => {
+                commands.entity(ship_entity).try_insert(PointDefenseActive {
+                    remaining: 8.0,
+                    range: 280.0,
+                    damage_per_tick: 2,
+                    cooldown_s: 0.0,
+                    drain: 0,
+                });
+                info!("powerup: sidekick point-defense (8s)");
+            }
+            PowerUpKind::Bazooka => {
+                commands.entity(ship_entity).try_insert(BazookaActive {
+                    remaining: 8.0,
+                    // First rocket goes the instant you grab it.
+                    cooldown_s: 0.0,
+                    interval: 0.7,
+                });
+                info!("powerup: strap-on bazooka (8s)");
+            }
+            PowerUpKind::Nitrous => {
+                // One-shot dash: shove the ship hard along its facing
+                // right now. `NitrousActive` keeps the cap lifted (see
+                // cap_velocity) so the burst survives a moment before it
+                // coasts back down.
+                commands
+                    .entity(ship_entity)
+                    .try_insert(NitrousActive { remaining: 1.4 });
+                if let (Ok(rot), Ok(derived), Ok(mut vel)) = (
+                    rotations.get(ship_entity),
+                    deriveds.get(ship_entity),
+                    velocities.get_mut(ship_entity),
+                ) {
+                    // Ship forward = local +y rotated by the hull's heading.
+                    let forward = Vec2::new(-rot.sin, rot.cos);
+                    let kick = (derived.speed_max.max(120.0)) * NITROUS_CAP_MULT;
+                    vel.0 = forward * kick;
+                }
+                info!("powerup: nitrous dash");
+            }
+            PowerUpKind::Overcharge => {
+                commands
+                    .entity(ship_entity)
+                    .try_insert(OverchargeActive { remaining: 8.0, factor: 2.5 });
+                info!("powerup: overcharge — shots x2.5 (8s)");
+            }
+        }
+        // Tell the HUD what just got grabbed (drives the pickup toast).
+        picked.write(PowerUpPicked { slot: ship_slot, kind: pu.kind });
+        // Pop the pickup with a small flash.
+        if let Ok(p) = positions.get(pu_entity) {
+            spawn_asteroid_explosion(&mut commands, &assets, p.0, 18.0);
+        }
+        if gone.insert(pu_entity) {
+            if let Ok(mut ec) = commands.get_entity(pu_entity) {
+                ec.sim_despawn();
+            }
+        }
+    }
+}
+
+/// How far above `speed_max` a nitrous dash is allowed to ride.
+const NITROUS_CAP_MULT: f32 = 2.6;
+
+/// Drive every active strap-on bazooka: each `interval`, launch a fat
+/// forward rocket from the ship's nose. The rockets are plain
+/// player-owned `Projectile`s (high damage, short life), so they hit the
+/// boss core, turrets, and any enemy through the normal damage path.
+fn tick_bazooka(
+    mut commands: Commands,
+    time: Res<Time<Physics>>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<ColorMaterial>>,
+    // The cached handle pair is built once, on the first frame a bazooka
+    // is live, so we don't churn a new mesh/material per rocket.
+    mut rocket_assets: Local<Option<(Handle<Mesh>, Handle<ColorMaterial>)>>,
+    mut firers: Query<(
+        Entity,
+        &Ship,
+        &Position,
+        &Rotation,
+        &LinearVelocity,
+        &mut BazookaActive,
+    )>,
+) {
+    let dt = time.delta_secs();
+    const ROCKET_SPEED: f32 = 620.0;
+    const ROCKET_DAMAGE: i32 = 22;
+    for (entity, ship, pos, rot, vel, mut bz) in &mut firers {
+        bz.remaining -= dt;
+        bz.cooldown_s -= dt;
+        if bz.cooldown_s <= 0.0 {
+            bz.cooldown_s = bz.interval;
+            let (mesh, mat) = rocket_assets
+                .get_or_insert_with(|| {
+                    (
+                        meshes.add(Circle::new(11.0)),
+                        materials.add(ColorMaterial::from(Color::srgb(1.0, 0.55, 0.18))),
+                    )
+                })
+                .clone();
+            let forward = Vec2::new(-rot.sin, rot.cos);
+            let muzzle = pos.0 + forward * 42.0;
+            let rocket_vel = vel.0 + forward * ROCKET_SPEED;
+            let angle = forward.y.atan2(forward.x) - std::f32::consts::FRAC_PI_2;
+            // owner = the firing ship, so projectile_on_add stamps the
+            // right per-slot layers (friendly fighters pass through) and
+            // an overcharge boost would even ride along.
+            commands.spawn((
+                Projectile { owner: entity, damage: ROCKET_DAMAGE, lifetime: 2.6 },
+                Mesh2d(mesh),
+                MeshMaterial2d(mat),
+                Transform::from_translation(muzzle.extend(0.45)),
+                RigidBody::Dynamic,
+                Collider::circle(10.0),
+                Sensor,
+                Mass(1.0),
+                Position(muzzle),
+                Rotation::radians(angle),
+                LinearVelocity(rocket_vel),
+                AngularVelocity::ZERO,
+                LinearDamping(0.0),
+                AngularDamping(0.0),
+                CollisionEventsEnabled,
+            ));
+            // Muzzle flash — a quick fading puff at the launch point.
+            commands.spawn((
+                ZapFlash { remaining_s: 0.16, total_s: 0.16 },
+                Sprite::from_color(
+                    Color::srgba(1.0, 0.7, 0.3, 0.9),
+                    Vec2::splat(26.0),
+                ),
+                Transform::from_translation(muzzle.extend(0.46)),
+            ));
+        }
+        if bz.remaining <= 0.0 {
+            commands.entity(entity).try_remove::<BazookaActive>();
+            info!("P{} bazooka spent", ship.player_slot + 1);
+        }
+    }
+}
+
+/// Count down the nitrous and overcharge windows and strip the marker
+/// when each runs out. (Nitrous's kick already happened at pickup; this
+/// just lets the speed cap drop back to normal afterwards.)
+fn tick_powerup_buffs(
+    mut commands: Commands,
+    time: Res<Time<Physics>>,
+    mut nitrous: Query<(Entity, &mut NitrousActive)>,
+    mut overcharge: Query<(Entity, &mut OverchargeActive)>,
+) {
+    let dt = time.delta_secs();
+    for (e, mut n) in &mut nitrous {
+        n.remaining -= dt;
+        if n.remaining <= 0.0 {
+            commands.entity(e).try_remove::<NitrousActive>();
+        }
+    }
+    for (e, mut o) in &mut overcharge {
+        o.remaining -= dt;
+        if o.remaining <= 0.0 {
+            commands.entity(e).try_remove::<OverchargeActive>();
+        }
+    }
+}
+
+/// Breathe each floating pickup's glow ring so the drifting power-ups
+/// pulse and read as "grab me" rather than sitting as flat discs.
+fn tick_powerup_visuals(
+    time: Res<Time<Physics>>,
+    mut materials: ResMut<Assets<ColorMaterial>>,
+    mut glows: Query<(&MeshMaterial2d<ColorMaterial>, &mut Transform), With<PowerUpGlow>>,
+) {
+    let pulse = 0.5 + 0.5 * (time.elapsed_secs() * 3.0).sin();
+    for (mat_handle, mut xf) in &mut glows {
+        if let Some(mat) = materials.get_mut(&mat_handle.0) {
+            let c = mat.color.to_srgba();
+            mat.color = Color::srgba(c.red, c.green, c.blue, 0.22 + 0.32 * pulse);
+        }
+        xf.scale = Vec3::splat(0.85 + 0.25 * pulse);
+    }
+}
+
+/// Core colour while the bridge is armoured shut (dim steel — reads as
+/// "no point shooting yet").
+pub(crate) const CORE_CLOSED_COLOR: Color = Color::srgb(0.26, 0.31, 0.44);
+/// Core colour at the peak of an open strike window (hot red).
+pub(crate) const CORE_OPEN_COLOR: Color = Color::srgb(1.0, 0.30, 0.26);
+
+/// Lumbering boss drift. Re-derive every boss body's `Position` from
+/// the position it spawned at plus one shared, slowly-swaying offset, so
+/// the hull, turrets, and core wallow around the arena locked together
+/// as a single rigid battleship — even though they're independent bodies
+/// that were never parented. The offset is a pure function of elapsed
+/// time (a slow Lissajous), so it produces identical motion on host and
+/// guest without any replication, exactly like the aperture pulse. Runs
+/// on both peers; the host stays authoritative for collisions/damage.
+fn drift_capital_ship(time: Res<Time<Physics>>, mut parts: Query<(&BossDrift, &mut Position)>) {
+    use boss_tuning::*;
+    let t = time.elapsed_secs();
+    let offset = Vec2::new(
+        DRIFT_AMP_X * (std::f32::consts::TAU * t / DRIFT_PERIOD_X).sin(),
+        DRIFT_AMP_Y * (std::f32::consts::TAU * t / DRIFT_PERIOD_Y).sin(),
+    );
+    for (drift, mut pos) in &mut parts {
+        pos.0 = drift.base + offset;
+    }
+}
+
+/// Run the laser shield's up → down → regenerate cycle and gate the
+/// core's vulnerability on it. While up the shield is a destructible
+/// barrier (its `BossHealth` is depleted by fire in the hit handlers).
+/// At 0 HP it drops to `Down` for `SHIELD_DOWN_S`: the collider goes
+/// `Sensor` so a small ship can thread the breach, and the core opens
+/// while a ship is inside the bay. The window's tail flickers as a
+/// reform warning, then the shield slams back up and refills, forcing
+/// another run. Host-authoritative, like the turrets and aperture.
+fn tick_core_shield(
+    mut commands: Commands,
+    time: Res<Time<Physics>>,
+    mut shields: Query<
+        (
+            Entity,
+            &mut CoreShield,
+            &mut BossHealth,
+            &MeshMaterial2d<ColorMaterial>,
+            &mut Visibility,
+        ),
+        Without<CapitalCore>,
+    >,
+    mut cores: Query<(&Position, &mut CoreAperture), With<CapitalCore>>,
+    players: Query<&Position, With<Ship>>,
+    mut materials: ResMut<Assets<ColorMaterial>>,
+) {
+    let dt = time.delta_secs();
+    let now = time.elapsed_secs();
+    // Where's the bay? Track the (drifting) core so "inside" stays honest.
+    let core_pos = cores.iter().next().map(|(p, _)| p.0);
+    let ship_in_bay = core_pos.is_some_and(|c| {
+        players
+            .iter()
+            .any(|p| crate::physics::nearest_image(p.0, c).distance(c) < boss_tuning::BAY_ZONE_RADIUS)
+    });
+
+    let mut breach_open = false;
+    for (ent, mut shield, mut hp, mat_handle, mut vis) in &mut shields {
+        match shield.state {
+            ShieldState::Up => {
+                if hp.hp <= 0 {
+                    // Cracked! Drop the barrier and start the open window.
+                    shield.state = ShieldState::Down;
+                    shield.timer = boss_tuning::SHIELD_DOWN_S;
+                    *vis = Visibility::Hidden;
+                    commands.entity(ent).insert(Sensor);
+                } else {
+                    *vis = Visibility::Visible;
+                    // Brighter when healthy, thinning as it nears a crack.
+                    let frac = (hp.hp as f32 / hp.max as f32).clamp(0.0, 1.0);
+                    let pulse = 0.65 + 0.35 * (now * 6.0).sin().abs();
+                    if let Some(m) = materials.get_mut(&mat_handle.0) {
+                        m.color = Color::srgba(0.45, 0.95, 1.0, (0.35 + 0.5 * frac) * pulse);
+                    }
+                }
+            }
+            ShieldState::Down => {
+                breach_open = true;
+                shield.timer -= dt;
+                if shield.timer <= 0.0 {
+                    // Slam shut and refill — back to a full barrier.
+                    shield.state = ShieldState::Up;
+                    hp.hp = hp.max;
+                    *vis = Visibility::Visible;
+                    commands.entity(ent).remove::<Sensor>();
+                } else if shield.timer <= boss_tuning::SHIELD_REFORM_TELEGRAPH_S {
+                    // Reform warning: flicker the bar back into view.
+                    let on = (now * 22.0).sin() > 0.0;
+                    *vis = if on { Visibility::Visible } else { Visibility::Hidden };
+                    if let Some(m) = materials.get_mut(&mat_handle.0) {
+                        m.color = Color::srgba(1.0, 0.55, 0.2, 0.7);
+                    }
+                } else {
+                    *vis = Visibility::Hidden;
+                }
+            }
+        }
+    }
+
+    // The core is vulnerable only while the breach is open AND a ship is
+    // down inside the bay. This drives both the damage gate (the hit
+    // handlers read `aperture.open`) and the red-pulse visual.
+    let open = breach_open && ship_in_bay;
+    for (_, mut ap) in &mut cores {
+        ap.open = open;
+    }
+}
+
+/// Drive the core's recessed-aperture rhythm: render the bridge's open
+/// (vulnerable) vs shut state — recolour / pulse so the window reads at
+/// a glance. `tick_core_shield` owns when it's open; damage gating lives
+/// in `handle_projectile_hits` (it skips the core while shut).
+fn tick_core_aperture(
+    time: Res<Time<Physics>>,
+    mut materials: ResMut<Assets<ColorMaterial>>,
+    mut cores: Query<
+        (&CoreAperture, &MeshMaterial2d<ColorMaterial>, &mut Transform, &Children),
+        Without<CoreHalo>,
+    >,
+    halos: Query<&MeshMaterial2d<ColorMaterial>, With<CoreHalo>>,
+) {
+    for (ap, mat_handle, mut xf, children) in &mut cores {
+        // `ap.open` is no longer self-timed: `tick_core_shield` sets it
+        // true only while the breach is down AND a ship is inside the
+        // bay. This system just renders whatever state it's left in.
+        // Visual state. Open: hot red with a fast brightness pulse and a
+        // slight bulge so the bridge looks like it's flaring out of its
+        // housing. Closed: steady dim steel, sitting flush.
+        let pulse = 0.6 + 0.4 * (time.elapsed_secs() * 9.0).sin().abs();
+        if let Some(mat) = materials.get_mut(&mat_handle.0) {
+            if ap.open {
+                let b = CORE_OPEN_COLOR.to_srgba();
+                mat.color = Color::srgb(b.red * pulse, b.green * pulse, b.blue * pulse);
+                xf.scale = Vec3::splat(1.0 + 0.12 * pulse);
+            } else {
+                mat.color = CORE_CLOSED_COLOR;
+                xf.scale = Vec3::ONE;
+            }
+        }
+        // Pulse the halo's alpha with the window — invisible when shut,
+        // flaring while open.
+        let halo_alpha = if ap.open { 0.25 + 0.35 * pulse } else { 0.0 };
+        for child in children.iter() {
+            if let Ok(halo_handle) = halos.get(child) {
+                if let Some(hmat) = materials.get_mut(&halo_handle.0) {
+                    let c = hmat.color.to_srgba();
+                    hmat.color = Color::srgba(c.red, c.green, c.blue, halo_alpha);
+                }
+            }
+        }
+    }
+}
+
+/// Spawn a floating HP bar for each boss part the moment it appears.
+fn spawn_boss_hp_bars(mut commands: Commands, new_parts: Query<Entity, Added<BossHealth>>) {
+    for part in &new_parts {
+        commands.spawn((
+            BossHpBar { part },
+            // Width is rewritten each frame by `update_boss_hp_bars`.
+            Sprite::from_color(Color::srgb(0.25, 1.0, 0.35), Vec2::new(56.0, 6.0)),
+            Transform::from_translation(Vec3::new(0.0, 0.0, 0.6)),
+        ));
+    }
+}
+
+/// Pin each boss HP bar just above its part and size/colour it to the
+/// part's remaining health (green → red). Despawns when the part is gone.
+fn update_boss_hp_bars(
+    mut commands: Commands,
+    parts: Query<(&Position, &BossHealth)>,
+    mut bars: Query<(Entity, &BossHpBar, &mut Transform, &mut Sprite)>,
+) {
+    const BAR_W: f32 = 56.0;
+    for (bar_e, bar, mut xf, mut sprite) in &mut bars {
+        let Ok((pos, hp)) = parts.get(bar.part) else {
+            if let Ok(mut ec) = commands.get_entity(bar_e) {
+                ec.sim_despawn();
+            }
+            continue;
+        };
+        let frac = if hp.max > 0 { (hp.hp as f32 / hp.max as f32).clamp(0.0, 1.0) } else { 0.0 };
+        // Float above the part.
+        xf.translation = (pos.0 + Vec2::new(0.0, 52.0)).extend(0.6);
+        sprite.custom_size = Some(Vec2::new(BAR_W * frac, 6.0));
+        // Green when healthy, red when low.
+        sprite.color = Color::srgb(1.0 - frac, 0.3 + 0.7 * frac, 0.3);
+    }
 }
 
 /// Owner-attached damage zone — same gameplay shape as `DamageZone`
@@ -1035,6 +3151,8 @@ pub struct AttachedDamageZone {
     pub damage_per_sec: f32,
     pub lifetime: f32,
     pub color: Color,
+    /// Fractional damage carried between ticks (see `DamageZone::accum`).
+    pub accum: f32,
 }
 
 /// Spawn an attached damage zone owned by `owner`. Position is
@@ -1050,6 +3168,8 @@ pub(crate) fn spawn_attached_damage_zone(
     damage_per_sec: f32,
     lifetime: f32,
     color: Color,
+    owner_code: &str,
+    assets: &AssetServer,
 ) {
     // Initial world pose so the zone renders in the right place on
     // its first render frame (before tick_attached_damage_zones runs).
@@ -1058,7 +3178,7 @@ pub(crate) fn spawn_attached_damage_zone(
         local_offset.x * owner_rot.sin + local_offset.y * owner_rot.cos,
     );
     let world_pos = owner_pos + world_offset;
-    commands.spawn((
+    let zone_e = commands.spawn((
         AttachedDamageZone {
             owner,
             local_offset,
@@ -1066,6 +3186,7 @@ pub(crate) fn spawn_attached_damage_zone(
             damage_per_sec,
             lifetime,
             color,
+            accum: 0.0,
         },
         Sprite::from_color(color, Vec2::splat(radius * 2.0)),
         Transform::from_translation(world_pos.extend(0.2)),
@@ -1078,14 +3199,269 @@ pub(crate) fn spawn_attached_damage_zone(
         Sensor,
         CollidingEntities::default(),
         Position(world_pos),
+    )).id();
+    // Ships whose zone has real art: draw it instead of the debug square.
+    let sprite = match owner_code {
+        // Umgah anti-matter cone (shot_a, 120 px, apex toward the ship).
+        "umgdr" => Some(("ships/umgdr/sprites/shot_a", 6, Vec2::splat(120.0), false)),
+        // Zoq-Fot-Pik tongue (shot_b, 58 px): full lash, then retracts.
+        "zfpst" => Some(("ships/zfpst/sprites/shot_b", 6, Vec2::splat(58.0), true)),
+        _ => None,
+    };
+    if let Some((stem, n, size, over_life)) = sprite {
+        let frames = (1..=n).map(|i| assets.load(format!("{stem}{i:02}.png"))).collect();
+        commands.entity(zone_e).insert(ZoneSprite { frames, size, over_life, age: 0.0, lifetime });
+    }
+}
+
+/// Art for an `AttachedDamageZone` (see `spawn_attached_damage_zone`).
+/// Drawn by `draw_zone_sprites`, which rotates it with the owner.
+#[derive(Component, Debug, Clone)]
+pub struct ZoneSprite {
+    pub frames: Vec<Handle<Image>>,
+    pub size: Vec2,
+    /// Play the frames once over the zone's life (tongue) instead of
+    /// looping (cone).
+    pub over_life: bool,
+    pub age: f32,
+    pub lifetime: f32,
+}
+
+/// Animate zone art and turn it with the owner ship. Render-only; runs
+/// after the sim has positioned the zone (its colour/size writes are
+/// overridden here).
+fn draw_zone_sprites(
+    time: Res<Time>,
+    mut zones: Query<(&AttachedDamageZone, &mut ZoneSprite, &mut Sprite, &mut Transform)>,
+    owners: Query<&Rotation, With<Ship>>,
+) {
+    let dt = time.delta_secs();
+    let t = time.elapsed_secs();
+    for (zone, mut zs, mut sprite, mut xf) in &mut zones {
+        zs.age += dt;
+        let n = zs.frames.len().max(1);
+        let i = if zs.over_life {
+            ((zs.age / zs.lifetime.max(0.01)) * n as f32) as usize
+        } else {
+            (t * 20.0) as usize
+        };
+        let i = if zs.over_life { i.min(n - 1) } else { i % n };
+        if let Some(h) = zs.frames.get(i) {
+            if sprite.image != *h {
+                sprite.image = h.clone();
+            }
+        }
+        sprite.custom_size = Some(zs.size);
+        sprite.color = Color::WHITE;
+        if let Ok(rot) = owners.get(zone.owner) {
+            xf.rotation = Quat::from_rotation_z(rot.as_radians());
+        }
+    }
+}
+
+/// Animated shot art, keyed on the first frame's path: (first frame,
+/// path stem, first index, frame count, seconds per frame, play once).
+/// `attach_shot_anims` gives matching shots a `ShotAnim`.
+const SHOT_ANIMS: &[(&str, &str, u32, u32, f32, bool)] = &[
+    ("ships/ilwav/sprites/shot_a01.png", "ships/ilwav/sprites/shot_a", 1, 50, 0.012, true),
+    ("ships/thrto/sprites/shot_b02.png", "ships/thrto/sprites/shot_b", 2, 39, 0.1, true),
+    ("ships/kohma/sprites/shot_c01.png", "ships/kohma/sprites/shot_c", 1, 20, 0.05, false),
+];
+
+/// Frame animation on a shot or effect sprite. Render-only.
+#[derive(Component, Clone)]
+pub struct ShotAnim {
+    pub frames: Vec<Handle<Image>>,
+    pub frame_s: f32,
+    pub once: bool,
+    pub age: f32,
+}
+
+/// A visual-only animation (no simulation): despawns after its last
+/// frame. Used for canon `Animation` objects such as the Glory Device.
+#[derive(Component)]
+pub struct AnimFx;
+
+/// Frame handles `<stem><NN>.png` for NN in first..first+count.
+pub fn anim_frames(assets: &AssetServer, stem: &str, first: u32, count: u32) -> Vec<Handle<Image>> {
+    (first..first + count).map(|i| assets.load(format!("{stem}{i:02}.png"))).collect()
+}
+
+/// Spawn a one-shot animation at `pos` (sim space), `size` across.
+pub fn spawn_anim_fx(
+    commands: &mut Commands,
+    assets: &AssetServer,
+    stem: &str,
+    first: u32,
+    count: u32,
+    frame_s: f32,
+    pos: Vec2,
+    size: f32,
+) {
+    let frames = anim_frames(assets, stem, first, count);
+    commands.spawn((
+        Sprite {
+            image: frames[0].clone(),
+            custom_size: Some(Vec2::splat(size)),
+            ..default()
+        },
+        Transform::from_translation(pos.extend(0.25)),
+        ShotAnim { frames, frame_s, once: true, age: 0.0 },
+        AnimFx,
     ));
+}
+
+fn attach_shot_anims(
+    mut commands: Commands,
+    assets: Res<AssetServer>,
+    new: Query<(Entity, &Sprite), (Or<(Added<Projectile>, Added<DamageZone>)>, Without<ShotAnim>)>,
+) {
+    for (e, sprite) in &new {
+        let Some(path) = assets.get_path(sprite.image.id()) else { continue };
+        let path = path.path().to_string_lossy().replace('\\', "/");
+        if let Some(&(_, stem, first, count, frame_s, once)) =
+            SHOT_ANIMS.iter().find(|a| a.0 == path)
+        {
+            commands.entity(e).try_insert(ShotAnim {
+                frames: anim_frames(&assets, stem, first, count),
+                frame_s,
+                once,
+                age: 0.0,
+            });
+        }
+    }
+}
+
+fn animate_shots(
+    mut commands: Commands,
+    time: Res<Time>,
+    mut q: Query<(Entity, &mut ShotAnim, &mut Sprite, Has<AnimFx>)>,
+) {
+    let dt = time.delta_secs();
+    for (e, mut a, mut sprite, fx) in &mut q {
+        a.age += dt;
+        let n = a.frames.len().max(1);
+        let mut i = (a.age / a.frame_s.max(0.001)) as usize;
+        if i >= n {
+            if fx {
+                commands.entity(e).despawn();
+                continue;
+            }
+            i = if a.once { n - 1 } else { i % n };
+        }
+        if let Some(h) = a.frames.get(i) {
+            if sprite.image != *h {
+                sprite.image = h.clone();
+            }
+        }
+    }
+}
+
+/// Pre-rotated shot art (TW `SpaceSprite` rotation frames): frame 0 has
+/// the nose up and the index runs clockwise, the same convention as
+/// [`ShipFrames`]. `swap_shot_rotation_frames` picks the frame from the
+/// shot's heading. A single frame is simply rotated. Render-only: never
+/// registered for rollback.
+#[derive(Component, Clone)]
+pub struct ShotRotFrames(pub Vec<Handle<Image>>);
+
+/// Canon art drawn without rotation (TW sprites without `r` rotations,
+/// e.g. animated rings / clouds): keep the sprite upright. Render-only.
+#[derive(Component, Clone, Copy)]
+pub struct ShotUpright;
+
+/// Native-size sprite for shot art at `path`.
+pub fn shot_sprite(assets: &AssetServer, path: &str) -> Sprite {
+    Sprite { image: assets.load(path.to_string()), ..default() }
+}
+
+/// Native-size sprite plus its rotation frames `<stem><NN>.png`.
+pub fn rot_shot(assets: &AssetServer, stem: &str, first: u32, count: u32) -> (Sprite, ShotRotFrames) {
+    rot_shot_from(anim_frames(assets, stem, first, count))
+}
+
+/// Native-size sprite (first frame) plus rotation frames.
+pub fn rot_shot_from(frames: Vec<Handle<Image>>) -> (Sprite, ShotRotFrames) {
+    (Sprite { image: frames[0].clone(), ..default() }, ShotRotFrames(frames))
+}
+
+/// Native-size sprite (first frame) plus a frame animation.
+pub fn anim_shot(assets: &AssetServer, stem: &str, first: u32, count: u32, frame_s: f32, once: bool) -> (Sprite, ShotAnim) {
+    let frames = anim_frames(assets, stem, first, count);
+    (
+        Sprite { image: frames[0].clone(), ..default() },
+        ShotAnim { frames, frame_s, once, age: 0.0 },
+    )
+}
+
+/// Show the rotation frame matching each shot's heading, with the
+/// sub-step residual as the transform rotation (see
+/// `swap_rotation_frame`). Heading comes from `Rotation`, except for
+/// sub-entities (fighters), which never update theirs: those face their
+/// velocity.
+fn swap_shot_rotation_frames(
+    mut q: Query<(&ShotRotFrames, Option<&LinearVelocity>, Option<&Rotation>, Has<SubEntity>, &mut Sprite, &mut Transform)>,
+) {
+    use std::f32::consts::{PI, TAU};
+    for (frames, vel, rot, is_sub, mut sprite, mut transform) in &mut q {
+        let n = frames.0.len();
+        if n == 0 {
+            continue;
+        }
+        let angle = match (vel, rot) {
+            (Some(v), _) if is_sub && v.0.length_squared() > 1.0 => v.0.y.atan2(v.0.x) - PI / 2.0,
+            (_, Some(r)) => r.sin.atan2(r.cos),
+            _ => continue,
+        };
+        let nf = n as f32;
+        let idx = (((-angle) / TAU * nf).rem_euclid(nf).round() as usize) % n;
+        let mut residual = angle + idx as f32 * TAU / nf;
+        residual = (residual + PI).rem_euclid(TAU) - PI;
+        if sprite.image != frames.0[idx] {
+            sprite.image = frames.0[idx].clone();
+        }
+        transform.rotation = Quat::from_rotation_z(residual);
+    }
+}
+
+fn keep_shots_upright(mut q: Query<&mut Transform, With<ShotUpright>>) {
+    for mut t in &mut q {
+        t.rotation = Quat::IDENTITY;
+    }
+}
+
+/// Alternate rotation frames shown while `ShieldActive` (Yehat).
+#[derive(Component, Clone)]
+pub struct ShieldFrames(pub Vec<Handle<Image>>);
+
+fn ensure_shield_frames(
+    mut commands: Commands,
+    assets: Res<AssetServer>,
+    q: Query<(Entity, &ShipClass), (With<ShipFrames>, Without<ShieldFrames>)>,
+) {
+    for (e, class) in &q {
+        if *class == ShipClass::Yehte {
+            let frames = anim_frames(&assets, "ships/yehte/sprites/shot_b", 1, 64);
+            commands.entity(e).try_insert(ShieldFrames(frames));
+        }
+    }
 }
 
 /// All 64 rotation frames preloaded so the renderer can pick by heading
 /// without hitting the asset server hot path.
-#[derive(Component)]
+#[derive(Component, Clone)]
 pub struct ShipFrames {
     pub frames: Vec<Handle<Image>>,
+    /// Canvas scale of these frames relative to the classic sprites (HD
+    /// art is 2×). The sprite is drawn at 1/scale so the ship keeps its
+    /// in-game size.
+    pub scale: f32,
+}
+
+impl ShipFrames {
+    pub fn classic(frames: Vec<Handle<Image>>) -> Self {
+        Self { frames, scale: 1.0 }
+    }
 }
 
 /// Per-ship state for the Orz Nemesis (`shporzne.cpp`).
@@ -1126,10 +3502,13 @@ pub struct OrzTurret {
 /// `roll_accum_s` is the 50-ms tick accumulator so the system rolls at
 /// the canonical 20 Hz cadence regardless of our actual physics rate.
 #[derive(Component, Debug, Clone)]
-#[component(on_add = auto_add_rollback)]
 pub struct OrzMarineBoarded {
     pub host: Entity,
     pub roll_accum_s: f32,
+    /// Where the marine hit the hull (exact bits): a per-marine key for
+    /// its damage rolls. Boarded marines all sit on the host's position,
+    /// so that can't tell them apart.
+    pub key: u64,
 }
 
 /// Per-ship state for the Slylandro Probe (`shpslypr.cpp`). Canon
@@ -1141,6 +3520,19 @@ pub struct OrzMarineBoarded {
 #[derive(Component, Debug, Default, Clone)]
 pub struct SlylandroDrift {
     pub last_thrust_held: bool,
+    /// Primary cooldown (canon `weapon_recharge` accumulator).
+    pub weapon_cd: f32,
+    /// The live lightning bolt (`SlylandroLaserNew`), if any: age in
+    /// seconds. Only one bolt exists at a time.
+    pub bolt_life: Option<f32>,
+    /// Last of the 16 re-roll frames computed for this bolt.
+    pub bolt_frame: i32,
+    /// Target picked when the bolt was cast (nearest enemy).
+    pub bolt_target: Option<Entity>,
+    /// Segments, relative to the probe's position.
+    pub bolt_segs: Vec<(Vec2, Vec2)>,
+    /// Canon colour value 0..255: below 250 blue, else white.
+    pub bolt_col: u8,
 }
 
 /// Per-ship state for Melnorme charge-and-release primary. Continuous
@@ -1160,6 +3552,10 @@ pub struct MeltrChargeState {
     pub last_damage: i32,
     /// Seconds remaining of a "charge tier crossed" white flash.
     pub flash_remaining_s: f32,
+    /// Consecutive ticks fire has read as up while charging; the shot
+    /// is released on the second, so one dropped input sample can't
+    /// let it go early.
+    pub up_ticks: u8,
 }
 
 /// Per-ship state for ships whose primary launches a charging or
@@ -1194,7 +3590,7 @@ pub struct CrystalCarrier {
 /// (`shpalabc.cpp`). The primary fires ONE slow homing torpedo per
 /// press; the torpedo splits into five warheads on proximity to a
 /// target. Muzzle alternates side each shot (legacy `side *= -1`).
-#[derive(Component, Debug)]
+#[derive(Component, Debug, Clone)]
 pub struct AlaryMirvState {
     /// Edge tracking for the fire key — the launcher is one-shot
     /// per press, not auto-fire.
@@ -1220,7 +3616,7 @@ impl Default for AlaryMirvState {
 /// (`shpalabc.cpp` special). `special` press toggles the turrets
 /// on/off; while on, each of the three turrets auto-fires at the
 /// nearest enemy on its own recharge timer.
-#[derive(Component, Debug, Default)]
+#[derive(Component, Debug, Default, Clone)]
 pub struct AlaryTurrets {
     pub on: bool,
     pub last_special_held: bool,
@@ -1257,8 +3653,292 @@ pub struct AlaryTorpedo {
 ///
 /// Used by Arilou Skiff today. Generic enough that any future ship
 /// with the same flavour can pick it up via a marker insert.
-#[derive(Component, Debug)]
+#[derive(Component, Debug, Clone)]
 pub struct InertialessDrive;
+
+/// Per-ship runtime state for the Tau Gladius's managed weapons:
+/// primary-fire cooldown + held-edge tracking, and the `side` that the
+/// special's homing missile alternates between each launch.
+#[derive(Component, Debug, Clone)]
+pub struct TauglState {
+    pub weapon_cd_s: f32,
+    pub last_fire_held: bool,
+    pub special_cd_s: f32,
+    pub last_special_held: bool,
+    pub side: f32,
+}
+
+impl Default for TauglState {
+    fn default() -> Self {
+        Self {
+            weapon_cd_s: 0.0,
+            last_fire_held: false,
+            special_cd_s: 0.0,
+            last_special_held: false,
+            side: 1.0,
+        }
+    }
+}
+
+/// Tau Archon managed-weapon runtime: the primary's charge-up timer +
+/// held-edge, a fractional-battery-drain accumulator, the alternating
+/// damage-step toggle (sap pellet vs damage pellet), and the special's
+/// cooldown state.
+#[derive(Component, Debug, Default, Clone)]
+pub struct TauarState {
+    pub charge_s: f32,
+    pub last_fire_held: bool,
+    pub batt_debt: f32,
+    pub sap_step: bool,
+    pub special_cd_s: f32,
+    pub last_special_held: bool,
+}
+
+/// Tau EMP managed-weapon runtime: the primary's per-shot cooldown +
+/// held-edge, the rolling barrel `slot` (0..6) that drives the
+/// alternating muzzle offset (`shptauem.cpp:activate_weapon`), and the
+/// special's held-edge + live EMP-wave radius (0 = no wave).
+#[derive(Component, Debug, Default, Clone)]
+pub struct TauemState {
+    pub weapon_cd_s: f32,
+    pub last_fire_held: bool,
+    pub slot: u32,
+    pub last_special_held: bool,
+    /// Current EMP wave radius while a discharge is propagating; 0 idle.
+    pub wave_radius: f32,
+}
+
+/// Tau Leviathan managed-weapon runtime: primary held-edge + per-shot
+/// cooldown, special held-edge + cooldown, the alternating missile side,
+/// and the slow passive-heal accumulator.
+#[derive(Component, Debug, Clone)]
+pub struct TauleState {
+    pub weapon_cd_s: f32,
+    pub last_fire_held: bool,
+    pub special_cd_s: f32,
+    pub last_special_held: bool,
+    pub missile_side: f32,
+    pub heal_accum_s: f32,
+}
+
+impl Default for TauleState {
+    fn default() -> Self {
+        Self {
+            weapon_cd_s: 0.0,
+            last_fire_held: false,
+            special_cd_s: 0.0,
+            last_special_held: false,
+            missile_side: 1.0,
+            heal_accum_s: 0.0,
+        }
+    }
+}
+
+/// Tau Missile Cruiser runtime: the two torpedo tubes' recharge timers +
+/// which fires next, the lock-on accumulator + held-edge for the primary,
+/// and the special's ammo pool / recharge / cadence + held-edge.
+#[derive(Component, Debug, Clone)]
+pub struct TaumcState {
+    pub tube_cd: [f32; 2],
+    pub next_tube: usize,
+    pub lock_s: f32,
+    pub last_fire_held: bool,
+    pub ammo: i32,
+    pub ammo_cd_s: f32,
+    pub fire_cd_s: f32,
+    pub current_barrel: u32,
+    /// Turret aim, in radians relative to the hull's facing. Steered by
+    /// SPECIAL+left/right (`tick_taumc_turret`); the overlay sprite and
+    /// the missile launch direction both read it.
+    pub turret_rad: f32,
+}
+
+impl Default for TaumcState {
+    fn default() -> Self {
+        Self {
+            tube_cd: [0.0, 0.0],
+            next_tube: 0,
+            lock_s: 0.0,
+            last_fire_held: false,
+            ammo: 4,
+            ammo_cd_s: 0.0,
+            fire_cd_s: 0.0,
+            current_barrel: 0,
+            turret_rad: 0.0,
+        }
+    }
+}
+
+/// Neo Drain runtime: primary/special cooldowns + the "special recently
+/// used" window that doubles the missile's energy cost (canon quirk).
+#[derive(Component, Debug, Default, Clone)]
+pub struct NeodrState {
+    pub weapon_cd_s: f32,
+    pub special_cd_s: f32,
+    /// Seconds left in which the drain laser counts as "in use" — while
+    /// positive the primary's battery drain is doubled.
+    pub special_active_s: f32,
+}
+
+/// Iceci Confusion runtime: primary/special cooldowns + special held-edge.
+#[derive(Component, Debug, Default, Clone)]
+pub struct IcecoState {
+    pub weapon_cd_s: f32,
+    pub special_cd_s: f32,
+    pub last_special_held: bool,
+}
+
+/// Lei Mule runtime: primary/special cooldowns.
+#[derive(Component, Debug, Default, Clone)]
+pub struct LeimuState {
+    pub weapon_cd_s: f32,
+    pub special_cd_s: f32,
+}
+
+/// Uxjoz / Viogen / Hellenian runtime: primary + special cooldowns and a
+/// special held-edge. Shared shape; one per ship for clarity.
+#[derive(Component, Debug, Default, Clone)]
+pub struct UxjbaState {
+    pub weapon_cd_s: f32,
+    pub special_cd_s: f32,
+}
+#[derive(Component, Debug, Default, Clone)]
+pub struct ViogeState {
+    pub weapon_cd_s: f32,
+    pub special_cd_s: f32,
+}
+#[derive(Component, Debug, Default, Clone)]
+pub struct HubdeState {
+    pub weapon_cd_s: f32,
+    pub special_cd_s: f32,
+}
+#[derive(Component, Debug, Default, Clone)]
+pub struct NeccrState { pub weapon_cd_s: f32, pub special_cd_s: f32, pub last_special_held: bool }
+/// Rogue Squadron leader state (canon `RogueSquadron`, shprogsq.cpp):
+/// the ship entity is the untouchable "virtual" leader the player steers;
+/// the squadron is its `SubEntityAi::RogueFighter` sub-entities. Driven
+/// by `crate::rogsq`.
+#[derive(Component, Debug, Default, Clone)]
+pub struct RogsqState {
+    pub weapon_cd_s: f32,
+    pub special_cd_s: f32,
+    /// Current formation (canon `formation`, 0-based).
+    pub formation: u8,
+    /// A fighter died since the last regroup (canon `regroup`): the next
+    /// special closes the gaps instead of switching formation.
+    pub regroup: bool,
+    /// The fighters have been launched (canon `materialize`).
+    pub materialized: bool,
+    /// The crew value last written to the leader's `Crew` (= fighters
+    /// alive). Anything below it was damage dealt to the leader itself.
+    pub crew_set: i32,
+}
+
+/// A scramble stamped on a ship by an Iceci Confusion dart
+/// (`OverrideControlIceci`). For `remaining` seconds the victim's five
+/// control bits (left/right/thrust/fire/special) are remapped through the
+/// random permutation `order` — pressing one control does another.
+/// Enforced in `apply_control_scrambles`.
+#[derive(Component, Debug, Clone)]
+pub struct ControlScramble {
+    /// Permutation of 0..5 over the control-bit indices (0=left … 4=special).
+    pub order: [u8; 5],
+    pub remaining: f32,
+}
+
+/// Marker for an Iceci Confusion dart (scrambles controls on a ship hit,
+/// handled in `handle_iceco_darts`).
+#[derive(Component, Debug, Clone)]
+pub struct ConfusionDart;
+
+/// Marker for a Lei Mule "REAL" shot: besides its normal damage it blocks
+/// incoming weapons — on contact with an enemy projectile both pop
+/// (`handle_blocking_shots`).
+#[derive(Component, Debug, Clone)]
+pub struct BlockingShot;
+
+/// Tau T-Storm runtime: the rolling 6-slot muzzle index and the two
+/// modes' per-shot cooldown / held-edge.
+#[derive(Component, Debug, Default, Clone)]
+pub struct TauStormState {
+    pub slot: u32,
+    pub weapon_cd_s: f32,
+    pub last_special_held: bool,
+}
+
+/// A T-Storm missile. Until it hits a ship it homes + accelerates toward
+/// the nearest enemy; on contact it LATCHES and rides the victim, shoving
+/// it along the missile's heading and spinning it with the engine thrust
+/// until the fuel runs out — then it pops for 1 damage. Self-managed (no
+/// `Projectile`) so the generic hit handler never despawns it on contact.
+#[derive(Component, Debug, Clone)]
+pub struct StormMissile {
+    pub owner_slot: usize,
+    pub fuel_s: f32,
+    pub accel: f32,
+    pub max_v: f32,
+    pub turn_rate: f32,
+    pub thrust: f32,
+    pub booster_speed: f32,
+    pub spin: f32,
+    pub latched: Option<Entity>,
+    /// Thunderhead start tick and ticks spent conducting (one strike per rod).
+    pub conduction: Option<(u64, u32)>,
+    /// World offset from the target at the latch instant.
+    pub rel: Vec2,
+    /// Shove direction (unit) at the latch instant.
+    pub shove_dir0: Vec2,
+    /// Target rotation (radians) at the latch instant.
+    pub theta0: f32,
+}
+
+/// A Tau MC homing torpedo: on detonation it also deals `blast` splash to
+/// enemy ships within `blast_range` (`handle_torpedo_blast`).
+#[derive(Component, Debug, Clone)]
+pub struct TauMcTorpedo {
+    pub owner_slot: usize,
+    pub blast: i32,
+    pub blast_range: f32,
+}
+
+/// A corrosive-slime ball fired by the Leviathan primary. On a ship hit
+/// it drops `LeviathanFood` pellets (handled in `handle_slimeball_hits`).
+#[derive(Component, Debug, Clone)]
+pub struct SlimeBall {
+    pub owner: Entity,
+}
+
+/// An edible "food" pellet dropped when a Leviathan slime kill lands. It
+/// drifts, decays, homes toward its owning Leviathan when near, and on
+/// contact heals the owner's crew + battery (`tick_leviathan_food`).
+#[derive(Component, Debug, Clone)]
+pub struct LeviathanFood {
+    pub owner: Entity,
+    pub lifetime_s: f32,
+}
+
+/// A control-jam stamped on a ship by a Tau EMP wave
+/// (`shptauem.cpp:OverrideControlTauEMP`). For `remaining` seconds the
+/// `mask` bits — the buttons the victim was *holding* at the instant the
+/// wave caught it — are cleared from its input each tick, so exactly the
+/// controls that were active get frozen. `apply_control_jams` enforces it
+/// just after the per-slot inputs are gathered.
+#[derive(Component, Debug, Clone)]
+pub struct ControlJam {
+    pub mask: u8,
+    pub remaining: f32,
+}
+
+/// The expanding blue shockwave ring drawn when a Tau EMP discharges.
+/// Purely cosmetic — `tick_emp_wave_visual` grows its radius and fades it
+/// out over `duration`, then despawns it. (The jam logic lives in
+/// `tick_tauem_special`; this just makes the wave visible.)
+#[derive(Component, Debug, Clone)]
+pub struct EmpWaveVisual {
+    pub elapsed: f32,
+    pub duration: f32,
+    pub max_r: f32,
+}
 
 /// Per-ship rolling state for Inertial-mode steering. Bevy's
 /// `ButtonInput::just_released` is fragile when `FixedUpdate` runs at
@@ -1267,7 +3947,7 @@ pub struct InertialessDrive;
 /// observe it. We track the previous tick's "is a turn key held"
 /// state on the ship itself, so the rising/falling edge is detected
 /// deterministically in the same schedule that consumes it.
-#[derive(Component, Default, Debug)]
+#[derive(Component, Default, Debug, Clone)]
 pub struct LastTurnInput {
     pub had_input: bool,
 }
@@ -1281,7 +3961,55 @@ impl Plugin for ShipPlugin {
         // gameplay systems into GgrsSchedule.
         app.init_resource::<MatchConfig>()
             .init_resource::<AngularControlOverride>()
-            .add_systems(Update, (class_picker_input, cycle_angular_override));
+            .init_resource::<PowerUpSpawner>()
+            .add_message::<PowerUpPicked>()
+            .add_systems(
+                FixedPreUpdate,
+                archon_spiral_contacts
+                    .before(PhysicsSystems::First)
+                    .run_if(crate::netcode::role_is_authoritative)
+                    .run_if(in_state(crate::AppState::InMatch)),
+            )
+            .add_systems(Update, (class_picker_input, cycle_angular_override))
+            .add_systems(Update, (spawn_boss_hp_bars, update_boss_hp_bars))
+            // EMP control-jam enforcement: clear the jammed bits right
+            // after inputs are gathered and BEFORE `apply_player_input`
+            // reads them, so the victim's thrust/turn are frozen this same
+            // tick (the core of the EMP). Authoritative-only, matching the
+            // host-driven combat sim that stamps the jams.
+            .add_systems(
+                FixedUpdate,
+                (apply_control_jams, apply_control_scrambles)
+                    .after(input::gather_slot_inputs)
+                    .before(apply_player_input)
+                    .before(crate::twl::TwlSimSet)
+                    .run_if(crate::netcode::role_is_authoritative),
+            );
+        // Canon thrust + 64-step turning, after every system that writes
+        // this tick's thrust/turn command (FixedUpdate), before the next
+        // physics step.
+        app.add_systems(FixedPostUpdate, (sync_rotation_lock, apply_ship_motion).chain());
+        app.add_systems(Update, (sync_steering_key, draw_slypr_lightning));
+        app.add_systems(
+            PostUpdate,
+            (draw_tractor_shadows, update_overlay_sprites)
+                .after(crate::starfield::apply_toroidal_render_offset)
+                .before(bevy::transform::TransformSystems::Propagate),
+        );
+        app.add_systems(
+            FixedPostUpdate,
+            (
+                recharge_reset_on_fire::<crate::sc3::Sc3State>,
+                recharge_reset_on_fire::<crate::twl::b1::B1State>,
+                recharge_reset_on_fire::<crate::twl::b2::B2State>,
+                recharge_reset_on_fire::<crate::twl::b3::B3State>,
+                recharge_reset_on_fire::<crate::twl::b4::B4State>,
+                recharge_reset_on_fire::<crate::twl::b5::B5State>,
+                recharge_reset_on_fire::<crate::twl::b6::B6State>,
+                recharge_reset_on_fire::<crate::twl::b7::B7State>,
+                recharge_reset_on_fire::<crate::twl::b8::B8State>,
+            ),
+        );
         // Bevy 0.18's `add_systems` macro caps a single tuple at 20
         // entries. We've outgrown it; split into two FixedUpdate
         // groups (the order across groups is unconstrained, but each
@@ -1302,7 +4030,6 @@ impl Plugin for ShipPlugin {
                 tick_special_cooldown,
                 tick_shield,
                 tick_point_defense,
-                tick_battery_recharge,
                 orient_projectiles,
             ),
         );
@@ -1319,11 +4046,21 @@ impl Plugin for ShipPlugin {
                 tick_kohma_blade,
                 tick_kohma_passive_blades,
                 tick_projectile_lifetime,
+                (assign_shot_armour, resolve_shot_collisions).chain(),
+                cycle_homing_targets,
                 steer_homing_projectiles,
+                tick_andro_bubbles,
                 tick_damage_zones,
                 tick_attached_damage_zones,
                 tick_beams,
                 tick_tractors,
+                // Battery recharge is host-authoritative: it's snapshot-
+                // reconciled AND shown on the HUD meter, so running it on
+                // the guest too made the bar climb locally then snap back
+                // to the host's slightly-older value on each snapshot —
+                // a visible backward flicker, worst over high-latency
+                // internet. Guest battery is now purely snapshot-driven.
+                tick_battery_recharge,
             )
                 .run_if(crate::netcode::role_is_authoritative),
         );
@@ -1352,10 +4089,11 @@ impl Plugin for ShipPlugin {
             (
                 apply_planet_gravity.before(cap_velocity),
                 tick_planet_contact,
-                tick_planet_grind,
             )
                 .run_if(crate::netcode::role_is_authoritative),
         );
+        app.init_resource::<PlanetCrashes>()
+            .add_systems(Update, play_planet_crashes.run_if(in_state(crate::AppState::InMatch)));
         // Orz turret + marines own their input handling; must run AFTER
         // apply_player_input so it can clobber the hull's ang_vel when
         // special is held (rotate the turret, not the ship). Slylandro
@@ -1365,8 +4103,42 @@ impl Plugin for ShipPlugin {
             FixedUpdate,
             (
                 tick_orz_turret.after(apply_player_input),
+                tick_taumc_turret.after(apply_player_input),
                 tick_slylandro_drift.after(apply_player_input),
+                tick_slypr_lightning.after(apply_player_input),
                 tick_orz_marines_boarded,
+            )
+                .run_if(crate::netcode::role_is_authoritative),
+        );
+        // GeomanNL fan-ship weapons (host-authoritative). The two hit
+        // handlers run before `handle_projectile_hits` so they can read the
+        // projectile before the generic handler despawns it.
+        app.add_systems(
+            FixedUpdate,
+            (
+                tick_neodr_primary,
+                tick_neodr_special,
+                tick_iceco_primary,
+                tick_iceco_special,
+                handle_iceco_darts.before(handle_projectile_hits),
+                tick_leimu_primary,
+                tick_leimu_special,
+                handle_blocking_shots.before(handle_projectile_hits),
+                tick_uxjba_primary,
+                tick_uxjba_special,
+                tick_vioge_primary,
+                tick_vioge_special,
+                tick_hubde_primary,
+                tick_hubde_special,
+            )
+                .run_if(crate::netcode::role_is_authoritative),
+        );
+        // Varith fan-ship weapons (host-authoritative).
+        app.add_systems(
+            FixedUpdate,
+            (
+                tick_neccr_primary,
+                tick_neccr_special,
             )
                 .run_if(crate::netcode::role_is_authoritative),
         );
@@ -1386,8 +4158,39 @@ impl Plugin for ShipPlugin {
                 tick_chmmr_satellites,
                 replenish_asteroids.run_if(in_state(crate::AppState::InMatch)),
                 tick_alary_mirv,
+                // Tau managed weapons, nested as one set to keep the outer
+                // tuple under Bevy's 20-entry `add_systems` cap.
+                (
+                    tick_taugl_primary,
+                    tick_taugl_special,
+                    tick_tauar_primary,
+                    tick_tauem_primary,
+                    tick_tauem_special,
+                    tick_archon_spiral,
+                    tick_taule_primary,
+                    tick_taule_special,
+                    // Must read the slime/missile hit before the generic
+                    // handler despawns the projectile.
+                    handle_leviathan_hits.before(handle_projectile_hits),
+                    tick_leviathan_food,
+                    tick_taumc_primary,
+                    handle_torpedo_blast.before(handle_projectile_hits),
+                    (tick_taust_primary, tick_taust_special, handle_storm_latch, tick_storm_missiles).chain(),
+                ),
                 tick_alary_turrets,
                 tick_shofixti_glory,
+                // Nested as one set so the outer tuple stays under Bevy's
+                // 20-entry `add_systems` cap.
+                (
+                    tick_boss_turrets,
+                    tick_powerup_spawner,
+                    handle_powerup_pickup,
+                    tick_bazooka,
+                    tick_powerup_buffs,
+                    tick_core_shield,
+                    tick_core_aperture,
+                    tick_powerup_visuals,
+                ),
             )
                 .run_if(crate::netcode::role_is_authoritative),
         )
@@ -1401,7 +4204,7 @@ impl Plugin for ShipPlugin {
         // identically — solo play is unchanged.
         .add_systems(
             FixedUpdate,
-            (tick_zap_flashes, tick_asteroid_explosions),
+            (tick_zap_flashes, tick_asteroid_explosions, tick_emp_wave_visual),
         )
         // Host-only: enqueue visual events for any explosion / zap
         // the authority systems just spawned, so the next snapshot
@@ -1420,10 +4223,19 @@ impl Plugin for ShipPlugin {
             Update,
             (
                 swap_rotation_frame,
-                update_overlay_sprites,
                 tick_invisible_visual,
+                draw_homing_reticles,
                 draw_shield_rings,
+                draw_zone_sprites,
+                attach_shot_anims,
+                animate_shots,
+                swap_shot_rotation_frames,
+                keep_shots_upright,
+                ensure_shield_frames,
                 draw_gravity_field,
+                // Both peers: deterministic time-based boss drift so the
+                // guest's mirror lumbers in step with the host's.
+                drift_capital_ship,
             ),
         );
     }
@@ -1457,6 +4269,32 @@ pub fn load_ship_catalog(mut commands: Commands) {
     commands.insert_resource(ShipCatalog { ships });
 }
 
+/// A random start for the canonical arena: anywhere on the map, clear of
+/// the central planet and of ships already placed, facing one of the 64
+/// canonical headings. Uses the seeded match RNG so peers agree.
+pub fn canon_spawn_point(rng: &mut crate::rng::GameRng, occupied: &[Vec2]) -> (Vec2, f32) {
+    let half = crate::physics::arena_half();
+    let mut best = (Vec2::ZERO, -1.0f32);
+    for _ in 0..32 {
+        let p = Vec2::new(rng.signed_unit() * half, rng.signed_unit() * half);
+        let planet = p.length();
+        let ships = occupied
+            .iter()
+            .map(|o| crate::physics::min_image(p - *o).length())
+            .fold(f32::INFINITY, f32::min);
+        // Clear of the planet's gravity well edge and other ships.
+        let score = (planet - 400.0).min(ships - 600.0);
+        if score > best.1 {
+            best = (p, score);
+        }
+        if planet > 400.0 && ships > 600.0 {
+            break;
+        }
+    }
+    let rot = rng.usize_range(0..64) as f32 * TURN_STEP;
+    (best.0, rot)
+}
+
 /// Spawn the test scene. Classes come from `MatchConfig`, which is
 /// mutable via the class-picker hotkeys (`1`..=`9`, `0` → P1;
 /// `F1`..=`F10` → P2; same index into `ALL_CLASSES`).
@@ -1469,6 +4307,7 @@ pub fn spawn_match(
     mut rng: ResMut<crate::rng::GameRng>,
     role: Res<crate::netcode::NetRole>,
     mut net_id_alloc: ResMut<crate::netcode::NetIdAllocator>,
+    arena: Res<crate::physics::ArenaSetting>,
 ) {
     // Compass-point spawns. Up to 4 players — slots 2 and 3 are
     // populated for online / 4-player local; otherwise the loop
@@ -1489,19 +4328,55 @@ pub fn spawn_match(
     // the wrap framing. (700 also sits right at the planet's gravity_range, so
     // ships feel no initial pull.)
     use std::f32::consts::{FRAC_PI_2, PI};
-    let spawn_table: [(Vec2, f32); 4] = [
-        (Vec2::new(-740.0, 0.0), -FRAC_PI_2), // W, facing E
-        (Vec2::new(740.0, 0.0), FRAC_PI_2),   // E, facing W
-        (Vec2::new(0.0, -740.0), 0.0),        // S, facing N
-        (Vec2::new(0.0, 740.0), PI),          // N, facing S
-    ];
+    // Arena layout for this match. Boss and heist have their own fixed
+    // layouts sized for the classic arena.
+    set_coop_match(config.boss || config.heist);
+    let canon_arena = arena.canon && !config.boss && !config.heist;
+    crate::physics::set_arena(canon_arena);
+    let spawn_table: [(Vec2, f32); 4] = if config.heist {
+        crate::heist::SPAWNS
+    } else if config.boss {
+        // Boss co-op: the capital ship owns the centre/north of the
+        // arena (its hull base sits at y≈-700). Muster the whole
+        // player fleet to the south in a loose line, all facing north
+        // toward the dreadnought, so nobody spawns inside the hull.
+        [
+            (Vec2::new(-360.0, -1180.0), 0.0),
+            (Vec2::new(360.0, -1180.0), 0.0),
+            (Vec2::new(-720.0, -1240.0), 0.0),
+            (Vec2::new(720.0, -1240.0), 0.0),
+        ]
+    } else {
+        [
+            (Vec2::new(-740.0, 0.0), -FRAC_PI_2), // W, facing E
+            (Vec2::new(740.0, 0.0), FRAC_PI_2),   // E, facing W
+            (Vec2::new(0.0, -740.0), 0.0),        // S, facing N
+            (Vec2::new(0.0, 740.0), PI),          // N, facing S
+        ]
+    };
+    // Canonical arena: every ship starts at a random spot and heading.
+    let spawn_table = if canon_arena {
+        let mut placed: Vec<Vec2> = Vec::new();
+        let mut t = spawn_table;
+        for entry in t.iter_mut().take(config.slots.len().min(4)) {
+            *entry = canon_spawn_point(&mut rng, &placed);
+            placed.push(entry.0);
+        }
+        t
+    } else {
+        spawn_table
+    };
     for (slot, slot_cfg) in config.slots.iter().enumerate().take(4) {
+        // Fleet melee: the opening ship is picked in-match (melee.rs).
+        if config.melee && crate::melee::melee_opening_pick(slot_cfg) {
+            continue;
+        }
         let (pos, rot) = spawn_table[slot];
         let Some(entity) = spawn_class(
             &mut commands,
             &catalog,
             &assets,
-            slot_cfg.class,
+            slot_cfg.first(),
             pos,
             rot,
             slot,
@@ -1519,14 +4394,19 @@ pub fn spawn_match(
         }
     }
 
-    spawn_planet(&mut commands, &assets, &mut rng);
-    spawn_asteroids(
-        &mut commands,
-        &assets,
-        &mut rng,
-        &mut net_id_alloc,
-        role.is_guest(),
-    );
+    // Boss co-op keeps the arena clear so the capital ship is the
+    // centrepiece — no planet gravity well, no asteroid field. Same for
+    // the heist station.
+    if !config.boss && !config.heist {
+        spawn_planet(&mut commands, &assets, &mut rng);
+        spawn_asteroids(
+            &mut commands,
+            &assets,
+            &mut rng,
+            &mut net_id_alloc,
+            role.is_guest(),
+        );
+    }
 
     // Canon VUX `relocate()` (`shpvuxin.cpp:176-189`): on combat
     // start, if the VUX is farther than ~500 canon px from its
@@ -1539,7 +4419,7 @@ pub fn spawn_match(
     // the way there. Iterate the spawn table again so we can
     // overwrite the compass-point pos we already set.
     for (vux_slot, vux_cfg) in config.slots.iter().enumerate().take(4) {
-        if vux_cfg.class != ShipClass::Vuxin {
+        if vux_cfg.first() != ShipClass::Vuxin {
             continue;
         }
         // Find another slot to anchor to. In 1v1 that's the only
@@ -1609,12 +4489,17 @@ fn class_picker_input(
     mut config: ResMut<MatchConfig>,
     mut next_state: ResMut<NextState<crate::AppState>>,
     current_state: Res<State<crate::AppState>>,
-    session: Option<Res<crate::netcode::NetSocket>>,
+    session: Option<Res<crate::rollnet::OnlineMatch>>,
 ) {
     // Online: classes are negotiated in the lobby, not via hotkeys.
     // Bail before reading any keys so a stray Tab can't damage the
     // local-only MatchConfig either.
     if session.is_some() {
+        return;
+    }
+    // Melee: the fleet is fixed at match start; a digit/Tab must not
+    // collapse it to a single ship. The mid-match pick handles swaps.
+    if config.melee {
         return;
     }
     const P1_DIGITS: [KeyCode; 10] = [
@@ -1661,11 +4546,11 @@ fn class_picker_input(
     for (i, key) in P1_DIGITS.iter().enumerate() {
         if keys.just_pressed(*key) {
             let idx = bank_offset + i;
-            if let (Some(class), Some(slot)) =
-                (ALL_CLASSES.get(idx).copied(), config.class_mut(0))
+            if let (Some(class), Some(cur)) =
+                (ALL_CLASSES.get(idx).copied(), config.first(0))
             {
-                if *slot != class {
-                    *slot = class;
+                if cur != class {
+                    config.set_single(0, class);
                     info!("P1 → {:?}", class);
                     changed = true;
                 }
@@ -1675,11 +4560,11 @@ fn class_picker_input(
     for (i, key) in P2_FKEYS.iter().enumerate() {
         if keys.just_pressed(*key) {
             let idx = bank_offset + i;
-            if let (Some(class), Some(slot)) =
-                (ALL_CLASSES.get(idx).copied(), config.class_mut(1))
+            if let (Some(class), Some(cur)) =
+                (ALL_CLASSES.get(idx).copied(), config.first(1))
             {
-                if *slot != class {
-                    *slot = class;
+                if cur != class {
+                    config.set_single(1, class);
                     info!("P2 → {:?}", class);
                     changed = true;
                 }
@@ -1696,17 +4581,19 @@ fn class_picker_input(
         keys.just_pressed(KeyCode::Tab) && shift || virt.cycle_prev_just_pressed;
     if cycle_next || cycle_prev {
         let dir: i32 = if cycle_prev { -1 } else { 1 };
-        if let Some(slot) = config.class_mut(0) {
-            *slot = cycle_class(*slot, dir);
-            info!("P1 → {:?}", *slot);
+        if let Some(cur) = config.first(0) {
+            let next = cycle_class(cur, dir);
+            config.set_single(0, next);
+            info!("P1 → {:?}", next);
             changed = true;
         }
     }
     if keys.just_pressed(KeyCode::Backquote) {
         let dir: i32 = if shift { -1 } else { 1 };
-        if let Some(slot) = config.class_mut(1) {
-            *slot = cycle_class(*slot, dir);
-            info!("P2 → {:?}", *slot);
+        if let Some(cur) = config.first(1) {
+            let next = cycle_class(cur, dir);
+            config.set_single(1, next);
+            info!("P2 → {:?}", next);
             changed = true;
         }
     }
@@ -1767,6 +4654,8 @@ pub fn teardown_match(
                 With<Planet>,
                 With<AsteroidExplosion>,
                 With<ZapFlash>,
+                // Covers the hull, turrets, and core (all are `BossPart`).
+                With<BossPart>,
             )>,
             Or<(
                 With<crate::netcode::ProjectileMirror>,
@@ -1785,6 +4674,7 @@ pub fn teardown_match(
                 // wisps or a stuck halo.
                 With<crate::netcode::CinematicVisualMirror>,
                 With<crate::ultimate::GuestCinematicFade>,
+                With<PowerUp>,
             )>,
         )>,
     >,
@@ -1857,6 +4747,7 @@ fn spawn_ship(
         Ship {
             stats: stats.clone(),
             player_slot: slot,
+            target: None,
         },
         class,
         Crew {
@@ -1864,19 +4755,19 @@ fn spawn_ship(
             max: stats.crew_max,
         },
         Battery {
-            current: stats.batt_max,
+            current: stats.batt_start,
             max: stats.batt_max,
         },
         RechargeTimer {
-            // RechargeRate is in SC2 frames; convert to seconds for
-            // FixedUpdate integration (50 ms per SC2 frame).
-            remaining_s: stats.recharge_rate as f32 * 0.050,
+            // Canon `recharge_step = scale_frames(RechargeRate)`.
+            remaining_s: frames_s(stats.recharge_rate),
         },
         WeaponCooldown::default(),
         SpecialCooldown::default(),
         LastTurnInput::default(),
         ShipFrames {
             frames: frames.to_vec(),
+            scale: frames_scale(class),
         },
         derived,
     );
@@ -1921,16 +4812,25 @@ fn spawn_ship(
         // longer reads spawn pose from `Transform`, so without an
         // explicit `Position` every ship starts at (0, 0).
         Position(position),
-        Rotation::radians(rotation_rad),
+        // Canon headings are whole 64ths of a turn (mship.cpp:268).
+        Rotation::radians((rotation_rad / TURN_STEP).round() * TURN_STEP),
         LinearDamping(derived.linear_damping),
         AngularDamping(derived.angular_damping),
         LinearVelocity::ZERO,
         AngularVelocity::ZERO,
-        ConstantLocalForce(Vec2::ZERO),
+        ThrustForce(Vec2::ZERO),
         ConstantTorque(0.0),
         CollisionEventsEnabled,
     );
-    let mut entity = commands.spawn((gameplay, visual, physics));
+    // Canon collisions (mframe.cpp:1055) are perfectly elastic along the
+    // line between centres, frictionless, and never turn a ship.
+    let canon_body = (
+        TurnStep(0.0),
+        LockedAxes::ROTATION_LOCKED,
+        Restitution::new(1.0).with_combine_rule(CoefficientCombine::Max),
+        Friction::new(0.0).with_combine_rule(CoefficientCombine::Min),
+    );
+    let mut entity = commands.spawn((gameplay, visual, physics, canon_body));
     // Rollback marker: bevy_ggrs only snapshots / restores
     // entities tagged with this. Ships are the primary gameplay
     // (Used to insert `bevy_ggrs::Rollback` here for the rollback
@@ -1938,7 +4838,8 @@ fn spawn_ship(
     // Attach the data-driven ability manifest. Every class has one
     // today; the dispatcher in `src/ability.rs` reads it and produces
     // the right ECS spawns.
-    if let Some(abilities) = abilities_for(class) {
+    if let Some(mut abilities) = abilities_for(class) {
+        canon_ability_rates(&mut abilities, stats);
         entity.insert(abilities);
     }
     // Multi-form ships (Mmrxf, Andgu) carry a `ShipModes` component.
@@ -1976,6 +4877,61 @@ fn spawn_ship(
     if matches!(class, ShipClass::Kohma) {
         entity.insert(KohrAhBladeCarrier::default());
     }
+    if matches!(class, ShipClass::Taugl) {
+        entity.insert(TauglState::default());
+    }
+    if matches!(class, ShipClass::Sigga) {
+        entity.insert(crate::ultimate::sigga::Sigga::default());
+    }
+    if matches!(class, ShipClass::Bustr) {
+        entity.insert(crate::ultimate::bustr::Bustr::default());
+    }
+    if matches!(class, ShipClass::Hadrv) {
+        entity.insert(crate::ultimate::hadrv::Hadrv::default());
+    }
+    if matches!(class, ShipClass::Tauar) {
+        entity.insert(TauarState::default());
+    }
+    if matches!(class, ShipClass::Tauem) {
+        entity.insert(TauemState::default());
+    }
+    if matches!(class, ShipClass::Taule) {
+        entity.insert(TauleState::default());
+    }
+    if matches!(class, ShipClass::Taumc) {
+        entity.insert(TaumcState::default());
+    }
+    if matches!(class, ShipClass::Taust) {
+        entity.insert(TauStormState::default());
+    }
+    if matches!(class, ShipClass::Neodr) {
+        entity.insert(NeodrState::default());
+    }
+    if matches!(class, ShipClass::Iceco) {
+        entity.insert(IcecoState::default());
+    }
+    if matches!(class, ShipClass::Leimu) {
+        entity.insert(LeimuState::default());
+    }
+    if matches!(class, ShipClass::Uxjba) {
+        entity.insert(UxjbaState::default());
+    }
+    if matches!(class, ShipClass::Vioge) {
+        entity.insert(ViogeState::default());
+    }
+    if matches!(class, ShipClass::Hubde) {
+        entity.insert(HubdeState::default());
+    }
+    if matches!(class, ShipClass::Neccr) {
+        entity.insert(NeccrState::default());
+    }
+    if matches!(class, ShipClass::Rogsq) {
+        // The leader is a "virtual" ship: no collisions (canon
+        // collide_flag_anyone = 0, mass 0); the fighters are the bodies.
+        entity.insert((RogsqState::default(), ColliderDisabled));
+    }
+    crate::sc3::insert_ship_components(&mut entity, class, assets);
+    crate::twl::insert_ship_components(&mut entity, class, assets);
     if matches!(class, ShipClass::Chmav) {
         // Spawned ship needs its three orbiting satellites. We
         // can't spawn them here (commands hasn't flushed the ship
@@ -2039,6 +4995,19 @@ fn overlay_frames_for(class: ShipClass, assets: &AssetServer) -> Option<OverlayS
                 z_offset: 0.5,
             })
         }
+        // Tau Missile Cruiser — the swivelling turret on top of the hull.
+        // 64 rotation frames at shot_eNN.png (0-indexed, frame 0 = north).
+        // `tick_taumc_turret` drives `extra_angle` from SPECIAL+left/right.
+        ShipClass::Taumc => {
+            let frames: Vec<_> = (0..64)
+                .map(|i| assets.load(format!("ships/taumc/sprites/shot_e{:02}.png", i)))
+                .collect();
+            Some(OverlaySpriteBuilder {
+                frames,
+                extra_angle: 0.0,
+                z_offset: 0.5,
+            })
+        }
         _ => None,
     }
 }
@@ -2093,8 +5062,8 @@ fn modes_for(
             y_stats.accel_rate = 10.0;
             y_stats.turn_rate = 15.0;
             y_stats.recharge_amount = 1;
-            y_stats.recharge_rate = 6;
-            y_stats.weapon_rate = 20;
+            y_stats.recharge_rate = 6.0;
+            y_stats.weapon_rate = 20.0;
             let yform_derived = ShipPhysicsDerived::from_stats(&y_stats, collider_radius);
 
             // Y-form sprite frames — shot_b##.png is 1-indexed PNG.
@@ -2172,7 +5141,7 @@ fn modes_for(
                     // WeaponRate = 0, so it fires every frame; the
                     // Y-form's homing missiles are deliberately slow
                     // — that's the trade for tracking + speed.)
-                    cooldown_s: 20.0 / 20.0,
+                    cooldown_s: frames_s(y_stats.weapon_rate),
                 },
                 special: AbilitySpec {
                     kind: AbilityKind::ToggleMode,
@@ -2187,8 +5156,9 @@ fn modes_for(
                         derived: tform_derived,
                         mass: stats.mass,
                         frames: base_frames.to_vec(),
+                        frames_scale: frames_scale(class),
                         abilities: tform_abilities,
-                        batt_drain_per_tick: 0,
+                        batt_drain_period_s: 0.0,
                         revert_on_empty: false,
                         thrust_locked: false,
                         collide_damage: 0,
@@ -2198,8 +5168,9 @@ fn modes_for(
                         derived: yform_derived,
                         mass: stats.mass,
                         frames: yform_frames,
+                        frames_scale: 1.0,
                         abilities: yform_abilities,
-                        batt_drain_per_tick: 0,
+                        batt_drain_period_s: 0.0,
                         revert_on_empty: false,
                         thrust_locked: false,
                         collide_damage: 0,
@@ -2207,6 +5178,7 @@ fn modes_for(
                 ],
                 current: 0,
                 applied: None,
+                drain_accum: 0.0,
             })
         }
 
@@ -2217,7 +5189,7 @@ fn modes_for(
         //   Mode 1 = Blazer  — no weapon (can't fire while in form),
         //     stats from .ini [Special]: SpeedMax=60, Mass=5,
         //     TurnRate=0.9, Damage=3. Auto-thrusts (thrust_locked),
-        //     drains 1 SC2-frame battery per tick (canonical
+        //     loses 1 battery per RechargeRate period (canon
         //     recharge_amount = -1), exits when battery is empty.
         ShipClass::Andgu => {
             let normal_derived = base_derived.clone();
@@ -2286,8 +5258,9 @@ fn modes_for(
                         derived: normal_derived,
                         mass: stats.mass,
                         frames: base_frames.to_vec(),
+                        frames_scale: frames_scale(class),
                         abilities: normal_abilities,
-                        batt_drain_per_tick: 0,
+                        batt_drain_period_s: 0.0,
                         revert_on_empty: false,
                         thrust_locked: false,
                         collide_damage: 0,
@@ -2299,10 +5272,11 @@ fn modes_for(
                         // so the same thrust force accelerates faster.
                         mass: 5.0,
                         frames: blazer_frames,
+                        frames_scale: 1.0,
                         abilities: blazer_abilities,
-                        // canonical `recharge_amount = -1` (per-frame
-                        // drain). Matches our 1 SC2-frame-per-tick.
-                        batt_drain_per_tick: 1,
+                        // Canon `recharge_amount = -1`: loses 1 battery
+                        // per RechargeRate period, not per frame.
+                        batt_drain_period_s: frames_s(stats.recharge_rate),
                         revert_on_empty: true,
                         thrust_locked: true,
                         // .ini Special Damage=3 — landed in a follow-up
@@ -2313,10 +5287,25 @@ fn modes_for(
                 ],
                 current: 0,
                 applied: None,
+                drain_accum: 0.0,
             })
         }
 
         _ => None,
+    }
+}
+
+/// Canon gates every weapon activation on `weapon_rate` and every special on
+/// `special_rate`, both `scale_frames(rate)` (mship.cpp:323-328). Generic
+/// abilities take their cooldown from the ship's stats so they can't drift
+/// from the `.ini`; externally managed ones keep their own timers.
+pub(crate) fn canon_ability_rates(ab: &mut crate::ability::ShipAbilities, stats: &ShipStats) {
+    use crate::ability::AbilityKind;
+    if !matches!(ab.primary.kind, AbilityKind::ManagedExternally { .. }) {
+        ab.primary.cooldown_s = frames_s(stats.weapon_rate);
+    }
+    if !matches!(ab.special.kind, AbilityKind::ManagedExternally { .. }) {
+        ab.special.cooldown_s = frames_s(stats.special_rate);
     }
 }
 
@@ -2361,13 +5350,14 @@ fn abilities_for(class: ShipClass) -> Option<crate::ability::ShipAbilities> {
             special: AbilitySpec {
                 kind: AbilityKind::GrantPointDefense {
                     // .ini Special: Range=5 → 5·40 = 200 world units,
-                    // Damage=1 per tick, Frames=100 → 5 s; we use a
-                    // shorter 1.5 s window to match the cooldown budget.
+                    // Damage=1. Canon (shpearcr.cpp): each press fires ONE
+                    // volley at everything in range, paying SpecialDrain=4
+                    // only if something was there; SpecialRate=9 frames.
                     range: 5.0 * SC2_RANGE_SCALE,
                     damage_per_tick: 1,
-                    duration_s: 1.5,
+                    duration_s: 0.01,
                 },
-                cooldown_s: 3.0,
+                cooldown_s: 9.0 / 20.0,
             },
         }),
         // Spathi Eluder — forward cannon + BUTT homing back-missile.
@@ -2522,41 +5512,64 @@ fn abilities_for(class: ShipClass) -> Option<crate::ability::ShipAbilities> {
                 cooldown_s: 6.0 / 20.0,
             },
             special: AbilitySpec {
+                // Canon shpkzedr.cpp activate_special: two fighters, from
+                // the rear corners, angled back and out at 7/8 of a turn
+                // either side; each costs one crew and needs crew > 1.
                 kind: AbilityKind::Sequence(vec![
-                    // SpecialDrain=8 already deducted; canonical burns
-                    // 1 crew per fighter launched.
-                    AbilityKind::ModifyCrew { delta: -1 },
-                    AbilityKind::SpawnSubEntity {
-                        // Spawn from the back of the dreadnought.
-                        local_offset: Vec2::new(0.0, -25.0),
-                        initial_angle_offset: std::f32::consts::PI,
-                        // .ini Special Velocity=35 → 336 u/s.
-                        initial_speed: 35.0 * SC2_VEL_SCALE,
-                        sprite_path: Some("ships/kzedr/sprites/shot_b01.png".into()),
-                        // shot_b01 is the 100×100 fighter sprite.
-                        sprite_size: 36.0,
-                        color: Color::srgb(1.0, 1.0, 1.0),
-                        // .ini Special Armour = 1 (effectively one-hit).
-                        hp: 1,
-                        lifetime_s: 20.0,
-                        // Canon `KzerZaFighter::calculate`: fly out,
-                        // orbit the target at ~laser_range × 0.8, zap
-                        // them periodically. Not a kamikaze homer.
-                        ai: crate::ability::SubEntityAiSpec::KzerZaFighter {
-                            turn_rate: sc2_turning(4.0),
-                            speed: 35.0 * SC2_VEL_SCALE,
-                            // Laser range from canon Special is in SC2
-                            // units; ~4 → 160 wu lets the fighter close
-                            // to a useful "circle and shoot" distance.
-                            laser_range: 160.0,
-                            laser_damage: 1,
-                            // Per-laser recharge ~0.5 s (canon
-                            // ~10 frames @ 20 Hz). Enough that a pair
-                            // of fighters does sustained-but-not-
-                            // melting DPS while orbiting.
-                            recharge_s: 0.5,
+                    AbilityKind::IfCrewAbove { min: 1, then: vec![
+                        AbilityKind::ModifyCrew { delta: -1 },
+                        AbilityKind::SpawnSubEntity {
+                            local_offset: Vec2::new(-25.0, -50.0),
+                            initial_angle_offset: 7.0 * std::f32::consts::PI / 8.0,
+                            // .ini Special Velocity=35.
+                            initial_speed: 35.0 * SC2_VEL_SCALE,
+                            // shot_b01 cropped to its 24 px centre: the
+                            // fighter is ~11 px, drawn at native size.
+                            sprite_path: Some("ships/kzedr/sprites/fighter01.png".into()),
+                            sprite_size: 24.0,
+                            color: Color::srgb(1.0, 1.0, 1.0),
+                            // .ini Special Armour = 1.
+                            hp: 1,
+                            // .ini Special Frames = 23000 ms of air time.
+                            lifetime_s: KZ_FIGHTER_AIR_S,
+                            ai: crate::ability::SubEntityAiSpec::KzerZaFighter {
+                                turn_rate: sc2_turning(4.0),
+                                speed: 35.0 * SC2_VEL_SCALE,
+                                // LaserRange 3 (x40), LaserDamage 1,
+                                // LaserDrain 550 ms between shots.
+                                laser_range: 3.0 * SC2_RANGE_SCALE,
+                                laser_damage: 1,
+                                recharge_s: 0.55,
+                            },
                         },
-                    },
+                    ]},
+                    AbilityKind::IfCrewAbove { min: 1, then: vec![
+                        AbilityKind::ModifyCrew { delta: -1 },
+                        AbilityKind::SpawnSubEntity {
+                            local_offset: Vec2::new(25.0, -50.0),
+                            initial_angle_offset: -7.0 * std::f32::consts::PI / 8.0,
+                            // .ini Special Velocity=35.
+                            initial_speed: 35.0 * SC2_VEL_SCALE,
+                            // shot_b01 cropped to its 24 px centre: the
+                            // fighter is ~11 px, drawn at native size.
+                            sprite_path: Some("ships/kzedr/sprites/fighter01.png".into()),
+                            sprite_size: 24.0,
+                            color: Color::srgb(1.0, 1.0, 1.0),
+                            // .ini Special Armour = 1.
+                            hp: 1,
+                            // .ini Special Frames = 23000 ms of air time.
+                            lifetime_s: KZ_FIGHTER_AIR_S,
+                            ai: crate::ability::SubEntityAiSpec::KzerZaFighter {
+                                turn_rate: sc2_turning(4.0),
+                                speed: 35.0 * SC2_VEL_SCALE,
+                                // LaserRange 3 (x40), LaserDamage 1,
+                                // LaserDrain 550 ms between shots.
+                                laser_range: 3.0 * SC2_RANGE_SCALE,
+                                laser_damage: 1,
+                                recharge_s: 0.55,
+                            },
+                        },
+                    ]},
                 ]),
                 cooldown_s: 9.0 / 20.0,
             },
@@ -2681,9 +5694,12 @@ fn abilities_for(class: ShipClass) -> Option<crate::ability::ShipAbilities> {
                     // (mean alpha ~0.003) — use our generated fireball
                     // for the short-range orange "fire breath" so there's
                     // actually something visible on screen.
-                    color: Color::srgb(1.0, 0.6, 0.25),
-                    sprite_size: 18.0,
-                    sprite_path: Some("ui/fireball.png".into()),
+                    color: Color::WHITE,
+                    sprite_size: 36.0,
+                    // Canon AnimatedShot(spriteWeapon, 50, 12): the
+                    // fireball grows from a spark over its flight (see
+                    // SHOT_ANIMS).
+                    sprite_path: Some("ships/ilwav/sprites/shot_a01.png".into()),
                     homing_turn_rate: 0.0,
                     is_limpet: false,
                     recoil_impulse: 0.0,
@@ -2726,22 +5742,24 @@ fn abilities_for(class: ShipClass) -> Option<crate::ability::ShipAbilities> {
                         local_dir: forward,
                         impulse: 8.0 * SC2_VEL_SCALE * 7.0, // mass≈7
                     },
-                    // Canon ThraddashFlame: 2 damage per CONTACT, armour=2,
-                    // 3.9 s lifetime — the flame puff is consumed on the
-                    // first ship hit. Our `SpawnDamageZone` is dps-based,
-                    // so we approximate "2 dmg per touch" with a low dps
-                    // for the short duration. Previous 8 dps × 3.9 s = ~31
-                    // damage per puff while ramming = obliterating —
-                    // user reported this was way too powerful.
-                    AbilityKind::SpawnDamageZone {
-                        offset: Vec2::new(0.0, -24.0),
-                        radius: 22.0,
-                        damage_per_sec: 1.0,
-                        duration_s: 2.0,
-                        source_self: true,
-                        color: Color::srgba(1.0, 0.8, 0.5, 0.85),
-                        sprite_path: Some("ui/fireball.png"),
-                    },
+                    // Canon ThraddashFlame (shpthrto.cpp): a stationary
+                    // puff left at -size.x/2.5 (45/2.5 = 18) behind the
+                    // ship, lasting 39 frames x 100 ms = 3.9 s. It deals
+                    // [Special] Damage = 2 on contact and vanishes when any
+                    // massed object touches it — exactly a zero-speed shot.
+                    AbilityKind::SpawnProjectiles { volleys: vec![VolleySpec {
+                        barrels: single_barrel(backward, 18.0),
+                        random_spread_rad: 0.0,
+                        speed: 0.0,
+                        lifetime: 3.9,
+                        color: Color::WHITE,
+                        sprite_size: 40.0,
+                        // Canon ThraddashFlame(spriteSpecial, 39, 100).
+                        sprite_path: Some("ships/thrto/sprites/shot_b02.png".into()),
+                        homing_turn_rate: 0.0,
+                        is_limpet: false,
+                        recoil_impulse: 0.0,
+                    }]},
                 ]),
                 cooldown_s: 1.0 / 20.0,
             },
@@ -2856,9 +5874,10 @@ fn abilities_for(class: ShipClass) -> Option<crate::ability::ShipAbilities> {
                         random_spread_rad: 0.0,
                         speed: fried_speed,
                         lifetime: fried_life * 1.6,
-                        color: Color::srgb(1.0, 0.85, 0.5),
-                        sprite_size: 18.0,
-                        sprite_path: Some("ui/fireball.png".into()),
+                        color: Color::WHITE,
+                        sprite_size: 30.0,
+                        // Canon KohrAhFRIED(spriteSpecial, 20).
+                        sprite_path: Some("ships/kohma/sprites/shot_c01.png".into()),
                         homing_turn_rate: 0.0,
                         is_limpet: false,
                         recoil_impulse: 0.0,
@@ -2956,7 +5975,8 @@ fn abilities_for(class: ShipClass) -> Option<crate::ability::ShipAbilities> {
                     color: Color::srgb(0.8, 0.9, 1.0),
                     // .ini Special Armour=3 → survives 3 hits.
                     hp: 3,
-                    lifetime_s: 15.0,
+                    // Canon: flies until it is shot down (or its ship dies).
+                    lifetime_s: 1.0e6,
                     ai: crate::ability::SubEntityAiSpec::HomeAndDetonate {
                         turn_rate: sc2_turning(2.0),
                         speed: 33.0 * SC2_VEL_SCALE,
@@ -3036,7 +6056,9 @@ fn abilities_for(class: ShipClass) -> Option<crate::ability::ShipAbilities> {
             primary: AbilitySpec {
                 kind: AbilityKind::SpawnProjectiles { volleys: vec![VolleySpec {
                     barrels: single_barrel(forward, 20.0),
-                    random_spread_rad: 10.0 * (std::f32::consts::TAU / 64.0),
+                    // shpzfpst.cpp: angle + ANGLE_RATIO·random(-10, 10),
+                    // ANGLE_RATIO = π/180 → ±10°, not ±10/64 of a turn.
+                    random_spread_rad: 10.0_f32.to_radians(),
                     speed: 120.0 * SC2_VEL_SCALE,
                     lifetime: (11.0 * SC2_RANGE_SCALE) / (120.0 * SC2_VEL_SCALE),
                     color: Color::srgb(1.0, 1.0, 1.0),
@@ -3112,33 +6134,15 @@ fn abilities_for(class: ShipClass) -> Option<crate::ability::ShipAbilities> {
 
         // Slylandro Probe. Canon `shpslypr.cpp`:
         //   - Primary (`activate_weapon`): one persistent
-        //     `SlylandroLaserNew` per cast (existtime 1.2 s) snaking
-        //     toward the nearest target, dealing 1 damage every
-        //     ~0.5-1.0 s while alive. WeaponRate=5 → cooldown 0.25 s.
-        //     We approximate it with a short auto-aim beam pulse per
-        //     fire — 0.18 s flash, 1 damage, range 200 wu. The 0.25 s
-        //     cooldown means ~4 fires/sec, which averages out to
-        //     comparable canon DPS without the persistent-beam plumbing.
+        //     `SlylandroLaserNew` at a time — see `tick_slypr_lightning`.
         //   - Special: `calculate` lines 224-235 walks every asteroid
         //     within 100 canon-px and refills the battery to max on
         //     contact. SpecialDrain=0 — completely free.
         ShipClass::Slypr => Some(ShipAbilities {
+            // Lightning bolt: `tick_slypr_lightning`.
             primary: AbilitySpec {
-                kind: AbilityKind::SpawnBeams {
-                    beams: vec![crate::ability::BeamSpec {
-                        local_origin: Vec2::ZERO,
-                        local_dir: forward,
-                        range: 5.0 * SC2_RANGE_SCALE,
-                        damage_per_tick: 1,
-                        // Bright electric blue/white — reads as
-                        // lightning even without a jagged sprite.
-                        color: Color::srgba(0.6, 0.85, 1.0, 0.95),
-                        auto_aim: true,
-                        duration_s: 0.18,
-                        width: 2.0,
-                    }],
-                },
-                cooldown_s: 5.0 / 20.0,
+                kind: AbilityKind::ManagedExternally { ident: "slypr-lightning" },
+                cooldown_s: 0.0,
             },
             special: AbilitySpec {
                 // Canon scans within 100 canon-px. In our wu (≈ 80 wu
@@ -3160,9 +6164,11 @@ fn abilities_for(class: ShipClass) -> Option<crate::ability::ShipAbilities> {
         // ramping behaviour is left for a future tuning pass.
         ShipClass::Umgdr => Some(ShipAbilities {
             primary: AbilitySpec {
+                // shpumgdr.cpp: UmgahCone(81, ...) — the cone sprite sits
+                // 81 ahead (apex at the nose); the damage circle covers it.
                 kind: AbilityKind::SpawnAttachedDamageZone {
-                    local_offset: Vec2::new(0.0, 40.0),
-                    radius: 30.0,
+                    local_offset: Vec2::new(0.0, 81.0),
+                    radius: 42.0,
                     damage_per_sec: 400.0,
                     duration_s: 1.0 / 20.0,
                     color: Color::srgba(0.5, 1.0, 0.7, 0.45),
@@ -3171,9 +6177,9 @@ fn abilities_for(class: ShipClass) -> Option<crate::ability::ShipAbilities> {
             },
             special: AbilitySpec {
                 // shpumgdr.cpp activate_special: pos -= forward·2·size.x;
-                // vel=0. Our collider radius is ~12 → 2·24 = 48 backwards.
+                // vel=0. size.x is the 40-unit ship sprite → 80 back.
                 kind: AbilityKind::TeleportRelative {
-                    offset: Vec2::new(0.0, -48.0),
+                    offset: Vec2::new(0.0, -80.0),
                     zero_velocity: true,
                 },
                 cooldown_s: 2.0 / 20.0,
@@ -3230,6 +6236,173 @@ fn abilities_for(class: ShipClass) -> Option<crate::ability::ShipAbilities> {
                 cooldown_s: 0.0,
             },
         }),
+        // Step 1: ship flyable. Exact weapons (quadratic-spread laser
+        // bolt + cone-limited side-alternating homing missile) land in
+        // the next step — these Todo placeholders are deliberately
+        // temporary, not the finished port.
+        ShipClass::Taugl => Some(ShipAbilities {
+            // Primary owned by `tick_taugl_primary` (the quadratic-spread
+            // laser bolt). Special still a Todo placeholder until the next
+            // step wires the cone-limited homing missile.
+            primary: AbilitySpec {
+                kind: AbilityKind::ManagedExternally { ident: "taugl-bolt" },
+                cooldown_s: 0.0,
+            },
+            special: AbilitySpec {
+                kind: AbilityKind::ManagedExternally { ident: "taugl-missile" },
+                cooldown_s: 0.0,
+            },
+        }),
+        // Step 1: flyable. Exact charge-up freeze laser (battery-sap) +
+        // the defensive special are ported in the next steps.
+        ShipClass::Tauar => Some(ShipAbilities {
+            // Primary owned by `tick_tauar_primary` (charge-up sap laser).
+            primary: AbilitySpec {
+                kind: AbilityKind::ManagedExternally { ident: "tauar-freeze" },
+                cooldown_s: 0.0,
+            },
+            // Special shares the charge stream (handled in
+            // tick_tauar_primary), adding the spiralling long-range pellets.
+            special: AbilitySpec {
+                kind: AbilityKind::ManagedExternally { ident: "tauar-special" },
+                cooldown_s: 0.0,
+            },
+        }),
+        // Step 1-2: flyable + exact primary (rapid alternating-muzzle
+        // bolt, owned by `tick_tauem_primary`). The EMP jam-wave special
+        // is a placeholder until its own step wires the control-jam.
+        ShipClass::Tauem => Some(ShipAbilities {
+            primary: AbilitySpec {
+                kind: AbilityKind::ManagedExternally { ident: "tauem-bolt" },
+                cooldown_s: 0.0,
+            },
+            special: AbilitySpec {
+                kind: AbilityKind::ManagedExternally { ident: "tauem-wave" },
+                cooldown_s: 0.0,
+            },
+        }),
+        // Leviathan: corrosive-slime primary (drops homing food on kills)
+        // + engine-disable homing missile, both owned by dedicated systems.
+        ShipClass::Taule => Some(ShipAbilities {
+            primary: AbilitySpec {
+                kind: AbilityKind::ManagedExternally { ident: "taule-slime" },
+                cooldown_s: 0.0,
+            },
+            special: AbilitySpec {
+                kind: AbilityKind::ManagedExternally { ident: "taule-missile" },
+                cooldown_s: 0.0,
+            },
+        }),
+        // Missile Cruiser: lock-on splash torpedo + rapid tracking-missile
+        // burst, both owned by dedicated systems.
+        ShipClass::Taumc => Some(ShipAbilities {
+            primary: AbilitySpec {
+                kind: AbilityKind::ManagedExternally { ident: "taumc-torpedo" },
+                cooldown_s: 0.0,
+            },
+            special: AbilitySpec {
+                kind: AbilityKind::ManagedExternally { ident: "taumc-missiles" },
+                cooldown_s: 0.0,
+            },
+        }),
+        // T-Storm: two latching-missile modes (slow primary / fast special),
+        // both owned by dedicated systems.
+        ShipClass::Taust => Some(ShipAbilities {
+            primary: AbilitySpec {
+                kind: AbilityKind::ManagedExternally { ident: "taust-slow" },
+                cooldown_s: 0.0,
+            },
+            special: AbilitySpec {
+                kind: AbilityKind::ManagedExternally { ident: "taust-fast" },
+                cooldown_s: 0.0,
+            },
+        }),
+        // Neo Drain: forward missile + battery-drain laser.
+        ShipClass::Neodr => Some(ShipAbilities {
+            primary: AbilitySpec {
+                kind: AbilityKind::ManagedExternally { ident: "neodr-missile" },
+                cooldown_s: 0.0,
+            },
+            special: AbilitySpec {
+                kind: AbilityKind::ManagedExternally { ident: "neodr-drain" },
+                cooldown_s: 0.0,
+            },
+        }),
+        // Iceci Confusion: homing pellet + control-scramble darts.
+        ShipClass::Iceco => Some(ShipAbilities {
+            primary: AbilitySpec {
+                kind: AbilityKind::ManagedExternally { ident: "iceco-pellet" },
+                cooldown_s: 0.0,
+            },
+            special: AbilitySpec {
+                kind: AbilityKind::ManagedExternally { ident: "iceco-dart" },
+                cooldown_s: 0.0,
+            },
+        }),
+        // Lei Mule: twin forward + quad backward weapon-blocking shots.
+        ShipClass::Leimu => Some(ShipAbilities {
+            primary: AbilitySpec {
+                kind: AbilityKind::ManagedExternally { ident: "leimu-front" },
+                cooldown_s: 0.0,
+            },
+            special: AbilitySpec {
+                kind: AbilityKind::ManagedExternally { ident: "leimu-back" },
+                cooldown_s: 0.0,
+            },
+        }),
+        ShipClass::Uxjba => Some(ShipAbilities {
+            primary: AbilitySpec {
+                kind: AbilityKind::ManagedExternally { ident: "uxjba-driver" },
+                cooldown_s: 0.0,
+            },
+            special: AbilitySpec {
+                kind: AbilityKind::ManagedExternally { ident: "uxjba-missiles" },
+                cooldown_s: 0.0,
+            },
+        }),
+        ShipClass::Vioge => Some(ShipAbilities {
+            primary: AbilitySpec {
+                kind: AbilityKind::ManagedExternally { ident: "vioge-missiles" },
+                cooldown_s: 0.0,
+            },
+            special: AbilitySpec {
+                kind: AbilityKind::ManagedExternally { ident: "vioge-plasma" },
+                cooldown_s: 0.0,
+            },
+        }),
+        ShipClass::Hubde => Some(ShipAbilities {
+            primary: AbilitySpec {
+                kind: AbilityKind::ManagedExternally { ident: "hubde-gun" },
+                cooldown_s: 0.0,
+            },
+            special: AbilitySpec {
+                kind: AbilityKind::ManagedExternally { ident: "hubde-mortar" },
+                cooldown_s: 0.0,
+            },
+        }),
+        ShipClass::Neccr => Some(ShipAbilities {
+            primary: AbilitySpec { kind: AbilityKind::ManagedExternally { ident: "neccr-twin" }, cooldown_s: 0.0 },
+            special: AbilitySpec { kind: AbilityKind::ManagedExternally { ident: "neccr-phalanx" }, cooldown_s: 0.0 },
+        }),
+        // Ported in `crate::twl::b10` (its systems read input directly).
+        ShipClass::Yurpa | ShipClass::Glacr | ShipClass::Lyrwa | ShipClass::Vezba | ShipClass::Koapa => crate::twl::abilities_for(class),
+        // Ported in `crate::twl::b11` (its systems read input directly).
+        ShipClass::Sclfr | ShipClass::Ulzin | ShipClass::Alhdr | ShipClass::Gahmo | ShipClass::Hydcr => crate::twl::abilities_for(class),
+        ShipClass::Rogsq => Some(ShipAbilities {
+            primary: AbilitySpec { kind: AbilityKind::ManagedExternally { ident: "rogsq-pulse" }, cooldown_s: 0.0 },
+            special: AbilitySpec { kind: AbilityKind::ManagedExternally { ident: "rogsq-formation" }, cooldown_s: 0.0 },
+        }),
+        // Ported in `crate::twl::b9` (its systems read input directly).
+        ShipClass::Dajem | ShipClass::Arkpi | ShipClass::Kolfl => crate::twl::abilities_for(class),
+        // Its guns and doors read input directly (`ultimate::sigga`).
+        ShipClass::Sigga | ShipClass::Bustr | ShipClass::Hadrv => Some(crate::twl::managed()),
+        // Star Control 3 ships: all managed by `crate::sc3`.
+        ShipClass::Dakvi | ShipClass::Plopl | ShipClass::Ktacr | ShipClass::Vyrin | ShipClass::Exqen | ShipClass::Dooco | ShipClass::Clapi | ShipClass::Xchex | ShipClass::Harra | ShipClass::LkSa | ShipClass::Owavo => Some(ShipAbilities {
+            primary: AbilitySpec { kind: AbilityKind::ManagedExternally { ident: "sc3-primary" }, cooldown_s: 0.0 },
+            special: AbilitySpec { kind: AbilityKind::ManagedExternally { ident: "sc3-special" }, cooldown_s: 0.0 },
+        }),
+        // TW-Light ports: each batch module decides (`crate::twl`).
+        ShipClass::Aktgu | ShipClass::Alckr | ShipClass::Aritr | ShipClass::Artem | ShipClass::Ayrbs | ShipClass::Bahbu | ShipClass::Batde | ShipClass::Bipka | ShipClass::Bogce | ShipClass::Bubex | ShipClass::Chmba | ShipClass::Choex | ShipClass::Clofl | ShipClass::Conca | ShipClass::Conho | ShipClass::Crapl | ShipClass::Crore | ShipClass::Deees | ShipClass::Djila | ShipClass::Dragr | ShipClass::Ducla | ShipClass::Earc2 | ShipClass::Earc3 | ShipClass::Estgu | ShipClass::Fiear | ShipClass::Fopsl | ShipClass::Forsh | ShipClass::Fweav | ShipClass::Garty | ShipClass::Gerhe | ShipClass::Geror | ShipClass::Glads | ShipClass::Gluse | ShipClass::Herex | ShipClass::Ilwsp | ShipClass::Impka | ShipClass::Jnkla | ShipClass::Jurcu | ShipClass::Jygst | ShipClass::Kahbo | ShipClass::Klidr | ShipClass::Koaja | ShipClass::Korsn | ShipClass::Ktesa | ShipClass::Mekpi | ShipClass::Moisp | ShipClass::Narlu | ShipClass::Nisha | ShipClass::Oliha | ShipClass::Ostdi | ShipClass::Ostor | ShipClass::Panav | ShipClass::Phepa | ShipClass::Plala | ShipClass::Qlore | ShipClass::Quasi | ShipClass::Quawr | ShipClass::Raame | ShipClass::Radfi | ShipClass::Rekas | ShipClass::Samat | ShipClass::Sefn2 | ShipClass::Sefna | ShipClass::Staba | ShipClass::Strsc | ShipClass::Taubo | ShipClass::Tauda | ShipClass::Taufi | ShipClass::Tauhu | ShipClass::Taume | ShipClass::Tausl | ShipClass::Tauto | ShipClass::Tautu | ShipClass::Telno | ShipClass::Tougr | ShipClass::Trige | ShipClass::Tulra | ShipClass::Uosli | ShipClass::Utwde | ShipClass::Velcr | ShipClass::Venke | ShipClass::Virli | ShipClass::Vuvji | ShipClass::Xilcr | ShipClass::Xxxas | ShipClass::Xxxma | ShipClass::Yevme | ShipClass::Yusra | ShipClass::Zeksh => crate::twl::abilities_for(class),
     }
 }
 
@@ -3242,13 +6415,17 @@ fn abilities_for(class: ShipClass) -> Option<crate::ability::ShipAbilities> {
 /// live; both `load_rotation_frames` (game render) and the collider
 /// polygon loader read through here.
 pub fn rotation_frame_filename(class: ShipClass, frame: usize) -> String {
+    if let Some(name) = crate::twl::rotation_frame_filename(class, frame) {
+        return name;
+    }
     match class {
         // chebr & orzne: 0-indexed `ship_s_NN_tga.png`. Frame 0 is north.
         ShipClass::Chebr | ShipClass::Orzne => format!("ship_s_{:02}_tga.png", frame),
 
-        // alabc: 0-indexed 3-digit `ship_s_NNN_tga.png` (the TW-Light
-        // Alary dat ships 64 frames as SHIP_S_000_TGA … SHIP_S_063_TGA).
-        ShipClass::Alabc => format!("ship_s_{:03}_tga.png", frame),
+        // alabc: 0-indexed 3-digit `ship_s_NNN_tga.png`. The Alary dat has
+        // 128 frames (2.8125 deg steps, SHIP_S_000..127_TGA): take every
+        // second one for our 64 (frames 0-63 alone were only half a turn).
+        ShipClass::Alabc => format!("ship_s_{:03}_tga.png", frame * 2),
 
         // druma: frame 0 is `ship_s00.png` (no suffix), frames 1-63
         // are `ship_sNN_bmp.png`.
@@ -3269,8 +6446,60 @@ pub fn rotation_frame_filename(class: ShipClass, frame: usize) -> String {
             }
         }
 
+        // tauar: 0-indexed `ship_s0_NN.png`, frame 0 = north.
+        ShipClass::Tauar => format!("ship_s0_{:02}.png", frame),
+
+        // tauem: 0-indexed `ship_s00_NN.png` (the `s00` set, `_NN`
+        // rotation), frame 0 = north. (`ship_s01_NN` is the EMP-flash
+        // alternate the original blends in; we use the base set.)
+        ShipClass::Tauem => format!("ship_s00_{:02}.png", frame),
+
+        // taule: 0-indexed 4-digit `ship_s_NNNN.png`, frame 0 = north.
+        ShipClass::Taule => format!("ship_s_{:04}.png", frame),
+
+        // taumc: 0-indexed `ship_sNN.png` (ship_s00 = north).
+        ShipClass::Taumc => format!("ship_s{:02}.png", frame),
+
+        // taust: 0-indexed `ship_s_NN.png`, frame 0 = north.
+        ShipClass::Taust => format!("ship_s_{:02}.png", frame),
+
+        // GeomanNL ships ship a SINGLE hull sprite (the original rotates
+        // it at runtime) rather than 64 pre-baked frames — see
+        // `single_sprite_ship`. We staged it as `ship_base.png`; one frame
+        // is enough because `swap_rotation_frame` rotates it continuously.
+        ShipClass::Neodr
+        | ShipClass::Iceco
+        | ShipClass::Leimu
+        | ShipClass::Uxjba
+        | ShipClass::Vioge
+        | ShipClass::Hubde
+        | ShipClass::Neccr
+        | ShipClass::Yurpa
+        | ShipClass::Glacr
+        | ShipClass::Lyrwa
+        | ShipClass::Vezba
+        | ShipClass::Koapa
+        | ShipClass::Sclfr
+        | ShipClass::Ulzin
+        | ShipClass::Alhdr
+        | ShipClass::Gahmo
+        | ShipClass::Rogsq
+        | ShipClass::Arkpi
+        | ShipClass::Kolfl => "ship_base.png".to_string(),
+        ShipClass::Hydcr => format!("ship_s_{:04}.png", frame),
+        ShipClass::Dajem => format!("ship_s5_{:04}.png", frame),
+
         // Everyone else: 1-indexed `ship_sNN.png` where ship_s01 = north.
         _ => format!("ship_s{:02}.png", frame + 1),
+    }
+}
+
+/// Canvas scale of the frames `load_rotation_frames` picks for a ship.
+fn frames_scale(class: ShipClass) -> f32 {
+    if crate::hdart::use_hd(class) {
+        crate::hdart::HD_SCALE
+    } else {
+        1.0
     }
 }
 
@@ -3279,18 +6508,58 @@ fn load_rotation_frames(
     code: &str,
     class: ShipClass,
 ) -> Vec<Handle<Image>> {
+    // HD art (when enabled and available): always 64 frames, same order.
+    if crate::hdart::use_hd(class) {
+        return (0..64).map(|i| assets.load(crate::hdart::hd_frame_path(code, i))).collect();
+    }
     // 64 rotation frames per ship, 0-indexed (frame 0 = north, CCW).
     // The naming convention varies per ship; `rotation_frame_filename`
     // hides that. Issuing 64 loads unconditionally avoids needing
     // `std::fs::exists`, which doesn't work in the browser sandbox.
     // AssetServer.load() is fire-and-forget on both native and WASM:
     // missing files just don't render.
+    // Single-sprite ships (several TW fan ships) carry one hull image that
+    // the original engine rotates live. We load just that frame;
+    // `swap_rotation_frame` sees n == 1 and rotates the sprite via the
+    // Transform residual, reproducing the runtime rotation.
+    if single_sprite_ship(class) {
+        let name = rotation_frame_filename(class, 0);
+        return vec![assets.load(format!("ships/{code}/sprites/{name}"))];
+    }
     let mut frames = Vec::with_capacity(64);
     for i in 0..64 {
         let name = rotation_frame_filename(class, i);
         frames.push(assets.load(format!("ships/{code}/sprites/{name}")));
     }
     frames
+}
+
+/// TW fan ships that ship a single hull sprite (rotated at runtime) rather
+/// than 64 pre-baked rotation frames.
+pub fn single_sprite_ship(class: ShipClass) -> bool {
+    crate::twl::single_sprite_file(class).is_some()
+        || matches!(
+        class,
+        ShipClass::Neodr
+            | ShipClass::Iceco
+            | ShipClass::Leimu
+            | ShipClass::Uxjba
+            | ShipClass::Vioge
+            | ShipClass::Hubde
+            | ShipClass::Neccr
+            | ShipClass::Yurpa
+            | ShipClass::Glacr
+            | ShipClass::Lyrwa
+            | ShipClass::Vezba
+            | ShipClass::Koapa
+            | ShipClass::Sclfr
+            | ShipClass::Ulzin
+            | ShipClass::Alhdr
+            | ShipClass::Gahmo
+            | ShipClass::Rogsq
+            | ShipClass::Arkpi
+            | ShipClass::Kolfl
+    )
 }
 
 /// Read keyboard for this peer's slot and command the ship's motion.
@@ -3318,7 +6587,7 @@ pub(crate) fn apply_player_input(
         &ShipClass,
         &ShipPhysicsDerived,
         &Rotation,
-        &mut ConstantLocalForce,
+        &mut ThrustForce,
         &mut ConstantTorque,
         &mut AngularVelocity,
         &mut LinearVelocity,
@@ -3384,6 +6653,50 @@ pub(crate) fn apply_player_input(
         // this ship until speed drops back under speed_max).
         if coasting.is_some() {
             let input = slot_inputs.held[ship.player_slot.min(3)];
+            // Joystick (absolute-aim) players steer toward the stick and
+            // brake by pushing it — without this branch the coast only
+            // read the digital keys, so a stick player had NO way to
+            // steer or shed the over-speed and was stuck coasting (the
+            // "can't move after Earthling ult" bug).
+            if input.pressed(input::INPUT_ABSOLUTE) {
+                use std::f32::consts::{PI, TAU};
+                let forward = Vec2::new(-rot.sin, rot.cos);
+                let facing = forward.y.atan2(forward.x);
+                let aim = input.aim_vec();
+                let pushing = aim.length() > 0.25;
+                if pushing {
+                    let desired = aim.y.atan2(aim.x);
+                    let mut err = desired - facing;
+                    while err > PI {
+                        err -= TAU;
+                    }
+                    while err < -PI {
+                        err += TAU;
+                    }
+                    let dt = time.delta_secs().max(1e-4);
+                    // Headings move in 64ths (canon), so stop once within half a
+                // step of the stick rather than dithering around it.
+                ang_vel.0 = if err.abs() < TURN_STEP * 0.5 { 0.0 } else { (err / dt).clamp(-derived.target_omega, derived.target_omega) };
+                    // Brake opposite to current travel while the stick is held.
+                    let v = lin_vel.0;
+                    let speed = v.length();
+                    thrust.0 = if speed > 1.0 {
+                        let world_brake = -v / speed;
+                        Vec2::new(
+                            world_brake.x * rot.cos + world_brake.y * rot.sin,
+                            -world_brake.x * rot.sin + world_brake.y * rot.cos,
+                        ) * derived.thrust_force
+                    } else {
+                        Vec2::ZERO
+                    };
+                } else {
+                    ang_vel.0 = input.turn_f32().clamp(-1.0, 1.0) * derived.target_omega;
+                    thrust.0 = Vec2::ZERO;
+                }
+                torque.0 = 0.0;
+                last_turn.had_input = pushing;
+                continue;
+            }
             // Steering: keep normal Classic snap behaviour so the
             // player can re-orient mid-coast.
             let dir = if input.pressed(input::INPUT_LEFT) {
@@ -3400,7 +6713,7 @@ pub(crate) fn apply_player_input(
             if input.pressed(input::INPUT_THRUST) {
                 // Brake: force opposite to current velocity. Use the
                 // ship's normal thrust_force magnitude so braking
-                // feels symmetric with acceleration. ConstantLocalForce
+                // feels symmetric with acceleration. ThrustForce
                 // is in the ship's local frame, so rotate the
                 // world-space brake vector into local space.
                 let v = lin_vel.0;
@@ -3431,12 +6744,38 @@ pub(crate) fn apply_player_input(
         // value (carried in `turn`) rotates the ship in place so you can
         // line up a shot while drifting. Self-contained — skips the
         // relative steering / Supox / thrust paths below.
+        //
+        // With `FLAG_AIM_COAST` it only faces that way, and thrusts while
+        // THRUST is held.
+        let strafing = matches!(class, ShipClass::Supbl) && input.pressed(input::INPUT_SPECIAL);
+        // Some modes lock thrust on (Andro Blazer auto-comets the
+        // ship forward). Otherwise thrust follows the input button.
+        let thrust_locked = modes
+            .map(|m| m.modes.get(m.current).map_or(false, |mm| mm.thrust_locked))
+            .unwrap_or(false);
         if input.pressed(input::INPUT_ABSOLUTE) {
             use std::f32::consts::{FRAC_PI_2, PI, TAU};
+            let coast = input.flag(input::FLAG_AIM_COAST);
             let forward = Vec2::new(-rot_sin, rot_cos);
             let facing = forward.y.atan2(forward.x);
             let aim = input.aim_vec();
-            if aim.length() > 0.25 {
+            if strafing {
+                // Supox: Special held slides toward the stick without
+                // turning, sideways or backward only, like its keys.
+                torque.0 = 0.0;
+                ang_vel.0 = 0.0;
+                last_turn.had_input = true;
+                let right = Vec2::new(rot_cos, rot_sin);
+                let (x, y) = (aim.dot(right), aim.dot(forward));
+                let mut local = Vec2::ZERO;
+                if x.abs() > 0.38 {
+                    local.x = x.signum() * derived.thrust_force;
+                }
+                if y < -0.38 {
+                    local.y = -derived.thrust_force;
+                }
+                thrust.0 = local;
+            } else if aim.length() > 0.25 {
                 let desired = aim.y.atan2(aim.x);
                 let mut err = desired - facing;
                 while err > PI {
@@ -3449,24 +6788,46 @@ pub(crate) fn apply_player_input(
                 // land exactly on the heading (no overshoot/oscillation),
                 // capped at its normal max turn rate.
                 let dt = time.delta_secs().max(1e-4);
-                ang_vel.0 = (err / dt).clamp(-derived.target_omega, derived.target_omega);
+                // Headings move in 64ths (canon), so stop once within half a
+                // step of the stick rather than dithering around it.
+                ang_vel.0 = if err.abs() < TURN_STEP * 0.5 { 0.0 } else { (err / dt).clamp(-derived.target_omega, derived.target_omega) };
                 torque.0 = 0.0;
                 last_turn.had_input = true;
                 // Thrust once we're facing roughly toward the target —
                 // "turn, then go" — so we don't accelerate backwards
                 // while still spinning around.
-                thrust.0 = if err.abs() < FRAC_PI_2 {
-                    Vec2::new(0.0, derived.thrust_force)
+                let go = if coast { input.pressed(input::INPUT_THRUST) } else { err.abs() < FRAC_PI_2 };
+                if inertialess.is_some() {
+                    // Arilou: direct velocity control even on the stick —
+                    // move at full speed toward the heading, instant stop
+                    // otherwise. Mirrors the keyboard inertialess path so
+                    // releasing the stick halts immediately.
+                    thrust.0 = Vec2::ZERO;
+                    lin_vel.0 = if go { forward * derived.speed_max } else { Vec2::ZERO };
                 } else {
-                    Vec2::ZERO
-                };
+                    thrust.0 = if go || thrust_locked {
+                        Vec2::new(0.0, derived.thrust_force)
+                    } else {
+                        Vec2::ZERO
+                    };
+                }
             } else {
                 // Stick centred: tilt rotates in place, no thrust.
                 let dir = input.turn_f32().clamp(-1.0, 1.0);
                 ang_vel.0 = dir * derived.target_omega;
                 torque.0 = 0.0;
                 last_turn.had_input = dir.abs() > 1e-3;
-                thrust.0 = Vec2::ZERO;
+                let go = coast && input.pressed(input::INPUT_THRUST);
+                thrust.0 = if (go || thrust_locked) && inertialess.is_none() {
+                    Vec2::new(0.0, derived.thrust_force)
+                } else {
+                    Vec2::ZERO
+                };
+                // Inertialess: stick released ⇒ stop dead (the Arilou's
+                // signature). Without this it kept the force-path momentum.
+                if inertialess.is_some() {
+                    lin_vel.0 = if go { forward * derived.speed_max } else { Vec2::ZERO };
+                }
             }
             continue;
         }
@@ -3524,12 +6885,12 @@ pub(crate) fn apply_player_input(
         // Special is held, L / R map to lateral thrust (perpendicular
         // to facing), THRUST maps to backward thrust, and rotation
         // is suppressed entirely. Ship can still fire its primary.
-        if matches!(class, ShipClass::Supbl) && input.pressed(input::INPUT_SPECIAL) {
+        if strafing {
             // No rotation while strafing.
             torque.0 = 0.0;
             ang_vel.0 = 0.0;
             // Build a local-frame thrust vector from the inputs.
-            // ConstantLocalForce auto-rotates this into world space.
+            // ThrustForce auto-rotates this into world space.
             let mut local = Vec2::ZERO;
             if input.pressed(input::INPUT_LEFT) {
                 local.x -= derived.thrust_force; // lateral left
@@ -3566,14 +6927,9 @@ pub(crate) fn apply_player_input(
             continue;
         }
 
-        // Some modes lock thrust on (Andro Blazer auto-comets the
-        // ship forward). Otherwise thrust follows the input button.
-        let thrust_locked = modes
-            .map(|m| m.modes.get(m.current).map_or(false, |mm| mm.thrust_locked))
-            .unwrap_or(false);
         thrust.0 = if thrust_locked || input.pressed(input::INPUT_THRUST) {
             // Force vector in the ship's local frame (Avian rotates it
-            // into world space because we used ConstantLocalForce).
+            // into world space because we used ThrustForce).
             Vec2::new(0.0, derived.thrust_force)
         } else {
             Vec2::ZERO
@@ -3586,7 +6942,7 @@ pub(crate) fn apply_player_input(
 fn cycle_angular_override(
     keys: Res<ButtonInput<KeyCode>>,
     mut override_mode: ResMut<AngularControlOverride>,
-    session: Option<Res<crate::netcode::NetSocket>>,
+    session: Option<Res<crate::rollnet::OnlineMatch>>,
 ) {
     // Bail in netplay: local KeyM mutates `AngularControlOverride`,
     // which `apply_player_input` (GgrsSchedule) reads. Without a
@@ -3631,9 +6987,23 @@ fn cycle_angular_override(
 /// Safe to write `Transform.rotation` here because we disabled
 /// `PhysicsTransformConfig::transform_to_position`; Avian doesn't
 /// read Transform back into the authoritative `Rotation`.
-fn swap_rotation_frame(mut q: Query<(&Rotation, &ShipFrames, &mut Sprite, &mut Transform)>) {
+pub(crate) fn swap_rotation_frame(
+    images: Res<Assets<Image>>,
+    // Entities whose size this system set for HD frames, so it can undo
+    // that if they switch back to classic frames (mode changes).
+    mut sized: Local<bevy::platform::collections::HashSet<Entity>>,
+    mut q: Query<(
+        Entity,
+        &Rotation,
+        &ShipFrames,
+        &mut Sprite,
+        &mut Transform,
+        Option<&ShieldFrames>,
+        Has<ShieldActive>,
+    )>,
+) {
     use std::f32::consts::{PI, TAU};
-    for (rot, frames, mut sprite, mut transform) in &mut q {
+    for (e, rot, frames, mut sprite, mut transform, shield_frames, shielded) in &mut q {
         if frames.frames.is_empty() {
             continue;
         }
@@ -3661,8 +7031,145 @@ fn swap_rotation_frame(mut q: Query<(&Rotation, &ShipFrames, &mut Sprite, &mut T
             residual += TAU;
         }
 
-        sprite.image = frames.frames[idx].clone();
+        // Canon Yehat: the shielded hull is its own sprite set
+        // (shpyehte.cpp draws spriteSpecial instead of the ship).
+        if let Some(sf) = shield_frames.filter(|sf| shielded && sf.0.len() == n) {
+            sprite.image = sf.0[idx].clone();
+            sprite.custom_size = None;
+            sized.insert(e);
+        } else {
+            sprite.image = frames.frames[idx].clone();
+        }
+        if shielded && shield_frames.is_some() {
+            // Classic-size shield frames: drawn at native size.
+        } else if frames.scale != 1.0 {
+            if let Some(img) = images.get(&sprite.image) {
+                sprite.custom_size = Some(img.size_f32() / frames.scale);
+                sized.insert(e);
+            }
+        } else if sized.remove(&e) {
+            sprite.custom_size = None;
+        }
         transform.rotation = Quat::from_rotation_z(residual);
+    }
+}
+
+/// Thrust command in the ship's local frame, in force units (mass ×
+/// acceleration; `derived.thrust_force` is full throttle). Systems write it
+/// every tick; [`apply_ship_motion`] turns it into a velocity change with the
+/// canon soft speed cap. (Replaces Avian's `ConstantLocalForce`, whose plain
+/// integration can't express TW's `_accelerate`.)
+#[derive(Component, Clone, Copy, Default, Debug)]
+pub struct ThrustForce(pub Vec2);
+
+/// Canon `turn_step` (mship.cpp:722): turning accumulates here and the
+/// heading moves in whole 2π/64 steps once it passes half a step.
+#[derive(Component, Clone, Copy, Default, Debug)]
+pub struct TurnStep(pub f32);
+
+/// One canon heading step.
+pub const TURN_STEP: f32 = std::f32::consts::TAU / 64.0;
+
+/// Canon `accelerate_gravwhip` cap (mframe.cpp:942): within the nearest
+/// planet's gravity range the thrust cap becomes
+/// `max·(1 + whip·d/R) + whip2·d/R`.
+pub(crate) fn gravwhip_cap(pos: Vec2, max: f32, planets: &[(Vec2, Planet)]) -> f32 {
+    let mut best: Option<(f32, &Planet)> = None;
+    for (pp, p) in planets {
+        let d = crate::physics::min_image(*pp - pos).length();
+        if best.is_none_or(|(bd, _)| d < bd) {
+            best = Some((d, p));
+        }
+    }
+    match best {
+        Some((d, p)) if p.gravity_range > 0.0 && d <= p.gravity_range => {
+            let t = d / p.gravity_range;
+            max * (p.whip * t + 1.0) + t * p.whip2
+        }
+        _ => max,
+    }
+}
+
+/// Canon ship motion, run after every system that sets a ship's thrust or
+/// turn command for this tick (`FixedPostUpdate`; physics integrates next
+/// tick). Thrust goes through [`canon_accelerate`] with the gravity-whip cap
+/// (mship.cpp `calculate_thrust`), using the heading from *before* this
+/// tick's turn like canon. Turning accumulates the commanded rate
+/// (`AngularVelocity`, rad/s) into [`TurnStep`] and moves the heading in
+/// 64 steps (mship.cpp:620). Ships have locked rotation, so Avian never
+/// spins them; ultimates that spin a ship turn smoothly.
+pub(crate) fn apply_ship_motion(
+    time: Res<Time<Physics>>,
+    angular_override: Res<AngularControlOverride>,
+    planets: Query<(&Position, &Planet), Without<Ship>>,
+    mut q: Query<(
+        &Ship,
+        &ShipClass,
+        &ShipPhysicsDerived,
+        &Position,
+        &mut Rotation,
+        &ThrustForce,
+        &AngularVelocity,
+        &mut LinearVelocity,
+        &mut TurnStep,
+        Option<&crate::ultimate::HyperActive>,
+        Option<&NitrousActive>,
+    )>,
+) {
+    let dt = time.delta_secs();
+    if dt <= 0.0 {
+        return;
+    }
+    let planets: Vec<(Vec2, Planet)> = planets.iter().map(|(p, pl)| (p.0, pl.clone())).collect();
+    for (ship, class, derived, pos, mut rot, thrust, ang_vel, mut vel, mut ts, hyper, nitrous) in &mut q {
+        // Thrust (uses the pre-turn heading, as canon does).
+        if thrust.0 != Vec2::ZERO && ship.stats.mass > 0.0 {
+            let a = thrust.0 / ship.stats.mass;
+            let world = Vec2::new(a.x * rot.cos - a.y * rot.sin, a.x * rot.sin + a.y * rot.cos);
+            let mut cap = gravwhip_cap(pos.0, derived.speed_max, &planets);
+            if nitrous.is_some() {
+                cap *= NITROUS_CAP_MULT;
+            }
+            vel.0 = canon_accelerate(vel.0, world * dt, cap);
+        }
+        // Turning.
+        let mode = angular_override.0.unwrap_or_else(|| physics_spec(*class).angular_control);
+        if hyper.is_some() {
+            let a = rot.as_radians() + ang_vel.0 * dt;
+            *rot = Rotation::radians(a);
+            continue;
+        }
+        if mode == AngularControl::Inertial {
+            continue;
+        }
+        ts.0 += ang_vel.0 * dt;
+        if ts.0.abs() > TURN_STEP * 0.5 {
+            let mut a = rot.as_radians();
+            while ts.0.abs() > TURN_STEP * 0.5 {
+                let st = TURN_STEP.copysign(ts.0);
+                a += st;
+                ts.0 -= st;
+            }
+            *rot = Rotation::radians(a);
+        }
+    }
+}
+
+/// Ships are rotation-locked (canon collisions never turn a ship) except
+/// under the offline Inertial override, which wants impact spin.
+fn sync_rotation_lock(
+    mut commands: Commands,
+    angular_override: Res<AngularControlOverride>,
+    q: Query<(Entity, &ShipClass, Has<LockedAxes>), With<Ship>>,
+) {
+    for (e, class, locked) in &q {
+        let mode = angular_override.0.unwrap_or_else(|| physics_spec(*class).angular_control);
+        let want = mode != AngularControl::Inertial;
+        if want && !locked {
+            commands.entity(e).try_insert(LockedAxes::ROTATION_LOCKED);
+        } else if !want && locked {
+            commands.entity(e).try_remove::<LockedAxes>();
+        }
     }
 }
 
@@ -3679,48 +7186,26 @@ fn swap_rotation_frame(mut q: Query<(&Rotation, &ShipFrames, &mut Sprite, &mut T
 /// the magnitude cap.
 fn cap_velocity(
     mut commands: Commands,
-    planets: Query<(&Position, &Planet)>,
-    mut q: Query<(
+    q: Query<(
         Entity,
-        &Position,
         &ShipPhysicsDerived,
-        &mut LinearVelocity,
-        Option<&crate::ultimate::HyperActive>,
+        &LinearVelocity,
         Option<&crate::ultimate::PostUltimateCoasting>,
+        Option<&OverspeedAllowance>,
     )>,
 ) {
-    for (entity, pos, derived, mut vel, hyper, coasting) in &mut q {
-        // Skip ships mid-ultimate — the lightspeed jump deliberately
-        // exceeds speed_max for the duration of the cinematic.
-        if hyper.is_some() {
-            continue;
-        }
-        // Gravity whip: within a planet's gravity range the cap is raised,
-        // so a slingshot can briefly exceed the ship's normal top speed.
-        // Use the strongest (largest multiplier) planet in range.
-        let mut whip = 1.0_f32;
-        for (planet_pos, planet) in &planets {
-            let d_sq = crate::physics::min_image(planet_pos.0 - pos.0).length_squared();
-            if d_sq <= planet.gravity_range * planet.gravity_range {
-                whip = whip.max(planet.whip_mult);
-            }
-        }
+    // Canon has no hard speed clamp: thrust can't push a ship past its cap
+    // (`apply_ship_motion` / `canon_accelerate`), but speed gained any other
+    // way (collisions, gravity, recoil, ultimates) is kept until thrust or
+    // impacts change it (mframe.cpp:898). All that's left here is retiring
+    // the legacy over-speed markers once a ship is back under its cap.
+    for (entity, derived, vel, coasting, overspeed) in &q {
         let speed = vel.0.length();
-        if coasting.is_some() {
-            // Post-ultimate: don't clamp. Once the ship has shed
-            // its over-speed (via braking + damping) and is back
-            // under speed_max, remove the marker so cap_velocity
-            // resumes normal duty.
-            if speed <= derived.speed_max * 1.02 && derived.speed_max > 0.0 {
-                commands
-                    .entity(entity)
-                    .try_remove::<crate::ultimate::PostUltimateCoasting>();
-            }
-            continue;
+        if coasting.is_some() && speed <= derived.speed_max * 1.02 && derived.speed_max > 0.0 {
+            commands.entity(entity).try_remove::<crate::ultimate::PostUltimateCoasting>();
         }
-        let cap = derived.speed_max * whip;
-        if speed > cap && cap > 0.0 {
-            vel.0 = vel.0 / speed * cap;
+        if overspeed.is_some() && speed <= derived.speed_max {
+            commands.entity(entity).try_remove::<OverspeedAllowance>();
         }
     }
 }
@@ -3728,9 +7213,64 @@ fn cap_velocity(
 fn tick_weapon_cooldown(time: Res<Time<Physics>>, mut q: Query<&mut WeaponCooldown>) {
     let dt = time.delta_secs();
     for mut cd in &mut q {
+        // Canon counts the timer down only while positive and adds the
+        // rate on fire (mship.cpp:539, 785), so the sub-tick remainder
+        // carries over and the cadence stays exact.
         if cd.0 > 0.0 {
-            cd.0 = (cd.0 - dt).max(0.0);
+            cd.0 -= dt;
         }
+    }
+}
+
+/// Canon `calculate_fire_weapon` (mship.cpp:783): when a ship recharges more
+/// than 1 point per tick, firing its weapon restarts the recharge countdown.
+pub fn restart_recharge_on_fire(stats: &ShipStats, timer: &mut RechargeTimer) {
+    if stats.recharge_amount > 1 {
+        timer.remaining_s = frames_s(stats.recharge_rate);
+    }
+}
+
+/// Ship-module state that tracks its own weapon cooldown (the sc3 / twl
+/// ports fire from bespoke systems rather than `ability::dispatch_primary`).
+pub trait WeaponCdState {
+    fn weapon_cd(&self) -> f32;
+    fn cd_seen(&mut self) -> &mut f32;
+}
+
+macro_rules! impl_weapon_cd_state {
+    ($($t:ty),*) => {$(
+        impl WeaponCdState for $t {
+            fn weapon_cd(&self) -> f32 { self.weapon_cd }
+            fn cd_seen(&mut self) -> &mut f32 { &mut self.cd_seen }
+        }
+    )*};
+}
+impl_weapon_cd_state!(
+    crate::sc3::Sc3State,
+    crate::twl::b1::B1State,
+    crate::twl::b2::B2State,
+    crate::twl::b3::B3State,
+    crate::twl::b4::B4State,
+    crate::twl::b5::B5State,
+    crate::twl::b6::B6State,
+    crate::twl::b7::B7State,
+    crate::twl::b8::B8State
+);
+
+/// Canon `fire_weapon` (mship.cpp:783) restarts the battery recharge
+/// count when RechargeAmount > 1. For the bespoke-fire ports a rise in
+/// `weapon_cd` since last tick is the shot; runs after all ship systems.
+pub fn recharge_reset_on_fire<T>(mut q: Query<(&Ship, &mut T, &mut RechargeTimer)>)
+where
+    T: Component<Mutability = bevy::ecs::component::Mutable> + WeaponCdState,
+{
+    for (ship, mut st, mut timer) in &mut q {
+        let cd = st.weapon_cd();
+        let seen = st.cd_seen();
+        if cd > *seen + 1e-6 {
+            restart_recharge_on_fire(&ship.stats, &mut timer);
+        }
+        *seen = cd;
     }
 }
 
@@ -3743,16 +7283,30 @@ fn tick_weapon_cooldown(time: Res<Time<Physics>>, mut q: Query<&mut WeaponCooldo
 /// gets no natural recharge — only its harvest special tops it up.
 fn tick_battery_recharge(
     time: Res<Time<Physics>>,
-    mut q: Query<(&Ship, &mut Battery, &mut RechargeTimer)>,
+    mut q: Query<(&Ship, &mut Battery, &mut RechargeTimer, Option<&ShipModes>)>,
 ) {
     let dt = time.delta_secs();
-    for (ship, mut battery, mut timer) in &mut q {
-        if ship.stats.recharge_rate <= 0 || ship.stats.recharge_amount <= 0 {
+    for (ship, mut battery, mut timer, modes) in &mut q {
+        if ship.stats.recharge_rate <= 0.0 || ship.stats.recharge_amount <= 0 {
+            continue;
+        }
+        // A draining mode (Androsynth Blazer, canon `recharge_amount = -1`)
+        // suppresses normal recharge — otherwise it would refill the
+        // battery the Blazer is supposed to be burning down.
+        if modes
+            .and_then(|m| m.modes.get(m.current))
+            .is_some_and(|m| m.batt_drain_period_s > 0.0)
+        {
             continue;
         }
         // Period between recharge ticks in seconds: SC2 RechargeRate
         // (a frame count) × 50 ms/frame.
-        let period_s = ship.stats.recharge_rate as f32 * 0.050;
+        // Canon (mship.cpp:528): the timer only runs while the battery
+        // isn't full, with period scale_frames(RechargeRate).
+        if battery.current >= battery.max {
+            continue;
+        }
+        let period_s = frames_s(ship.stats.recharge_rate);
         timer.remaining_s -= dt;
         // Catch up if we accumulated more than one period in a slow
         // frame — won't normally fire but guards against pauses.
@@ -3775,22 +7329,43 @@ fn tick_battery_recharge(
 /// accel, and turn rate are all in the .ini and get derived into
 /// `ShipPhysicsDerived`; this just covers the renderer/collider side
 /// and the Classic-vs-Inertial control mode.
-struct PhysicsSpec {
+pub(crate) struct PhysicsSpec {
     /// Hitbox radius. Eyeballed from the extracted sprite dimensions;
     /// can move into a manifest field later.
-    collider_radius: f32,
+    pub(crate) collider_radius: f32,
     angular_control: AngularControl,
 }
 
-fn physics_spec(class: ShipClass) -> PhysicsSpec {
+pub(crate) fn physics_spec(class: ShipClass) -> PhysicsSpec {
     // Every stock class defaults to Classic to match original SC2.
     // Flip a single arm to Inertial here if you want one class to feel
     // weighty/boat-like by default; `M` toggles the global override
     // for experimentation.
     let collider_radius = match class {
         ShipClass::Slypr | ShipClass::Umgdr => 12.0,
-        ShipClass::Shosc | ShipClass::Arisk | ShipClass::Zfpst => 14.0,
-        ShipClass::Spael | ShipClass::Pkufu | ShipClass::Thrto => 16.0,
+        ShipClass::Shosc
+        | ShipClass::Arisk
+        | ShipClass::Zfpst
+        | ShipClass::Neodr
+        | ShipClass::Iceco => 14.0,
+        ShipClass::Vioge | ShipClass::Neccr | ShipClass::Yurpa | ShipClass::Glacr | ShipClass::Vezba => 22.0,
+        ShipClass::Koapa => 16.0,
+        ShipClass::Dajem => 26.0,
+        ShipClass::Rogsq => 14.0,
+        ShipClass::Arkpi => 26.0,
+        ShipClass::Kolfl => 30.0,
+        ShipClass::Sigga => 27.0,
+        ShipClass::Bustr => 25.0,
+        ShipClass::Hadrv => 24.0,
+        ShipClass::Lyrwa => 32.0,
+        ShipClass::Hubde => 24.0,
+        ShipClass::Uxjba => 30.0,
+        ShipClass::Spael
+        | ShipClass::Pkufu
+        | ShipClass::Thrto
+        | ShipClass::Taugl
+        | ShipClass::Tauem
+        | ShipClass::Taust => 16.0,
         ShipClass::Yehte
         | ShipClass::Earcr
         | ShipClass::Mycpo
@@ -3803,11 +7378,19 @@ fn physics_spec(class: ShipClass) -> PhysicsSpec {
         | ShipClass::Utwju
         | ShipClass::Mmrxf
         | ShipClass::Orzne
-        | ShipClass::Meltr => 22.0,
+        | ShipClass::Meltr
+        | ShipClass::Tauar
+        | ShipClass::Leimu => 22.0,
+        // Leviathan is a big bio-cruiser (Mass 19, Crew 36).
+        ShipClass::Taule => 26.0,
+        // Missile Cruiser — slow, heavy (Mass 19, Crew 32).
+        ShipClass::Taumc => 24.0,
         ShipClass::Chmav | ShipClass::Kohma | ShipClass::Chebr => 28.0,
         ShipClass::Kzedr => 34.0,
         // Alary is the biggest, heaviest hull in the roster.
         ShipClass::Alabc => 40.0,
+        c if crate::twl::owns(c) => crate::twl::collider_radius(c),
+        c => crate::sc3::collider_radius(c),
     };
     PhysicsSpec {
         collider_radius,
@@ -3853,6 +7436,8 @@ pub struct TractorBeam {
     pub color: Color,
     pub width: f32,
     pub remaining: f32,
+    /// Ship currently gripped (for the shadow visual).
+    pub target: Option<Entity>,
 }
 
 pub(crate) fn spawn_tractor(
@@ -3884,6 +7469,7 @@ pub(crate) fn spawn_tractor(
             color,
             width,
             remaining: duration_s,
+            target: None,
         },
         // Spawn the sprite invisible (custom_size = ZERO) — `tick_tractors`
         // grabs a target on the very next tick and resizes it to the disc
@@ -4023,6 +7609,8 @@ pub struct ShipModes {
     /// `current == 0` (e.g. swapping in fresh `frames`/`abilities`
     /// that weren't built at spawn).
     pub applied: Option<usize>,
+    /// Seconds since a draining mode last took a unit of battery.
+    pub drain_accum: f32,
 }
 
 #[derive(Debug, Clone)]
@@ -4031,12 +7619,14 @@ pub struct Mode {
     pub derived: ShipPhysicsDerived,
     pub mass: f32,
     pub frames: Vec<Handle<Image>>,
+    /// `ShipFrames::scale` for `frames`.
+    pub frames_scale: f32,
     pub abilities: crate::ability::ShipAbilities,
-    /// SC2-frames-per-tick of battery drain. Positive = drain;
-    /// negative = bonus recharge; 0 = no effect.
-    pub batt_drain_per_tick: i32,
-    /// Auto-revert to mode 0 when battery hits 0. Canonical Andro
-    /// Blazer (exits when battery exhausted).
+    /// Seconds per unit of battery drained while in this mode (and no
+    /// recharge); 0 = recharges normally.
+    pub batt_drain_period_s: f32,
+    /// Auto-revert to mode 0 when a drain finds the battery empty.
+    /// Canonical Andro Blazer (exits at `batt == -1`).
     pub revert_on_empty: bool,
     /// Thrust is forced ON every tick — the player can't coast.
     /// Canonical Andro Blazer (auto-thrusts as a comet).
@@ -4051,7 +7641,7 @@ pub struct Mode {
 /// drains it each tick, advances the ship's `ShipModes.current`, and
 /// removes the marker. Keeps the ability dispatcher pure (doesn't need
 /// `&mut ShipModes` access in its query).
-#[derive(Component, Debug)]
+#[derive(Component, Debug, Clone)]
 pub struct ModeToggleRequest;
 
 fn process_mode_toggle_requests(
@@ -4073,7 +7663,7 @@ fn process_mode_toggle_requests(
 ///   - On `current` change: replace ShipPhysicsDerived, Mass,
 ///     ShipFrames, ShipAbilities with the new mode's values.
 ///   - Every tick: drain battery if mode says so; auto-revert
-///     when battery hits 0 if mode says so.
+///     when a drain finds it empty if mode says so.
 fn tick_ship_modes(
     mut commands: Commands,
     time: Res<Time<Physics>>,
@@ -4086,7 +7676,7 @@ fn tick_ship_modes(
         &mut ShipPhysicsDerived,
     )>,
 ) {
-    let dt_frames = time.delta_secs() / 0.050;
+    let dt = time.delta_secs();
     for (entity, mut modes, mut batt, mut mass, mut frames, mut derived) in &mut q {
         // Pre-extract the values we'll need so we don't borrow modes
         // mutably twice.
@@ -4098,16 +7688,16 @@ fn tick_ship_modes(
             new_mass,
             new_frames,
             new_abilities,
-            batt_drain,
+            drain_period,
             revert_on_empty,
         ) = {
             let m = &modes.modes[idx];
             (
                 m.derived.clone(),
                 m.mass,
-                m.frames.clone(),
+                (m.frames.clone(), m.frames_scale),
                 m.abilities.clone(),
-                m.batt_drain_per_tick,
+                m.batt_drain_period_s,
                 m.revert_on_empty,
             )
         };
@@ -4115,7 +7705,7 @@ fn tick_ship_modes(
         if needs_apply {
             *derived = new_derived;
             *mass = Mass(new_mass);
-            frames.frames = new_frames;
+            (frames.frames, frames.scale) = new_frames;
             commands.entity(entity).try_insert(new_abilities);
             info!(
                 "mode applied: {} (speed_max={:.0}, mass={:.1}, thrust_locked={})",
@@ -4127,14 +7717,22 @@ fn tick_ship_modes(
             modes.applied = Some(idx);
         }
 
-        // Per-tick battery drain.
-        if batt_drain != 0 {
-            let drain = (batt_drain as f32 * dt_frames).round() as i32;
-            batt.current = (batt.current - drain).clamp(0, batt.max);
+        // Battery drain. `tick_battery_recharge` skips draining modes so
+        // it can't refill against this.
+        let mut empty = false;
+        if drain_period > 0.0 {
+            modes.drain_accum += dt;
+            while modes.drain_accum >= drain_period {
+                modes.drain_accum -= drain_period;
+                empty |= batt.current <= 0;
+                batt.current = (batt.current - 1).max(0);
+            }
+        } else {
+            modes.drain_accum = 0.0;
         }
 
         // Auto-revert when battery is exhausted (Andro Blazer).
-        if revert_on_empty && idx != 0 && batt.current <= 0 {
+        if revert_on_empty && idx != 0 && empty {
             info!("mode reverts: {} → {} (battery empty)", modes.modes[idx].name, modes.modes[0].name);
             modes.current = 0;
         }
@@ -4165,7 +7763,7 @@ pub struct Limpet {
 /// work generalises this primitive into proper jointed Parts, but
 /// this is enough for visible turrets / satellites / decorative
 /// accessories that don't need their own collider.
-#[derive(Component, Debug)]
+#[derive(Component, Debug, Clone)]
 pub struct OverlaySprite {
     pub parent: Entity,
     /// 64 rotation frames indexed by angle, same convention as
@@ -4180,18 +7778,24 @@ pub struct OverlaySprite {
     pub z_offset: f32,
 }
 
-/// Each tick, snap every `OverlaySprite` onto its parent's pose and
+/// Each frame, snap every `OverlaySprite` onto its parent's pose and
 /// pick the right rotation frame. Despawns the overlay if the parent
 /// is gone (avoids dangling turrets after the ship is killed).
+///
+/// Runs in PostUpdate after `apply_toroidal_render_offset` and copies the
+/// hull's already-imaged `Transform`, not its raw `Position`: the hull is
+/// drawn at the torus copy nearest the camera, so whenever the camera sat
+/// across the wrap seam from the ship the turret used to be drawn a whole
+/// arena away from its hull, i.e. it vanished.
 fn update_overlay_sprites(
     mut commands: Commands,
-    parents: Query<(&Position, &Rotation), With<Ship>>,
-    mut overlays: Query<(Entity, &OverlaySprite, &mut Sprite, &mut Transform)>,
+    parents: Query<(&Transform, &Rotation), With<Ship>>,
+    mut overlays: Query<(Entity, &OverlaySprite, &mut Sprite, &mut Transform), Without<Ship>>,
 ) {
     use std::f32::consts::{PI, TAU};
     for (overlay_entity, overlay, mut sprite, mut transform) in &mut overlays {
-        let Ok((parent_pos, parent_rot)) = parents.get(overlay.parent) else {
-            commands.entity(overlay_entity).try_despawn();
+        let Ok((parent_xf, parent_rot)) = parents.get(overlay.parent) else {
+            commands.entity(overlay_entity).sim_despawn();
             continue;
         };
         let n = overlay.frames.len();
@@ -4219,7 +7823,8 @@ fn update_overlay_sprites(
         }
 
         sprite.image = overlay.frames[idx].clone();
-        transform.translation = parent_pos.0.extend(overlay.z_offset);
+        transform.translation = parent_xf.translation.truncate().extend(overlay.z_offset);
+        transform.scale = parent_xf.scale;
         transform.rotation = Quat::from_rotation_z(residual);
     }
 }
@@ -4231,6 +7836,9 @@ fn update_overlay_sprites(
 ///
 /// Generic enough to cover four canonical mechanics by varying the AI
 /// component alone. Living off the existing Avian collision events;
+/// Kzer-Za fighter air time (.ini Special Frames = 23000 ms).
+pub const KZ_FIGHTER_AIR_S: f32 = 23.0;
+
 /// `handle_sub_entity_collisions` dispatches the right effect per AI.
 #[derive(Component, Debug, Clone)]
 #[component(on_add = auto_assign_net_id)]
@@ -4261,6 +7869,8 @@ pub enum SubEntityAi {
         speed: f32,
         damage_on_hit: i32,
         batt_sap: i32,
+        /// Seconds left coasting away after a bite, before it turns back.
+        bounce_s: f32,
     },
     /// Steer toward the nearest enemy; on contact deal heavy crew
     /// damage and consume the sub-entity. Models Orz marine
@@ -4272,14 +7882,17 @@ pub enum SubEntityAi {
         speed: f32,
         crew_drain: i32,
     },
-    /// Pure ballistic drift at the spawn-time velocity. On contact
-    /// with a ship whose `player_slot == owner_slot`, add
-    /// `crew_value` to that ship's crew and consume the pod.
-    /// Enemy contact does nothing. Models Syreen crew pods
-    /// (`shpsyrpe.cpp:CrewPod`).
+    /// Pure ballistic drift at the spawn-time velocity. Models the
+    /// floating crewmen the Syreen song lures out (canon `crew_collision`):
+    /// ANY ship that touches one takes it aboard (+`crew_value`, up to
+    /// max) — the Syreen it swims toward, or the victim flying back to
+    /// rescue it. Hitting the planet or an asteroid kills it. Ship
+    /// pickups wait out `grace_s` so a pod isn't swallowed straight
+    /// back by the hull it spawned inside.
     DriftAndCollect {
         owner_slot: usize,
         crew_value: i32,
+        grace_s: f32,
     },
     /// Kzer-Za Dreadnought fighter (`shpkzedr.cpp:KzerZaFighter`).
     /// Flies toward an orbit point off the nearest opponent's flank,
@@ -4304,6 +7917,15 @@ pub enum SubEntityAi {
         /// spawns inside).
         air_grace_s: f32,
     },
+    /// Rogue Squadron fighter (`shprogsq.cpp:RogueFighter`). Flies to its
+    /// slot in the leader's formation; `crate::rogsq` drives it (steering,
+    /// evasion, pulse laser) and `hp` is its crew. `idx` is its place in
+    /// the formation list, `ideal_rel` the slowly relaxed world-frame
+    /// offset of that slot from the leader (canon `idealrelpos`).
+    RogueFighter {
+        idx: u8,
+        ideal_rel: Vec2,
+    },
 }
 
 /// Spawn a sub-entity attached to `owner`'s pose with the given AI
@@ -4327,7 +7949,7 @@ pub(crate) fn spawn_sub_entity(
     hp: i32,
     lifetime_s: f32,
     ai: SubEntityAi,
-) {
+) -> Entity {
     let world_pos_offset = Vec2::new(
         local_offset.x * owner_rot.cos - local_offset.y * owner_rot.sin,
         local_offset.x * owner_rot.sin + local_offset.y * owner_rot.cos,
@@ -4372,7 +7994,7 @@ pub(crate) fn spawn_sub_entity(
         LinearDamping(0.0),
         AngularDamping(0.0),
         CollisionEventsEnabled,
-    ));
+    )).id()
 }
 
 // SC2 unit conversion helpers (mirror mhelpers.cpp).
@@ -4391,19 +8013,179 @@ pub const SC2_RANGE_SCALE: f32 = 40.0;
 pub fn sc2_turning(t: f32) -> f32 {
     (std::f32::consts::TAU / 16.0) / (t + 1.0) / 0.050
 }
+/// A rate / recharge / duration given in SC2 frames, in seconds. Every
+/// one goes through this.
+///
+/// Canon `scale_frames` is `(x + 1) · time_ratio` (mhelpers.cpp:109); the
+/// owner tried it and found the game slower, so we keep the earlier
+/// `x · 50 ms` (with rate 0 still meaning one frame, not every tick).
+pub fn frames_s(x: f32) -> f32 {
+    x.max(1.0) * 0.050
+}
+/// `scale_acceleration(a, hotspot)` (mhelpers.cpp:136), in world u/s².
+/// Canon divides by (1 + hotspot); we don't (owner: too sluggish).
+pub fn sc2_accel(a: f32, _hotspot: f32) -> f32 {
+    a * 0.48 / 0.050 / 0.050
+}
+/// Canon `game->shot_relativity` (TW-Light 0.5 `server.ini`
+/// `ShotRelativity = 0.49`): the share of the firing ship's velocity a plain
+/// `Shot`/`Missile` inherits unless its constructor passes its own value.
+/// `HomingMissile` always passes 0 (mshot.cpp HomingMissile ctor).
+pub const SHOT_RELATIVITY: f32 = 0.49;
+/// Canon `MAX_SPEED` (mframe.cpp): 1 px/ms, the cap used by gravity and other
+/// "external" accelerations.
+pub const MAX_SPEED: f32 = 1000.0;
+
+/// Canon `SpaceLocation::_accelerate(delta_v, max_speed)` (mframe.cpp:917):
+/// a soft speed cap. A push that leaves the object under `max_speed`, or that
+/// doesn't make it faster, applies as-is. Otherwise the new velocity is
+/// scaled to `max(max_speed, old speed) · |v+dv| / (that + |dv|)`, so thrust
+/// never raises speed past the cap (and steers when already above it) but
+/// never bleeds off speed gained some other way (collisions, gravity).
+pub fn canon_accelerate(vel: Vec2, delta_v: Vec2, max_speed: f32) -> Vec2 {
+    let ovm2 = vel.length_squared();
+    let nv = vel + delta_v;
+    let nvm2 = nv.length_squared();
+    if nvm2 <= max_speed * max_speed || nvm2 <= ovm2 {
+        return nv;
+    }
+    let ovm = if ovm2 <= max_speed * max_speed { max_speed } else { ovm2.sqrt() };
+    nv * ovm / (ovm + delta_v.length())
+}
 
 
+
+/// Armour a shot starts with when it carries no `ShotArmour` (the
+/// common `.ini` `Armour = 1`: any enemy hit kills it).
+pub const DEFAULT_SHOT_ARMOUR: i32 = 1;
+
+/// A shot's remaining armour (`.ini` `[Weapon]/[Special] Armour`).
+/// Canon shots collide with enemy shots and each takes the other's
+/// damage off its armour, dying at 0 (mshot.cpp `Shot::inflict_damage`
+/// / `handle_damage`). Shots without this component have
+/// `DEFAULT_SHOT_ARMOUR`.
+#[derive(Component, Debug, Clone, Copy)]
+pub struct ShotArmour(pub i32);
+
+/// Give shots spawned by code that doesn't set an armour (the TW-Light
+/// and SC3 ports) their ship's `[Weapon] Armour`.
+///
+/// Checks every armourless shot each tick rather than `Added<Projectile>`:
+/// a shot spawned after this system ran in tick T is only armoured in
+/// T+1, and a rollback to the snapshot of tick T restores the shot with
+/// its old "added" tick, so an `Added<>` filter would never see it again
+/// on re-simulation.
+fn assign_shot_armour(
+    mut commands: Commands,
+    new: Query<(Entity, &Projectile), Without<ShotArmour>>,
+    ships: Query<&Ship>,
+) {
+    for (e, p) in &new {
+        let a = ships.get(p.owner).map_or(0, |s| s.stats.weapon_armour);
+        if a > DEFAULT_SHOT_ARMOUR {
+            commands.entity(e).try_insert(ShotArmour(a));
+        }
+    }
+}
+
+/// Shot vs shot (canon `SpaceObject::collide` between two shots, both
+/// `inflict_damage`): every pair of overlapping enemy shots trades
+/// damage simultaneously; a shot whose armour drops to 0 dies with a
+/// small spark. Shots of the same ship / side pass through each other
+/// (`collide_flag_sameship = 0`; team play treats a side as one ship).
+/// Order-independent, so it's deterministic under rollback.
+#[allow(clippy::type_complexity)]
+fn resolve_shot_collisions(
+    mut commands: Commands,
+    assets: Res<AssetServer>,
+    mut shots: Query<(
+        Entity,
+        &Projectile,
+        &Position,
+        Option<&avian2d::prelude::ColliderAabb>,
+        Option<&mut ShotArmour>,
+    )>,
+    ships: Query<&Ship>,
+    torpedoes: Query<(), With<AlaryTorpedo>>,
+) {
+    struct S {
+        e: Entity,
+        side: u64,
+        damage: i32,
+        pos: Vec2,
+        r: f32,
+        armour: i32,
+    }
+    let mut list: Vec<S> = shots
+        .iter()
+        .filter(|(e, ..)| torpedoes.get(*e).is_err())
+        .map(|(e, p, pos, aabb, armour)| S {
+            e,
+            // Side: the firing ship's slot, or the owner entity for
+            // shots from non-ship owners (boss turrets, drones).
+            side: ships
+                .get(p.owner)
+                .map_or(p.owner.to_bits() | (1 << 63), |s| s.player_slot as u64),
+            damage: p.damage.max(0),
+            pos: pos.0,
+            r: aabb.map_or(5.0, |a| {
+                let h = a.size() * 0.5;
+                (h.x + h.y) * 0.5
+            }),
+            armour: armour.map_or(DEFAULT_SHOT_ARMOUR, |a| a.0),
+        })
+        .collect();
+    if list.len() < 2 {
+        return;
+    }
+    list.sort_by_key(|s| s.e.to_bits());
+    let mut taken = vec![0i32; list.len()];
+    for a in 0..list.len() {
+        for b in a + 1..list.len() {
+            let (sa, sb) = (&list[a], &list[b]);
+            if sa.side == sb.side {
+                continue;
+            }
+            let r = sa.r + sb.r;
+            if crate::physics::min_image(sb.pos - sa.pos).length_squared() > r * r {
+                continue;
+            }
+            taken[a] += sb.damage;
+            taken[b] += sa.damage;
+        }
+    }
+    for (k, s) in list.iter().enumerate() {
+        if taken[k] == 0 {
+            continue;
+        }
+        let left = s.armour - taken[k];
+        if left <= 0 {
+            spawn_asteroid_explosion(&mut commands, &assets, s.pos, 7.0);
+            if let Ok(mut ec) = commands.get_entity(s.e) {
+                ec.sim_despawn();
+            }
+        } else if let Ok((.., Some(mut a))) = shots.get_mut(s.e) {
+            a.0 = left;
+        } else {
+            commands.entity(s.e).try_insert(ShotArmour(left));
+        }
+    }
+}
 
 fn tick_projectile_lifetime(
     mut commands: Commands,
     time: Res<Time<Physics>>,
     mut q: Query<(Entity, &mut Projectile)>,
+    alive: Query<()>,
 ) {
     let dt = time.delta_secs();
     for (entity, mut proj) in &mut q {
         proj.lifetime -= dt;
-        if proj.lifetime <= 0.0 {
-            commands.entity(entity).try_despawn();
+        // Canon `Shot::calculate` (mshot.cpp:71): a shot dies with the
+        // ship that fired it. (Dead ships are despawned, so a missing
+        // owner means it's gone.)
+        if proj.lifetime <= 0.0 || alive.get(proj.owner).is_err() {
+            commands.entity(entity).sim_despawn();
         }
     }
 }
@@ -4432,7 +8214,7 @@ fn tick_chebr_crystal(
     mut commands: Commands,
     slot_inputs: Res<input::SlotInputs>,
     assets: Res<AssetServer>,
-    mut rng: ResMut<crate::rng::GameRng>,
+    rand: crate::rng::SimRand,
     projectiles: Query<&Position, With<Projectile>>,
     mut ships: Query<
         (
@@ -4454,6 +8236,7 @@ fn tick_chebr_crystal(
     let weapon_damage = 6;
 
     for (entity, ship, ship_pos, ship_rot, ship_vel, mut carrier, mut batt) in &mut ships {
+        let mut rng = rand.keyed(crate::rng::salt("tick_chebr_crystal"), crate::rng::ship_key(ship.player_slot, ship_pos.0));
         let input = slot_inputs.held[ship.player_slot.min(3)];
         let fire_held = input.pressed(input::INPUT_FIRE);
 
@@ -4543,7 +8326,7 @@ fn tick_chebr_crystal(
                     // ends up on a projectile's velocity or
                     // collider, so peers must agree.
                     let n_shards = 14 + rng.usize_range(0..8);
-                    for _ in 0..n_shards {
+                    for i in 0..n_shards {
                         let theta = rng.f32() * std::f32::consts::TAU;
                         let speed_mult = 0.6 + rng.f32() * 1.4; // 0.6× to 2.0×
                         let dir = Vec2::new(theta.cos(), theta.sin());
@@ -4583,10 +8366,30 @@ fn tick_chebr_crystal(
                                 damage: shard_damage,
                                 lifetime: shard_lifetime,
                             },
-                            Sprite::from_color(shard_color, Vec2::splat(size * 1.8)),
+                            // Canon shards use `data->spriteExtra` — the
+                            // extracted `shot_e_NN_tga` crystal-shard frames
+                            // (12×12, 64 of them). Vary the frame by index so
+                            // the burst looks jagged/chaotic; the bluish
+                            // `shard_color` tints it. `i % 64` is deterministic
+                            // (no extra RNG draw), so peers stay in sync and
+                            // the guest mirror picks up the path.
+                            Sprite {
+                                image: assets.load(format!(
+                                    "ships/chebr/sprites/shot_e_{:02}_tga.png",
+                                    i % 64
+                                )),
+                                color: shard_color,
+                                custom_size: Some(Vec2::splat(size * 1.8)),
+                                ..default()
+                            },
                             Transform::from_translation(spawn_pos.extend(0.5)),
                             RigidBody::Dynamic,
                             collider,
+                            // Sensor: 14-22 shards spawn overlapping, and as
+                            // solid bodies the solver resolved shard-on-shard
+                            // contacts in an entity-id-dependent order, so
+                            // peers drifted apart (online desync).
+                            Sensor,
                             Mass(0.5 + shard_damage as f32 * 0.4),
                             Position(spawn_pos),
                             Rotation::radians(init_angle),
@@ -4597,7 +8400,7 @@ fn tick_chebr_crystal(
                             CollisionEventsEnabled,
                         ));
                     }
-                    commands.entity(crystal_entity).try_despawn();
+                    commands.entity(crystal_entity).sim_despawn();
                     info!("chebr crystal shatter: {} chaotic shards", n_shards);
                 }
             }
@@ -4636,6 +8439,7 @@ fn tick_meltr_charge(
     assets: Res<AssetServer>,
     time: Res<Time<Physics>>,
     mut projectiles: Query<(
+        Entity,
         &mut Projectile,
         &mut Position,
         &mut LinearVelocity,
@@ -4654,6 +8458,7 @@ fn tick_meltr_charge(
         ),
         Without<Projectile>,
     >,
+    slots: Query<&Ship, Without<Projectile>>,
 ) {
     let dt = time.delta_secs();
     // Canon: 5 charge_frames × 10 sprite_frames × 50 ms = 2.5 s per
@@ -4668,7 +8473,9 @@ fn tick_meltr_charge(
     let base_range_world: f32 = 21.0 * SC2_RANGE_SCALE;
     let max_extra_range: f32 = 3.0 * 3.0 * SC2_RANGE_SCALE;
     let speed: f32 = 112.0 * SC2_VEL_SCALE;
-    let muzzle_local = Vec2::new(0.0, 60.0); // clear of ship hull, like Chebr crystal
+    // Canon: ship.pos + ½·size along the facing (shpmeltr.cpp:208);
+    // the Trader sprite is 80 units.
+    let muzzle_local = Vec2::new(0.0, 40.0);
     // At full charge the shot is 6× its base size — substantially
     // "really big" per the user's request. Combined with the
     // colour shift + sprite-frame cycling this makes the peak
@@ -4678,7 +8485,15 @@ fn tick_meltr_charge(
 
     for (entity, ship, ship_pos, ship_rot, ship_vel, mut state, mut batt) in &mut ships {
         let input = slot_inputs.held[ship.player_slot.min(3)];
-        let fire_held = input.pressed(input::INPUT_FIRE);
+        let fire_raw = input.pressed(input::INPUT_FIRE);
+        // Debounce the release while a shot is charging (see up_ticks).
+        let fire_held = if state.active.is_some() && !fire_raw {
+            state.up_ticks = state.up_ticks.saturating_add(1);
+            state.up_ticks < 2
+        } else {
+            state.up_ticks = 0;
+            fire_raw
+        };
         let was_held = state.last_fire_held;
         state.last_fire_held = fire_held;
         let just_pressed = fire_held && !was_held;
@@ -4804,7 +8619,7 @@ fn tick_meltr_charge(
                 }
                 let scale = scale_base * flash_scale_mul;
 
-                if let Ok((mut proj, mut pos, mut vel, mut xf, mut sprite)) =
+                if let Ok((_, mut proj, mut pos, mut vel, mut xf, mut sprite)) =
                     projectiles.get_mut(shot_entity)
                 {
                     proj.damage = new_damage;
@@ -4814,13 +8629,36 @@ fn tick_meltr_charge(
                     sprite.image = assets.load(sprite_path);
                     sprite.color = Color::srgb(r, g, b);
                 }
+                // Shield: canon MelnormeShot can't be worn down while
+                // charging (handle_damage restores its armour) and deals
+                // its damage to whatever touches it, so enemy shots that
+                // hit the held ball die. Sweep them here.
+                let radius = 5.0 * scale + 4.0;
+                let mut blocked: Vec<(Entity, Vec2)> = Vec::new();
+                for (e, p, pp, _, _, _) in projectiles.iter() {
+                    if e == shot_entity || p.owner == entity {
+                        continue;
+                    }
+                    if slots.get(p.owner).is_ok_and(|s| !crate::ship::hostile(s.player_slot, ship.player_slot)) {
+                        continue;
+                    }
+                    if crate::physics::min_image(pp.0 - muzzle).length() <= radius {
+                        blocked.push((e, pp.0));
+                    }
+                }
+                for (e, at) in blocked {
+                    spawn_asteroid_explosion(&mut commands, &assets, at, 10.0);
+                    if let Ok(mut ec) = commands.get_entity(e) {
+                        ec.sim_despawn();
+                    }
+                }
             }
 
             if just_released {
                 let charge_fraction = (state.sub_charge_s / max_charge_s).min(1.0);
                 let final_range = base_range_world + max_extra_range * charge_fraction;
                 let final_lifetime = final_range / speed;
-                if let Ok((mut proj, _, mut vel, _, _)) = projectiles.get_mut(shot_entity) {
+                if let Ok((_, mut proj, _, mut vel, _, _)) = projectiles.get_mut(shot_entity) {
                     vel.0 = ship_vel.0 + world_forward * speed;
                     proj.lifetime = final_lifetime;
                     // Demote from Sensor to a real Dynamic projectile
@@ -4918,14 +8756,14 @@ fn tick_orz_turret(
             // a different thing turning."
             ang_vel.0 = 0.0;
             torque.0 = 0.0;
-            let dir = if left {
-                1.0
+            let step = derived.target_omega * dt;
+            if let Some(to) = aim_turret(&input, rot, turret.offset_rad, step, PI) {
+                turret.offset_rad = to;
+            } else if left {
+                turret.offset_rad += step;
             } else if right {
-                -1.0
-            } else {
-                0.0
-            };
-            turret.offset_rad += dir * derived.target_omega * dt;
+                turret.offset_rad -= step;
+            }
             if turret.offset_rad > PI {
                 turret.offset_rad -= TAU;
             } else if turret.offset_rad < -PI {
@@ -5049,7 +8887,7 @@ fn tick_orz_turret(
 fn tick_orz_marines_boarded(
     mut commands: Commands,
     time: Res<Time<Physics>>,
-    mut rng: ResMut<crate::rng::GameRng>,
+    rand: crate::rng::SimRand,
     mut marines: Query<(
         Entity,
         &mut OrzMarineBoarded,
@@ -5061,11 +8899,12 @@ fn tick_orz_marines_boarded(
     const TICK_MS: f32 = 50.0;
     let dt = time.delta_secs();
     for (sub_entity, mut boarded, mut pos, mut vel) in &mut marines {
+        let mut rng = rand.keyed(crate::rng::salt("tick_orz_marines_boarded"), boarded.key);
         // If the host is gone, the marine has nothing to drain — drop it.
         let Ok((host_pos, mut host_crew, shield, host_ship)) =
             hosts.get_mut(boarded.host)
         else {
-            commands.entity(sub_entity).try_despawn();
+            commands.entity(sub_entity).sim_despawn();
             continue;
         };
         // Glue to host.
@@ -5095,7 +8934,7 @@ fn tick_orz_marines_boarded(
             // 1 per ms · 50 ms = 50 more → 0.5 % chance, marine despawns.
             } else if roll < (10.0 * TICK_MS) as i32 {
                 info!("marine succumbed on P{}", host_ship.player_slot + 1);
-                commands.entity(sub_entity).try_despawn();
+                commands.entity(sub_entity).sim_despawn();
                 break;
             }
         }
@@ -5117,7 +8956,7 @@ fn tick_slylandro_drift(
             &ShipClass,
             &mut Rotation,
             &mut AngularVelocity,
-            &mut ConstantLocalForce,
+            &mut ThrustForce,
             &mut SlylandroDrift,
             &ShipPhysicsDerived,
         ),
@@ -5144,6 +8983,2481 @@ fn tick_slylandro_drift(
         // Always thrust forward, regardless of input — the probe drifts
         // continuously, and the player only chooses *which way*.
         thrust.0 = Vec2::new(0.0, derived.thrust_force);
+    }
+}
+
+/// Slylandro Probe lightning — canon `SlylandroLaserNew`
+/// (`shpslypr.cpp`). One bolt at a time, alive 1.2 s. Sixteen times over
+/// its life the whole bolt is re-rolled from the probe: up to 8 segments
+/// of 40–55 px (count swells and fades as `1 + 8·sin(πt)`), each turning
+/// toward the target picked at cast time (the nearest enemy, any range)
+/// with random noise. A segment that touches something is cut there and
+/// deals 1 damage, and the bolt ages an extra 0.48 s per hit.
+#[allow(clippy::too_many_arguments)]
+fn tick_slypr_lightning(
+    mut commands: Commands,
+    time: Res<Time<Physics>>,
+    slot_inputs: Res<input::SlotInputs>,
+    rand: crate::rng::SimRand,
+    assets: Res<AssetServer>,
+    spatial: avian2d::prelude::SpatialQuery,
+    mut probes: Query<(Entity, &Ship, &ShipClass, &Position, &mut SlylandroDrift, &mut Battery, &mut RechargeTimer)>,
+    others: Query<(Entity, &Ship, &Position, Has<Invisible>)>,
+    rocks: Query<&Position, With<Asteroid>>,
+    projectiles: Query<&Projectile>,
+    mut crews: Query<(&mut Crew, Option<&ShieldActive>)>,
+) {
+    use std::f32::consts::{PI, TAU};
+    const EXIST_S: f32 = 1.2;
+    let dt = time.delta_secs();
+    for (e, ship, class, pos, mut st, mut batt, mut recharge) in &mut probes {
+        if *class != ShipClass::Slypr {
+            continue;
+        }
+        if st.weapon_cd > 0.0 {
+            st.weapon_cd -= dt;
+        }
+        let slot = ship.player_slot;
+        let enemies: Vec<(Entity, Vec2)> = others
+            .iter()
+            .filter(|(_, s, _, invisible)| crate::ship::hostile(s.player_slot, slot) && !invisible)
+            .map(|(oe, _, p, _)| (oe, p.0))
+            .collect();
+        // Fire: a new bolt only when none is alive (canon returns FALSE
+        // otherwise, so nothing is spent).
+        if slot_inputs.pressed(slot, input::INPUT_FIRE)
+            && st.weapon_cd <= 0.0
+            && batt.current >= ship.stats.weapon_drain
+            && st.bolt_life.is_none()
+        {
+            st.bolt_target = enemies
+                .iter()
+                .min_by(|a, b| {
+                    let da = crate::physics::min_image(a.1 - pos.0).length_squared();
+                    let db = crate::physics::min_image(b.1 - pos.0).length_squared();
+                    da.partial_cmp(&db).unwrap_or(std::cmp::Ordering::Equal)
+                })
+                .map(|t| t.0);
+            st.bolt_life = Some(0.0);
+            st.bolt_frame = -1;
+            st.bolt_segs.clear();
+            batt.current -= ship.stats.weapon_drain;
+            st.weapon_cd += frames_s(ship.stats.weapon_rate);
+            restart_recharge_on_fire(&ship.stats, &mut recharge);
+        }
+        let Some(mut life) = st.bolt_life else { continue };
+        life += dt;
+        if life > EXIST_S {
+            st.bolt_life = None;
+            st.bolt_segs.clear();
+            continue;
+        }
+        let rel = life / EXIST_S;
+        let frame = (0.5 + rel * 16.0) as i32;
+        if frame == st.bolt_frame {
+            st.bolt_life = Some(life);
+            continue;
+        }
+        st.bolt_frame = frame;
+        let nseg = ((1.0 + 8.0 * ((rel * PI).sin() - 0.00001)).round() as usize).min(8);
+        let col = (255.0 * (0.8 + 0.2 * (24.0 * rel * PI).sin())) as i32;
+        st.bolt_col = col.clamp(0, 255) as u8;
+        let target_pos = st
+            .bolt_target
+            .and_then(|t| enemies.iter().find(|(oe, _)| *oe == t))
+            .map(|t| t.1);
+        // Never strike yourself or a teammate.
+        let mut excluded: Vec<Entity> = vec![e];
+        excluded.extend(others.iter().filter(|(_, s, ..)| !crate::ship::hostile(s.player_slot, slot)).map(|(oe, ..)| oe));
+        let filter = avian2d::prelude::SpatialQueryFilter::default().with_excluded_entities(excluded);
+        let mut rng = rand.keyed(crate::rng::salt("tick_slypr_lightning"), crate::rng::ship_key(slot, pos.0));
+        let mut segs: Vec<(Vec2, Vec2)> = Vec::with_capacity(nseg);
+        let mut p1 = Vec2::ZERO;
+        let mut abeams = 0.0f32;
+        for i in 0..nseg {
+            let adirect = target_pos.map_or(0.0, |t| {
+                let d = crate::physics::min_image(t - (pos.0 + p1));
+                d.y.atan2(d.x)
+            });
+            if i == 0 {
+                abeams = adirect;
+            }
+            let mut da = adirect - abeams;
+            if da > PI {
+                da -= TAU;
+            }
+            if da < -PI {
+                da += TAU;
+            }
+            let danoise = 0.25 * PI + i as f32 * 0.05 * PI;
+            da = da.clamp(-danoise, danoise);
+            let (damin, damax) = (-0.5 * da, da);
+            let damid = 0.5 * (damin + damax);
+            let mut darange = (damax - damin).abs().max(danoise);
+            if target_pos.is_none() {
+                darange = TAU;
+            }
+            abeams += damid + (rng.f32() * darange - 0.5 * darange);
+            let len = 40.0 + rng.f32() * 15.0;
+            let dir = Vec2::new(abeams.cos(), abeams.sin());
+            let mut p2 = p1 + dir * len;
+            let hit = bevy::math::Dir2::new(dir)
+                .ok()
+                .and_then(|d| spatial.cast_ray(pos.0 + p1, d, len, true, &filter));
+            if let Some(h) = hit {
+                p2 = p1 + dir * h.distance;
+                let at = pos.0 + p2;
+                if let Ok((mut crew, shield)) = crews.get_mut(h.entity) {
+                    let f = shield.map_or(1.0, |s| s.damage_factor);
+                    let d = (f.round() as i32).max(0);
+                    crew.current = (crew.current - d).max(0);
+                } else if rocks.get(h.entity).is_ok() {
+                    spawn_asteroid_explosion(&mut commands, &assets, at, 24.0);
+                    commands.entity(h.entity).sim_despawn();
+                } else if projectiles.get(h.entity).is_ok() {
+                    commands.entity(h.entity).sim_despawn();
+                }
+                spawn_asteroid_explosion(&mut commands, &assets, at, 10.0);
+                life += 0.4 * EXIST_S;
+                segs.push((p1, p2));
+                break;
+            }
+            segs.push((p1, p2));
+            p1 = p2;
+        }
+        st.bolt_segs = segs;
+        st.bolt_life = Some(life);
+    }
+}
+
+/// Draw each live Slylandro bolt at the probe's rendered position (its
+/// `Transform` already sits in the camera's wrapped frame).
+fn draw_slypr_lightning(mut gizmos: Gizmos, q: Query<(&Transform, &SlylandroDrift)>) {
+    for (xf, st) in &q {
+        if st.bolt_life.is_none() {
+            continue;
+        }
+        let c = st.bolt_col as f32 / 255.0;
+        let color = if st.bolt_col < 250 { Color::srgb(0.0, 0.0, c) } else { Color::srgb(c, c, c) };
+        // Canon blue is pure (0,0,col); lift it a little so it reads on
+        // the black background.
+        let color = color.mix(&Color::srgb(0.5, 0.6, 1.0), 0.35);
+        let o = xf.translation.truncate();
+        for (a, b) in &st.bolt_segs {
+            gizmos.line_2d(o + *a, o + *b, color);
+        }
+    }
+}
+
+/// Tau Gladius primary — `shptaugl.cpp:activate_weapon` / `TauGladiusShot`.
+/// A fast yellow laser bolt fired with a quadratic-weighted random spread
+/// (`s = u·|u|·spread`), inheriting ship velocity, range-limited (dies at
+/// Range/Velocity seconds) and dealing Damage on contact. WeaponRate is 0
+/// so the cadence is battery-limited: WeaponDrain 1 per bolt vs a 12
+/// battery, so a held trigger rips ~12 bolts then waits on recharge.
+fn tick_taugl_primary(
+    mut commands: Commands,
+    time: Res<Time<Physics>>,
+    slot_inputs: Res<input::SlotInputs>,
+    rand: crate::rng::SimRand,
+    mut ships: Query<(
+        Entity,
+        &Ship,
+        &Position,
+        &Rotation,
+        &LinearVelocity,
+        &mut TauglState,
+        &mut Battery,
+    ), Without<crate::ultimate::HyperActive>>,
+) {
+    let dt = time.delta_secs();
+    let speed = 150.0 * SC2_VEL_SCALE; // [Weapon] Velocity 150
+    let range = 14.0 * SC2_RANGE_SCALE; // Range 14
+    let lifetime = range / speed; // dies at range (d > range)
+    let damage = 1; // Damage 1
+    let spread = 5.0_f32.to_radians(); // Spread 5° × ANGLE_RATIO (π/180)
+    let drain = 1; // WeaponDrain 1
+
+    for (entity, ship, pos, rot, lvel, mut st, mut batt) in &mut ships {
+        let mut rng = rand.keyed(crate::rng::salt("tick_taugl_primary"), crate::rng::ship_key(ship.player_slot, pos.0));
+        if st.weapon_cd_s > 0.0 {
+            st.weapon_cd_s -= dt;
+        }
+        let held = slot_inputs.pressed(ship.player_slot, input::INPUT_FIRE);
+        st.last_fire_held = held;
+        if !held || st.weapon_cd_s > 0.0 || batt.current < drain {
+            continue;
+        }
+        batt.current -= drain;
+        st.weapon_cd_s = 0.0; // WeaponRate 0 — battery is the limiter
+
+        let forward = Vec2::new(-rot.sin, rot.cos);
+        let right = Vec2::new(rot.cos, rot.sin);
+        // Muzzle: original ship-local Vector2(5, 23).
+        let muzzle = pos.0 + forward * 23.0 + right * 5.0;
+        // Quadratic-weighted spread, then rotate forward by it.
+        let u = rng.signed_unit();
+        let s = u * u.abs() * spread;
+        let (ss, cs) = s.sin_cos();
+        let dir = Vec2::new(forward.x * cs - forward.y * ss, forward.x * ss + forward.y * cs);
+        let shot_vel = lvel.0 + dir * speed; // inherits ship velocity
+        let init_angle = dir.y.atan2(dir.x) - std::f32::consts::FRAC_PI_2;
+
+        commands.spawn((
+            Projectile { owner: entity, damage, lifetime },
+            // Bright yellow bolt (255,255,115), a short streak for now —
+            // the exact tapering-line render is a later visual pass.
+            Sprite::from_color(Color::srgb(1.0, 1.0, 0.45), Vec2::new(3.0, 18.0)),
+            Transform::from_translation(muzzle.extend(0.5)),
+            RigidBody::Dynamic,
+            Collider::circle(3.0),
+            Sensor,
+            Mass(0.2),
+            Position(muzzle),
+            Rotation::radians(init_angle),
+            LinearVelocity(shot_vel),
+            AngularVelocity::ZERO,
+            LinearDamping(0.0),
+            AngularDamping(0.0),
+            CollisionEventsEnabled,
+        ));
+    }
+}
+
+/// Tau EMP primary — `shptauem.cpp:activate_weapon` / `TauEMPMissile`.
+/// A rapid forward bolt fired from a rolling 6-slot barrel: the muzzle's
+/// ship-local x steps `±8, ±10, ±13` (alternating sides as the slot
+/// cycles), local y = 10. Straight shot (no spread), inherits ship
+/// velocity, range-limited (dies at Range/Velocity seconds). WeaponRate 1
+/// (≈ one 50 ms frame) paces the cadence; WeaponDrain 1 vs a 12 battery
+/// means a held trigger rips ~12 bolts then waits on recharge.
+fn tick_tauem_primary(
+    mut commands: Commands,
+    time: Res<Time<Physics>>,
+    assets: Res<AssetServer>,
+    slot_inputs: Res<input::SlotInputs>,
+    mut ships: Query<(
+        Entity,
+        &Ship,
+        &Position,
+        &Rotation,
+        &LinearVelocity,
+        &mut TauemState,
+        &mut Battery,
+    )>,
+) {
+    let dt = time.delta_secs();
+    let speed = 90.0 * SC2_VEL_SCALE; // [Weapon] Velocity 90
+    let range = 9.0 * SC2_RANGE_SCALE; // Range 9
+    let lifetime = range / speed; // dies at range
+    let damage = 1; // Damage 1
+    let drain = 1; // WeaponDrain 1
+    let weapon_rate_s = 0.05; // WeaponRate 1 frame (50 ms)
+
+    for (entity, ship, pos, rot, lvel, mut st, mut batt) in &mut ships {
+        if st.weapon_cd_s > 0.0 {
+            st.weapon_cd_s -= dt;
+        }
+        let held = slot_inputs.pressed(ship.player_slot, input::INPUT_FIRE);
+        st.last_fire_held = held;
+        if !held || st.weapon_cd_s > 0.0 || batt.current < drain {
+            continue;
+        }
+        batt.current -= drain;
+        st.weapon_cd_s = weapon_rate_s;
+
+        // Rolling barrel muzzle offset (shptauem activate_weapon): the
+        // magnitude widens with the slot, the sign alternates each shot.
+        let slot = st.slot;
+        let mag = if slot < 2 { 8.0 } else if slot < 4 { 10.0 } else { 13.0 };
+        let rx = if slot % 2 == 1 { -mag } else { mag };
+        st.slot = (slot + 1) % 6;
+
+        let forward = Vec2::new(-rot.sin, rot.cos);
+        let right = Vec2::new(rot.cos, rot.sin);
+        // Ship-local Vector2(rx, 10).
+        let muzzle = pos.0 + right * rx + forward * 10.0;
+        let shot_vel = lvel.0 + forward * speed; // straight, inherits velocity
+        let init_angle = forward.y.atan2(forward.x) - std::f32::consts::FRAC_PI_2;
+
+        commands.spawn((
+            Projectile { owner: entity, damage, lifetime },
+            // Canon spriteWeapon (shptauem.cpp:114): 64 rotation frames.
+            rot_shot(&assets, "ships/tauem/sprites/shot_a_", 0, 64),
+            Transform::from_translation(muzzle.extend(0.5)),
+            RigidBody::Dynamic,
+            Collider::circle(3.0),
+            Sensor,
+            Mass(0.2),
+            Position(muzzle),
+            Rotation::radians(init_angle),
+            LinearVelocity(shot_vel),
+            AngularVelocity::ZERO,
+            LinearDamping(0.0),
+            AngularDamping(0.0),
+            CollisionEventsEnabled,
+        ));
+    }
+}
+
+/// Tau EMP special — `shptauem.cpp:calculate_fire_special`. A full-
+/// battery discharge: when fired (battery must be FULL and no wave
+/// already running), the battery empties to 0 and an EMP ring starts at
+/// `0.75 × size` and expands at SpecialVelocity until it passes
+/// SpecialRange. Each tick the ring is live, every enemy ship inside the
+/// *current* radius that is actively holding a control gets jammed — its
+/// held buttons frozen for `a × JamTime` seconds, where
+/// `a = 1 − (dist/range)^(1/attenuation)` (closer = longer, min 0.1).
+fn tick_tauem_special(
+    mut commands: Commands,
+    time: Res<Time<Physics>>,
+    slot_inputs: Res<input::SlotInputs>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<ColorMaterial>>,
+    mut ring_mesh: Local<Option<Handle<Mesh>>>,
+    boss: Query<(), With<CapitalCore>>,
+    mut emps: Query<(&Ship, &Position, &mut TauemState, &mut Battery)>,
+    others: Query<(Entity, &Ship, &Position)>,
+) {
+    // EMP jams *enemies*; in boss co-op every fighter is one team, so the
+    // wave has nothing to bite — skip the scan entirely there.
+    let coop = !boss.is_empty();
+    let dt = time.delta_secs();
+    let range = 7.0 * SC2_RANGE_SCALE; // [Special] Range 7
+    let velocity = 50.0 * SC2_VEL_SCALE; // Velocity 50
+    let jam_time = 5.0; // JamTime 5.0 s
+    let attenuation = 1.0; // Attenuation 1
+    // Collect jams to apply after the ship loop (avoids overlapping the
+    // `emps` and `others` borrows; they can share entities).
+    let mut jams: Vec<(Entity, u8, f32)> = Vec::new();
+
+    for (ship, pos, mut st, mut batt) in &mut emps {
+        // Propagate an active wave and jam whatever it sweeps over.
+        if st.wave_radius > 0.1 {
+            st.wave_radius += velocity * dt;
+            if st.wave_radius > range {
+                st.wave_radius = 0.0;
+            } else if !coop {
+                let r = st.wave_radius;
+                for (oe, os, opos) in &others {
+                    if !crate::ship::hostile(os.player_slot, ship.player_slot) {
+                        continue; // self / teammate
+                    }
+                    let d = crate::physics::min_image(opos.0 - pos.0).length();
+                    if d > r {
+                        continue;
+                    }
+                    let held = slot_inputs.held[os.player_slot.min(3)].buttons;
+                    if held == 0 {
+                        continue; // only freezes controls that are active
+                    }
+                    let a = (1.0 - (d / range).powf(1.0 / attenuation)).max(0.1);
+                    jams.push((oe, held, a * jam_time));
+                }
+            }
+        }
+
+        // Fire a fresh discharge: needs a full battery and no live wave.
+        let held = slot_inputs.pressed(ship.player_slot, input::INPUT_SPECIAL);
+        let just = held && !st.last_special_held;
+        st.last_special_held = held;
+        if just && st.wave_radius <= 0.0 && batt.current >= batt.max {
+            batt.current = 0;
+            st.wave_radius = 24.0; // ≈ 0.75 × hull size
+            // Cosmetic shockwave ring (unit annulus scaled each tick).
+            let mesh = ring_mesh
+                .get_or_insert_with(|| meshes.add(Annulus::new(0.86, 1.0)))
+                .clone();
+            let duration = (range - 24.0) / velocity;
+            commands.spawn((
+                EmpWaveVisual { elapsed: 0.0, duration, max_r: range },
+                Mesh2d(mesh),
+                MeshMaterial2d(
+                    materials.add(ColorMaterial::from(Color::srgba(0.4, 0.5, 1.0, 0.7))),
+                ),
+                Transform::from_translation(pos.0.extend(0.42)).with_scale(Vec3::splat(24.0)),
+            ));
+        }
+    }
+
+    for (entity, mask, secs) in jams {
+        // Refresh (don't stack) the jam; latest sweep wins.
+        commands
+            .entity(entity)
+            .try_insert(ControlJam { mask, remaining: secs });
+    }
+}
+
+/// A hull-mounted turret under a touch stick: turn it from `offset` (radians
+/// left of the nose) toward the stick by at most `step`, staying within
+/// `limit` of the nose. `None` without stick steering (use the turn keys).
+pub(crate) fn aim_turret(input: &input::PlayerInput, rot: &Rotation, offset: f32, step: f32, limit: f32) -> Option<f32> {
+    use std::f32::consts::{PI, TAU};
+    if !input.pressed(input::INPUT_ABSOLUTE) {
+        return None;
+    }
+    let aim = input.aim_vec();
+    if aim.length() <= 0.25 {
+        return Some(offset);
+    }
+    let want = Vec2::new(-rot.sin, rot.cos).angle_to(aim).clamp(-limit, limit);
+    let mut err = want - offset;
+    if limit >= PI {
+        err -= TAU * (err / TAU).round();
+    }
+    Some(offset + err.clamp(-step, step))
+}
+
+/// Enforce active `ControlJam`s: clear the jammed button bits from the
+/// victim's gathered input each tick, then age the jam out. Runs right
+/// after `gather_slot_inputs` (same set) so every downstream consumer
+/// reads the masked input.
+fn apply_control_jams(
+    mut commands: Commands,
+    time: Res<Time<Physics>>,
+    mut inputs: ResMut<input::SlotInputs>,
+    mut jammed: Query<(Entity, &Ship, &mut ControlJam)>,
+) {
+    let dt = time.delta_secs();
+    for (entity, ship, mut jam) in &mut jammed {
+        let slot = ship.player_slot.min(3);
+        inputs.held[slot].buttons &= !jam.mask;
+        inputs.just_pressed[slot].buttons &= !jam.mask;
+        jam.remaining -= dt;
+        if jam.remaining <= 0.0 {
+            commands.entity(entity).try_remove::<ControlJam>();
+        }
+    }
+}
+
+/// Grow + fade the Tau EMP shockwave ring, despawning it when spent.
+fn tick_emp_wave_visual(
+    mut commands: Commands,
+    time: Res<Time<Physics>>,
+    mut materials: ResMut<Assets<ColorMaterial>>,
+    mut rings: Query<(Entity, &mut EmpWaveVisual, &mut Transform, &MeshMaterial2d<ColorMaterial>)>,
+) {
+    let dt = time.delta_secs();
+    for (e, mut ring, mut xf, mat) in &mut rings {
+        ring.elapsed += dt;
+        let t = (ring.elapsed / ring.duration).clamp(0.0, 1.0);
+        xf.scale = Vec3::splat(24.0 + (ring.max_r - 24.0) * t);
+        if let Some(m) = materials.get_mut(&mat.0) {
+            let c = m.color.to_srgba();
+            m.color = Color::srgba(c.red, c.green, c.blue, 0.7 * (1.0 - t));
+        }
+        if ring.elapsed >= ring.duration {
+            if let Ok(mut ec) = commands.get_entity(e) {
+                ec.sim_despawn();
+            }
+        }
+    }
+}
+
+/// Tau Leviathan primary — `shptaule.cpp:activate_weapon`. A corrosive
+/// "slime" gas ball, fired forward with a ±Spread random jitter; it flies
+/// range-limited and deals Damage on contact. When it KILLS crew on a
+/// ship (`handle_leviathan_hits`), each point of crew lost drops a homing
+/// food pellet. Also runs the Leviathan's slow passive crew regen.
+fn tick_taule_primary(
+    mut commands: Commands,
+    time: Res<Time<Physics>>,
+    assets: Res<AssetServer>, slot_inputs: Res<input::SlotInputs>,
+    rand: crate::rng::SimRand,
+    mut ships: Query<(
+        Entity,
+        &Ship,
+        &Position,
+        &Rotation,
+        &LinearVelocity,
+        &mut TauleState,
+        &mut Battery,
+        &mut Crew,
+    )>,
+) {
+    use std::f32::consts::FRAC_PI_2;
+    let dt = time.delta_secs();
+    let speed = 60.0 * SC2_VEL_SCALE; // [Weapon] Velocity 60
+    let range = 12.0 * SC2_RANGE_SCALE; // Range 12
+    let lifetime = range / speed;
+    let damage = 2; // Damage 2
+    let spread = 10.0_f32.to_radians(); // Spread 10°
+    let drain = 2; // WeaponDrain 2
+    let weapon_rate_s = 0.05; // WeaponRate 1 frame
+    // Slow passive crew regen ("normal recharge rate is slow"). HealingRate
+    // 260 frames ≈ 13 s/crew in canon; we use a touch faster so it reads.
+    let heal_interval = 8.0;
+
+    for (entity, ship, pos, rot, lvel, mut st, mut batt, mut crew) in &mut ships {
+        let mut rng = rand.keyed(crate::rng::salt("tick_taule_primary"), crate::rng::ship_key(ship.player_slot, pos.0));
+        // Passive regen.
+        st.heal_accum_s += dt;
+        if st.heal_accum_s >= heal_interval {
+            st.heal_accum_s -= heal_interval;
+            crew.current = (crew.current + 1).min(crew.max);
+        }
+
+        if st.weapon_cd_s > 0.0 {
+            st.weapon_cd_s -= dt;
+        }
+        let held = slot_inputs.pressed(ship.player_slot, input::INPUT_FIRE);
+        st.last_fire_held = held;
+        if !held || st.weapon_cd_s > 0.0 || batt.current < drain {
+            continue;
+        }
+        batt.current -= drain;
+        st.weapon_cd_s = weapon_rate_s;
+
+        let base = Vec2::new(-rot.sin, rot.cos);
+        // Random spread around the forward heading.
+        let s = rng.signed_unit() * spread;
+        let (ss, cs) = s.sin_cos();
+        let dir = Vec2::new(base.x * cs - base.y * ss, base.x * ss + base.y * cs);
+        let muzzle = pos.0 + base * 30.0;
+        let shot_vel = lvel.0 + dir * speed;
+        let init_angle = dir.y.atan2(dir.x) - FRAC_PI_2;
+
+        commands.spawn((
+            Projectile { owner: entity, damage, lifetime },
+            SlimeBall { owner: entity },
+            // Canon spriteWeapon (shptaule.cpp:230): AnimatedShot, 10
+            // frames × 70 ms, drawn unrotated.
+            (anim_shot(&assets, "ships/taule/sprites/shot_a_", 0, 10, 0.07, false), ShotUpright),
+            Transform::from_translation(muzzle.extend(0.45)),
+            RigidBody::Dynamic,
+            Collider::circle(6.0),
+            Sensor,
+            Mass(0.4),
+            Position(muzzle),
+            Rotation::radians(init_angle),
+            LinearVelocity(shot_vel),
+            AngularVelocity::ZERO,
+            LinearDamping(0.0),
+            AngularDamping(0.0),
+            CollisionEventsEnabled,
+        ));
+    }
+}
+
+/// Tau Leviathan special — `shptaule.cpp:activate_special`. A homing
+/// missile launched from an alternating side. On hitting a ship it
+/// disables the victim's engine (left/right/thrust) for a short while
+/// (`OverrideControlLeviathan`, applied in `handle_leviathan_hits` via
+/// `ControlJam`). SpecialDrain 4, SpecialRate 12.
+fn tick_taule_special(
+    mut commands: Commands,
+    time: Res<Time<Physics>>,
+    assets: Res<AssetServer>, slot_inputs: Res<input::SlotInputs>,
+    mut ships: Query<(
+        Entity,
+        &Ship,
+        &Position,
+        &Rotation,
+        &LinearVelocity,
+        &mut TauleState,
+        &mut Battery,
+    )>,
+) {
+    use std::f32::consts::FRAC_PI_2;
+    let dt = time.delta_secs();
+    let speed = 80.0 * SC2_VEL_SCALE; // [Special] Velocity 80
+    let range = 45.0 * SC2_RANGE_SCALE; // Range 45
+    let lifetime = range / speed;
+    let damage = 1; // Damage 1
+    let turn_rate = sc2_turning(10.0); // TurnRate 10
+    let drain = 4; // SpecialDrain 4
+    let cooldown = 12.0 / 20.0; // SpecialRate 12
+
+    for (entity, ship, pos, rot, lvel, mut st, mut batt) in &mut ships {
+        if st.special_cd_s > 0.0 {
+            st.special_cd_s -= dt;
+        }
+        let held = slot_inputs.pressed(ship.player_slot, input::INPUT_SPECIAL);
+        let just = held && !st.last_special_held;
+        st.last_special_held = held;
+        if !just || st.special_cd_s > 0.0 || batt.current < drain {
+            continue;
+        }
+        batt.current -= drain;
+        st.special_cd_s = cooldown;
+
+        let forward = Vec2::new(-rot.sin, rot.cos);
+        let right = Vec2::new(rot.cos, rot.sin);
+        let muzzle = pos.0 + right * (22.0 * st.missile_side) + forward * 5.0;
+        st.missile_side = -st.missile_side;
+        let mvel = lvel.0 + forward * speed;
+        let init_angle = forward.y.atan2(forward.x) - FRAC_PI_2;
+
+        commands.spawn((
+            Projectile { owner: entity, damage, lifetime },
+            Homing { target: None, turn_rate },
+            LeviathanMissile,
+            // Canon spriteSpecial (shptaule.cpp:241): 64 rotation frames.
+            rot_shot(&assets, "ships/taule/sprites/shot_c_", 0, 64),
+            Transform::from_translation(muzzle.extend(0.5)),
+            (
+                RigidBody::Dynamic,
+                Collider::circle(6.0),
+                Sensor,
+                Mass(0.5),
+                Position(muzzle),
+                Rotation::radians(init_angle),
+                LinearVelocity(mvel),
+                AngularVelocity::ZERO,
+                LinearDamping(0.0),
+                AngularDamping(0.0),
+                CollisionEventsEnabled,
+            ),
+        ));
+    }
+}
+
+/// Marker for the Leviathan's engine-disable homing missile.
+#[derive(Component, Debug, Clone)]
+pub struct LeviathanMissile;
+
+/// Leviathan on-hit effects, read off the collision stream BEFORE
+/// `handle_projectile_hits` despawns the projectile:
+///   - SlimeBall vs ship → drop `damage` food pellets at the victim.
+///   - LeviathanMissile vs ship → stamp an engine `ControlJam`
+///     (left/right/thrust frozen) on the victim.
+#[allow(clippy::too_many_arguments)]
+fn handle_leviathan_hits(
+    mut commands: Commands,
+    mut reader: MessageReader<CollisionStart>,
+    rand: crate::rng::SimRand,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<ColorMaterial>>,
+    mut food_assets: Local<Option<(Handle<Mesh>, Handle<ColorMaterial>)>>,
+    slimeballs: Query<&SlimeBall>,
+    missiles: Query<(), With<LeviathanMissile>>,
+    projectiles: Query<&Projectile>,
+    ships: Query<&Ship>,
+    positions: Query<&Position>,
+) {
+    let food_life = 15.0; // [Extra] Lifetime 15
+    let food_speed = 7.0 * SC2_VEL_SCALE; // [Extra] Velocity 7
+    for ev in reader.read() {
+        // Identify projectile side vs the other side.
+        let (proj_e, other_e) = if projectiles.get(ev.collider1).is_ok() {
+            (ev.collider1, ev.collider2)
+        } else if projectiles.get(ev.collider2).is_ok() {
+            (ev.collider2, ev.collider1)
+        } else {
+            continue;
+        };
+        // Only care when the other side is a ship.
+        if ships.get(other_e).is_err() {
+            continue;
+        }
+        if let Ok(sb) = slimeballs.get(proj_e) {
+            let n = projectiles.get(proj_e).map(|p| p.damage).unwrap_or(1).max(0);
+            let Ok(vpos) = positions.get(other_e) else { continue };
+            // Keyed on the hit itself, not on event order.
+            let ppos = positions.get(proj_e).map(|p| p.0).unwrap_or_default();
+            let mut rng = rand.keyed(crate::rng::salt("leviathan_food"), crate::rng::pos_key(vpos.0) ^ crate::rng::mix64(crate::rng::pos_key(ppos)));
+            let (mesh, mat) = food_assets
+                .get_or_insert_with(|| {
+                    (
+                        meshes.add(Circle::new(6.0)),
+                        materials.add(ColorMaterial::from(Color::srgb(0.6, 1.0, 0.45))),
+                    )
+                })
+                .clone();
+            for _ in 0..n {
+                let a = rng.f32() * std::f32::consts::TAU;
+                let v = food_speed * (1.0 - 0.9 * rng.f32());
+                let vel = Vec2::new(a.cos(), a.sin()) * v;
+                commands.spawn((
+                    LeviathanFood { owner: sb.owner, lifetime_s: food_life },
+                    Mesh2d(mesh.clone()),
+                    MeshMaterial2d(mat.clone()),
+                    Transform::from_translation(vpos.0.extend(0.2)),
+                    RigidBody::Kinematic,
+                    Collider::circle(6.0),
+                    Sensor,
+                    Position(vpos.0),
+                    Rotation::radians(0.0),
+                    LinearVelocity(vel),
+                ));
+            }
+        } else if missiles.get(proj_e).is_ok() {
+            commands.entity(other_e).try_insert(ControlJam {
+                mask: input::INPUT_LEFT | input::INPUT_RIGHT | input::INPUT_THRUST,
+                remaining: 1.5,
+            });
+        }
+    }
+}
+
+/// Drift, decay, home, and harvest Leviathan food pellets. Each pellet
+/// eases toward its owning Leviathan when within range, decays its
+/// drift, ages out after its lifetime, and on contact tops up the
+/// owner's crew + battery (`Food2Batt`), then despawns.
+fn tick_leviathan_food(
+    mut commands: Commands,
+    time: Res<Time<Physics>>,
+    mut food: Query<(Entity, &mut LeviathanFood, &Position, &mut LinearVelocity)>,
+    owners: Query<&Position, With<Ship>>,
+    mut heal: Query<(&mut Crew, &mut Battery)>,
+) {
+    let dt = time.delta_secs();
+    let pull = 2.0 * SC2_VEL_SCALE; // gentle homing accel toward the owner
+    let pickup_r = 30.0;
+    let home_r = 220.0;
+    let food2batt = 2; // [Ship] Food2Batt 2
+    for (e, mut f, pos, mut vel) in &mut food {
+        f.lifetime_s -= dt;
+        if f.lifetime_s <= 0.0 {
+            if let Ok(mut ec) = commands.get_entity(e) {
+                ec.sim_despawn();
+            }
+            continue;
+        }
+        // Decay drift, then home toward the owner if it still exists.
+        vel.0 *= (1.0 - 0.5 * dt).max(0.0);
+        if let Ok(opos) = owners.get(f.owner) {
+            let to = crate::physics::min_image(opos.0 - pos.0);
+            let d = to.length();
+            if d <= pickup_r {
+                if let Ok((mut crew, mut batt)) = heal.get_mut(f.owner) {
+                    crew.current = (crew.current + 1).min(crew.max);
+                    batt.current = (batt.current + food2batt).min(batt.max);
+                }
+                if let Ok(mut ec) = commands.get_entity(e) {
+                    ec.sim_despawn();
+                }
+                continue;
+            }
+            if d <= home_r && d > 0.1 {
+                vel.0 += (to / d) * pull;
+            }
+        }
+    }
+}
+
+/// Tau Missile Cruiser primary — `shptaumc.cpp:activate_weapon` + the
+/// lock logic in `calculate`. You must hold your nose on a hostile (an
+/// enemy ship, or a boss part in co-op) within LockAngle for LockCount
+/// ticks to acquire a lock; then a held trigger launches a slow homing
+/// torpedo from one of two tubes (each on its own recharge). The torpedo
+/// also deals splash (`handle_torpedo_blast`).
+#[allow(clippy::too_many_arguments)]
+fn tick_taumc_primary(
+    mut commands: Commands,
+    time: Res<Time<Physics>>,
+    assets: Res<AssetServer>, slot_inputs: Res<input::SlotInputs>,
+    mut ships: Query<(
+        Entity,
+        &Ship,
+        &Position,
+        &Rotation,
+        &LinearVelocity,
+        &mut TaumcState,
+    ), Without<crate::ultimate::HyperActive>>,
+    enemies: Query<(&Ship, &Position)>,
+    boss_parts: Query<&Position, With<BossHealth>>,
+) {
+    use std::f32::consts::FRAC_PI_2;
+    let dt = time.delta_secs();
+    let speed = 55.0 * SC2_VEL_SCALE; // [Weapon] Velocity 55
+    let range = 90.0 * SC2_RANGE_SCALE; // Range 90
+    let lifetime = range / speed;
+    let damage = 4; // Damage 4
+    let blast = 8; // BlastDamage 8
+    let blast_range = 200.0; // BlastRange 200 (already world-scaled small)
+    let turn_rate = sc2_turning(5.0); // TurnRate 5
+    let tube_recharge = 70.0 / 20.0; // [Weapon] Rate 70 frames
+    let lock_angle = 20.0_f32.to_radians(); // LockAngle 20°
+    let lock_time = 5.0 / 20.0; // LockCount 4 (+1) ticks
+
+    for (entity, ship, pos, rot, lvel, mut st) in &mut ships {
+        st.tube_cd[0] = (st.tube_cd[0] - dt).max(0.0);
+        st.tube_cd[1] = (st.tube_cd[1] - dt).max(0.0);
+
+        // Nearest hostile: enemy ship (versus) or boss part (co-op).
+        let mut best: Option<(f32, Vec2)> = None;
+        for (es, ep) in &enemies {
+            if !crate::ship::hostile(es.player_slot, ship.player_slot) {
+                continue;
+            }
+            let img = crate::physics::nearest_image(ep.0, pos.0);
+            let d2 = img.distance_squared(pos.0);
+            if best.map_or(true, |(bd, _)| d2 < bd) {
+                best = Some((d2, img));
+            }
+        }
+        for bp in &boss_parts {
+            let img = crate::physics::nearest_image(bp.0, pos.0);
+            let d2 = img.distance_squared(pos.0);
+            if best.map_or(true, |(bd, _)| d2 < bd) {
+                best = Some((d2, img));
+            }
+        }
+
+        // Accumulate / drop the lock.
+        let forward = Vec2::new(-rot.sin, rot.cos);
+        let locked_on = best.is_some_and(|(d2, tgt)| {
+            if d2 > range * range {
+                return false;
+            }
+            let to = (tgt - pos.0).normalize_or_zero();
+            let ang = forward.perp_dot(to).atan2(forward.dot(to)).abs();
+            ang <= lock_angle
+        });
+        if locked_on {
+            st.lock_s += dt;
+        } else {
+            st.lock_s = 0.0;
+        }
+
+        let fire = slot_inputs.pressed(ship.player_slot, input::INPUT_FIRE);
+        let special = slot_inputs.pressed(ship.player_slot, input::INPUT_SPECIAL);
+        st.last_fire_held = fire;
+        // Torpedo only fires from the hull when NOT in turret mode (SPECIAL
+        // held re-routes FIRE to the turret — see tick_taumc_turret).
+        if !fire || special || st.lock_s < lock_time {
+            continue;
+        }
+        // Pick a ready tube (prefer the scheduled one).
+        let tube = if st.tube_cd[st.next_tube] <= 0.0 {
+            st.next_tube
+        } else if st.tube_cd[1 - st.next_tube] <= 0.0 {
+            1 - st.next_tube
+        } else {
+            continue; // both reloading
+        };
+        st.tube_cd[tube] = tube_recharge;
+        st.next_tube = 1 - tube;
+
+        let right = Vec2::new(rot.cos, rot.sin);
+        let muzzle = pos.0 + right * (20.0 * (2.0 * tube as f32 - 1.0)) + forward * 25.0;
+        let mvel = lvel.0 + forward * speed;
+        let init_angle = forward.y.atan2(forward.x) - FRAC_PI_2;
+        commands.spawn((
+            Projectile { owner: entity, damage, lifetime },
+            Homing { target: None, turn_rate },
+            TauMcTorpedo { owner_slot: ship.player_slot, blast, blast_range },
+            // Canon spriteWeapon (shptaumc.cpp:152): 64 rotation frames.
+            rot_shot(&assets, "ships/taumc/sprites/shot_a", 0, 64),
+            Transform::from_translation(muzzle.extend(0.5)),
+            (
+                RigidBody::Dynamic,
+                Collider::circle(8.0),
+                Sensor,
+                Mass(1.2),
+                Position(muzzle),
+                Rotation::radians(init_angle),
+                LinearVelocity(mvel),
+                AngularVelocity::ZERO,
+                LinearDamping(0.0),
+                AngularDamping(0.0),
+                CollisionEventsEnabled,
+            ),
+        ));
+    }
+}
+
+/// Tau Missile Cruiser turret — `shptaumc.cpp:activate_special` +
+/// `calculate_turn_left/right`. Faithful to the original dual-control
+/// scheme (the same one the Orz Nemesis uses): holding SPECIAL puts the
+/// ship in TURRET MODE — left/right swivel the turret instead of the hull,
+/// and FIRE looses a rapid burst of tracking missiles along the turret's
+/// heading, drawn from a small ammo pool that refills over time. Runs
+/// after `apply_player_input` so it can clobber the hull's turn the same
+/// way the Orz turret does.
+#[allow(clippy::too_many_arguments)]
+fn tick_taumc_turret(
+    mut commands: Commands,
+    time: Res<Time<Physics>>,
+    assets: Res<AssetServer>, slot_inputs: Res<input::SlotInputs>,
+    mut ships: Query<(
+        Entity,
+        &Ship,
+        &ShipClass,
+        &Position,
+        &Rotation,
+        &LinearVelocity,
+        &mut AngularVelocity,
+        &mut ConstantTorque,
+        &mut TaumcState,
+        &ShipPhysicsDerived,
+    ), Without<crate::ultimate::HyperActive>>,
+    mut overlays: Query<&mut OverlaySprite>,
+) {
+    use std::f32::consts::{FRAC_PI_2, PI, TAU};
+    let dt = time.delta_secs();
+    let speed = 90.0 * SC2_VEL_SCALE; // [Special] Velocity 90
+    let range = 20.0 * SC2_RANGE_SCALE; // Range 20
+    let lifetime = range / speed;
+    let damage = 3; // Damage 3
+    let turn_rate = sc2_turning(5.0); // TurnRate 5
+    let cone = 30.0_f32.to_radians(); // TrackAngle 30°
+    let ammo_max = 4;
+    let ammo_recharge = 20.0 / 20.0; // [Special] Rate 20 frames → 1 s/ammo
+    let fire_rate = 2.0 / 20.0; // [Ship] SpecialRate 2 frames
+    // [Extra] TurnRate 0.6 — the turret swivels slower than the hull.
+    let turret_omega_scale = 0.6;
+
+    for (entity, ship, class, pos, rot, lvel, mut ang_vel, mut torque, mut st, derived) in &mut ships {
+        if *class != ShipClass::Taumc {
+            continue;
+        }
+        // Ammo always trickles back.
+        st.fire_cd_s = (st.fire_cd_s - dt).max(0.0);
+        if st.ammo < ammo_max {
+            st.ammo_cd_s -= dt;
+            if st.ammo_cd_s <= 0.0 {
+                st.ammo_cd_s = ammo_recharge;
+                st.ammo += 1;
+            }
+        }
+
+        let input = slot_inputs.held[ship.player_slot.min(3)];
+        let special = input.pressed(input::INPUT_SPECIAL);
+        let fire = input.pressed(input::INPUT_FIRE);
+
+        if special {
+            // Turret mode: lock the hull's spin (apply_player_input already
+            // wrote it from the turn keys) and swivel the turret instead.
+            ang_vel.0 = 0.0;
+            torque.0 = 0.0;
+            let step = derived.target_omega * turret_omega_scale * dt;
+            if let Some(to) = aim_turret(&input, rot, st.turret_rad, step, PI) {
+                st.turret_rad = to;
+            } else if input.pressed(input::INPUT_LEFT) {
+                st.turret_rad += step;
+            } else if input.pressed(input::INPUT_RIGHT) {
+                st.turret_rad -= step;
+            }
+            if st.turret_rad > PI {
+                st.turret_rad -= TAU;
+            } else if st.turret_rad < -PI {
+                st.turret_rad += TAU;
+            }
+
+            // SPECIAL + FIRE → burst of tracking missiles along the turret.
+            if fire && st.fire_cd_s <= 0.0 && st.ammo > 0 {
+                st.ammo -= 1;
+                st.fire_cd_s = fire_rate;
+                let forward = Vec2::new(-rot.sin, rot.cos);
+                // Turret heading = hull forward rotated by the turret offset.
+                let (ts, tc) = st.turret_rad.sin_cos();
+                let aim = Vec2::new(forward.x * tc - forward.y * ts, forward.x * ts + forward.y * tc);
+                let right = Vec2::new(aim.y, -aim.x);
+                let init_angle = aim.y.atan2(aim.x) - FRAC_PI_2;
+                for k in 0..2 {
+                    let off = (st.current_barrel as f32 + k as f32 * 2.0 - 1.5) * 6.0;
+                    let muzzle = pos.0 + right * off + aim * 23.0;
+                    let mvel = lvel.0 + aim * speed;
+                    commands.spawn((
+                        Projectile { owner: entity, damage, lifetime },
+                        Homing { target: None, turn_rate },
+                        HomingCone(cone),
+                        // Canon spriteSpecial (shptaumc.cpp:171/174): the
+                        // first 64-frame rotation set (shot_c).
+                        rot_shot(&assets, "ships/taumc/sprites/shot_c", 0, 64),
+                        Transform::from_translation(muzzle.extend(0.48)),
+                        (
+                            RigidBody::Dynamic,
+                            Collider::circle(4.0),
+                            Sensor,
+                            Mass(0.3),
+                            Position(muzzle),
+                            Rotation::radians(init_angle),
+                            LinearVelocity(mvel),
+                            AngularVelocity::ZERO,
+                            LinearDamping(0.0),
+                            AngularDamping(0.0),
+                            CollisionEventsEnabled,
+                        ),
+                    ));
+                }
+                st.current_barrel = (st.current_barrel + 1) % 4;
+            }
+        }
+
+        // Mirror the turret aim onto the overlay art every tick (whether or
+        // not it moved this frame).
+        let turret_rad = st.turret_rad;
+        for mut overlay in &mut overlays {
+            if overlay.parent == entity {
+                overlay.extra_angle = turret_rad;
+            }
+        }
+    }
+}
+
+/// Splash damage for the MC torpedo: when a `TauMcTorpedo` collides with
+/// a ship or boss part, deal its `blast` to every enemy ship within
+/// `blast_range` (shield-aware). Runs before `handle_projectile_hits`
+/// (which applies the direct hit + despawns the torpedo).
+fn handle_torpedo_blast(
+    mut commands: Commands,
+    mut reader: MessageReader<CollisionStart>,
+    assets: Res<AssetServer>,
+    torpedoes: Query<(&TauMcTorpedo, &Position)>,
+    ship_q: Query<(), With<Ship>>,
+    boss_q: Query<(), With<BossHealth>>,
+    targets: Query<(Entity, &Ship, &Position)>,
+    shields: Query<&ShieldActive>,
+    mut crews: Query<&mut Crew>,
+) {
+    let mut detonated: bevy::platform::collections::HashSet<Entity> =
+        bevy::platform::collections::HashSet::default();
+    for ev in reader.read() {
+        let (torp_e, other_e) = if torpedoes.get(ev.collider1).is_ok() {
+            (ev.collider1, ev.collider2)
+        } else if torpedoes.get(ev.collider2).is_ok() {
+            (ev.collider2, ev.collider1)
+        } else {
+            continue;
+        };
+        // Only detonate against a ship or a boss part.
+        if ship_q.get(other_e).is_err() && boss_q.get(other_e).is_err() {
+            continue;
+        }
+        if detonated.contains(&torp_e) {
+            continue;
+        }
+        let Ok((torp, tpos)) = torpedoes.get(torp_e) else { continue };
+        detonated.insert(torp_e);
+        for (te, ts, tp) in &targets {
+            if !crate::ship::hostile(ts.player_slot, torp.owner_slot) {
+                continue;
+            }
+            let d = crate::physics::min_image(tp.0 - tpos.0).length();
+            if d > torp.blast_range {
+                continue;
+            }
+            let factor = shields.get(te).map(|s| s.damage_factor).unwrap_or(1.0);
+            let dmg = ((torp.blast as f32 * factor).round() as i32).max(0);
+            if dmg > 0 {
+                if let Ok(mut crew) = crews.get_mut(te) {
+                    crew.current = (crew.current - dmg).max(0);
+                }
+            }
+        }
+        spawn_asteroid_explosion(&mut commands, &assets, tpos.0, 40.0);
+    }
+}
+
+/// Shared stat block for a T-Storm missile launch.
+#[derive(Clone, Copy)]
+struct StormParams {
+    speed: f32,
+    start: f32,
+    accel: f32,
+    max_v: f32,
+    turn_rate: f32,
+    thrust: f32,
+    booster_speed: f32,
+    spin: f32,
+    fuel_s: f32,
+    kick: f32,
+    kick_max: f32,
+    drain: i32,
+    /// Rotation-frame stem of the canon sprite (`shot_a_` weapon,
+    /// `shot_c_` special; shptaust.cpp:112/130).
+    stem: &'static str,
+}
+
+/// Launch one T-Storm missile from the alternating muzzle + recoil the
+/// ship. Shared by the slow (primary) and fast (special) modes.
+fn fire_storm_missile(
+    commands: &mut Commands,
+    assets: &AssetServer,
+    slot: usize,
+    pos: Vec2,
+    forward: Vec2,
+    right: Vec2,
+    ship_vel: &mut Vec2,
+    barrel: u32,
+    p: StormParams,
+) {
+    use std::f32::consts::FRAC_PI_2;
+    let mag = if barrel < 2 { 9.0 } else { 13.0 };
+    let rx = if barrel % 2 == 1 { -mag } else { mag };
+    let muzzle = pos + right * rx + forward * 10.0;
+    let mvel = forward * (p.speed * p.start) + *ship_vel;
+    let init_angle = forward.y.atan2(forward.x) - FRAC_PI_2;
+    commands.spawn((
+        StormMissile {
+            owner_slot: slot,
+            fuel_s: p.fuel_s,
+            accel: p.accel,
+            max_v: p.max_v,
+            turn_rate: p.turn_rate,
+            thrust: p.thrust,
+            booster_speed: p.booster_speed,
+            spin: p.spin,
+            latched: None,
+            conduction: None,
+            rel: Vec2::ZERO,
+            shove_dir0: Vec2::Y,
+            theta0: 0.0,
+        },
+        rot_shot(assets, p.stem, 0, 64),
+        Transform::from_translation(muzzle.extend(0.48)),
+        RigidBody::Kinematic,
+        Collider::circle(5.0),
+        Sensor,
+        Position(muzzle),
+        Rotation::radians(init_angle),
+        LinearVelocity(mvel),
+        AngularVelocity::ZERO,
+        CollisionEventsEnabled,
+    ));
+    // Recoil kick: shove the ship backward, capped at KickMaxspeed.
+    let mut nv = *ship_vel - forward * p.kick;
+    if nv.length() > p.kick_max {
+        nv = nv.normalize() * p.kick_max;
+    }
+    *ship_vel = nv;
+}
+
+/// Tau T-Storm primary (slow mode) — `shptaust.cpp:activate_weapon`. A
+/// long-range harassing latch-missile; WeaponRate 14 paces it, WeaponDrain
+/// 2 vs a 12 battery.
+fn tick_taust_primary(
+    mut commands: Commands,
+    time: Res<Time<Physics>>,
+    assets: Res<AssetServer>, slot_inputs: Res<input::SlotInputs>,
+    mut ships: Query<(
+        &Ship,
+        &Position,
+        &Rotation,
+        &mut LinearVelocity,
+        &mut TauStormState,
+        &mut Battery,
+    )>,
+) {
+    let dt = time.delta_secs();
+    let p = StormParams {
+        speed: 70.0 * SC2_VEL_SCALE,
+        start: 0.5,
+        accel: 12.0 * SC2_VEL_SCALE,
+        max_v: 70.0 * SC2_VEL_SCALE,
+        turn_rate: sc2_turning(2.0),
+        thrust: 40.0 * SC2_VEL_SCALE,
+        booster_speed: 40.0 * SC2_VEL_SCALE,
+        spin: 8.0_f32.to_radians() * 6.0, // Rotation 8° → strong spin
+        fuel_s: 2.5,                       // Fuel 2500 ms
+        kick: 3.0 * SC2_VEL_SCALE,
+        kick_max: 60.0 * SC2_VEL_SCALE,
+        drain: 2,
+        stem: "ships/taust/sprites/shot_a_",
+    };
+    for (ship, pos, rot, mut vel, mut st, mut batt) in &mut ships {
+        if st.weapon_cd_s > 0.0 {
+            st.weapon_cd_s -= dt;
+        }
+        let held = slot_inputs.pressed(ship.player_slot, input::INPUT_FIRE);
+        if !held || st.weapon_cd_s > 0.0 || batt.current < p.drain {
+            continue;
+        }
+        batt.current -= p.drain;
+        st.weapon_cd_s = 14.0 / 20.0; // WeaponRate 14 frames
+        let forward = Vec2::new(-rot.sin, rot.cos);
+        let right = Vec2::new(rot.cos, rot.sin);
+        let mut sv = vel.0;
+        fire_storm_missile(&mut commands, &assets, ship.player_slot, pos.0, forward, right, &mut sv, st.slot, p);
+        vel.0 = sv;
+        st.slot = (st.slot + 1) % 6;
+    }
+}
+
+/// Tau T-Storm special (fast mode) — `shptaust.cpp:activate_special`. A
+/// fast, hard-shoving latch-missile. SpecialRate 0 (only the SpecialDrain
+/// 2 vs a 12 battery limits the burst).
+fn tick_taust_special(
+    mut commands: Commands,
+    assets: Res<AssetServer>, slot_inputs: Res<input::SlotInputs>,
+    mut ships: Query<(
+        &Ship,
+        &Position,
+        &Rotation,
+        &mut LinearVelocity,
+        &mut TauStormState,
+        &mut Battery,
+    )>,
+) {
+    let p = StormParams {
+        speed: 82.0 * SC2_VEL_SCALE,
+        start: 1.0,
+        accel: 24.0 * SC2_VEL_SCALE,
+        max_v: 82.0 * SC2_VEL_SCALE,
+        turn_rate: sc2_turning(999.0),
+        thrust: 120.0 * SC2_VEL_SCALE,
+        booster_speed: 60.0 * SC2_VEL_SCALE,
+        spin: 1.0_f32.to_radians() * 6.0, // Rotation 1° → mild spin, big shove
+        fuel_s: 1.0,                       // Fuel 1000 ms
+        kick: 6.0 * SC2_VEL_SCALE,
+        kick_max: 80.0 * SC2_VEL_SCALE,
+        drain: 2,
+        stem: "ships/taust/sprites/shot_c_",
+    };
+    for (ship, pos, rot, mut vel, mut st, mut batt) in &mut ships {
+        let held = slot_inputs.pressed(ship.player_slot, input::INPUT_SPECIAL);
+        // SpecialRate 0: fire every tick held until the battery's dry.
+        if !held || batt.current < p.drain {
+            continue;
+        }
+        batt.current -= p.drain;
+        let forward = Vec2::new(-rot.sin, rot.cos);
+        let right = Vec2::new(rot.cos, rot.sin);
+        let mut sv = vel.0;
+        fire_storm_missile(&mut commands, &assets, ship.player_slot, pos.0, forward, right, &mut sv, st.slot, p);
+        vel.0 = sv;
+        st.slot = (st.slot + 1) % 6;
+    }
+}
+
+/// Latch a flying T-Storm missile onto the first enemy ship it touches
+/// (`TauStormMissile::inflict_damage`): record the relative offset, the
+/// shove heading, and the target's rotation so `tick_storm_missiles` can
+/// ride and shove it.
+pub(crate) fn handle_storm_latch(
+    mut missiles: Query<(&mut StormMissile, &Position, &LinearVelocity, &Rotation, &Collider), Without<ColliderDisabled>>,
+    targets: Query<(Entity, &Ship, &Position, &Rotation, &Collider), Without<ColliderDisabled>>,
+) {
+    // Use current hulls, as for Archon pellets. The sensor contact cache
+    // can shift a latch (and its lightning strike) by a tick on rewind.
+    for (mut sm, mpos, mvel, rot, shape) in &mut missiles {
+        if sm.latched.is_some() { continue; }
+        let Some((other_e, _, tpos, trot, _)) = targets.iter()
+            .filter(|(_, ship, pos, r, hull)| hostile(ship.player_slot, sm.owner_slot)
+                && crate::physics::hull_gap(shape, mpos.0, *rot, hull, pos.0, **r) == Some(0.0))
+            .min_by_key(|(_, ship, pos, ..)| (ship.player_slot, crate::rng::ship_key(ship.player_slot, pos.0)))
+        else { continue };
+        let rel = crate::physics::min_image(mpos.0 - tpos.0);
+        let dir = mvel.0.normalize_or_zero();
+        let dir = if dir == Vec2::ZERO { Vec2::Y } else { dir };
+        // Spin sign from which side it struck (rel × heading).
+        let sign = (rel.x * dir.y - rel.y * dir.x).signum();
+        sm.latched = Some(other_e);
+        sm.rel = rel;
+        sm.shove_dir0 = dir;
+        sm.theta0 = trot.as_radians();
+        sm.spin = sm.spin.abs() * if sign == 0.0 { 1.0 } else { sign };
+    }
+}
+
+/// Drive T-Storm missiles. Flying: steer toward the nearest enemy and
+/// accelerate up to cruise, burning fuel. Latched: ride the victim, shove
+/// it along the (rotated) launch heading and spin it, burning fuel; when
+/// the fuel runs out, deal 1 damage and detonate.
+pub(crate) fn tick_storm_missiles(
+    mut commands: Commands,
+    time: Res<Time<Physics>>,
+    assets: Res<AssetServer>,
+    mut missiles: Query<
+        (Entity, &mut StormMissile, &mut Position, &mut LinearVelocity, &mut Rotation),
+        Without<Ship>,
+    >,
+    mut targets: Query<
+        (&Ship, &mut Position, &mut LinearVelocity, &mut Rotation, &mut Crew),
+        With<Ship>,
+    >,
+) {
+    use std::f32::consts::FRAC_PI_2;
+    let dt = time.delta_secs();
+    if dt <= 0.0 {
+        return;
+    }
+    let rot2 = |v: Vec2, a: f32| {
+        let (s, c) = a.sin_cos();
+        Vec2::new(v.x * c - v.y * s, v.x * s + v.y * c)
+    };
+    // Read-only snapshot of candidate targets for flying-missile steering
+    // (taken from the same query we later write through).
+    let mut snapshot: Vec<(usize, Vec2)> =
+        targets.iter().map(|(s, p, _, _, _)| (s.player_slot, p.0)).collect();
+
+    snapshot.sort_by_key(|(slot, p)| (*slot, crate::rng::ship_key(*slot, *p)));
+
+    // Latched missiles push and spin their victim one after another
+    // (each reads what the last one wrote, and speed is capped after
+    // each push), so the processing order changes the result. Query
+    // order differs between peers; sort on the missiles' own state.
+    let mut order: Vec<(Entity, [u32; 5])> = missiles
+        .iter()
+        .map(|(e, sm, p, v, _)| (e, [p.0.x.to_bits(), p.0.y.to_bits(), v.0.x.to_bits(), v.0.y.to_bits(), sm.fuel_s.to_bits()]))
+        .collect();
+    order.sort_by_key(|(_, k)| *k);
+    for (me, _) in order {
+        let Ok((me, mut sm, mut mpos, mut mvel, mut mrot)) = missiles.get_mut(me) else { continue };
+        sm.fuel_s -= dt;
+        if let Some(t) = sm.latched {
+            let Ok((_, mut tpos, mut tvel, mut trot, mut tcrew)) = targets.get_mut(t) else {
+                if let Ok(mut ec) = commands.get_entity(me) {
+                    ec.sim_despawn();
+                }
+                continue;
+            };
+            let dtheta = trot.as_radians() - sm.theta0;
+            // Ride the victim.
+            mpos.0 = tpos.0 + rot2(sm.rel, dtheta);
+            mvel.0 = tvel.0;
+            // Shove it along the (rotated) launch heading, capped.
+            let shove = rot2(sm.shove_dir0, dtheta);
+            let mut nv = tvel.0 + shove * sm.thrust * dt;
+            if nv.length() > sm.booster_speed {
+                nv = nv.normalize() * sm.booster_speed;
+            }
+            tvel.0 = nv;
+            // Spin it.
+            *trot = Rotation::radians(trot.as_radians() + sm.spin * dt);
+            let _ = &mut tpos;
+            if sm.fuel_s <= 0.0 {
+                tcrew.current = (tcrew.current - 1).max(0);
+                spawn_asteroid_explosion(&mut commands, &assets, mpos.0, 22.0);
+                if let Ok(mut ec) = commands.get_entity(me) {
+                    ec.sim_despawn();
+                }
+            }
+            continue;
+        }
+
+        // Flying.
+        if sm.fuel_s <= 0.0 {
+            spawn_asteroid_explosion(&mut commands, &assets, mpos.0, 16.0);
+            if let Ok(mut ec) = commands.get_entity(me) {
+                ec.sim_despawn();
+            }
+            continue;
+        }
+        // Steer toward the nearest enemy.
+        let mut best: Option<(f32, Vec2)> = None;
+        for (slot, p) in &snapshot {
+            if !hostile(*slot, sm.owner_slot) {
+                continue;
+            }
+            let img = crate::physics::nearest_image(*p, mpos.0);
+            let d2 = img.distance_squared(mpos.0);
+            if best.map_or(true, |(bd, _)| d2 < bd) {
+                best = Some((d2, img));
+            }
+        }
+        let speed = mvel.0.length();
+        if speed > 0.0 {
+            if let Some((_, tgt)) = best {
+                let cur = mvel.0 / speed;
+                let to = (tgt - mpos.0).normalize_or_zero();
+                if to != Vec2::ZERO {
+                    let ang = cur.perp_dot(to).atan2(cur.dot(to));
+                    let step = ang.clamp(-sm.turn_rate * dt, sm.turn_rate * dt);
+                    mvel.0 = rot2(cur, step) * speed;
+                }
+            }
+        }
+        // Accelerate up to cruise.
+        let dir = mvel.0.normalize_or_zero();
+        let mut nv = mvel.0 + dir * sm.accel * dt;
+        if nv.length() > sm.max_v {
+            nv = nv.normalize() * sm.max_v;
+        }
+        mvel.0 = nv;
+        // Orient sprite to heading.
+        *mrot = Rotation::radians(mvel.0.y.atan2(mvel.0.x) - FRAC_PI_2);
+    }
+}
+
+// ---------------------------------------------------------------------
+// GeomanNL fan ships (top TW-Light contributor): Neo Drain, Iceci
+// Confusion, Lei Mule. Ported from the reference shp*.cpp + .ini.
+// ---------------------------------------------------------------------
+
+/// Neo Drain primary — `shpneodr.cpp:activate_weapon`. A plain forward
+/// missile (no homing). WeaponRate 4 paces it; WeaponDrain 1, but DOUBLES
+/// while the drain laser is in use (the canon quirk, tracked via
+/// `NeodrState::special_active_s`).
+fn tick_neodr_primary(
+    mut commands: Commands,
+    time: Res<Time<Physics>>,
+    assets: Res<AssetServer>, slot_inputs: Res<input::SlotInputs>,
+    mut ships: Query<(
+        Entity,
+        &Ship,
+        &Position,
+        &Rotation,
+        &LinearVelocity,
+        &mut NeodrState,
+        &mut Battery,
+    )>,
+) {
+    use std::f32::consts::FRAC_PI_2;
+    let dt = time.delta_secs();
+    let speed = 78.0 * SC2_VEL_SCALE;
+    let range = 14.0 * SC2_RANGE_SCALE;
+    let lifetime = range / speed;
+    let damage = 1;
+    for (entity, ship, pos, rot, lvel, mut st, mut batt) in &mut ships {
+        st.weapon_cd_s = (st.weapon_cd_s - dt).max(0.0);
+        st.special_active_s = (st.special_active_s - dt).max(0.0);
+        let drain = if st.special_active_s > 0.0 { 2 } else { 1 };
+        let held = slot_inputs.pressed(ship.player_slot, input::INPUT_FIRE);
+        if !held || st.weapon_cd_s > 0.0 || batt.current < drain {
+            continue;
+        }
+        batt.current -= drain;
+        st.weapon_cd_s = 4.0 / 20.0;
+        let forward = Vec2::new(-rot.sin, rot.cos);
+        let right = Vec2::new(rot.cos, rot.sin);
+        let muzzle = pos.0 + forward * 18.0 + right * 6.0;
+        let mvel = lvel.0 + forward * speed;
+        let init_angle = forward.y.atan2(forward.x) - FRAC_PI_2;
+        commands.spawn((
+            Projectile { owner: entity, damage, lifetime },
+            // Canon spriteWeapon (shpneodr.cpp:64), rotated.
+            shot_sprite(&assets, "ships/neodr/sprites/shot_a01.png"),
+            Transform::from_translation(muzzle.extend(0.5)),
+            RigidBody::Dynamic,
+            Collider::circle(3.0),
+            Sensor,
+            Mass(0.2),
+            Position(muzzle),
+            Rotation::radians(init_angle),
+            LinearVelocity(mvel),
+            AngularVelocity::ZERO,
+            LinearDamping(0.0),
+            AngularDamping(0.0),
+            CollisionEventsEnabled,
+        ));
+    }
+}
+
+/// Neo Drain special — `shpneodr.cpp` `LaserDrain`. A short-range battery
+/// sap, modelled as a rapid stream of `FuelSap` pellets (no crew damage —
+/// they drain the target's battery). Costs no battery itself, but flags
+/// `special_active_s` so the primary's drain doubles. SpecialRate 1.
+fn tick_neodr_special(
+    mut commands: Commands,
+    time: Res<Time<Physics>>,
+    slot_inputs: Res<input::SlotInputs>,
+    mut ships: Query<(
+        Entity,
+        &Ship,
+        &Position,
+        &Rotation,
+        &LinearVelocity,
+        &mut NeodrState,
+    )>,
+) {
+    use std::f32::consts::FRAC_PI_2;
+    let dt = time.delta_secs();
+    let range = 15.0 * SC2_RANGE_SCALE;
+    let speed = 220.0 * SC2_VEL_SCALE; // fast = laser-like
+    let lifetime = range / speed;
+    let sap = 2; // [Special] Damage 2 → battery drained per pellet
+    for (entity, ship, pos, rot, lvel, mut st) in &mut ships {
+        st.special_cd_s = (st.special_cd_s - dt).max(0.0);
+        let held = slot_inputs.pressed(ship.player_slot, input::INPUT_SPECIAL);
+        if !held || st.special_cd_s > 0.0 {
+            continue;
+        }
+        st.special_cd_s = 1.0 / 20.0; // SpecialRate 1 frame
+        st.special_active_s = 0.15; // keep the primary's drain doubled
+        let forward = Vec2::new(-rot.sin, rot.cos);
+        let muzzle = pos.0 + forward * 20.0;
+        let mvel = lvel.0 + forward * speed;
+        let init_angle = forward.y.atan2(forward.x) - FRAC_PI_2;
+        commands.spawn((
+            Projectile { owner: entity, damage: 0, lifetime },
+            FuelSap { amount: sap },
+            Sprite::from_color(Color::srgb(0.4, 1.0, 0.9), Vec2::new(3.0, 14.0)),
+            Transform::from_translation(muzzle.extend(0.5)),
+            RigidBody::Dynamic,
+            Collider::circle(3.0),
+            Sensor,
+            Mass(0.1),
+            Position(muzzle),
+            Rotation::radians(init_angle),
+            LinearVelocity(mvel),
+            AngularVelocity::ZERO,
+            LinearDamping(0.0),
+            AngularDamping(0.0),
+            CollisionEventsEnabled,
+        ));
+    }
+}
+
+/// Iceci Confusion primary — `shpiceco.cpp:activate_weapon`. A lightly-
+/// homing pellet (TurnRate 3). WeaponRate 5, WeaponDrain 6.
+fn tick_iceco_primary(
+    mut commands: Commands,
+    time: Res<Time<Physics>>,
+    assets: Res<AssetServer>, slot_inputs: Res<input::SlotInputs>,
+    mut ships: Query<(
+        Entity,
+        &Ship,
+        &Position,
+        &Rotation,
+        &LinearVelocity,
+        &mut IcecoState,
+        &mut Battery,
+    )>,
+) {
+    use std::f32::consts::FRAC_PI_2;
+    let dt = time.delta_secs();
+    let speed = 70.0 * SC2_VEL_SCALE;
+    let range = 13.0 * SC2_RANGE_SCALE;
+    let lifetime = range / speed;
+    let damage = 2;
+    let turn_rate = sc2_turning(3.0);
+    let drain = 6;
+    for (entity, ship, pos, rot, lvel, mut st, mut batt) in &mut ships {
+        st.weapon_cd_s = (st.weapon_cd_s - dt).max(0.0);
+        let held = slot_inputs.pressed(ship.player_slot, input::INPUT_FIRE);
+        if !held || st.weapon_cd_s > 0.0 || batt.current < drain {
+            continue;
+        }
+        batt.current -= drain;
+        st.weapon_cd_s = 5.0 / 20.0;
+        let forward = Vec2::new(-rot.sin, rot.cos);
+        let muzzle = pos.0 + forward * 16.0;
+        let mvel = lvel.0 + forward * speed;
+        let init_angle = forward.y.atan2(forward.x) - FRAC_PI_2;
+        commands.spawn((
+            Projectile { owner: entity, damage, lifetime },
+            Homing { target: None, turn_rate },
+            // Canon spriteWeapon (shpiceco.cpp:110), rotated.
+            shot_sprite(&assets, "ships/iceco/sprites/shot_a01.png"),
+            Transform::from_translation(muzzle.extend(0.5)),
+            (
+                RigidBody::Dynamic,
+                Collider::circle(4.0),
+                Sensor,
+                Mass(0.3),
+                Position(muzzle),
+                Rotation::radians(init_angle),
+                LinearVelocity(mvel),
+                AngularVelocity::ZERO,
+                LinearDamping(0.0),
+                AngularDamping(0.0),
+                CollisionEventsEnabled,
+            ),
+        ));
+    }
+}
+
+/// Iceci Confusion special — `shpiceco.cpp:activate_special`. Two darts
+/// fired at ±60° from the sides; on a ship hit they scramble the victim's
+/// controls (`handle_iceco_darts`). SpecialRate 20, SpecialDrain 5.
+fn tick_iceco_special(
+    mut commands: Commands,
+    time: Res<Time<Physics>>,
+    assets: Res<AssetServer>, slot_inputs: Res<input::SlotInputs>,
+    mut ships: Query<(
+        Entity,
+        &Ship,
+        &Position,
+        &Rotation,
+        &LinearVelocity,
+        &mut IcecoState,
+        &mut Battery,
+    )>,
+) {
+    use std::f32::consts::FRAC_PI_2;
+    let dt = time.delta_secs();
+    let speed = 90.0 * SC2_VEL_SCALE;
+    let range = 16.0 * SC2_RANGE_SCALE;
+    let lifetime = range / speed;
+    let turn_rate = sc2_turning(1.0);
+    let drain = 5;
+    let da = 60.0_f32.to_radians();
+    for (entity, ship, pos, rot, lvel, mut st, mut batt) in &mut ships {
+        st.special_cd_s = (st.special_cd_s - dt).max(0.0);
+        let held = slot_inputs.pressed(ship.player_slot, input::INPUT_SPECIAL);
+        let just = held && !st.last_special_held;
+        st.last_special_held = held;
+        if !just || st.special_cd_s > 0.0 || batt.current < drain {
+            continue;
+        }
+        batt.current -= drain;
+        st.special_cd_s = 20.0 / 20.0;
+        let forward = Vec2::new(-rot.sin, rot.cos);
+        let muzzle = pos.0 + forward * 16.0;
+        for sgn in [1.0_f32, -1.0] {
+            let a = sgn * da;
+            let (s, c) = a.sin_cos();
+            let dir = Vec2::new(forward.x * c - forward.y * s, forward.x * s + forward.y * c);
+            let mvel = lvel.0 + dir * speed;
+            let init_angle = dir.y.atan2(dir.x) - FRAC_PI_2;
+            commands.spawn((
+                Projectile { owner: entity, damage: 0, lifetime },
+                Homing { target: None, turn_rate },
+                ConfusionDart,
+                // Canon spriteSpecial (shpiceco.cpp:130), rotated.
+                shot_sprite(&assets, "ships/iceco/sprites/shot_s01.png"),
+                Transform::from_translation(muzzle.extend(0.5)),
+                (
+                    RigidBody::Dynamic,
+                    Collider::circle(4.0),
+                    Sensor,
+                    Mass(0.2),
+                    Position(muzzle),
+                    Rotation::radians(init_angle),
+                    LinearVelocity(mvel),
+                    AngularVelocity::ZERO,
+                    LinearDamping(0.0),
+                    AngularDamping(0.0),
+                    CollisionEventsEnabled,
+                ),
+            ));
+        }
+    }
+}
+
+/// On a ConfusionDart→ship hit, stamp a `ControlScramble` with a fresh
+/// random permutation of the five control keys (`OverrideControlIceci`).
+/// Runs before `handle_projectile_hits` (which despawns the dart).
+fn handle_iceco_darts(
+    mut commands: Commands,
+    mut reader: MessageReader<CollisionStart>,
+    rand: crate::rng::SimRand,
+    positions: Query<&Position>,
+    darts: Query<(), With<ConfusionDart>>,
+    projectiles: Query<(), With<Projectile>>,
+    ships: Query<(), With<Ship>>,
+) {
+    let confusion_life = 5.0; // [Confusion] LifeTime 5.0
+    for ev in reader.read() {
+        let (dart_e, other_e) = if darts.get(ev.collider1).is_ok() {
+            (ev.collider1, ev.collider2)
+        } else if darts.get(ev.collider2).is_ok() {
+            (ev.collider2, ev.collider1)
+        } else {
+            continue;
+        };
+        let _ = dart_e;
+        if ships.get(other_e).is_err() || projectiles.get(other_e).is_ok() {
+            continue;
+        }
+        // Keyed on the hit itself, not on event order.
+        let dpos = positions.get(dart_e).map(|p| p.0).unwrap_or_default();
+        let opos = positions.get(other_e).map(|p| p.0).unwrap_or_default();
+        let mut rng = rand.keyed(crate::rng::salt("iceco_dart"), crate::rng::pos_key(dpos) ^ crate::rng::mix64(crate::rng::pos_key(opos)));
+        // Fisher-Yates permutation of [0,1,2,3,4] (matches the original).
+        let mut avail = [0u8, 1, 2, 3, 4];
+        let mut order = [0u8; 5];
+        for i in 0..5 {
+            let k = rng.usize_range(0..(5 - i));
+            order[i] = avail[k];
+            avail[k] = avail[5 - i - 1];
+        }
+        commands
+            .entity(other_e)
+            .try_insert(ControlScramble { order, remaining: confusion_life });
+    }
+}
+
+/// Enforce control scrambles: remap the victim's five control bits through
+/// its permutation each tick, then age it out. Same slot as the EMP jam —
+/// after the input gather, before `apply_player_input`.
+fn apply_control_scrambles(
+    mut commands: Commands,
+    time: Res<Time<Physics>>,
+    mut inputs: ResMut<input::SlotInputs>,
+    mut scrambled: Query<(Entity, &Ship, &mut ControlScramble)>,
+) {
+    let dt = time.delta_secs();
+    for (entity, ship, mut sc) in &mut scrambled {
+        let slot = ship.player_slot.min(3);
+        let remap = |b: u8| -> u8 {
+            let mut nb = b & !0x1F; // keep non-control bits (ultimate, etc.)
+            for i in 0..5usize {
+                if b & (1 << i) != 0 {
+                    nb |= 1 << sc.order[i];
+                }
+            }
+            nb
+        };
+        inputs.held[slot].buttons = remap(inputs.held[slot].buttons);
+        inputs.just_pressed[slot].buttons = remap(inputs.just_pressed[slot].buttons);
+        sc.remaining -= dt;
+        if sc.remaining <= 0.0 {
+            commands.entity(entity).try_remove::<ControlScramble>();
+        }
+    }
+}
+
+/// Lei Mule primary — `shpleimu.cpp:engage_forward`. Twin forward shots
+/// angled slightly out; both block incoming weapons. WeaponRate 6,
+/// WeaponDrain 4, Damage 6.
+fn tick_leimu_primary(
+    mut commands: Commands,
+    time: Res<Time<Physics>>,
+    assets: Res<AssetServer>, slot_inputs: Res<input::SlotInputs>,
+    mut ships: Query<(
+        Entity,
+        &Ship,
+        &Position,
+        &Rotation,
+        &LinearVelocity,
+        &mut LeimuState,
+        &mut Battery,
+    )>,
+) {
+    let dt = time.delta_secs();
+    let speed = 70.0 * SC2_VEL_SCALE;
+    let range = 10.0 * SC2_RANGE_SCALE;
+    let lifetime = range / speed;
+    let damage = 6;
+    let drain = 4;
+    let spread = (0.025 * std::f32::consts::PI) as f32;
+    for (entity, ship, pos, rot, lvel, mut st, mut batt) in &mut ships {
+        st.weapon_cd_s = (st.weapon_cd_s - dt).max(0.0);
+        let held = slot_inputs.pressed(ship.player_slot, input::INPUT_FIRE);
+        if !held || st.weapon_cd_s > 0.0 || batt.current < drain {
+            continue;
+        }
+        batt.current -= drain;
+        st.weapon_cd_s = 6.0 / 20.0;
+        let forward = Vec2::new(-rot.sin, rot.cos);
+        let right = Vec2::new(rot.cos, rot.sin);
+        for sgn in [-1.0_f32, 1.0] {
+            spawn_leimu_shot(
+                &mut commands, entity, pos.0 + right * (sgn * 14.0) + forward * 12.0,
+                forward, sgn * spread, lvel.0, speed, damage, lifetime,
+                // Canon spriteWeapon (shpleimu.cpp:81), unrotated.
+                assets.load("ships/leimu/sprites/shot_a01.png"),
+            );
+        }
+    }
+}
+
+/// Lei Mule special — `shpleimu.cpp:engage_backward`. A quad BACKWARD
+/// volley of weapon-blocking "REAL" shots (low damage). SpecialRate 4,
+/// SpecialDrain 2, Damage 1.
+fn tick_leimu_special(
+    mut commands: Commands,
+    time: Res<Time<Physics>>,
+    assets: Res<AssetServer>, slot_inputs: Res<input::SlotInputs>,
+    mut ships: Query<(
+        Entity,
+        &Ship,
+        &Position,
+        &Rotation,
+        &LinearVelocity,
+        &mut LeimuState,
+        &mut Battery,
+    )>,
+) {
+    let dt = time.delta_secs();
+    let speed = 80.0 * SC2_VEL_SCALE;
+    let range = 15.0 * SC2_RANGE_SCALE;
+    let lifetime = range / speed;
+    let damage = 1;
+    let drain = 2;
+    let spread = (0.025 * std::f32::consts::PI) as f32;
+    for (entity, ship, pos, rot, lvel, mut st, mut batt) in &mut ships {
+        st.special_cd_s = (st.special_cd_s - dt).max(0.0);
+        let held = slot_inputs.pressed(ship.player_slot, input::INPUT_SPECIAL);
+        if !held || st.special_cd_s > 0.0 || batt.current < drain {
+            continue;
+        }
+        batt.current -= drain;
+        st.special_cd_s = 4.0 / 20.0;
+        let forward = Vec2::new(-rot.sin, rot.cos);
+        let back = -forward;
+        let right = Vec2::new(rot.cos, rot.sin);
+        // Four backward shots from a spread of side offsets.
+        for i in [-2.0_f32, -1.0, 1.0, 2.0] {
+            spawn_leimu_shot(
+                &mut commands, entity, pos.0 + right * (i * 12.0) - forward * 12.0,
+                back, -i * 0.5 * spread, lvel.0, speed, damage, lifetime,
+                // Canon spriteSpecial (shpleimu.cpp:120), unrotated.
+                assets.load("ships/leimu/sprites/shot_s01.png"),
+            );
+        }
+    }
+}
+
+/// Spawn one Lei Mule weapon-blocking shot in direction `base` rotated by
+/// `offset`.
+#[allow(clippy::too_many_arguments)]
+fn spawn_leimu_shot(
+    commands: &mut Commands,
+    owner: Entity,
+    muzzle: Vec2,
+    base: Vec2,
+    offset: f32,
+    ship_vel: Vec2,
+    speed: f32,
+    damage: i32,
+    lifetime: f32,
+    image: Handle<Image>,
+) {
+    use std::f32::consts::FRAC_PI_2;
+    let (s, c) = offset.sin_cos();
+    let dir = Vec2::new(base.x * c - base.y * s, base.x * s + base.y * c);
+    let vel = ship_vel + dir * speed;
+    let init_angle = dir.y.atan2(dir.x) - FRAC_PI_2;
+    commands.spawn((
+        Projectile { owner, damage, lifetime },
+        BlockingShot,
+        (Sprite { image, ..default() }, ShotUpright),
+        Transform::from_translation(muzzle.extend(0.5)),
+        RigidBody::Dynamic,
+        Collider::circle(4.0),
+        Sensor,
+        Mass(0.3),
+        Position(muzzle),
+        Rotation::radians(init_angle),
+        LinearVelocity(vel),
+        AngularVelocity::ZERO,
+        LinearDamping(0.0),
+        AngularDamping(0.0),
+        CollisionEventsEnabled,
+    ));
+}
+
+/// Lei Mule's shots shoot down incoming fire: when a `BlockingShot` meets
+/// an enemy projectile, both pop. Runs before `handle_projectile_hits`.
+fn handle_blocking_shots(
+    mut commands: Commands,
+    mut reader: MessageReader<CollisionStart>,
+    blocking: Query<(), With<BlockingShot>>,
+    projectiles: Query<&Projectile>,
+    ships: Query<&Ship>,
+) {
+    let mut gone: bevy::platform::collections::HashSet<Entity> =
+        bevy::platform::collections::HashSet::default();
+    for ev in reader.read() {
+        let (block_e, other_e) = if blocking.get(ev.collider1).is_ok() {
+            (ev.collider1, ev.collider2)
+        } else if blocking.get(ev.collider2).is_ok() {
+            (ev.collider2, ev.collider1)
+        } else {
+            continue;
+        };
+        // The other side must be an ENEMY projectile (and not itself a
+        // blocking shot we'd want to pass).
+        let (Ok(blk), Ok(other)) = (projectiles.get(block_e), projectiles.get(other_e)) else {
+            continue;
+        };
+        let blk_slot = ships.get(blk.owner).map(|s| s.player_slot);
+        let other_slot = ships.get(other.owner).map(|s| s.player_slot);
+        if blk_slot == other_slot || matches!((blk_slot, other_slot), (Ok(a), Ok(b)) if !hostile(a, b)) {
+            continue; // friendly / same firer
+        }
+        for e in [block_e, other_e] {
+            if gone.insert(e) {
+                if let Ok(mut ec) = commands.get_entity(e) {
+                    ec.sim_despawn();
+                }
+            }
+        }
+    }
+}
+
+/// Uxjoz primary — `shpuxjba.cpp:activate_weapon`. A rapid mass-driver
+/// particle (WeaponRate 1) that builds a damaging cloud. Damage 1.
+fn tick_uxjba_primary(
+    mut commands: Commands,
+    time: Res<Time<Physics>>,
+    assets: Res<AssetServer>, slot_inputs: Res<input::SlotInputs>,
+    mut ships: Query<(Entity, &Ship, &Position, &Rotation, &LinearVelocity, &mut UxjbaState, &mut Battery)>,
+) {
+    use std::f32::consts::FRAC_PI_2;
+    let dt = time.delta_secs();
+    let speed = 90.0 * SC2_VEL_SCALE;
+    let range = 30.0 * SC2_RANGE_SCALE;
+    let lifetime = range / speed;
+    for (entity, ship, pos, rot, lvel, mut st, mut batt) in &mut ships {
+        st.weapon_cd_s = (st.weapon_cd_s - dt).max(0.0);
+        if !slot_inputs.pressed(ship.player_slot, input::INPUT_FIRE) || st.weapon_cd_s > 0.0 || batt.current < 1 {
+            continue;
+        }
+        batt.current -= 1;
+        st.weapon_cd_s = 1.0 / 20.0;
+        let forward = Vec2::new(-rot.sin, rot.cos);
+        let muzzle = pos.0 + forward * 34.0;
+        let init_angle = forward.y.atan2(forward.x) - FRAC_PI_2;
+        commands.spawn((
+            Projectile { owner: entity, damage: 1, lifetime },
+            // Canon spriteWeapon (shpuxjba.cpp:57), unrotated.
+            (shot_sprite(&assets, "ships/uxjba/sprites/shot_a01.png"), ShotUpright),
+            Transform::from_translation(muzzle.extend(0.5)),
+            RigidBody::Dynamic, Collider::circle(3.0), Sensor, Mass(0.2),
+            Position(muzzle), Rotation::radians(init_angle),
+            LinearVelocity(lvel.0 + forward * speed),
+            AngularVelocity::ZERO, LinearDamping(0.0), AngularDamping(0.0), CollisionEventsEnabled,
+        ));
+    }
+}
+
+/// Uxjoz special — two slow heavy homing missiles from the flanks
+/// (Damage 6). SpecialRate 40, SpecialDrain 20.
+fn tick_uxjba_special(
+    mut commands: Commands,
+    time: Res<Time<Physics>>,
+    assets: Res<AssetServer>, slot_inputs: Res<input::SlotInputs>,
+    mut ships: Query<(Entity, &Ship, &Position, &Rotation, &LinearVelocity, &mut UxjbaState, &mut Battery)>,
+) {
+    use std::f32::consts::FRAC_PI_2;
+    let dt = time.delta_secs();
+    let speed = 60.0 * SC2_VEL_SCALE;
+    let range = 15.0 * SC2_RANGE_SCALE;
+    let lifetime = range / speed;
+    let turn_rate = sc2_turning(1.0);
+    for (entity, ship, pos, rot, lvel, mut st, mut batt) in &mut ships {
+        st.special_cd_s = (st.special_cd_s - dt).max(0.0);
+        if !slot_inputs.pressed(ship.player_slot, input::INPUT_SPECIAL) || st.special_cd_s > 0.0 || batt.current < 20 {
+            continue;
+        }
+        batt.current -= 20;
+        st.special_cd_s = 40.0 / 20.0;
+        let forward = Vec2::new(-rot.sin, rot.cos);
+        let right = Vec2::new(rot.cos, rot.sin);
+        let init_angle = forward.y.atan2(forward.x) - FRAC_PI_2;
+        for sgn in [-1.0_f32, 1.0] {
+            let muzzle = pos.0 + right * (sgn * 50.0);
+            commands.spawn((
+                Projectile { owner: entity, damage: 6, lifetime },
+                Homing { target: None, turn_rate },
+                // Canon spriteSpecial (shpuxjba.cpp:90), rotated.
+                shot_sprite(&assets, "ships/uxjba/sprites/shot_s01.png"),
+                Transform::from_translation(muzzle.extend(0.5)),
+                (
+                    RigidBody::Dynamic, Collider::circle(6.0), Sensor, Mass(0.6),
+                    Position(muzzle), Rotation::radians(init_angle),
+                    LinearVelocity(lvel.0 + forward * speed),
+                    AngularVelocity::ZERO, LinearDamping(0.0), AngularDamping(0.0), CollisionEventsEnabled,
+                ),
+            ));
+        }
+    }
+}
+
+/// Viogen primary — two long-range homing missiles from the sides
+/// (Damage 1). WeaponRate 10, WeaponDrain 5.
+fn tick_vioge_primary(
+    mut commands: Commands,
+    time: Res<Time<Physics>>,
+    assets: Res<AssetServer>, slot_inputs: Res<input::SlotInputs>,
+    mut ships: Query<(Entity, &Ship, &Position, &Rotation, &LinearVelocity, &mut ViogeState, &mut Battery)>,
+) {
+    use std::f32::consts::FRAC_PI_2;
+    let dt = time.delta_secs();
+    let speed = 70.0 * SC2_VEL_SCALE;
+    let range = 50.0 * SC2_RANGE_SCALE;
+    let lifetime = range / speed;
+    let turn_rate = sc2_turning(3.0);
+    for (entity, ship, pos, rot, lvel, mut st, mut batt) in &mut ships {
+        st.weapon_cd_s = (st.weapon_cd_s - dt).max(0.0);
+        if !slot_inputs.pressed(ship.player_slot, input::INPUT_FIRE) || st.weapon_cd_s > 0.0 || batt.current < 5 {
+            continue;
+        }
+        batt.current -= 5;
+        st.weapon_cd_s = 10.0 / 20.0;
+        let forward = Vec2::new(-rot.sin, rot.cos);
+        let right = Vec2::new(rot.cos, rot.sin);
+        let init_angle = forward.y.atan2(forward.x) - FRAC_PI_2;
+        for sgn in [-1.0_f32, 1.0] {
+            let muzzle = pos.0 + right * (sgn * 20.0) + forward * 16.0;
+            commands.spawn((
+                Projectile { owner: entity, damage: 1, lifetime },
+                Homing { target: None, turn_rate },
+                // Canon spriteWeapon (shpvioge.cpp:82), rotated.
+                shot_sprite(&assets, "ships/vioge/sprites/shot_a01.png"),
+                Transform::from_translation(muzzle.extend(0.5)),
+                (
+                    RigidBody::Dynamic, Collider::circle(5.0), Sensor, Mass(0.4),
+                    Position(muzzle), Rotation::radians(init_angle),
+                    LinearVelocity(lvel.0 + forward * speed),
+                    AngularVelocity::ZERO, LinearDamping(0.0), AngularDamping(0.0), CollisionEventsEnabled,
+                ),
+            ));
+        }
+    }
+}
+
+/// Viogen special — a slow plasma cloud that eats incoming weapons (it
+/// carries `BlockingShot`, so `handle_blocking_shots` pops enemy fire it
+/// touches) and deals contact damage. SpecialRate 5, SpecialDrain 10.
+fn tick_vioge_special(
+    mut commands: Commands,
+    time: Res<Time<Physics>>,
+    assets: Res<AssetServer>, slot_inputs: Res<input::SlotInputs>,
+    mut ships: Query<(Entity, &Ship, &Position, &Rotation, &LinearVelocity, &mut ViogeState, &mut Battery)>,
+) {
+    use std::f32::consts::FRAC_PI_2;
+    let dt = time.delta_secs();
+    let speed = 50.0 * SC2_VEL_SCALE;
+    let range = 45.0 * SC2_RANGE_SCALE; // Range 15 × (armour 2 + 1)
+    let lifetime = range / speed;
+    for (entity, ship, pos, rot, lvel, mut st, mut batt) in &mut ships {
+        st.special_cd_s = (st.special_cd_s - dt).max(0.0);
+        if !slot_inputs.pressed(ship.player_slot, input::INPUT_SPECIAL) || st.special_cd_s > 0.0 || batt.current < 10 {
+            continue;
+        }
+        batt.current -= 10;
+        st.special_cd_s = 5.0 / 20.0;
+        let forward = Vec2::new(-rot.sin, rot.cos);
+        let muzzle = pos.0 + forward * 28.0;
+        let init_angle = forward.y.atan2(forward.x) - FRAC_PI_2;
+        commands.spawn((
+            Projectile { owner: entity, damage: 2, lifetime },
+            BlockingShot,
+            // Canon spriteSpecial (shpvioge.cpp:123): ViogenPlasma shows
+            // frame armour-1 (armour 2 at launch), unrotated.
+            (shot_sprite(&assets, "ships/vioge/sprites/shot_b02.png"), ShotUpright),
+            Transform::from_translation(muzzle.extend(0.45)),
+            RigidBody::Dynamic, Collider::circle(12.0), Sensor, Mass(0.3),
+            Position(muzzle), Rotation::radians(init_angle),
+            LinearVelocity(lvel.0 + forward * speed),
+            AngularVelocity::ZERO, LinearDamping(0.0), AngularDamping(0.0), CollisionEventsEnabled,
+        ));
+    }
+}
+
+/// Hellenian primary — a heavy long-range gun (Damage 10) that halves the
+/// ship's velocity on each shot (canon recoil-slow). WeaponRate 10,
+/// WeaponDrain 15.
+fn tick_hubde_primary(
+    mut commands: Commands,
+    time: Res<Time<Physics>>,
+    assets: Res<AssetServer>, slot_inputs: Res<input::SlotInputs>,
+    mut ships: Query<(Entity, &Ship, &Position, &Rotation, &mut LinearVelocity, &mut HubdeState, &mut Battery)>,
+) {
+    use std::f32::consts::FRAC_PI_2;
+    let dt = time.delta_secs();
+    let speed = 80.0 * SC2_VEL_SCALE;
+    let range = 30.0 * SC2_RANGE_SCALE;
+    let lifetime = range / speed;
+    for (entity, ship, pos, rot, mut lvel, mut st, mut batt) in &mut ships {
+        st.weapon_cd_s = (st.weapon_cd_s - dt).max(0.0);
+        if !slot_inputs.pressed(ship.player_slot, input::INPUT_FIRE) || st.weapon_cd_s > 0.0 || batt.current < 15 {
+            continue;
+        }
+        batt.current -= 15;
+        st.weapon_cd_s = 10.0 / 20.0;
+        let forward = Vec2::new(-rot.sin, rot.cos);
+        let muzzle = pos.0 + forward * 28.0;
+        let init_angle = forward.y.atan2(forward.x) - FRAC_PI_2;
+        let shot_vel = lvel.0 + forward * speed;
+        lvel.0 *= 0.5; // firing slows you a lot
+        commands.spawn((
+            Projectile { owner: entity, damage: 10, lifetime },
+            // Canon spriteWeapon (shphubde.cpp:93), rotated.
+            shot_sprite(&assets, "ships/hubde/sprites/shot_a01.png"),
+            Transform::from_translation(muzzle.extend(0.5)),
+            RigidBody::Dynamic, Collider::circle(5.0), Sensor, Mass(0.5),
+            Position(muzzle), Rotation::radians(init_angle),
+            LinearVelocity(shot_vel),
+            AngularVelocity::ZERO, LinearDamping(0.0), AngularDamping(0.0), CollisionEventsEnabled,
+        ));
+    }
+}
+
+/// Hellenian special — mortar fire: five short-lived blast mines in a ring
+/// around the hull (Damage 1), forming a protective shell. SpecialRate 1.5,
+/// SpecialDrain 2.
+fn tick_hubde_special(
+    mut commands: Commands,
+    time: Res<Time<Physics>>,
+    assets: Res<AssetServer>, slot_inputs: Res<input::SlotInputs>,
+    rand: crate::rng::SimRand,
+    mut ships: Query<(Entity, &Ship, &Position, &mut HubdeState, &mut Battery)>,
+) {
+    use std::f32::consts::TAU;
+    let dt = time.delta_secs();
+    let r1 = 3.0 * SC2_RANGE_SCALE;
+    let r2 = 10.0 * SC2_RANGE_SCALE;
+    for (entity, ship, pos, mut st, mut batt) in &mut ships {
+        let mut rng = rand.keyed(crate::rng::salt("tick_hubde_special"), crate::rng::ship_key(ship.player_slot, pos.0));
+        st.special_cd_s = (st.special_cd_s - dt).max(0.0);
+        if !slot_inputs.pressed(ship.player_slot, input::INPUT_SPECIAL) || st.special_cd_s > 0.0 || batt.current < 2 {
+            continue;
+        }
+        batt.current -= 2;
+        st.special_cd_s = 1.5 / 20.0;
+        let a0 = (rng.f32() - 0.5) * 0.1 * std::f32::consts::PI;
+        for i in 0..5 {
+            let a = a0 + i as f32 * TAU / 5.0;
+            let radius = r1 + rng.f32() * (r2 - r1);
+            let p = pos.0 + Vec2::new(a.cos(), a.sin()) * radius;
+            // A stationary, brief blast that damages any enemy overlapping it.
+            commands.spawn((
+                Projectile { owner: entity, damage: 1, lifetime: 0.4 },
+                // Canon MortarFire (shphubde.cpp:125/210): the
+                // spriteSpecialExplosion frames spread over its lifetime.
+                anim_shot(&assets, "ships/hubde/sprites/shot_t", 1, 3, 0.4 / 3.0, true),
+                ShotUpright,
+                Transform::from_translation(p.extend(0.4)),
+                RigidBody::Dynamic, Collider::circle(9.0), Sensor, Mass(0.1),
+                Position(p), Rotation::radians(0.0),
+                LinearVelocity::ZERO,
+                AngularVelocity::ZERO, LinearDamping(0.0), AngularDamping(0.0), CollisionEventsEnabled,
+            ));
+        }
+    }
+}
+
+/// Spawn one plain (unguided) bolt in direction `base` rotated by `off`.
+/// `image` is the canon shot art (drawn at native size and rotated with
+/// the shot); `None` keeps the plain `color` × `size` rectangle. `size`
+/// always sets the collider.
+#[allow(clippy::too_many_arguments)]
+fn spawn_bolt(
+    commands: &mut Commands, owner: Entity, muzzle: Vec2, base: Vec2, off: f32,
+    ship_vel: Vec2, speed: f32, damage: i32, lifetime: f32, size: Vec2, color: Color,
+    image: Option<Handle<Image>>,
+) -> Entity {
+    use std::f32::consts::FRAC_PI_2;
+    let (s, c) = off.sin_cos();
+    let dir = Vec2::new(base.x * c - base.y * s, base.x * s + base.y * c);
+    let init_angle = dir.y.atan2(dir.x) - FRAC_PI_2;
+    commands.spawn((
+        Projectile { owner, damage, lifetime },
+        match image {
+            Some(image) => Sprite { image, ..default() },
+            None => Sprite::from_color(color, size),
+        },
+        Transform::from_translation(muzzle.extend(0.5)),
+        RigidBody::Dynamic, Collider::circle(size.x.max(3.0) * 0.5), Sensor, Mass(0.3),
+        Position(muzzle), Rotation::radians(init_angle),
+        LinearVelocity(ship_vel + dir * speed),
+        AngularVelocity::ZERO, LinearDamping(0.0), AngularDamping(0.0), CollisionEventsEnabled,
+    )).id()
+}
+
+/// Nechanzi primary — twin forward missiles (Damage 2). WeaponRate 8.
+fn tick_neccr_primary(
+    mut commands: Commands, time: Res<Time<Physics>>, assets: Res<AssetServer>, slot_inputs: Res<input::SlotInputs>,
+    mut ships: Query<(Entity, &Ship, &Position, &Rotation, &LinearVelocity, &mut NeccrState, &mut Battery)>,
+) {
+    let dt = time.delta_secs();
+    let speed = 90.0 * SC2_VEL_SCALE; let range = 20.0 * SC2_RANGE_SCALE; let life = range / speed;
+    for (e, ship, pos, rot, lvel, mut st, mut batt) in &mut ships {
+        st.weapon_cd_s = (st.weapon_cd_s - dt).max(0.0);
+        if !slot_inputs.pressed(ship.player_slot, input::INPUT_FIRE) || st.weapon_cd_s > 0.0 || batt.current < 4 { continue; }
+        batt.current -= 4; st.weapon_cd_s = 8.0 / 20.0;
+        let fwd = Vec2::new(-rot.sin, rot.cos); let right = Vec2::new(rot.cos, rot.sin);
+        for sgn in [-1.0_f32, 1.0] {
+            spawn_bolt(&mut commands, e, pos.0 + right * (sgn * 16.0) + fwd * 12.0, fwd, 0.0, lvel.0, speed, 2, life, Vec2::new(5.0, 13.0), Color::srgb(0.7, 1.0, 0.8), Some(assets.load("ships/neccr/sprites/shot_a01.png")));
+        }
+    }
+}
+
+/// Nechanzi special — a phalanx of four unguided missiles in a forward
+/// spread. SpecialRate 10, SpecialDrain 10.
+fn tick_neccr_special(
+    mut commands: Commands, time: Res<Time<Physics>>, assets: Res<AssetServer>, slot_inputs: Res<input::SlotInputs>,
+    mut ships: Query<(Entity, &Ship, &Position, &Rotation, &LinearVelocity, &mut NeccrState, &mut Battery)>,
+) {
+    let dt = time.delta_secs();
+    let speed = 110.0 * SC2_VEL_SCALE; let life = (24.0 * SC2_RANGE_SCALE) / speed;
+    for (e, ship, pos, rot, lvel, mut st, mut batt) in &mut ships {
+        st.special_cd_s = (st.special_cd_s - dt).max(0.0);
+        let held = slot_inputs.pressed(ship.player_slot, input::INPUT_SPECIAL);
+        let just = held && !st.last_special_held; st.last_special_held = held;
+        if !just || st.special_cd_s > 0.0 || batt.current < 10 { continue; }
+        batt.current -= 10; st.special_cd_s = 10.0 / 20.0;
+        let fwd = Vec2::new(-rot.sin, rot.cos);
+        for a in [-15.0_f32, -5.0, 5.0, 15.0] {
+            spawn_bolt(&mut commands, e, pos.0 + fwd * 18.0, fwd, a.to_radians(), lvel.0, speed, 2, life, Vec2::new(4.0, 12.0), Color::srgb(0.9, 0.95, 0.6), Some(assets.load("ships/neccr/sprites/shot_c02.png")));
+        }
+    }
+}
+
+/// Tau Gladius special — `shptaugl.cpp:activate_special` /
+/// `TauGladiusMissile`. Launches a homing missile from an alternating
+/// side of the hull (`13*side`, `side *= -1` each press) with
+/// cone-limited tracking: it only steers toward the target while the
+/// target is within TrackAngle (22.5°) of its heading, otherwise it
+/// flies straight (`turn_rate = 0`). SpecialDrain 6, SpecialRate 4.
+fn tick_taugl_special(
+    mut commands: Commands,
+    time: Res<Time<Physics>>,
+    assets: Res<AssetServer>, slot_inputs: Res<input::SlotInputs>,
+    mut ships: Query<(
+        Entity,
+        &Ship,
+        &Position,
+        &Rotation,
+        &LinearVelocity,
+        &mut TauglState,
+        &mut Battery,
+    ), Without<crate::ultimate::HyperActive>>,
+) {
+    use std::f32::consts::FRAC_PI_2;
+    let dt = time.delta_secs();
+    let speed = 90.0 * SC2_VEL_SCALE; // [Special] Velocity 90
+    let range = 44.0 * SC2_RANGE_SCALE; // Range 44
+    let lifetime = range / speed;
+    let damage = 1; // Damage 1
+    let turn_rate = sc2_turning(5.0); // TurnRate 5
+    let cone = 22.5_f32.to_radians(); // TrackAngle 22.5° (× π/180)
+    let drain = 6; // SpecialDrain 6
+    let cooldown = 4.0 / 20.0; // SpecialRate 4
+
+    for (entity, ship, pos, rot, lvel, mut st, mut batt) in &mut ships {
+        if st.special_cd_s > 0.0 {
+            st.special_cd_s -= dt;
+        }
+        let held = slot_inputs.pressed(ship.player_slot, input::INPUT_SPECIAL);
+        st.last_special_held = held;
+        if !held || st.special_cd_s > 0.0 || batt.current < drain {
+            continue;
+        }
+        batt.current -= drain;
+        st.special_cd_s = cooldown;
+
+        let forward = Vec2::new(-rot.sin, rot.cos);
+        let right = Vec2::new(rot.cos, rot.sin);
+        // Original ship-local launch point (13*side, 0): alternating tube.
+        let muzzle = pos.0 + right * (13.0 * st.side);
+        st.side = -st.side;
+        let mvel = lvel.0 + forward * speed;
+        let init_angle = forward.y.atan2(forward.x) - FRAC_PI_2;
+
+        commands.spawn((
+            Projectile { owner: entity, damage, lifetime },
+            Homing { target: None, turn_rate },
+            HomingCone(cone),
+            // Canon spriteSpecial (shptaugl.cpp:110): the 64 rotation
+            // frames extracted as 072_rle..135_rle (after the 64 hull
+            // frames 008..071).
+            rot_shot_from((72..136).map(|i| assets.load(format!("ships/taugl/sprites/{i:03}_rle.png"))).collect()),
+            Transform::from_translation(muzzle.extend(0.5)),
+            (
+                RigidBody::Dynamic,
+                Collider::circle(6.0),
+                Sensor,
+                Mass(0.5),
+                Position(muzzle),
+                Rotation::radians(init_angle),
+                LinearVelocity(mvel),
+                AngularVelocity::ZERO,
+                LinearDamping(0.0),
+                AngularDamping(0.0),
+                CollisionEventsEnabled,
+            ),
+        ));
+    }
+}
+
+/// Tau Archon primary — `shptauar.cpp`: a charge-up freeze laser. Hold
+/// fire to spin up a 0.5 s charge; once charged it pours a rapid stream
+/// of pellets, each with random muzzle jitter / spread / velocity /
+/// range, draining ~0.6 battery per pellet. Damage-steps alternate: a
+/// "sap" pellet drains the target's battery (FuelSap) for ~no crew
+/// damage, then a "damage" pellet deals 1 crew — so it kills by draining
+/// you dry and chipping in. Releasing fire bleeds the charge back down.
+#[allow(clippy::too_many_arguments)]
+fn tick_tauar_primary(
+    mut commands: Commands,
+    time: Res<Time<Physics>>,
+    assets: Res<AssetServer>, slot_inputs: Res<input::SlotInputs>,
+    rand: crate::rng::SimRand,
+    mut ships: Query<(
+        Entity,
+        &Ship,
+        &Position,
+        &Rotation,
+        &LinearVelocity,
+        &mut TauarState,
+        &mut Battery,
+    )>,
+) {
+    use std::f32::consts::FRAC_PI_2;
+    let dt = time.delta_secs();
+    let charge_time = 0.5; // [Weapon] ChargeTime 0.5
+    let speed = 90.0 * SC2_VEL_SCALE; // [Weapon] Velocity 90
+    let range = 19.0 * SC2_RANGE_SCALE; // [Weapon] Range 19
+    let speed_special = 200.0 * SC2_VEL_SCALE; // [Special] Velocity 200
+    let range_special = 95.0 * SC2_RANGE_SCALE; // [Special] Range 95
+    let max_div = 0.15; // [Special] MaxDivergence
+    let range_limit = 0.15; // [Special] RangeLimiter
+    let drain_per_shot = 3.0 / 5.0; // weapon_drain/special_drain = 0.6
+    let fuel_sap = 1; // FuelSap 1
+
+    for (entity, ship, pos, rot, lvel, mut st, mut batt) in &mut ships {
+        let mut rng = rand.keyed(crate::rng::salt("tick_tauar_primary"), crate::rng::ship_key(ship.player_slot, pos.0));
+        // Fire and Special share the SAME charge + pellet stream (canon
+        // `calculate_fire_weapon` keys both off the one charge counter).
+        // Special swaps in longer range + the spiralling divergence.
+        let fire = slot_inputs.pressed(ship.player_slot, input::INPUT_FIRE);
+        let spec = slot_inputs.pressed(ship.player_slot, input::INPUT_SPECIAL);
+        let held = fire || spec;
+        let use_special = spec; // special params take precedence
+        st.last_fire_held = held;
+        // Charge up while held + powered; bleed back down otherwise.
+        if held && batt.current > 0 {
+            st.charge_s = (st.charge_s + dt).min(charge_time);
+        } else {
+            st.charge_s = (st.charge_s - dt).max(0.0);
+            continue;
+        }
+        if st.charge_s < charge_time || batt.current <= 0 {
+            continue;
+        }
+        // Fractional 0.6/shot drain on the integer battery.
+        st.batt_debt += drain_per_shot;
+        while st.batt_debt >= 1.0 && batt.current > 0 {
+            st.batt_debt -= 1.0;
+            batt.current -= 1;
+        }
+        // Alternate damage steps (Step1 sap, Step2 damage).
+        st.sap_step = !st.sap_step;
+        let is_sap = st.sap_step;
+
+        // Canon randomisation: muzzle jitter rx∈[-12,12], spread (rx/3)°,
+        // velocity ×[0.96,1.08], range ×[0.77,1.17].
+        let rx = rng.signed_unit() * 12.0;
+        let ax = (rx / 3.0).to_radians();
+        let vmul = 0.96 + rng.signed_unit().abs() * 0.12;
+        let rmul = 0.77 + rng.signed_unit().abs() * 0.40;
+        let forward = Vec2::new(-rot.sin, rot.cos);
+        let right = Vec2::new(rot.cos, rot.sin);
+        let muzzle = pos.0 + forward * 11.0 + right * (rx / 2.0);
+        let (ss, cs) = ax.sin_cos();
+        let dir = Vec2::new(forward.x * cs - forward.y * ss, forward.x * ss + forward.y * cs);
+        let base_speed = if use_special { speed_special } else { speed };
+        let base_range = if use_special { range_special } else { range };
+        let shot_speed = base_speed * vmul;
+        // Special pellets get a per-pellet divergence that drives the
+        // spiral; RangeLimiter shortens the more-divergent ones.
+        let (div, eff_range) = if use_special {
+            let sign = if rng.signed_unit() >= 0.0 { 1.0 } else { -1.0 };
+            let d = max_div * rng.signed_unit().abs() * sign;
+            let lim = (1.0 - range_limit) + range_limit * (1.0 - d.abs() / max_div);
+            (d, base_range * lim)
+        } else {
+            (0.0, base_range)
+        };
+        let shot_vel = lvel.0 + dir * shot_speed;
+        let shot_life = (eff_range * rmul) / shot_speed;
+        let init_angle = dir.y.atan2(dir.x) - FRAC_PI_2;
+        let damage = if is_sap { 0 } else { 1 };
+
+        // Canon spriteWeapon (shptauar.cpp:242, animate()): one of four
+        // 20-frame sets (index_base = random%4 × 20), frame advancing
+        // with d/range, drawn unrotated. The set is picked from the
+        // already-drawn muzzle jitter so no extra RNG is consumed; the
+        // glow_ copies carry the additive art's luminance as alpha.
+        let variant = (((rx + 12.0) * 7.0) as u32) % 4;
+        // Archon pellets cross each other repeatedly. Same-side shots pass
+        // through, so exclude those sensor pairs before Avian queues contacts.
+        // A pellet can expire between contact generation and hit handling.
+        let mut layers = projectile_layers(ship.player_slot);
+        layers.filters.remove(layers.memberships);
+        if use_special {
+            // Ship contacts for the repositioned pellets are emitted below.
+            layers.filters.remove(0b1111u32 << 1);
+        }
+        let mut ec = commands.spawn((
+            layers,
+            Projectile { owner: entity, damage, lifetime: shot_life },
+            anim_shot(&assets, &format!("ships/tauar/sprites/glow_a{variant}_"), 0, 20, shot_life / 20.0, true),
+            ShotUpright,
+            Transform::from_translation(muzzle.extend(0.5)),
+            (
+                RigidBody::Dynamic,
+                Collider::circle(3.0),
+                Sensor,
+                Mass(0.1),
+                Position(muzzle),
+                Rotation::radians(init_angle),
+                LinearVelocity(shot_vel),
+                AngularVelocity::ZERO,
+                LinearDamping(0.0),
+                AngularDamping(0.0),
+                CollisionEventsEnabled,
+            ),
+        ));
+        if is_sap {
+            ec.insert(FuelSap { amount: fuel_sap });
+        }
+        if use_special {
+            ec.insert(ArchonSpiral {
+                owner: entity,
+                div,
+                old_range: 11.0,
+                speed: shot_speed,
+            });
+        }
+    }
+}
+
+/// A Tau Archon SPECIAL pellet, spiralling outward around the firer
+/// (`shptauar.cpp:TauArchonShot::calculate` with `rotation_base =
+/// creator`): each tick it's repositioned `old_range` from the firer and
+/// flung perpendicular, with `old_range` growing by `|div|·speed`, so
+/// the stream fans into a rotating defensive screen.
+#[derive(Component, Debug, Clone, Copy)]
+pub struct ArchonSpiral {
+    pub owner: Entity,
+    pub div: f32,
+    pub old_range: f32,
+    pub speed: f32,
+}
+
+/// Spiral pellets are repositioned every tick. On rollback, rebuilding
+/// Avian's contact cache can shift a sensor entry by a tick. Test the
+/// actual hulls at the start of the physics step and use the usual hit
+/// handler for shields, sap, damage and removal. Leave rock and shot
+/// interactions on the normal path.
+fn archon_spiral_contacts(
+    shots: Query<(Entity, &ArchonSpiral, &Position, &Rotation, &Collider), Without<ColliderDisabled>>,
+    ships: Query<(Entity, &Ship, &Position, &Rotation, &Collider, &CollisionLayers), Without<ColliderDisabled>>,
+    mut contacts: MessageWriter<CollisionStart>,
+) {
+    if shots.is_empty() { return; }
+    let mut hits = Vec::new();
+    for (e, spiral, p, r, collider) in &shots {
+        let Ok((_, owner, ..)) = ships.get(spiral.owner) else { continue };
+        let layers = projectile_layers(owner.player_slot);
+        for (target, ship, q, facing, hull, mask) in &ships {
+            if !hostile(owner.player_slot, ship.player_slot) || !layers.interacts_with(*mask) {
+                continue;
+            }
+            if crate::physics::hull_gap(collider, p.0, *r, hull, q.0, *facing) == Some(0.0) {
+                hits.push(((ship.player_slot, crate::rng::ship_key(ship.player_slot, q.0),
+                    crate::rng::ship_key(owner.player_slot, p.0)), e, target));
+            }
+        }
+    }
+    hits.sort_by_key(|h| h.0);
+    for (_, e, target) in hits {
+        contacts.write(CollisionStart {
+            collider1: e, collider2: target, body1: Some(e), body2: Some(target),
+        });
+    }
+}
+
+/// Drive the Archon special pellets' spiral around their firer.
+fn tick_archon_spiral(
+    time: Res<Time<Physics>>,
+    ships: Query<&Position, (With<Ship>, Without<ArchonSpiral>)>,
+    mut pellets: Query<
+        (&mut Position, &mut LinearVelocity, &mut Rotation, &mut ArchonSpiral),
+        Without<Ship>,
+    >,
+) {
+    use std::f32::consts::FRAC_PI_2;
+    let dt = time.delta_secs();
+    for (mut pos, mut vel, mut rot, mut sp) in &mut pellets {
+        let Ok(owner_pos) = ships.get(sp.owner) else {
+            continue; // firer gone — let it fly straight on its own velocity
+        };
+        // Angle from the pellet toward the firer; reposition `old_range`
+        // out from the firer along that line, then fling perpendicular.
+        let to_firer = owner_pos.0 - pos.0;
+        if to_firer.length_squared() < 1e-3 {
+            continue;
+        }
+        let t_a = to_firer.y.atan2(to_firer.x);
+        let dir_to_firer = Vec2::new(t_a.cos(), t_a.sin());
+        pos.0 = owner_pos.0 - dir_to_firer * sp.old_range;
+        let ang = if sp.div > 0.0 { t_a + FRAC_PI_2 } else { t_a - FRAC_PI_2 };
+        let heading = Vec2::new(ang.cos(), ang.sin());
+        vel.0 = heading * sp.speed;
+        *rot = Rotation::radians(ang - FRAC_PI_2);
+        sp.old_range += sp.div.abs() * sp.speed * dt;
     }
 }
 
@@ -5271,7 +11585,7 @@ fn tick_alary_mirv(
         let owner_slot = ships.get(torp.owner).ok().map(|(_, s, _)| s.player_slot);
         let mut best: Option<(Vec2, f32)> = None;
         for (_e, s, p) in &ships {
-            if Some(s.player_slot) == owner_slot {
+            if owner_slot.is_some_and(|o| !hostile(s.player_slot, o)) {
                 continue;
             }
             let d2 = (p.0 - t_pos.0).length_squared();
@@ -5326,7 +11640,7 @@ fn tick_alary_mirv(
                 CollisionEventsEnabled,
             ));
         }
-        commands.entity(t_entity).try_despawn();
+        commands.entity(t_entity).sim_despawn();
         info!("alary MIRV split into 5 warheads");
     }
 }
@@ -5363,13 +11677,10 @@ fn tick_alary_turrets(
     let turret_lifetime = turret_range / turret_speed;
     let recharge_after = 6.0 / 20.0;
     let special_drain = 2;
-    // Three hull turret mounts in local space (+Y forward): nose plus
-    // two aft quarters.
-    let mounts = [
-        Vec2::new(0.0, 34.0),
-        Vec2::new(-30.0, -18.0),
-        Vec2::new(30.0, -18.0),
-    ];
+    // Three hull turret mounts in local space (+Y forward): canon
+    // shpalabc.cpp puts them 70.7 out at 0/120/240 deg: the nose and the
+    // two rear corners (shared with the turret drawing in alary_fx.rs).
+    let mounts = crate::alary_fx::TURRET_MOUNTS;
 
     for (entity, ship, pos, rot, vel, mut turrets, mut batt) in &mut turret_ships {
         let special_held = slot_inputs.pressed(ship.player_slot, input::INPUT_SPECIAL);
@@ -5393,7 +11704,7 @@ fn tick_alary_turrets(
         // Nearest enemy ship.
         let mut best: Option<(Vec2, f32)> = None;
         for (_e, s, p) in &ships {
-            if s.player_slot == ship.player_slot {
+            if !crate::ship::hostile(s.player_slot, ship.player_slot) {
                 continue;
             }
             let d2 = (p.0 - pos.0).length_squared();
@@ -5440,11 +11751,9 @@ fn tick_alary_turrets(
                     target: None,
                     turn_rate: turret_turn,
                 },
-                Sprite {
-                    image: assets.load("ships/alabc/sprites/shot_t00.png"),
-                    custom_size: Some(Vec2::splat(18.0)),
-                    ..default()
-                },
+                // The turret round: shot_c (canon spriteSpecial), a 12 px pink
+                // bolt in 64 rotations (shot_t00 is the turret itself).
+                rot_shot_from((0..64).map(|i| assets.load(format!("ships/alabc/sprites/shot_c_{i:02}_tga.png"))).collect()),
                 Transform::from_translation(muzzle.extend(0.5)),
                 RigidBody::Dynamic,
                 Collider::circle(6.0),
@@ -5461,25 +11770,82 @@ fn tick_alary_turrets(
     }
 }
 
+/// Draw a spinning targeting reticle on each ship's manual homing lock
+/// (`Ship.target`) so the pilot can see what their missiles will chase.
+/// Drawn in the camera's wrapped frame like the other gizmos. Runs on
+/// every peer, but `Ship.target` is only set host-authoritatively, so in
+/// online play the reticle shows on the host/solo screen (a guest's lock
+/// is honoured for homing but not yet mirrored back for its own reticle).
+fn draw_homing_reticles(
+    time: Res<Time>,
+    mut gizmos: Gizmos,
+    camera: Query<&Transform, With<crate::starfield::PrimaryCamera>>,
+    ships: Query<&Ship>,
+    positions: Query<&Position>,
+) {
+    let focus = camera.single().ok().map(|t| t.translation.truncate());
+    let t = time.elapsed_secs();
+    let spin = t * 1.5;
+    let color = Color::srgba(1.0, 0.75, 0.2, 0.9);
+    for ship in &ships {
+        let Some(target) = ship.target else {
+            continue;
+        };
+        let Ok(tpos) = positions.get(target) else {
+            continue;
+        };
+        let c = focus.map_or(tpos.0, |f| crate::physics::nearest_image(tpos.0, f));
+        let r = 30.0 + 3.0 * (t * 5.0).sin();
+        gizmos.circle_2d(c, r, color);
+        // Four spinning corner ticks so the lock reads as "acquired".
+        for k in 0..4 {
+            let a = spin + k as f32 * std::f32::consts::FRAC_PI_2;
+            let dir = Vec2::new(a.cos(), a.sin());
+            gizmos.line_2d(c + dir * r, c + dir * (r + 10.0), color);
+        }
+    }
+}
+
 /// Draw a pulsing energy ring around any ship that currently has a
-/// `ShieldActive` (Yehat force field, Alary absorbance shield, …) so
+/// `ShieldActive` (Yehat force field, Alary absorbance shield, …) or
+/// `DamageToBattery` (Utwig shield) so
 /// the shield is actually visible. Drawn as a gizmo in the camera's
 /// wrapped frame so it lines up with the offset-rendered sprite.
 fn draw_shield_rings(
     time: Res<Time>,
     mut gizmos: Gizmos,
-    camera: Query<&Transform, With<Camera2d>>,
+    camera: Query<&Transform, With<crate::starfield::PrimaryCamera>>,
     colliders: Res<crate::collider::ShipColliders>,
-    ships: Query<(&Position, &Rotation, &ShipClass), (With<Ship>, With<ShieldActive>)>,
+    ships: Query<
+        (&Position, &Rotation, &ShipClass, Has<DamageToBattery>, Option<&ShieldActive>, Has<ShieldFrames>),
+        (With<Ship>, Or<(With<ShieldActive>, With<DamageToBattery>)>),
+    >,
 ) {
     // Pulse the colour, not the size — we want the outline to hug the
     // hull, matching the actual collider polygon (so you SEE what's
     // actually being protected).
     let focus = camera.single().ok().map(|t| t.translation.truncate());
     let pulse = 0.5 + 0.5 * (time.elapsed_secs() * 6.0).sin();
-    let main = Color::srgba(0.55, 0.85, 1.0, 0.65 + 0.25 * pulse);
-    let glow = Color::srgba(0.80, 0.95, 1.0, 0.30 + 0.15 * pulse);
-    for (pos, rot, class) in &ships {
+    for (pos, rot, class, absorb, shield, has_art) in &ships {
+        // No outline for a permanent passive shield (the Alary's
+        // damage halving is invisible in canon) or for a shield drawn
+        // with its own canon art (Yehat).
+        if !absorb && (has_art || shield.is_some_and(|s| !s.remaining.is_finite())) {
+            continue;
+        }
+        // Utwig's absorbing shield (damage → battery) glows gold; the
+        // plain damage-reducing shields are blue.
+        let (main, glow) = if absorb {
+            (
+                Color::srgba(1.0, 0.8, 0.35, 0.7 + 0.25 * pulse),
+                Color::srgba(1.0, 0.92, 0.6, 0.35 + 0.15 * pulse),
+            )
+        } else {
+            (
+                Color::srgba(0.55, 0.85, 1.0, 0.65 + 0.25 * pulse),
+                Color::srgba(0.80, 0.95, 1.0, 0.30 + 0.15 * pulse),
+            )
+        };
         let c = focus.map_or(pos.0, |f| crate::physics::nearest_image(pos.0, f));
         // Fall back to a circle for ships whose polygon hasn't been
         // extracted yet (early startup race).
@@ -5517,7 +11883,7 @@ fn draw_shield_rings(
 fn draw_gravity_field(
     time: Res<Time>,
     mut gizmos: Gizmos,
-    camera: Query<&Transform, With<Camera2d>>,
+    camera: Query<&Transform, With<crate::starfield::PrimaryCamera>>,
     planets: Query<(&Position, &Planet)>,
 ) {
     let focus = camera.single().ok().map(|t| t.translation.truncate());
@@ -5542,6 +11908,7 @@ fn draw_gravity_field(
 /// leave the ship primed.
 fn tick_shofixti_glory(
     mut commands: Commands,
+    assets: Res<AssetServer>,
     time: Res<Time<Physics>>,
     slot_inputs: Res<input::SlotInputs>,
     mut ships: Query<(&Ship, &Position, &mut ShofixtiGlory)>,
@@ -5569,8 +11936,19 @@ fn tick_shofixti_glory(
                     13.0 * SC2_RANGE_SCALE,
                     1_000_000.0,
                     0.12,
-                    Color::srgba(1.0, 0.6, 0.2, 0.55),
+                    Color::NONE,
                     None,
+                );
+                // Canon: Animation(spriteSpecial, 30 frames, 50 ms).
+                spawn_anim_fx(
+                    &mut commands,
+                    &assets,
+                    "ships/shosc/sprites/shot_b",
+                    1,
+                    30,
+                    0.05,
+                    pos.0,
+                    13.0 * SC2_RANGE_SCALE * 2.0,
                 );
                 info!("P{} GLORY DEVICE detonates", ship.player_slot + 1);
             }
@@ -5580,6 +11958,65 @@ fn tick_shofixti_glory(
                 glory.presses = 0;
             }
         }
+    }
+}
+
+/// Advance a ship's manual homing lock when its pilot taps the target
+/// key. The candidate list is every enemy ship plus every boss part
+/// (turret / shield / core), sorted by distance so cycling sweeps
+/// nearest-outward. Each tap steps to the next candidate, wrapping; if
+/// the current lock has died (or there was none) it snaps to the
+/// nearest. Host-authoritative: it reads `SlotInputs` (which carries
+/// every slot's input, local and remote), so a guest's tap — relayed to
+/// the host — cycles their own ship's lock. `steer_homing_projectiles`
+/// then honours `Ship.target` when a fresh missile picks its mark.
+fn cycle_homing_targets(
+    slot_inputs: Res<crate::input::SlotInputs>,
+    mut ships: Query<(Entity, &mut Ship, &Position)>,
+    boss_parts: Query<(Entity, &Position), (With<BossHealth>, Without<Ship>)>,
+) {
+    // Snapshot all ship positions/slots first (immutable), so the
+    // mutable pass below can borrow `&mut Ship` freely.
+    let ship_list: Vec<(Entity, usize, Vec2)> = ships
+        .iter()
+        .map(|(e, s, p)| (e, s.player_slot, p.0))
+        .collect();
+    let boss_list: Vec<(Entity, Vec2)> = boss_parts.iter().map(|(e, p)| (e, p.0)).collect();
+    if ship_list.is_empty() {
+        return;
+    }
+    for (me, mut ship, pos) in &mut ships {
+        let slot = ship.player_slot.min(3);
+        if !slot_inputs.just_pressed[slot].flag(crate::input::FLAG_TARGET_NEXT) {
+            continue;
+        }
+        // Candidates: enemy ships (different slot) + all boss parts,
+        // sorted by wrap-aware distance so the cycle order is stable and
+        // intuitive (nearest first).
+        let mut cands: Vec<Entity> = Vec::new();
+        let mut keyed: Vec<(Entity, f32)> = Vec::new();
+        for (e, s, p) in &ship_list {
+            if *e == me || !hostile(*s, ship.player_slot) {
+                continue;
+            }
+            keyed.push((*e, crate::physics::min_image(*p - pos.0).length_squared()));
+        }
+        for (e, p) in &boss_list {
+            keyed.push((*e, crate::physics::min_image(*p - pos.0).length_squared()));
+        }
+        keyed.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal));
+        cands.extend(keyed.into_iter().map(|(e, _)| e));
+        if cands.is_empty() {
+            ship.target = None;
+            continue;
+        }
+        // Step to the next candidate after the current lock (wrapping),
+        // or to the nearest if the lock is unset / no longer a candidate.
+        let next = match ship.target.and_then(|t| cands.iter().position(|&e| e == t)) {
+            Some(i) => cands[(i + 1) % cands.len()],
+            None => cands[0],
+        };
+        ship.target = Some(next);
     }
 }
 
@@ -5595,44 +12032,65 @@ fn tick_shofixti_glory(
 /// dies (its `Ship` component disappears from the query).
 fn steer_homing_projectiles(
     time: Res<Time<Physics>>,
-    mut projectiles: Query<(&Projectile, &Position, &mut LinearVelocity, &mut Homing)>,
+    mut projectiles: Query<(&Projectile, &Position, &mut LinearVelocity, &mut Homing, Option<&HomingCone>)>,
     // `Without<Invisible>` so a cloaked Ilwrath drops missile locks
     // (canonical: isInvisible() filters target acquisition).
     ships: Query<(Entity, &Ship, &Position), (Without<Projectile>, Without<Invisible>)>,
+    // Boss parts (turrets / shield / core) are also lockable targets —
+    // they carry `BossHealth` but aren't `Ship`s, so they live in their
+    // own query. Treated as enemy to everyone (no slot).
+    boss_parts: Query<(Entity, &Position), (With<BossHealth>, Without<Projectile>)>,
 ) {
     let dt = time.delta_secs();
     if dt <= 0.0 {
         return;
     }
-    for (proj, proj_pos, mut vel, mut homing) in &mut projectiles {
-        // Owner's slot tells us which side is friendly (skip in target search).
-        let owner_slot = ships.get(proj.owner).ok().map(|(_, s, _)| s.player_slot);
+    // A candidate is reachable if it's still in either query.
+    let alive = |e: Entity| ships.get(e).is_ok() || boss_parts.get(e).is_ok();
+    for (proj, proj_pos, mut vel, mut homing, cone) in &mut projectiles {
+        // Owner's slot tells us which side is friendly (skip in target
+        // search); its manual lock, if any, takes priority for a fresh
+        // missile over auto-acquiring the nearest.
+        let owner = ships.get(proj.owner).ok();
+        let owner_slot = owner.map(|(_, s, _)| s.player_slot);
+        let manual = owner.and_then(|(_, s, _)| s.target);
 
-        // Acquire / re-acquire target.
-        let target_lost = homing
-            .target
-            .map(|t| ships.get(t).is_err())
-            .unwrap_or(true);
+        // Acquire / re-acquire target when we have none or it's gone.
+        let target_lost = homing.target.map(|t| !alive(t)).unwrap_or(true);
         if target_lost {
-            let mut best: Option<(Entity, f32)> = None;
-            for (e, s, p) in &ships {
-                if Some(s.player_slot) == owner_slot {
-                    continue;
+            // Honour the pilot's manual pick first (if still reachable);
+            // otherwise auto-lock the nearest enemy ship or boss part.
+            homing.target = manual.filter(|m| alive(*m)).or_else(|| {
+                let mut best: Option<(Entity, f32)> = None;
+                let mut consider = |e: Entity, p: Vec2| {
+                    let d2 = crate::physics::min_image(p - proj_pos.0).length_squared();
+                    if best.map(|(_, bd)| d2 < bd).unwrap_or(true) {
+                        best = Some((e, d2));
+                    }
+                };
+                for (e, s, p) in &ships {
+                    if owner_slot.is_some_and(|o| !hostile(s.player_slot, o)) {
+                        continue;
+                    }
+                    consider(e, p.0);
                 }
-                // Toroidal distance — the target may be nearer the
-                // wrapped way, so pick by minimum-image, not raw.
-                let d2 = crate::physics::min_image(p.0 - proj_pos.0).length_squared();
-                if best.map(|(_, bd)| d2 < bd).unwrap_or(true) {
-                    best = Some((e, d2));
+                for (e, p) in &boss_parts {
+                    consider(e, p.0);
                 }
-            }
-            homing.target = best.map(|(e, _)| e);
+                best.map(|(e, _)| e)
+            });
         }
 
         let Some(target) = homing.target else {
             continue;
         };
-        let Ok((_, _, target_pos)) = ships.get(target) else {
+        // Target position from whichever query holds it.
+        let Some(target_pos) = ships
+            .get(target)
+            .map(|(_, _, p)| p.0)
+            .or_else(|_| boss_parts.get(target).map(|(_, p)| p.0))
+            .ok()
+        else {
             continue;
         };
 
@@ -5640,7 +12098,7 @@ fn steer_homing_projectiles(
         // the wrap seam is reached by heading off the near edge, not the
         // long way around. Without min_image the missile flew away from
         // an opponent that was actually adjacent through the wrap.
-        let to_target = crate::physics::min_image(target_pos.0 - proj_pos.0);
+        let to_target = crate::physics::min_image(target_pos - proj_pos.0);
         let speed = vel.0.length();
         if speed <= 0.0 || to_target.length_squared() == 0.0 {
             continue;
@@ -5650,7 +12108,10 @@ fn steer_homing_projectiles(
 
         // Signed angle from current_dir to target_dir, in (-π, π].
         let angle = current_dir.perp_dot(target_dir).atan2(current_dir.dot(target_dir));
-        let max_delta = homing.turn_rate * dt;
+        // Cone-limited tracking: if the target is outside the missile's
+        // tracking cone, don't steer this tick (fly straight).
+        let in_cone = cone.map_or(true, |c| angle.abs() <= c.0);
+        let max_delta = if in_cone { homing.turn_rate * dt } else { 0.0 };
         let delta = angle.clamp(-max_delta, max_delta);
 
         // Rotate current_dir by `delta`, keep magnitude.
@@ -5660,6 +12121,65 @@ fn steer_homing_projectiles(
             current_dir.x * s + current_dir.y * c,
         );
         vel.0 = new_dir * speed;
+    }
+}
+
+/// Androsynth bubble course logic — canon `AndrosynthBubble::calculate`
+/// (shpandgu.cpp). Every 150 ms the bubble re-aims to a fresh random
+/// direction at cruise speed, then adds a half-speed nudge toward the
+/// nearest enemy, so it meanders erratically while loosely chasing.
+/// Host-authoritative (sits in the gated combat group); the guest sees
+/// the resulting motion via the projectile-mirror stream.
+fn tick_andro_bubbles(
+    time: Res<Time<Physics>>,
+    mut rng: ResMut<crate::rng::GameRng>,
+    mut bubbles: Query<(&Projectile, &Position, &mut LinearVelocity, &mut AndroBubble)>,
+    ships: Query<(&Ship, &Position), (Without<Projectile>, Without<Invisible>)>,
+) {
+    let dt = time.delta_secs();
+    if dt <= 0.0 || bubbles.is_empty() {
+        return;
+    }
+    // One draw per tick from the seeded RNG, then mixed with each
+    // bubble's own position. Drawing per bubble in query order would
+    // hand peers different headings: query order follows each peer's
+    // own spawn/rollback history, not the simulation state.
+    let base = rng.0.u64(..);
+    for (proj, bpos, mut vel, mut bub) in &mut bubbles {
+        bub.course_s += dt;
+        if bub.course_s < 0.150 {
+            continue;
+        }
+        bub.course_s -= 0.150;
+
+        // Fresh random heading at cruise speed (canon `vel = v *
+        // unit_vector(random(PI2))`).
+        let h = crate::rng::mix64(base ^ (bpos.0.x.to_bits() as u64) ^ ((bpos.0.y.to_bits() as u64) << 32));
+        let ang = ((h >> 40) as f32 / (1u64 << 24) as f32 * 2.0 - 1.0) * std::f32::consts::PI;
+        let (s, c) = ang.sin_cos();
+        let mut new_vel = Vec2::new(c, s) * bub.speed;
+
+        // Half-speed seek toward the nearest enemy on the torus (canon
+        // adds `unit_vector(trajectory_angle) * v / 2`). Skipped if no
+        // enemy is in play, leaving a purely random drift that tick.
+        let owner_slot = ships.get(proj.owner).ok().map(|(s, _)| s.player_slot);
+        let mut best: Option<(Vec2, f32)> = None;
+        for (s, p) in &ships {
+            if owner_slot.is_some_and(|o| !hostile(s.player_slot, o)) {
+                continue;
+            }
+            let d = crate::physics::min_image(p.0 - bpos.0);
+            let d2 = d.length_squared();
+            if best.map(|(_, bd)| d2 < bd).unwrap_or(true) {
+                best = Some((d, d2));
+            }
+        }
+        if let Some((d, d2)) = best {
+            if d2 > 0.0 {
+                new_vel += d.normalize() * bub.speed * 0.5;
+            }
+        }
+        vel.0 = new_vel;
     }
 }
 
@@ -5694,6 +12214,10 @@ fn tick_damage_zones(
     let dt = time.delta_secs();
     for (zone_entity, colliding, mut zone) in &mut zones {
         if zone.damage_per_sec > 0.0 && dt > 0.0 {
+            // Whole points due this tick; the remainder carries over.
+            zone.accum += zone.damage_per_sec * dt;
+            let whole = zone.accum.floor();
+            zone.accum -= whole;
             for &target in colliding.0.iter() {
                 if zone.source == Some(target) {
                     continue;
@@ -5702,7 +12226,7 @@ fn tick_damage_zones(
                     .get(target)
                     .map(|s| s.damage_factor)
                     .unwrap_or(1.0);
-                let dmg = (zone.damage_per_sec * dt * factor).ceil().max(0.0) as i32;
+                let dmg = (whole * factor).round().max(0.0) as i32;
                 if dmg > 0 {
                     if let Ok(mut crew) = crews.get_mut(target) {
                         crew.current = (crew.current - dmg).max(0);
@@ -5712,7 +12236,7 @@ fn tick_damage_zones(
         }
         zone.lifetime -= dt;
         if zone.lifetime <= 0.0 {
-            commands.entity(zone_entity).try_despawn();
+            commands.entity(zone_entity).sim_despawn();
         }
     }
 }
@@ -5721,26 +12245,42 @@ fn tick_damage_zones(
 /// applied the impulse, so all we do here is:
 ///   - Deduct crew from the ship the projectile hit (ignoring self-hits).
 ///   - Despawn the projectile so it doesn't keep bouncing.
-fn handle_projectile_hits(
+pub(crate) fn handle_projectile_hits(
     mut commands: Commands,
     mut reader: MessageReader<CollisionStart>,
-    projectiles: Query<&Projectile>,
+    projectiles: Query<(&Projectile, Option<&FuelSap>, Has<BossProjectile>)>,
     proj_positions: Query<&Position, With<Projectile>>,
-    limpets: Query<&Limpet>,
+    // `limpets` + `torpedoes` are bundled into one tuple param to stay
+    // under Bevy's 16-system-param ceiling now that the boss-health
+    // query has joined. (Alary MIRV torpedoes deal no contact damage and
+    // never despawn on touch — they only split on proximity.)
+    (limpets, torpedoes, mut subs, zones): (
+        Query<&Limpet>,
+        Query<&AlaryTorpedo>,
+        Query<(&mut SubEntity, &SubEntityAi, &Position)>,
+        Query<(), Or<(With<DamageZone>, With<AttachedDamageZone>)>>,
+    ),
     shields: Query<&ShieldActive>,
     damage_to_batt: Query<&DamageToBattery>,
     asteroids_q: Query<&Position, With<Asteroid>>,
     ships: Query<&Ship>,
-    // Alary MIRV torpedoes deal no contact damage and never despawn
-    // on touch — they only split on proximity (`tick_alary_mirv`).
-    torpedoes: Query<&AlaryTorpedo>,
     mut satellites: Query<(&mut ChmmrSatellite, &Position)>,
     mut crews: Query<&mut Crew>,
     mut batteries: Query<&mut Battery>,
     mut velocities: Query<&mut LinearVelocity>,
     mut deriveds: Query<&mut ShipPhysicsDerived>,
-    assets: Res<AssetServer>,
+    mut boss_health: Query<(
+        &mut BossHealth,
+        Has<CapitalCore>,
+        Option<&CoreAperture>,
+        Option<&CoreShield>,
+    )>,
+    (assets, heist, wardens): (Res<AssetServer>, Option<Res<crate::heist::HeistState>>, Query<(), With<crate::heist::Warden>>),
 ) {
+    // Boss co-op and the heist turn OFF friendly fire between the player
+    // fighters — they're a co-op team. Boss mode is detected by the
+    // presence of any boss part.
+    let coop_mode = !boss_health.is_empty() || heist.is_some();
     // Entities already despawned during THIS event pass. A fast-firing
     // ship (Ilwrath) can land two shots on the same target in one frame,
     // producing two CollisionStart events for the same entities; without
@@ -5762,7 +12302,7 @@ fn handle_projectile_hits(
             continue;
         }
 
-        let proj = match projectiles.get(proj_entity) {
+        let (proj, fuel_sap, is_boss_proj) = match projectiles.get(proj_entity) {
             Ok(p) => p,
             Err(_) => continue,
         };
@@ -5776,27 +12316,122 @@ fn handle_projectile_hits(
             continue;
         }
 
+        // The heist Warden's armour and rear reactor are resolved by
+        // `heist::block_shots` (front hits bounce, rear hits count).
+        if wardens.get(other_entity).is_ok() {
+            continue;
+        }
+
         // Friendly-fire filter: if both the firer and the target
         // are ships and they share the same `player_slot`, the
         // shot passes through. Without this, Pkunk clones (which
         // share their summoner's slot) would shred each other
-        // and the main ship with their own bullets.
+        // and the main ship with their own bullets. In boss co-op
+        // ALL the player fighters are one team, so any ship-on-ship
+        // hit passes through.
         if let (Ok(firer_ship), Ok(target_ship)) =
             (ships.get(proj.owner), ships.get(other_entity))
         {
-            if firer_ship.player_slot == target_ship.player_slot {
+            if coop_mode || !crate::ship::hostile(firer_ship.player_slot, target_ship.player_slot) {
                 continue;
             }
         }
 
-        // Projectile-vs-projectile: pass through silently. Without
-        // this, the 14-22 Chenjesu shatter-shards (or any other
-        // cluster spawn at one point) would collide with each other
-        // on the spawning tick and despawn each other before any
-        // are visibly flying. Canon doesn't model projectile-on-
-        // projectile interactions either — bullets fly past each
-        // other.
+        // Boss part (hull / turret / core) hit. Only PLAYER fire
+        // damages the boss — a boss bolt that somehow clips a part
+        // passes through. The hull carries no `BossHealth`, so it's
+        // an indestructible wall: shots just pop against it.
+        if let Ok((mut bh, is_core, aperture, shield)) = boss_health.get_mut(other_entity) {
+            if is_boss_proj {
+                continue;
+            }
+            // Laser shield: while it's down (breached) shots fly straight
+            // through into the bay; while up it's a destructible barrier
+            // that soaks fire but never "dies" — `tick_core_shield` flips
+            // it down at 0 HP and regenerates it, so we skip the despawn.
+            let is_shield = shield.is_some();
+            if shield.is_some_and(|s| s.state == ShieldState::Down) {
+                continue;
+            }
+            // Recessed core: while the bridge is shut, shots pop off the
+            // armour for no damage — only an open strike window counts.
+            if aperture.is_some_and(|a| !a.open) {
+                if let Ok(proj_pos) = proj_positions.get(proj_entity) {
+                    spawn_asteroid_explosion(&mut commands, &assets, proj_pos.0, 10.0);
+                }
+                if gone.insert(proj_entity) {
+                    if let Ok(mut ec) = commands.get_entity(proj_entity) {
+                        ec.sim_despawn();
+                    }
+                }
+                continue;
+            }
+            bh.hp = (bh.hp - proj.damage).max(0);
+            if let Ok(proj_pos) = proj_positions.get(proj_entity) {
+                spawn_asteroid_explosion(&mut commands, &assets, proj_pos.0, 16.0);
+            }
+            if gone.insert(proj_entity) {
+                if let Ok(mut ec) = commands.get_entity(proj_entity) {
+                    ec.sim_despawn();
+                }
+            }
+            // Shields are downed (not destroyed) by `tick_core_shield`.
+            if bh.hp <= 0 && !is_shield {
+                if let Ok(part_pos) = proj_positions.get(proj_entity) {
+                    spawn_asteroid_explosion(&mut commands, &assets, part_pos.0, 48.0);
+                }
+                if gone.insert(other_entity) {
+                    if let Ok(mut ec) = commands.get_entity(other_entity) {
+                        ec.sim_despawn();
+                    }
+                }
+                if is_core {
+                    info!("boss: CORE DESTROYED — co-op victory");
+                } else {
+                    info!("boss: turret destroyed");
+                }
+            }
+            continue;
+        }
+
+        // Projectile-vs-projectile is resolved by
+        // `resolve_shot_collisions` (armour trade, same side passes).
         if projectiles.get(other_entity).is_ok() {
+            continue;
+        }
+
+        // Damage zones (Umgah cone, ZFP tongue, Shofixti blast) are
+        // sensor areas, not bodies: shots fly through them.
+        if zones.get(other_entity).is_ok() {
+            continue;
+        }
+
+        // Fighters, DOGIs, marines, crew pods (canon: shots / objects
+        // in the special layer). Same-side shots pass through; an enemy
+        // shot chips `hp` and is spent. Crew pods die from any damage
+        // and don't stop the shot (shpsyrpe.cpp crew `handle_damage`).
+        if let Ok((mut sub, ai, sub_pos)) = subs.get_mut(other_entity) {
+            let same_side = sub.owner == proj.owner
+                || ships.get(sub.owner).ok().zip(ships.get(proj.owner).ok())
+                    .is_some_and(|(a, b)| !crate::ship::hostile(a.player_slot, b.player_slot));
+            if same_side || proj.damage <= 0 {
+                continue;
+            }
+            let pod = matches!(ai, SubEntityAi::DriftAndCollect { .. });
+            sub.hp -= proj.damage;
+            if pod || sub.hp <= 0 {
+                spawn_asteroid_explosion(&mut commands, &assets, sub_pos.0, 12.0);
+                if gone.insert(other_entity) {
+                    if let Ok(mut ec) = commands.get_entity(other_entity) {
+                        ec.sim_despawn();
+                    }
+                }
+            }
+            if !pod && gone.insert(proj_entity) {
+                if let Ok(mut ec) = commands.get_entity(proj_entity) {
+                    ec.sim_despawn();
+                }
+            }
             continue;
         }
 
@@ -5809,12 +12444,12 @@ fn handle_projectile_hits(
             spawn_asteroid_explosion(&mut commands, &assets, pos.0, 24.0);
             if gone.insert(other_entity) {
                 if let Ok(mut ec) = commands.get_entity(other_entity) {
-                    ec.try_despawn();
+                    ec.sim_despawn();
                 }
             }
             if gone.insert(proj_entity) {
                 if let Ok(mut ec) = commands.get_entity(proj_entity) {
-                    ec.try_despawn();
+                    ec.sim_despawn();
                 }
             }
             continue;
@@ -5840,14 +12475,14 @@ fn handle_projectile_hits(
             sat.armour = (sat.armour - dmg).max(0);
             if gone.insert(proj_entity) {
                 if let Ok(mut ec) = commands.get_entity(proj_entity) {
-                    ec.try_despawn();
+                    ec.sim_despawn();
                 }
             }
             if sat.armour <= 0 {
                 spawn_asteroid_explosion(&mut commands, &assets, sat_pos.0, 18.0);
                 if gone.insert(other_entity) {
                     if let Ok(mut ec) = commands.get_entity(other_entity) {
-                        ec.try_despawn();
+                        ec.sim_despawn();
                     }
                 }
             }
@@ -5871,13 +12506,33 @@ fn handle_projectile_hits(
         // crippled.
         if let Ok(limpet) = limpets.get(proj_entity) {
             if let Ok(mut derived) = deriveds.get_mut(other_entity) {
-                let sl = 0.4 * limpet.slowdown_factor;
+                // Canon `Ship::handle_speed_loss` (mship.cpp): a permanent,
+                // mass-scaled, diminishing cut to speed / accel / turn.
+                //   sl = 30/(mass+30) * slowdown_factor
+                //   speed_max *= 1 - sl * speed_max/(speed_max + scale_velocity(10))
+                //   turn_rate *= 1 - sl * turn_rate/(turn_rate + scale_turning(4))
+                // In our world units scale_velocity(10)=96 and
+                // scale_turning(4)≈1.571. Earlier we used a fixed sl=0.2,
+                // ~half canon strength; using the real mass-scaled sl
+                // (≈0.30–0.43) makes limpets bite like the original — a
+                // few stick and the target is crawling.
+                let mass = ships
+                    .get(other_entity)
+                    .map(|s| s.stats.mass)
+                    .unwrap_or(9.0)
+                    .max(0.1);
+                let sl = (30.0 / (mass + 30.0)) * limpet.slowdown_factor;
                 let s = derived.speed_max;
                 if s > 0.0 {
-                    derived.speed_max = s * (1.0 - sl * s / (s + 96.0));
+                    let factor = 1.0 - sl * s / (s + 96.0);
+                    derived.speed_max = s * factor;
+                    // Accel tracks top speed (canon also reduces accel_rate).
+                    derived.thrust_force *= factor;
                 }
-                derived.thrust_force *= 0.85;
-                derived.target_omega *= 0.92;
+                let w = derived.target_omega;
+                if w > 0.0 {
+                    derived.target_omega = w * (1.0 - sl * w / (w + 1.5708));
+                }
                 if let Ok(mut vel) = velocities.get_mut(other_entity) {
                     // Immediate clamp so the hit feels punchy.
                     let speed = vel.0.length();
@@ -5886,13 +12541,13 @@ fn handle_projectile_hits(
                     }
                 }
                 info!(
-                    "limpet hit: speed_max → {:.0}",
-                    derived.speed_max
+                    "limpet hit (mass {:.0}): speed_max → {:.0}, turn → {:.2}",
+                    mass, derived.speed_max, derived.target_omega
                 );
             }
             if gone.insert(proj_entity) {
                 if let Ok(mut ec) = commands.get_entity(proj_entity) {
-                    ec.try_despawn();
+                    ec.sim_despawn();
                 }
             }
             continue;
@@ -5908,6 +12563,13 @@ fn handle_projectile_hits(
             .map(|s| s.damage_factor)
             .unwrap_or(1.0);
         let damage = ((proj.damage as f32 * factor).round() as i32).max(0);
+
+        // Tau Archon fuel sap: drain the target's battery on hit.
+        if let Some(sap) = fuel_sap {
+            if let Ok(mut batt) = batteries.get_mut(other_entity) {
+                batt.current = (batt.current - sap.amount).max(0);
+            }
+        }
 
         if let Ok(d2b) = damage_to_batt.get(other_entity) {
             if let Ok(mut batt) = batteries.get_mut(other_entity) {
@@ -5934,10 +12596,12 @@ fn handle_projectile_hits(
             // projectile's last position (asteroid kaboom sprite,
             // smaller scale) before despawn.
             if let Ok(proj_pos) = proj_positions.get(proj_entity) {
-                spawn_asteroid_explosion(&mut commands, &assets, proj_pos.0, 14.0);
+                // Bigger hits, bigger booms (see vfx BOOM_TIERS).
+                let r = (5.0 + 4.0 * damage.max(0) as f32).clamp(7.0, 44.0);
+                spawn_asteroid_explosion(&mut commands, &assets, proj_pos.0, r);
             }
             if let Ok(mut ec) = commands.get_entity(proj_entity) {
-                ec.try_despawn();
+                ec.sim_despawn();
             }
         }
     }
@@ -5984,7 +12648,7 @@ fn handle_mode_contact_damage(
             let Ok(t_ship) = ships.get(target) else {
                 continue;
             };
-            if a_ship.player_slot == t_ship.player_slot {
+            if !crate::ship::hostile(a_ship.player_slot, t_ship.player_slot) {
                 continue;
             }
             if let Ok(mut crew) = crews.get_mut(target) {
@@ -6034,11 +12698,12 @@ fn tick_shield(
 ///   - Decrement the timer; remove the component when expired.
 fn tick_point_defense(
     mut commands: Commands,
+    mut lasers: Option<ResMut<crate::vfx::LaserHits>>,
     time: Res<Time<Physics>>,
     assets: Res<AssetServer>,
     spatial: avian2d::prelude::SpatialQuery,
-    camera: Query<&Transform, With<Camera2d>>,
-    mut firers: Query<(Entity, &Ship, &Position, &mut PointDefenseActive)>,
+    camera: Query<&Transform, With<crate::starfield::PrimaryCamera>>,
+    mut firers: Query<(Entity, &Ship, &Position, &mut PointDefenseActive, &mut Battery)>,
     positions: Query<&Position>,
     projectiles: Query<&Projectile>,
     asteroids: Query<(), With<Asteroid>>,
@@ -6046,6 +12711,7 @@ fn tick_point_defense(
     ship_data: Query<&Ship>,
     mut crews: Query<&mut Crew>,
     shields: Query<&ShieldActive>,
+    (mut subs, mut shot_armour): (Query<&mut SubEntity>, Query<&mut ShotArmour>),
 ) {
     use avian2d::prelude::SpatialQueryFilter;
     // Canonical SDI laser (shpearcr.cpp activate_special): every cycle it
@@ -6056,7 +12722,7 @@ fn tick_point_defense(
     const PD_FIRE_INTERVAL_S: f32 = 9.0 / 20.0;
     let focus = camera.single().ok().map(|t| t.translation.truncate());
     let dt = time.delta_secs();
-    for (firer_entity, firer, firer_pos, mut beam) in &mut firers {
+    for (firer_entity, firer, firer_pos, mut beam, mut batt) in &mut firers {
         beam.remaining -= dt;
         beam.cooldown_s -= dt;
         if beam.cooldown_s <= 0.0 {
@@ -6068,16 +12734,27 @@ fn tick_point_defense(
             // glued to the firer + target instead of being drawn at raw
             // arena coords (invisible once the focus has drifted).
             let firer_img = focus.map_or(firer_pos.0, |f| crate::physics::nearest_image(firer_pos.0, f));
+            let mut paid = beam.drain <= 0;
             for e in candidates {
+                let same_side = |owner: Entity| {
+                    owner == firer_entity
+                        || ship_data.get(owner).is_ok_and(|s| !crate::ship::hostile(s.player_slot, firer.player_slot))
+                };
                 let kind = if let Ok(proj) = projectiles.get(e) {
-                    if proj.owner == firer_entity {
+                    if same_side(proj.owner) {
                         continue;
                     }
                     PdKind::Projectile
+                } else if let Ok(sub) = subs.get(e) {
+                    // Fighters, DOGIs, marines, pods (canon: special layer).
+                    if same_side(sub.owner) {
+                        continue;
+                    }
+                    PdKind::Sub
                 } else if asteroids.get(e).is_ok() {
                     PdKind::Asteroid
                 } else if let Ok(ts) = ship_data.get(e) {
-                    if ts.player_slot == firer.player_slot || ships_invisible.get(e).is_ok() {
+                    if !crate::ship::hostile(ts.player_slot, firer.player_slot) || ships_invisible.get(e).is_ok() {
                         continue;
                     }
                     PdKind::Ship
@@ -6086,34 +12763,73 @@ fn tick_point_defense(
                 };
                 let Ok(p) = positions.get(e) else { continue };
                 let target_pos = p.0;
+                // Pay on the first target (canon); no battery, no laser.
+                if !paid {
+                    if batt.current < beam.drain {
+                        break;
+                    }
+                    batt.current -= beam.drain;
+                    paid = true;
+                    commands.spawn((
+                        AudioPlayer::<AudioSource>(assets.load(format!("ships/{}/sounds/wave_b01.wav", firer.stats.code))),
+                        PlaybackSettings::DESPAWN,
+                    ));
+                }
 
                 // Laser line from firer to target, both imaged near the
                 // camera (target via min-image off the firer so it spans
                 // the short way across a seam).
                 let rel = crate::physics::min_image(target_pos - firer_pos.0);
+                if let Some(l) = lasers.as_deref_mut() {
+                    l.hit(firer_pos.0, target_pos, Color::srgb(0.4, 0.9, 1.0));
+                }
                 let target_img = firer_img + rel;
                 let len = rel.length().max(1.0);
                 let mid = (firer_img + target_img) * 0.5;
                 let angle = rel.y.atan2(rel.x) - std::f32::consts::FRAC_PI_2;
-                commands.spawn((
-                    ZapFlash { remaining_s: 0.10, total_s: 0.10 },
-                    Sprite::from_color(Color::srgba(0.6, 1.0, 1.0, 0.95), Vec2::new(3.0, len)),
-                    Transform {
-                        translation: mid.extend(0.32),
-                        rotation: Quat::from_rotation_z(angle),
-                        scale: Vec3::ONE,
-                    },
-                ));
+                // A white core inside a wider cyan glow, held long enough
+                // to see (a 3-unit, 0.1 s line vanished at normal zoom).
+                for (w, c, z) in [
+                    (12.0, Color::srgba(0.35, 0.85, 1.0, 0.45), 0.32),
+                    (4.0, Color::srgba(0.9, 1.0, 1.0, 1.0), 0.33),
+                ] {
+                    commands.spawn((
+                        ZapFlash { remaining_s: 0.2, total_s: 0.2 },
+                        Sprite::from_color(c, Vec2::new(w, len)),
+                        Transform {
+                            translation: mid.extend(z),
+                            rotation: Quat::from_rotation_z(angle),
+                            scale: Vec3::ONE,
+                        },
+                    ));
+                }
                 match kind {
                     PdKind::Projectile => {
-                        if let Ok(mut ec) = commands.get_entity(e) {
-                            ec.try_despawn();
+                        // Burns `damage` off the shot's armour.
+                        let dmg = beam.damage_per_tick.max(1);
+                        let armour = shot_armour.get(e).map_or(DEFAULT_SHOT_ARMOUR, |a| a.0);
+                        if armour - dmg <= 0 {
+                            if let Ok(mut ec) = commands.get_entity(e) {
+                                ec.sim_despawn();
+                            }
+                        } else if let Ok(mut a) = shot_armour.get_mut(e) {
+                            a.0 = armour - dmg;
+                        } else {
+                            commands.entity(e).try_insert(ShotArmour(armour - dmg));
+                        }
+                    }
+                    PdKind::Sub => {
+                        if let Ok(mut sub) = subs.get_mut(e) {
+                            sub.hp -= beam.damage_per_tick.max(1);
+                            if sub.hp <= 0 {
+                                spawn_asteroid_explosion(&mut commands, &assets, target_pos, 12.0);
+                            }
                         }
                     }
                     PdKind::Asteroid => {
                         spawn_asteroid_explosion(&mut commands, &assets, target_pos, 24.0);
                         if let Ok(mut ec) = commands.get_entity(e) {
-                            ec.try_despawn();
+                            ec.sim_despawn();
                         }
                     }
                     PdKind::Ship => {
@@ -6135,7 +12851,9 @@ fn tick_point_defense(
 
         if beam.remaining <= 0.0 {
             commands.entity(firer_entity).try_remove::<PointDefenseActive>();
-            info!("P{} point defense offline", firer.player_slot + 1);
+            if beam.drain == 0 {
+                info!("P{} point defense offline", firer.player_slot + 1);
+            }
         }
     }
 }
@@ -6143,6 +12861,7 @@ fn tick_point_defense(
 #[derive(Clone, Copy)]
 enum PdKind {
     Projectile,
+    Sub,
     Asteroid,
     Ship,
 }
@@ -6179,7 +12898,7 @@ fn tick_attached_damage_zones(
     ) in &mut zones
     {
         let Ok((owner_ship, owner_pos, owner_rot)) = owners.get(zone.owner) else {
-            commands.entity(zone_entity).try_despawn();
+            commands.entity(zone_entity).sim_despawn();
             continue;
         };
         let world_offset = Vec2::new(
@@ -6195,18 +12914,21 @@ fn tick_attached_damage_zones(
         zone_sprite.color = zone.color;
 
         if zone.damage_per_sec > 0.0 && dt > 0.0 {
+            zone.accum += zone.damage_per_sec * dt;
+            let whole = zone.accum.floor();
+            zone.accum -= whole;
             for &target in colliding.0.iter() {
                 let Ok(target_ship) = ships.get(target) else {
                     continue;
                 };
-                if target_ship.player_slot == owner_ship.player_slot {
+                if !crate::ship::hostile(target_ship.player_slot, owner_ship.player_slot) {
                     continue;
                 }
                 let factor = shields
                     .get(target)
                     .map(|s| s.damage_factor)
                     .unwrap_or(1.0);
-                let dmg = (zone.damage_per_sec * dt * factor).ceil().max(0.0) as i32;
+                let dmg = (whole * factor).round().max(0.0) as i32;
                 if dmg > 0 {
                     if let Ok(mut crew) = crews.get_mut(target) {
                         crew.current = (crew.current - dmg).max(0);
@@ -6217,7 +12939,7 @@ fn tick_attached_damage_zones(
 
         zone.lifetime -= dt;
         if zone.lifetime <= 0.0 {
-            commands.entity(zone_entity).try_despawn();
+            commands.entity(zone_entity).sim_despawn();
         }
     }
 }
@@ -6233,9 +12955,19 @@ fn tick_attached_damage_zones(
 /// instantly stop on its own hull.
 fn tick_beams(
     mut commands: Commands,
-    time: Res<Time<Physics>>,
+    (time, mut lasers, shots_q, mut shot_armour, mut subs, zones_q): (
+        Res<Time<Physics>>,
+        Option<ResMut<crate::vfx::LaserHits>>,
+        Query<(Entity, &Projectile)>,
+        Query<&mut ShotArmour>,
+        Query<(Entity, &mut SubEntity)>,
+        Query<Entity, Or<(With<DamageZone>, With<AttachedDamageZone>)>>,
+    ),
     spatial: avian2d::prelude::SpatialQuery,
-    mut beams: Query<(Entity, &mut Beam, &mut Transform, &mut Sprite), Without<Camera2d>>,
+    mut beams: Query<
+        (Entity, &mut Beam, &mut Transform, &mut Sprite),
+        (Without<Camera2d>, Without<crate::starfield::PrimaryCamera>),
+    >,
     owners: Query<(&Ship, &Position, &Rotation)>,
     ship_pos: Query<(Entity, &Ship, &Position), Without<Invisible>>,
     asteroid_pos: Query<&Position, With<Asteroid>>,
@@ -6243,8 +12975,15 @@ fn tick_beams(
     shields: Query<&ShieldActive>,
     ship_class_of: Query<&Ship>,
     hypers: Query<&crate::ultimate::HyperActive>,
-    camera: Query<&Transform, With<Camera2d>>,
+    camera: Query<&Transform, With<crate::starfield::PrimaryCamera>>,
     satellites_for_filter: Query<(Entity, &ChmmrSatellite)>,
+    mut boss_health: Query<(
+        &mut BossHealth,
+        Has<CapitalCore>,
+        Option<&CoreAperture>,
+        Option<&CoreShield>,
+    )>,
+    hull_q: Query<Entity, With<CapitalShip>>,
     assets: Res<AssetServer>,
 ) {
     use avian2d::prelude::SpatialQueryFilter;
@@ -6255,7 +12994,7 @@ fn tick_beams(
     let focus = camera.single().ok().map(|t| t.translation.truncate());
     for (beam_entity, mut beam, mut beam_xf, mut beam_sprite) in &mut beams {
         let Ok((owner_ship, owner_pos, owner_rot)) = owners.get(beam.owner) else {
-            commands.entity(beam_entity).try_despawn();
+            commands.entity(beam_entity).sim_despawn();
             continue;
         };
         let world_origin = owner_pos.0
@@ -6276,7 +13015,7 @@ fn tick_beams(
         if beam.auto_aim {
             let mut best: Option<(Vec2, f32)> = None;
             for (_, s, p) in &ship_pos {
-                if s.player_slot == owner_ship.player_slot {
+                if !crate::ship::hostile(s.player_slot, owner_ship.player_slot) {
                     continue;
                 }
                 let d2 = (p.0 - world_origin).length_squared();
@@ -6304,6 +13043,29 @@ fn tick_beams(
                 excluded.push(sat_e);
             }
         }
+        // Beams pass THROUGH the boss hull wall (just like player
+        // projectiles) to reach the turrets/core mounted inside the wedge.
+        for hull_e in &hull_q {
+            excluded.push(hull_e);
+        }
+        // Canon lasers pass their own side's shots (collide_flag_sameship)
+        // but stop at and damage enemy shots (SpaceLine hits OBJECT_LAYERS).
+        for (se, sp) in &shots_q {
+            if sp.owner == beam.owner
+                || ship_class_of.get(sp.owner).is_ok_and(|s| !crate::ship::hostile(s.player_slot, owner_ship.player_slot))
+            {
+                excluded.push(se);
+            }
+        }
+        for (se, sub) in &subs {
+            if sub.owner == beam.owner
+                || ship_class_of.get(sub.owner).is_ok_and(|s| !crate::ship::hostile(s.player_slot, owner_ship.player_slot))
+            {
+                excluded.push(se);
+            }
+        }
+        // Zones are areas, not bodies.
+        excluded.extend(zones_q.iter());
         let filter = SpatialQueryFilter::default().with_excluded_entities(excluded);
         let hit = spatial.cast_ray(
             world_origin,
@@ -6316,6 +13078,9 @@ fn tick_beams(
             Some(ref h) => (h.distance, Some(h.entity)),
             None => (beam.range, None),
         };
+        if let (Some(l), Some(_)) = (lasers.as_deref_mut(), hit_target) {
+            l.hit(world_origin, world_origin + *dir * hit_t, beam.color);
+        }
 
         // Apply damage to the hit entity if it's a ship and not a
         // friendly. Damage is rate-limited to the canonical SC2
@@ -6332,11 +13097,31 @@ fn tick_beams(
             // through but we kaboom the rock + despawn here.
             if let Ok(ast_pos) = asteroid_pos.get(target) {
                 spawn_asteroid_explosion(&mut commands, &assets, ast_pos.0, 24.0);
-                commands.entity(target).try_despawn();
+                commands.entity(target).sim_despawn();
+            } else if shots_q.get(target).is_ok() {
+                // Enemy shot in the beam: burn its armour down.
+                let dmg = (beam.damage_per_tick * damage_ticks).max(0);
+                if dmg > 0 {
+                    let armour = shot_armour.get(target).map_or(DEFAULT_SHOT_ARMOUR, |a| a.0);
+                    let left = armour - dmg;
+                    if left <= 0 {
+                        spawn_asteroid_explosion(&mut commands, &assets, world_origin + world_dir * hit_t, 7.0);
+                        commands.entity(target).sim_despawn();
+                    } else if let Ok(mut a) = shot_armour.get_mut(target) {
+                        a.0 = left;
+                    } else {
+                        commands.entity(target).try_insert(ShotArmour(left));
+                    }
+                }
+            } else if let Ok((_, mut sub)) = subs.get_mut(target) {
+                // Enemy fighter / DOGI / marine / pod: chip its hp
+                // (tick_sub_entities despawns it at 0).
+                sub.hp -= (beam.damage_per_tick * damage_ticks).max(0);
             } else if let Ok(target_ship) = ship_class_of.get(target) {
-                let invisible_or_friendly = target_ship.player_slot == owner_ship.player_slot
-                    || ship_pos.get(target).is_err();
-                if !invisible_or_friendly && damage_ticks > 0 {
+                // Cloaking hides a ship from aiming, not from a laser that
+                // runs into it (canon).
+                let friendly = !crate::ship::hostile(target_ship.player_slot, owner_ship.player_slot);
+                if !friendly && damage_ticks > 0 {
                     if let Ok(mut crew) = crews.get_mut(target) {
                         let factor = shields
                             .get(target)
@@ -6347,6 +13132,27 @@ fn tick_beams(
                         let total = per_tick * damage_ticks;
                         if total > 0 {
                             crew.current = (crew.current - total).max(0);
+                        }
+                    }
+                }
+            } else if let Ok((mut bh, is_core, aperture, shield)) = boss_health.get_mut(target) {
+                // Boss part (shield / turret / core). A downed shield lets
+                // the beam pass; an up shield soaks it but is never
+                // destroyed here (tick_core_shield owns that). The core
+                // only takes damage while its strike window is open.
+                let is_shield = shield.is_some();
+                let passthrough = shield.is_some_and(|s| s.state == ShieldState::Down);
+                let closed = aperture.is_some_and(|a| !a.open);
+                if !passthrough && !closed && damage_ticks > 0 {
+                    let dmg = (beam.damage_per_tick * damage_ticks).max(0);
+                    bh.hp = (bh.hp - dmg).max(0);
+                    let hit_pos = world_origin + world_dir * hit_t;
+                    spawn_asteroid_explosion(&mut commands, &assets, hit_pos, 8.0);
+                    if bh.hp <= 0 && !is_shield {
+                        spawn_asteroid_explosion(&mut commands, &assets, hit_pos, 48.0);
+                        commands.entity(target).sim_despawn();
+                        if is_core {
+                            info!("boss: CORE DESTROYED (beam) — co-op victory");
                         }
                     }
                 }
@@ -6373,7 +13179,7 @@ fn tick_beams(
 
         beam.remaining -= dt;
         if beam.remaining <= 0.0 {
-            commands.entity(beam_entity).try_despawn();
+            commands.entity(beam_entity).sim_despawn();
         }
     }
 }
@@ -6387,18 +13193,22 @@ fn tick_tractors(
     time: Res<Time<Physics>>,
     assets: Res<AssetServer>,
     spatial: avian2d::prelude::SpatialQuery,
-    mut tractors: Query<(Entity, &mut TractorBeam, &mut Transform, &mut Sprite), Without<Camera2d>>,
+    mut tractors: Query<
+        (Entity, &mut TractorBeam, &mut Transform, &mut Sprite),
+        (Without<Camera2d>, Without<crate::starfield::PrimaryCamera>),
+    >,
     owners: Query<(&Ship, &Position, &Rotation)>,
     ships_for_filter: Query<&Ship, Without<Invisible>>,
     mut ship_state: Query<(&Position, &mut LinearVelocity, &Mass), With<Ship>>,
-    camera: Query<&Transform, With<Camera2d>>,
+    camera: Query<&Transform, With<crate::starfield::PrimaryCamera>>,
 ) {
     use avian2d::prelude::SpatialQueryFilter;
     let dt = time.delta_secs();
     let focus = camera.single().ok().map(|t| t.translation.truncate());
+    let mut pulls: Vec<((usize, u32, u32, u32), Entity, Vec2)> = Vec::new();
     for (tractor_entity, mut tractor, mut tractor_xf, mut sprite) in &mut tractors {
         let Ok((owner_ship, owner_pos, owner_rot)) = owners.get(tractor.owner) else {
-            commands.entity(tractor_entity).try_despawn();
+            commands.entity(tractor_entity).sim_despawn();
             continue;
         };
         let world_origin = owner_pos.0
@@ -6420,7 +13230,7 @@ fn tick_tractors(
             let Ok(s) = ships_for_filter.get(ent) else {
                 continue;
             };
-            if s.player_slot == owner_ship.player_slot {
+            if !crate::ship::hostile(s.player_slot, owner_ship.player_slot) {
                 continue;
             }
             let Ok((p, _, _)) = ship_state.get(ent) else {
@@ -6437,36 +13247,139 @@ fn tick_tractors(
             // Apply the force as a velocity nudge toward the owner.
             // Δv = force_per_tick / target_mass — heavy ships drift
             // less per tick (correct Newtonian behaviour).
-            if let Ok((_, mut vel, mass)) = ship_state.get_mut(target_e) {
+            if let Ok((_, _, mass)) = ship_state.get(target_e) {
                 let to_owner = world_origin - tp;
                 let len = to_owner.length();
                 if len > 1e-3 {
                     let dir = to_owner / len;
                     let m = mass.0.max(0.0001);
-                    vel.0 += dir * (tractor.force_per_tick / m);
+                    // Deferred: several tractors can grip one ship, and
+                    // float `+=` in query order would differ per peer.
+                    let key = (owner_ship.player_slot, tractor.remaining.to_bits(), tractor.local_origin.x.to_bits(), tractor.local_origin.y.to_bits());
+                    // `force_per_tick` is per canon 50 ms frame; this runs
+                    // every sim tick (64 Hz), so scale by dt / 0.05 or the
+                    // pull is 3.2x canon.
+                    pulls.push((key, target_e, dir * (tractor.force_per_tick / m) * (dt / 0.05)));
                 }
             }
         }
 
-        // Visual: the gravity field grips the TARGET — draw a pulsing
-        // disc around it, not a beam line spanning the whole arena (the
-        // old long-line / full-range fallback). Hidden when there's no
-        // target to grip.
-        if let Some(tp) = target_pos {
-            let center = focus.map_or(tp, |f| crate::physics::nearest_image(tp, f));
-            let pulse = 90.0 + 10.0 * (time.elapsed_secs() * 8.0).sin();
-            tractor_xf.translation = center.extend(0.3);
-            tractor_xf.rotation = Quat::IDENTITY;
-            sprite.image = assets.load("ui/joystick_base.png");
-            sprite.custom_size = Some(Vec2::splat(pulse));
-            sprite.color = Color::srgba(0.55, 0.85, 1.0, 0.30);
-        } else {
-            sprite.custom_size = Some(Vec2::ZERO);
-        }
+        // Visual: `draw_tractor_shadows` streams afterimages of the
+        // gripped ship toward the owner; the tractor's own sprite stays
+        // hidden.
+        tractor.target = best.map(|(e, _, _)| e);
+        let _ = (target_pos, focus, &mut tractor_xf, &assets);
+        sprite.custom_size = Some(Vec2::ZERO);
 
         tractor.remaining -= dt;
         if tractor.remaining <= 0.0 {
-            commands.entity(tractor_entity).try_despawn();
+            commands.entity(tractor_entity).sim_despawn();
+        }
+    }
+    // Apply the pulls in an order derived from tractor state, not query
+    // order (which differs between peers).
+    pulls.sort_by_key(|(k, _, _)| *k);
+    for (_, target_e, dv) in pulls {
+        if let Ok((_, mut vel, _)) = ship_state.get_mut(target_e) {
+            vel.0 += dv;
+        }
+    }
+}
+
+/// Render-only afterimage of a ship caught in a tractor field. Keyed by
+/// the tractor's owner (the Chmmr re-casts a short tractor every frame).
+#[derive(Component)]
+struct TractorGhost {
+    owner: Entity,
+    idx: usize,
+    /// Seconds since this owner last had a grip.
+    idle_s: f32,
+    /// Last gripped ship, so the stream can fade out after release.
+    target: Entity,
+}
+
+const TRACTOR_GHOSTS: usize = 7;
+/// After a grip ends, ghosts fade over this long, then go.
+const TRACTOR_GHOST_LINGER_S: f32 = 0.25;
+
+/// Chmmr-style gravity shadows: a stream of violet afterimages of the
+/// gripped ship sliding from it toward the tractor's owner, shrinking and
+/// fading as they go, with a few rippling field lines. Purely visual
+/// (Update, plain entities), so it never touches the simulation.
+fn draw_tractor_shadows(
+    mut commands: Commands,
+    time: Res<Time>,
+    tractors: Query<&TractorBeam>,
+    ships: Query<(&Transform, &Sprite), (With<Ship>, Without<TractorGhost>)>,
+    mut ghosts: Query<(Entity, &mut TractorGhost, &mut Transform, &mut Sprite, &mut Visibility), Without<Ship>>,
+) {
+    let t_now = time.elapsed_secs();
+    let dt = time.delta_secs();
+    // Live grips, one per owner (lowest target index wins ties).
+    let mut grips: Vec<(Entity, Entity)> = Vec::new();
+    for tr in &tractors {
+        if let Some(t) = tr.target {
+            if !grips.iter().any(|(o, _)| *o == tr.owner) {
+                grips.push((tr.owner, t));
+            }
+        }
+    }
+    let mut have: Vec<Entity> = Vec::new();
+    for (ge, mut g, mut xf, mut sprite, mut vis) in &mut ghosts {
+        if let Some((_, t)) = grips.iter().find(|(o, _)| *o == g.owner) {
+            g.idle_s = 0.0;
+            g.target = *t;
+        } else {
+            g.idle_s += dt;
+        }
+        if g.idle_s > TRACTOR_GHOST_LINGER_S {
+            commands.entity(ge).despawn();
+            continue;
+        }
+        have.push(g.owner);
+        let (Ok((txf, tsprite)), Ok((oxf, _))) = (ships.get(g.target), ships.get(g.owner)) else {
+            *vis = Visibility::Hidden;
+            continue;
+        };
+        let from = txf.translation.truncate();
+        let to = oxf.translation.truncate();
+        // Each ghost marches inward and loops; `f` runs 0 (at the
+        // victim) to 1 (at the Chmmr).
+        let f = ((g.idx as f32 + t_now * 1.6) / TRACTOR_GHOSTS as f32).fract();
+        let p = from.lerp(to, f * 0.82);
+        // A slight sideways sway so the stream looks drawn through a field.
+        let side = (to - from).perp().normalize_or_zero();
+        let sway = (t_now * 6.0 + g.idx as f32 * 1.3).sin() * 6.0 * (1.0 - f);
+        xf.translation = (p + side * sway).extend(0.45);
+        xf.rotation = txf.rotation;
+        xf.scale = Vec3::splat(1.0 - 0.45 * f) * txf.scale;
+        sprite.image = tsprite.image.clone();
+        sprite.texture_atlas = tsprite.texture_atlas.clone();
+        sprite.rect = tsprite.rect;
+        sprite.custom_size = tsprite.custom_size;
+        sprite.flip_x = tsprite.flip_x;
+        sprite.flip_y = tsprite.flip_y;
+        // Fade in just off the hull, out toward the Chmmr; shimmer; and
+        // fade the whole stream out after release.
+        let fade_in = (f / 0.12).min(1.0);
+        let shimmer = 0.85 + 0.15 * (t_now * 20.0 + g.idx as f32).sin();
+        let release = 1.0 - g.idle_s / TRACTOR_GHOST_LINGER_S;
+        let a = 0.5 * fade_in * (1.0 - f).sqrt() * shimmer * release;
+        // Light violet near the victim, cyan near the Chmmr (the tint
+        // multiplies the hull art, so keep it pale to stay visible).
+        sprite.color = Color::srgba(0.85 - 0.35 * f, 0.7 + 0.25 * f, 1.0, a);
+        *vis = Visibility::Visible;
+    }
+    for (owner, target) in &grips {
+        if !have.contains(owner) {
+            for idx in 0..TRACTOR_GHOSTS {
+                commands.spawn((
+                    TractorGhost { owner: *owner, idx, idle_s: 0.0, target: *target },
+                    Sprite::default(),
+                    Transform::default(),
+                    Visibility::Hidden,
+                ));
+            }
         }
     }
 }
@@ -6503,6 +13416,7 @@ fn tick_sub_entities(
     ships: Query<(Entity, &Ship, &Position), Without<SubEntity>>,
     mut crews: Query<&mut Crew>,
     shields: Query<&ShieldActive>,
+    ship_rots: Query<&Rotation, (With<Ship>, Without<SubEntity>)>,
 ) {
     let dt = time.delta_secs();
     for (sub_entity, mut sub, sub_pos, mut sub_vel, mut ai, boarded) in &mut subs {
@@ -6512,13 +13426,21 @@ fn tick_sub_entities(
             continue;
         }
         sub.remaining_s -= dt;
-        if sub.remaining_s <= 0.0 || sub.hp <= 0 {
-            commands.entity(sub_entity).try_despawn();
+        // DOGIs, marines and fighters are shots in canon and die with the
+        // ship that launched them (mshot.cpp:71). Crew pods are people:
+        // they keep floating.
+        let orphan = ships.get(sub.owner).is_err()
+            && !matches!(&*ai, SubEntityAi::DriftAndCollect { .. });
+        if sub.remaining_s <= 0.0 || sub.hp <= 0 || orphan {
+            commands.entity(sub_entity).sim_despawn();
             continue;
         }
         let owner_slot = ships.get(sub.owner).ok().map(|(_, s, _)| s.player_slot);
 
         match &mut *ai {
+            SubEntityAi::HomeAndDetonate { bounce_s, .. } if *bounce_s > 0.0 => {
+                *bounce_s -= dt;
+            }
             SubEntityAi::HomeAndDetonate {
                 target,
                 turn_rate,
@@ -6536,7 +13458,7 @@ fn tick_sub_entities(
                 if target_lost {
                     let mut best: Option<(Entity, f32)> = None;
                     for (e, s, p) in &ships {
-                        if Some(s.player_slot) == owner_slot {
+                        if owner_slot.is_some_and(|o| !hostile(s.player_slot, o)) {
                             continue;
                         }
                         let d2 = (p.0 - sub_pos.0).length_squared();
@@ -6552,7 +13474,7 @@ fn tick_sub_entities(
                 let Ok((_, _, t_pos)) = ships.get(t) else {
                     continue;
                 };
-                let to_target = (t_pos.0 - sub_pos.0).normalize_or_zero();
+                let to_target = crate::physics::min_image(t_pos.0 - sub_pos.0).normalize_or_zero();
                 if to_target == Vec2::ZERO {
                     continue;
                 }
@@ -6582,9 +13504,12 @@ fn tick_sub_entities(
                 );
                 sub_vel.0 = new_dir * *speed;
             }
-            SubEntityAi::DriftAndCollect { .. } => {
-                // No steering. Drift forever at spawn velocity.
+            SubEntityAi::DriftAndCollect { grace_s, .. } => {
+                // No steering. Drift at spawn velocity.
+                *grace_s = (*grace_s - dt).max(0.0);
             }
+            // Steered by `crate::rogsq::tick_rogsq`.
+            SubEntityAi::RogueFighter { .. } => {}
             SubEntityAi::KzerZaFighter {
                 target,
                 turn_rate,
@@ -6608,7 +13533,7 @@ fn tick_sub_entities(
                 if target_lost {
                     let mut best: Option<(Entity, f32)> = None;
                     for (e, s, p) in &ships {
-                        if Some(s.player_slot) == owner_slot {
+                        if owner_slot.is_some_and(|o| !hostile(s.player_slot, o)) {
                             continue;
                         }
                         let d2 = (p.0 - sub_pos.0).length_squared();
@@ -6618,49 +13543,35 @@ fn tick_sub_entities(
                     }
                     *target = best.map(|(e, _)| e);
                 }
+                // Canon KzerZaFighter::calculate: for the second half of
+                // its air time (or with nothing to hunt) it flies home.
+                let homing_home = sub.remaining_s < KZ_FIGHTER_AIR_S * 0.5 || target.is_none();
+                if homing_home {
+                    if let Ok((_, _, o_pos)) = ships.get(sub.owner) {
+                        let d = crate::physics::min_image(o_pos.0 - sub_pos.0);
+                        sub_vel.0 = d.normalize_or_zero() * *speed;
+                    }
+                    continue;
+                }
+                let _ = turn_rate;
                 let Some(t) = *target else { continue };
                 let Ok((_, _, t_pos)) = ships.get(t) else { continue };
 
-                let to_target = t_pos.0 - sub_pos.0;
+                let to_target = crate::physics::min_image(t_pos.0 - sub_pos.0);
                 let dist = to_target.length().max(1e-3);
-                // Orbit station: tangential to the target's bearing,
-                // at `laser_range × 0.8`. Pick the side the fighter
-                // is already closer to (cheap canon-equivalent of the
-                // "compare distance to left flank vs right flank" in
-                // shpkzedr.cpp).
-                let radial = to_target / dist;
-                let tangent = Vec2::new(-radial.y, radial.x);
-                let side = if tangent.dot(sub_pos.0 - t_pos.0) >= 0.0 {
-                    1.0
-                } else {
-                    -1.0
-                };
-                let station = t_pos.0 + tangent * side * (*laser_range * 0.8) - radial * (*laser_range * 0.8);
-                let to_station = (station - sub_pos.0).normalize_or_zero();
-
-                if to_station != Vec2::ZERO {
-                    // Steer the velocity vector toward the orbit
-                    // station, capped at turn_rate · dt per tick.
-                    let cur_dir = sub_vel.0.normalize_or_zero();
-                    let new_dir = if cur_dir == Vec2::ZERO {
-                        to_station
-                    } else {
-                        let cur_a = cur_dir.y.atan2(cur_dir.x);
-                        let tgt_a = to_station.y.atan2(to_station.x);
-                        let mut diff = tgt_a - cur_a;
-                        while diff > std::f32::consts::PI {
-                            diff -= std::f32::consts::TAU;
-                        }
-                        while diff < -std::f32::consts::PI {
-                            diff += std::f32::consts::TAU;
-                        }
-                        let cap = (*turn_rate * dt).abs();
-                        let actual = diff.clamp(-cap, cap);
-                        let (sn, cs) = actual.sin_cos();
-                        Vec2::new(cur_dir.x * cs - cur_dir.y * sn, cur_dir.x * sn + cur_dir.y * cs)
-                    };
-                    sub_vel.0 = new_dir * *speed;
-                }
+                // Head straight for the nearer of the two flank points
+                // beside the target (relative to ITS heading) at 0.8 x
+                // laser range, slowing over the last 20 px. Canon turns
+                // instantly (angle is set, not steered).
+                let (ts, tc) = ship_rots.get(t).map(|r| (r.sin, r.cos)).unwrap_or((0.0, 1.0));
+                let side = Vec2::new(tc, ts);
+                let flank_l = sub_pos.0 + to_target - side * (*laser_range * 0.8);
+                let flank_r = sub_pos.0 + to_target + side * (*laser_range * 0.8);
+                let (dl, dr) = (flank_l - sub_pos.0, flank_r - sub_pos.0);
+                let go = if dl.length_squared() < dr.length_squared() { dl } else { dr };
+                let d2t = go.length().min(20.0);
+                let in_range = dist < *laser_range && *laser_cooldown_s <= 0.0;
+                sub_vel.0 = if in_range { Vec2::ZERO } else { go.normalize_or_zero() * *speed * d2t / 20.0 };
 
                 // Fire when in range and recharged. Canon stops the
                 // fighter for the laser tick; we just keep it on its
@@ -6680,9 +13591,9 @@ fn tick_sub_entities(
                     // pattern as the Chmmr satellite laser — a thin
                     // bright sprite stretched between the two points,
                     // fading over 0.10 s.
-                    let rel = t_pos.0 - sub_pos.0;
+                    let rel = to_target;
                     let len = rel.length().max(1.0);
-                    let mid = (sub_pos.0 + t_pos.0) * 0.5;
+                    let mid = sub_pos.0 + rel * 0.5;
                     let angle = rel.y.atan2(rel.x) - std::f32::consts::FRAC_PI_2;
                     commands.spawn((
                         ZapFlash { remaining_s: 0.10, total_s: 0.10 },
@@ -6710,20 +13621,37 @@ fn tick_sub_entities(
 fn handle_sub_entity_collisions(
     mut commands: Commands,
     mut reader: MessageReader<CollisionStart>,
-    mut subs: Query<(&mut SubEntity, &SubEntityAi)>,
+    mut subs: Query<(&mut SubEntity, &mut SubEntityAi)>,
     mut crews: Query<&mut Crew>,
     mut batteries: Query<&mut Battery>,
     ships: Query<&Ship>,
+    sub_positions: Query<&Position, With<SubEntity>>,
+    planets: Query<(), With<Planet>>,
+    asteroids: Query<(), With<Asteroid>>,
+    (assets, asteroid_pos): (Res<AssetServer>, Query<&Position, (With<Asteroid>, Without<SubEntity>)>),
+    (hulls, mut velocities): (Query<&Position, With<Ship>>, Query<&mut LinearVelocity>),
 ) {
     for event in reader.read() {
-        let (sub_entity, other_entity) = if subs.contains(event.collider1) {
+        // A Rogue Squadron fighter in the pair is handled from its side
+        // (it rams whatever it touches), whichever collider it is.
+        let is_rogue = |e: Entity| matches!(subs.get(e), Ok((_, SubEntityAi::RogueFighter { .. })));
+        let (sub_entity, other_entity) = if is_rogue(event.collider2) && !is_rogue(event.collider1) {
+            (event.collider2, event.collider1)
+        } else if subs.contains(event.collider1) {
             (event.collider1, event.collider2)
         } else if subs.contains(event.collider2) {
             (event.collider2, event.collider1)
         } else {
             continue;
         };
-        let Ok((mut sub, ai)) = subs.get_mut(sub_entity) else {
+        if is_rogue(sub_entity) {
+            crate::rogsq::fighter_contact(
+                &mut commands, &assets, sub_entity, other_entity, &mut subs, &mut crews, &ships,
+                &planets, &asteroids, &asteroid_pos, &sub_positions,
+            );
+            continue;
+        }
+        let Ok((sub, mut ai)) = subs.get_mut(sub_entity) else {
             continue;
         };
         // Kzer-Za fighter: docking with parent refunds the 1 crew it
@@ -6731,7 +13659,7 @@ fn handle_sub_entity_collisions(
         // anything else just despawns the fighter — damage comes from
         // the periodic laser, not the bump. Handle here before the
         // generic owner-skip below.
-        if let SubEntityAi::KzerZaFighter { air_grace_s, .. } = ai {
+        if let SubEntityAi::KzerZaFighter { air_grace_s, .. } = &*ai {
             // Birth-frame collisions with the parent (the fighter
             // spawns inside the dreadnought's collider) must NOT
             // dock — let the launch velocity carry it clear first.
@@ -6740,16 +13668,38 @@ fn handle_sub_entity_collisions(
                     crew.current = (crew.current + 1).min(crew.max);
                 }
                 if let Ok(mut ec) = commands.get_entity(sub_entity) {
-                    ec.try_despawn();
+                    ec.sim_despawn();
                 }
             } else if other_entity != sub.owner && ships.get(other_entity).is_ok() {
                 // Bumping into an enemy ship: just vanish. No damage.
                 if let Ok(mut ec) = commands.get_entity(sub_entity) {
-                    ec.try_despawn();
+                    ec.sim_despawn();
                 }
             }
             // Non-ship contacts (planet, projectiles) and grace-period
             // parent bumps: ignored.
+            continue;
+        }
+        // Crew pods: any ship collects, planet / asteroid kills. Handled
+        // before the owner skip — the owner (the Syreen) is exactly who
+        // should collect them.
+        if let SubEntityAi::DriftAndCollect { crew_value, grace_s, .. } = &*ai {
+            if let Ok(other_ship) = ships.get(other_entity) {
+                if *grace_s > 0.0 {
+                    continue;
+                }
+                if let Ok(mut crew) = crews.get_mut(other_entity) {
+                    crew.current = (crew.current + *crew_value).min(crew.max);
+                }
+                info!("pod collected by P{}: +{} crew", other_ship.player_slot + 1, crew_value);
+                if let Ok(mut ec) = commands.get_entity(sub_entity) {
+                    ec.sim_despawn();
+                }
+            } else if planets.contains(other_entity) || asteroids.contains(other_entity) {
+                if let Ok(mut ec) = commands.get_entity(sub_entity) {
+                    ec.sim_despawn();
+                }
+            }
             continue;
         }
         if other_entity == sub.owner {
@@ -6758,28 +13708,44 @@ fn handle_sub_entity_collisions(
         let Ok(other_ship) = ships.get(other_entity) else {
             continue;
         };
+        // Co-op: a teammate's DOGI / marine / limpet never touches you.
+        if ships.get(sub.owner).is_ok_and(|o| !hostile(o.player_slot, other_ship.player_slot)) {
+            continue;
+        }
 
-        match ai {
+        match &mut *ai {
             SubEntityAi::HomeAndDetonate {
                 damage_on_hit,
                 batt_sap,
+                speed,
+                bounce_s,
                 ..
             } => {
+                if *bounce_s > 0.0 {
+                    continue;
+                }
                 if let Ok(mut crew) = crews.get_mut(other_entity) {
                     crew.current = (crew.current - *damage_on_hit).max(0);
                 }
                 if let Ok(mut batt) = batteries.get_mut(other_entity) {
                     batt.current = (batt.current - *batt_sap).max(0);
                 }
-                sub.hp -= 1;
-                // `tick_sub_entities` despawns when hp <= 0.
-                info!(
-                    "DOGI hit P{}: -{} crew, -{} batt (sub hp now {})",
-                    other_ship.player_slot + 1,
-                    damage_on_hit,
-                    batt_sap,
-                    sub.hp
-                );
+                // Canon `ChenjesuDOGI::inflict_damage`: the drone isn't hurt
+                // by its bite. It is thrown back at full speed, shoves the
+                // ship (v * 3 * mass 6 / ship mass, up to v), then has to
+                // come round again (reversing at AccelRate 20 takes 0.33 s).
+                if let (Ok(a), Ok(b)) = (sub_positions.get(sub_entity), hulls.get(other_entity)) {
+                    let to = crate::physics::min_image(b.0 - a.0).normalize_or(Vec2::Y);
+                    if let Ok(mut v) = velocities.get_mut(sub_entity) {
+                        v.0 = -to * *speed;
+                    }
+                    if let Ok(mut v) = velocities.get_mut(other_entity) {
+                        let shove = *speed * 3.0 * 6.0 / other_ship.stats.mass.max(1.0);
+                        let room = (*speed - v.0.dot(to)).clamp(0.0, shove);
+                        v.0 += to * room;
+                    }
+                }
+                *bounce_s = 0.33;
             }
             SubEntityAi::AttachAndDrain { crew_drain: _, .. } => {
                 // Canon: marine BOARDS the host and rolls stochastic
@@ -6790,33 +13756,24 @@ fn handle_sub_entity_collisions(
                 // pattern as the KzerZaFighter branch above: use
                 // `get_entity` to short-circuit if the sub was
                 // already despawned earlier in the same event batch.
+                let key = sub_positions.get(sub_entity).map(|p| crate::rng::pos_key(p.0)).unwrap_or(0);
                 if let Ok(mut ec) = commands.get_entity(sub_entity) {
                     ec.try_insert(OrzMarineBoarded {
                         host: other_entity,
                         roll_accum_s: 0.0,
+                        key,
                     });
                 }
                 info!("marine boarded P{}", other_ship.player_slot + 1);
             }
-            SubEntityAi::DriftAndCollect {
-                owner_slot,
-                crew_value,
-            } => {
-                if other_ship.player_slot == *owner_slot {
-                    if let Ok(mut crew) = crews.get_mut(other_entity) {
-                        crew.current = (crew.current + *crew_value).min(crew.max);
-                    }
-                    info!(
-                        "pod collected by P{}: +{} crew",
-                        other_ship.player_slot + 1,
-                        crew_value
-                    );
-                    commands.entity(sub_entity).try_despawn();
-                }
-                // Enemy contact: no effect, pod keeps drifting.
+            SubEntityAi::DriftAndCollect { .. } => {
+                // Handled above (pre-owner-skip dispatch).
             }
             SubEntityAi::KzerZaFighter { .. } => {
                 // Handled above (pre-owner-skip dispatch).
+            }
+            SubEntityAi::RogueFighter { .. } => {
+                // Handled above (`crate::rogsq::fighter_contact`).
             }
         }
     }
@@ -6825,32 +13782,42 @@ fn handle_sub_entity_collisions(
 fn tick_special_cooldown(time: Res<Time<Physics>>, mut q: Query<&mut SpecialCooldown>) {
     let dt = time.delta_secs();
     for mut cd in &mut q {
+        // Canon counts the timer down only while positive and adds the
+        // rate on fire (mship.cpp:539, 785), so the sub-tick remainder
+        // carries over and the cadence stays exact.
         if cd.0 > 0.0 {
-            cd.0 = (cd.0 - dt).max(0.0);
+            cd.0 -= dt;
         }
     }
 }
 
-/// Visual cloak: while `Invisible` is on a ship, tint its sprite jet
-/// black so the silhouette reads as "cloaked" — canonical Ilwrath
-/// look. On the next frame after `Invisible` is removed, restore the
+/// Visual cloak: while `Invisible` is on a ship, its sprite goes fully
+/// transparent (a faint ghost for your own ship online). On the next frame after `Invisible` is removed, restore the
 /// sprite back to white. We don't touch `image` (that's the rotation
 /// frame, managed by `swap_rotation_frame`), only `color`.
 fn tick_invisible_visual(
+    config: Res<MatchConfig>,
     mut ships: Query<
-        (&mut Sprite, Option<&Invisible>),
+        (&Ship, &mut Sprite, Option<&Invisible>, Has<RogsqState>),
         // Pkunk clones get a per-frame magenta-cyan tint from
         // `tick_pkunk_clone_visual`; we'd fight that if we kept
         // writing white here.
         (With<Ship>, Without<crate::ultimate::PkunkClone>),
     >,
 ) {
-    for (mut sprite, invisible) in &mut ships {
-        let target = if invisible.is_some() {
-            // Keep alpha 1 so the silhouette stays solid; RGB → 0
-            // makes the sprite render as a pure black ship outline,
-            // exactly the canonical SC2 cloak look.
-            Color::srgba(0.0, 0.0, 0.0, 1.0)
+    // Online, your own cloaked ship stays faintly visible to you (so you
+    // can still fly it); everyone else's is gone completely.
+    let online = config.slots.iter().any(|s| s.kind == PlayerKind::Remote);
+    for (ship, mut sprite, invisible, rogue_leader) in &mut ships {
+        let own = online && config.kind(ship.player_slot) == Some(PlayerKind::Human);
+        let target = if rogue_leader && invisible.is_none() {
+            // Rogue Squadron's leader marker is drawn see-through
+            // (shprogsq.cpp `animate`: aa_set_trans(100) of 256).
+            Color::srgba(1.0, 1.0, 1.0, 1.0 - 100.0 / 256.0)
+        } else if invisible.is_some() {
+            // Truly invisible (the owner's call over the canon black
+            // silhouette), except a faint ghost of your own ship online.
+            Color::srgba(0.7, 0.8, 1.0, if own { 0.22 } else { 0.0 })
         } else {
             Color::WHITE
         };
@@ -6863,7 +13830,7 @@ fn tick_invisible_visual(
 /// Stamped on the Syreen ship by `DrainNearbyCrew` in apply_kind;
 /// consumed (and removed) by `apply_syreen_drain` next FixedUpdate
 /// tick where we have full access to other ships' positions / crew.
-#[derive(Component, Debug)]
+#[derive(Component, Debug, Clone)]
 pub struct SyreenDrainRequest {
     pub range: f32,
     pub max_drain: i32,
@@ -6872,7 +13839,7 @@ pub struct SyreenDrainRequest {
 /// Stamped on the Slylandro Probe by `EatAsteroidRefillBattery` in
 /// apply_kind; consumed (and removed) by `apply_slyp_harvest` next
 /// tick. Matches `shpslypr.cpp:calculate` lines 224-235.
-#[derive(Component, Debug)]
+#[derive(Component, Debug, Clone)]
 pub struct SlypHarvestRequest {
     pub range: f32,
 }
@@ -6894,7 +13861,7 @@ fn apply_slyp_harvest(
             if (ast_pos.0 - probe_pos.0).length_squared() <= r2 {
                 spawn_asteroid_explosion(&mut commands, &assets, ast_pos.0, 24.0);
                 if let Ok(mut ec) = commands.get_entity(ast_e) {
-                    ec.try_despawn();
+                    ec.sim_despawn();
                 }
                 ate_any = true;
             }
@@ -6918,16 +13885,17 @@ fn apply_syreen_drain(
     ship_pos: Query<(Entity, &Ship, &Position), Without<Invisible>>,
     shields: Query<&ShieldActive>,
     mut crews: Query<&mut Crew>,
-    mut rng: ResMut<crate::rng::GameRng>,
+    rand: crate::rng::SimRand,
 ) {
     for (firer_entity, firer_ship, firer_pos, firer_rot, req) in &requesters {
         let firer_xy = firer_pos.0;
         let _firer_rot = firer_rot;
         for (target_entity, target_ship, target_pos) in &ship_pos {
+            let mut rng = rand.keyed(crate::rng::salt("apply_syreen_drain"), crate::rng::ship_key(firer_ship.player_slot, firer_pos.0) ^ crate::rng::mix64(target_ship.player_slot as u64 + 1));
             if target_entity == firer_entity {
                 continue;
             }
-            if target_ship.player_slot == firer_ship.player_slot {
+            if !crate::ship::hostile(target_ship.player_slot, firer_ship.player_slot) {
                 continue;
             }
             let dist = (target_pos.0 - firer_xy).length();
@@ -6999,6 +13967,7 @@ fn apply_syreen_drain(
                     SubEntityAi::DriftAndCollect {
                         owner_slot: firer_ship.player_slot,
                         crew_value: 1,
+                        grace_s: 0.5,
                     },
                     Sprite {
                         image: assets.load("ships/syrpe/sprites/shot_b01.png".to_string()),
@@ -7040,7 +14009,7 @@ fn apply_syreen_drain(
 
 /// Marker on Mycon ships so newly-spawned projectiles inherit the
 /// expanding-cloud behaviour.
-#[derive(Component, Debug, Default)]
+#[derive(Component, Debug, Default, Clone)]
 pub struct MyconPlasmaShooter;
 
 /// Per-projectile state for the plasma cloud animation. Set on
@@ -7102,11 +14071,13 @@ fn tick_mycon_plasma(
 
 /// Watches for new projectiles owned by Mycon ships and attaches
 /// the `MyconPlasmaPulse` animator. Runs every FixedUpdate; the
-/// `Added<Projectile>` filter means a projectile only ever gets
-/// stamped once.
+/// `Without<MyconPlasmaPulse>` filter means a projectile only ever
+/// gets stamped once. (Not `Added<Projectile>`: change ticks aren't
+/// rolled back, so a shot spawned late in tick T and restored from
+/// T's snapshot would never be seen as added again on re-simulation.)
 fn tick_mycon_plasma_birth(
     mut commands: Commands,
-    new_projectiles: Query<(Entity, &Projectile, &Position, &Sprite), Added<Projectile>>,
+    new_projectiles: Query<(Entity, &Projectile, &Position, &Sprite), Without<MyconPlasmaPulse>>,
     shooters: Query<(), With<MyconPlasmaShooter>>,
     assets: Res<AssetServer>,
 ) {
@@ -7153,7 +14124,7 @@ fn tick_mycon_plasma_birth(
 
 /// Marker on a Chmmr ship that hasn't spawned its satellites yet.
 /// Consumed by `spawn_chmmr_satellites`.
-#[derive(Component, Debug)]
+#[derive(Component, Debug, Clone)]
 pub struct NeedsChmmrSatellites;
 
 /// One of three satellites orbiting a Chmmr Avatar. Position is
@@ -7173,7 +14144,7 @@ pub struct ChmmrSatellite {
 /// `tick_chmmr_satellites` (no persistent Beam — the orbit
 /// would drag the visual off-target). Faded out by
 /// `tick_zap_flashes`.
-#[derive(Component, Debug)]
+#[derive(Component, Debug, Clone)]
 pub struct ZapFlash {
     pub remaining_s: f32,
     pub total_s: f32,
@@ -7237,7 +14208,7 @@ fn tick_zap_flashes(
         flash.remaining_s -= dt;
         if flash.remaining_s <= 0.0 {
             if let Ok(mut ec) = commands.get_entity(e) {
-                ec.try_despawn();
+                ec.sim_despawn();
             }
             continue;
         }
@@ -7255,11 +14226,16 @@ fn tick_zap_flashes(
 ///   - If the owner is gone, despawn.
 fn tick_chmmr_satellites(
     mut commands: Commands,
+    mut lasers: Option<ResMut<crate::vfx::LaserHits>>,
     time: Res<Time<Physics>>,
     ult: Res<crate::ultimate::UltimateState>,
     mut sats: Query<(Entity, &mut ChmmrSatellite, &mut Transform, &mut Position)>,
     owners: Query<(&Ship, &Position), Without<ChmmrSatellite>>,
     ship_pos: Query<(Entity, &Ship, &Position), (Without<Invisible>, Without<ChmmrSatellite>)>,
+    shots: Query<(Entity, &Projectile, &Position), Without<ChmmrSatellite>>,
+    rocks: Query<(Entity, &Position), (With<Asteroid>, Without<ChmmrSatellite>)>,
+    slots: Query<&Ship>,
+    assets: Res<AssetServer>,
     shields: Query<&ShieldActive>,
     mut crews: Query<&mut Crew>,
 ) {
@@ -7300,7 +14276,7 @@ fn tick_chmmr_satellites(
         // Owner death → satellite dies.
         let Ok((owner_ship, owner_pos)) = owners.get(sat.owner) else {
             if let Ok(mut ec) = commands.get_entity(sat_entity) {
-                ec.try_despawn();
+                ec.sim_despawn();
             }
             continue;
         };
@@ -7326,23 +14302,43 @@ fn tick_chmmr_satellites(
             continue;
         }
 
-        // Find nearest non-friendly non-invisible ship in range.
-        let mut best: Option<(Entity, Vec2, f32)> = None;
+        // Canon (shpchmav.cpp ChmmrZapSat::calculate): zap the first
+        // non-friendly, visible object in range — enemy ships, their
+        // shots and missiles, asteroids. We take the nearest.
+        // 0 = ship, 1 = shot, 2 = asteroid.
+        let mut best: Option<(Entity, Vec2, f32, u8)> = None;
+        let mut consider = |e: Entity, p: Vec2, kind: u8| {
+            let d2 = crate::physics::min_image(p - world).length_squared();
+            if d2 <= ZAP_RANGE * ZAP_RANGE && best.map_or(true, |(_, _, b, _)| d2 < b) {
+                best = Some((e, world + crate::physics::min_image(p - world), d2, kind));
+            }
+        };
         for (e, s, p) in &ship_pos {
-            if s.player_slot == owner_ship.player_slot {
-                continue;
-            }
-            let d2 = (p.0 - world).length_squared();
-            if d2 > ZAP_RANGE * ZAP_RANGE {
-                continue;
-            }
-            if best.map_or(true, |(_, _, b)| d2 < b) {
-                best = Some((e, p.0, d2));
+            if crate::ship::hostile(s.player_slot, owner_ship.player_slot) {
+                consider(e, p.0, 0);
             }
         }
-        let Some((target_entity, target_pos, _)) = best else {
+        for (e, proj, p) in &shots {
+            let friendly = slots.get(proj.owner).is_ok_and(|s| !crate::ship::hostile(s.player_slot, owner_ship.player_slot));
+            if !friendly {
+                consider(e, p.0, 1);
+            }
+        }
+        for (e, p) in &rocks {
+            consider(e, p.0, 2);
+        }
+        let Some((target_entity, target_pos, _, kind)) = best else {
             continue;
         };
+        if kind != 0 {
+            // A 1-damage laser kills a shot or a rock.
+            if kind == 2 {
+                spawn_asteroid_explosion(&mut commands, &assets, target_pos, 24.0);
+            }
+            if let Ok(mut ec) = commands.get_entity(target_entity) {
+                ec.sim_despawn();
+            }
+        }
 
         // Apply damage directly (skip the persistent-Beam path
         // because a Beam follows its owner-ship, not the
@@ -7354,7 +14350,7 @@ fn tick_chmmr_satellites(
             .map(|s| s.damage_factor)
             .unwrap_or(1.0);
         let dmg = ((ZAP_DAMAGE as f32 * factor).round() as i32).max(0);
-        if dmg > 0 {
+        if dmg > 0 && kind == 0 {
             if let Ok(mut crew) = crews.get_mut(target_entity) {
                 crew.current = (crew.current - dmg).max(0);
             }
@@ -7363,6 +14359,9 @@ fn tick_chmmr_satellites(
         // Visual zap line from satellite to target. Sprite is a
         // thin rectangle aligned along the (target - sat) vector;
         // `tick_zap_flashes` fades it out and despawns it.
+        if let Some(l) = lasers.as_deref_mut() {
+            l.hit(world, target_pos, Color::srgb(0.7, 0.95, 1.0));
+        }
         let delta = target_pos - world;
         let len = delta.length().max(1.0);
         let mid = (world + target_pos) * 0.5;
@@ -7610,7 +14609,6 @@ fn tick_kohma_passive_blades(
 /// spawn a visually + physically matching mirror when a replenished
 /// asteroid first appears in a snapshot with a NetId it hasn't seen.
 #[derive(Component, Debug, Clone)]
-#[component(on_add = auto_add_rollback)]
 pub struct Asteroid {
     pub radius: f32,
     /// 1-based index into the `ASTERO01..64` sprite frames.
@@ -7667,9 +14665,8 @@ pub fn spawn_one_asteroid(commands: &mut Commands, assets: &AssetServer, spec: A
         Collider::circle(spec.radius),
         Mass(spec.mass),
         Position(spec.pos),
-        // Restitution gives the collisions some bounce — without
-        // it asteroids would just stick on contact.
-        Restitution::new(0.7),
+        // Canon (`mcbodies.cpp`): perfectly elastic rock collisions.
+        Restitution::new(1.0),
         Friction::new(0.0),
         LinearVelocity(spec.vel),
         AngularVelocity(spec.ang_vel),
@@ -7696,6 +14693,36 @@ pub fn spawn_one_asteroid(commands: &mut Commands, assets: &AssetServer, spec: A
 /// opening field deterministically gets NetId 1..N on both peers
 /// (same seeded RNG, same allocation order). The host's replenisher
 /// then hands out N+1, N+2, … for rocks added mid-match.
+/// Asteroids in the classic arena.
+pub const CLASSIC_ASTEROID_COUNT: usize = 8;
+/// Canon `[Asteroid] Number = 4` (TW-Light `server.ini`).
+pub const CANON_ASTEROID_COUNT: usize = 4;
+
+/// Roll one asteroid's motion and body: (velocity, radius, frame, mass,
+/// spin). The canonical arena uses TW-Light's rocks (`mcbodies.cpp`
+/// `Asteroid`): one of three speeds 50/100/150, mass 10–19, no spin.
+/// The classic arena keeps its slower, lighter, spinning field.
+fn roll_asteroid(rng: &mut crate::rng::GameRng) -> (Vec2, f32, u8, f32, f32) {
+    use std::f32::consts::TAU;
+    let theta = rng.f32() * TAU;
+    if crate::physics::arena_canon() {
+        let speed = 50.0 * (1 + rng.usize_range(0..3)) as f32;
+        let vel = Vec2::new(theta.cos(), theta.sin()) * speed;
+        let radius = 22.0 + rng.f32() * 16.0;
+        let frame_idx = (1 + rng.usize_range(0..ASTEROID_FRAMES)) as u8;
+        let mass = 10.0 + rng.usize_range(0..10) as f32;
+        (vel, radius, frame_idx, mass, 0.0)
+    } else {
+        let speed = 18.0 + rng.f32() * 28.0;
+        let vel = Vec2::new(theta.cos(), theta.sin()) * speed;
+        let radius = 22.0 + rng.f32() * 16.0;
+        let frame_idx = (1 + rng.usize_range(0..ASTEROID_FRAMES)) as u8;
+        let mass = 4.0 + rng.f32() * 3.0;
+        let ang_vel = rng.signed_unit() * 0.3;
+        (vel, radius, frame_idx, mass, ang_vel)
+    }
+}
+
 pub fn spawn_asteroids(
     commands: &mut Commands,
     assets: &AssetServer,
@@ -7703,12 +14730,9 @@ pub fn spawn_asteroids(
     alloc: &mut crate::netcode::NetIdAllocator,
     as_static: bool,
 ) {
-    use std::f32::consts::TAU;
-    const N: usize = 8;
-    /// Half-side of the arena (matches STAR_AREA_HALF in starfield
-    /// for symmetry — keeps asteroids visible within the starfield
-    /// region).
-    const HALF: f32 = 3000.0;
+    let canon = crate::physics::arena_canon();
+    let n: usize = if canon { CANON_ASTEROID_COUNT } else { CLASSIC_ASTEROID_COUNT };
+    let half = crate::physics::arena_half();
     /// Don't spawn asteroids too close to the ship spawn corridor.
     const KEEP_OUT_X: f32 = 600.0;
     const KEEP_OUT_Y: f32 = 350.0;
@@ -7722,10 +14746,18 @@ pub fn spawn_asteroids(
     // All draws here affect game state (asteroid position +
     // velocity + collider mass + radius → physics integration
     // diverges if peers disagree). Use the seeded RNG.
-    for _ in 0..N {
+    for _ in 0..n {
         let pos = loop {
-            let x = rng.signed_unit() * HALF;
-            let y = rng.signed_unit() * HALF;
+            let x = rng.signed_unit() * half;
+            let y = rng.signed_unit() * half;
+            if canon {
+                // Canon drops rocks anywhere; just keep them off the
+                // planet in the middle.
+                if Vec2::new(x, y).length() > 200.0 {
+                    break Vec2::new(x, y);
+                }
+                continue;
+            }
             // Avoid the spawn corridor around (±740, 0).
             let near_left = (x - (-740.0)).abs() < KEEP_OUT_X && y.abs() < KEEP_OUT_Y;
             let near_right = (x - 740.0).abs() < KEEP_OUT_X && y.abs() < KEEP_OUT_Y;
@@ -7733,13 +14765,7 @@ pub fn spawn_asteroids(
                 break Vec2::new(x, y);
             }
         };
-        let theta = rng.f32() * TAU;
-        let speed = 18.0 + rng.f32() * 28.0;
-        let vel = Vec2::new(theta.cos(), theta.sin()) * speed;
-        let radius = 22.0 + rng.f32() * 16.0;
-        let frame_idx = (1 + rng.usize_range(0..ASTEROID_FRAMES)) as u8;
-        let mass = 4.0 + rng.f32() * 3.0;
-        let ang_vel = rng.signed_unit() * 0.3;
+        let (vel, radius, frame_idx, mass, ang_vel) = roll_asteroid(rng);
         spawn_one_asteroid(
             commands,
             assets,
@@ -7755,7 +14781,7 @@ pub fn spawn_asteroids(
             },
         );
     }
-    info!("spawned {N} asteroids");
+    info!("spawned {n} asteroids");
 }
 
 // ---------------------------------------------------------------------------
@@ -7790,7 +14816,6 @@ pub fn spawn_asteroids(
 
 /// Central gravity-well body. Static (never moves); pulls dynamic bodies in.
 #[derive(Component, Debug, Clone)]
-#[component(on_add = auto_add_rollback)]
 pub struct Planet {
     /// Solid collision radius (world units).
     pub radius: f32,
@@ -7804,6 +14829,10 @@ pub struct Planet {
     /// While a ship is within `gravity_range`, its speed cap is multiplied by
     /// this — the "gravity whip" (server.ini GravityWhip = 0.5 → 1.5×).
     pub whip_mult: f32,
+    /// server.ini `GravityWhip` (0.5) and `GravityWhip2` (0.25 px/ms = 250
+    /// u/s), used by canon `accelerate_gravwhip` (mframe.cpp:942).
+    pub whip: f32,
+    pub whip2: f32,
 }
 
 impl Default for Planet {
@@ -7823,7 +14852,7 @@ impl Default for Planet {
             // The original devs flagged the scale_acceleration
             // formula as inconsistent (literally `WTF????` in the
             // engine source), so canon-fidelity isn't violated.
-            gravity_accel: 720.0,
+            gravity_accel: 288.0,
             // server.ini [Planet] GravityForce = 1.5 through
             // `mhelpers.cpp::scale_acceleration`:
             //   force·dist_ratio / time_ratio²
@@ -7835,6 +14864,8 @@ impl Default for Planet {
             // real slingshot because our smaller arena (3000 vs 3840)
             // means the same absolute pull covers more of the map.
             whip_mult: 1.5, // 1 + GravityWhip(0.5)
+            whip: 0.5,
+            whip2: 250.0,
         }
     }
 }
@@ -7858,12 +14889,19 @@ pub fn spawn_planet(commands: &mut Commands, assets: &AssetServer, rng: &mut cra
     // a quadrant so the well is a *sometimes-encountered hazard*, not a
     // guaranteed gameplay obstacle that swallows the same spawns every
     // round.
+    //
+    // The canonical arena (Arena setting) restores canon: planet at the
+    // centre, ships spawned at random (`canon_spawn_point`).
     use std::f32::consts::{FRAC_PI_4, PI};
-    let quadrant = rng.usize_range(0..4) as f32;
-    let jitter = (rng.f32() - 0.5) * (PI / 6.0); // ±30°
-    let theta = quadrant * (PI / 2.0) + FRAC_PI_4 + jitter;
-    let r = 1100.0 + rng.f32() * 200.0; // 1100..1300 wu from origin
-    let pos = Vec2::new(theta.cos() * r, theta.sin() * r);
+    let pos = if crate::physics::arena_canon() {
+        Vec2::ZERO
+    } else {
+        let quadrant = rng.usize_range(0..4) as f32;
+        let jitter = (rng.f32() - 0.5) * (PI / 6.0); // ±30°
+        let theta = quadrant * (PI / 2.0) + FRAC_PI_4 + jitter;
+        let r = 1100.0 + rng.f32() * 200.0; // 1100..1300 wu from origin
+        Vec2::new(theta.cos() * r, theta.sin() * r)
+    };
     commands.spawn((
         Sprite {
             image: assets.load(format!("ui/planet_{:02}.png", frame)),
@@ -7886,48 +14924,6 @@ pub fn spawn_planet(commands: &mut Commands, assets: &AssetServer, rng: &mut cra
         planet,
     ));
     info!("spawned planet at ({:.0}, {:.0})", pos.x, pos.y);
-}
-
-/// Per-frame canon-equivalent damage while a ship is touching the
-/// planet. Canon's `Planet::inflict_damage` was called by the per-frame
-/// pixel-overlap test, so a pinned ship was effectively taking
-/// `ceil(crew/3)` damage at 20 Hz — near-instant death. Avian only
-/// fires `CollisionStart` on transitions, so we recreate the persistent
-/// half here: every ship in the planet's `CollidingEntities` loses
-/// `PLANET_PIN_DPS` crew/second. Tuned so a ~16-crew ship that gets
-/// gravity-pinned dies in ~1.5–2 s — fast but not insta, leaving the
-/// player time to thrust away if they catch it. Bounces still cost a
-/// chunk per `CollisionStart` (see `tick_planet_contact`).
-fn tick_planet_grind(
-    time: Res<Time<Physics>>,
-    planets: Query<&CollidingEntities, With<Planet>>,
-    mut crews: Query<&mut Crew, With<Ship>>,
-    shields: Query<&ShieldActive>,
-) {
-    /// Crew per second while touching the planet. 8 means a 16-crew
-    /// ship dies in 2 s of continuous contact; small-crew ships
-    /// (Shofixti, Pkunk at half crew) die in well under 1 s.
-    const PLANET_PIN_DPS: f32 = 8.0;
-    let dt = time.delta_secs();
-    if dt <= 0.0 {
-        return;
-    }
-    for colliders in &planets {
-        for &e in colliders.0.iter() {
-            let Ok(mut crew) = crews.get_mut(e) else { continue };
-            if crew.current <= 0 {
-                continue;
-            }
-            let factor = shields.get(e).map(|s| s.damage_factor).unwrap_or(1.0);
-            let amount = PLANET_PIN_DPS * dt * factor;
-            // Ceil ensures sub-1-dmg/s ticks still count; rate is
-            // dominated by the constant above anyway.
-            let dmg = amount.ceil() as i32;
-            if dmg > 0 {
-                crew.current = (crew.current - dmg).max(0);
-            }
-        }
-    }
 }
 
 /// Pull every dynamic body toward each planet, inverse-square with distance
@@ -7981,7 +14977,8 @@ fn apply_planet_gravity(
             let r = dist.max(planet.gravity_mindist);
             let falloff = (1.0 - r / planet.gravity_range).max(0.0);
             let accel = planet.gravity_accel * falloff;
-            vel.0 += (to_planet / dist) * accel * dt;
+            // Canon `o->accelerate(..., MAX_SPEED)` (mcbodies.cpp:150).
+            vel.0 = canon_accelerate(vel.0, (to_planet / dist) * accel * dt, MAX_SPEED);
         }
     }
 }
@@ -7996,6 +14993,8 @@ fn tick_planet_contact(
     mut commands: Commands,
     mut reader: MessageReader<CollisionStart>,
     assets: Res<AssetServer>,
+    tick: Res<crate::rollback::SimTick>,
+    mut crashes: ResMut<PlanetCrashes>,
     planets: Query<(), With<Planet>>,
     asteroids: Query<&Position, With<Asteroid>>,
     mut crews: Query<&mut Crew>,
@@ -8028,35 +15027,55 @@ fn tick_planet_contact(
             spawn_asteroid_explosion(&mut commands, &assets, ast_pos.0, 24.0);
             if gone.insert(other_e) {
                 if let Ok(mut ec) = commands.get_entity(other_e) {
-                    ec.try_despawn();
+                    ec.sim_despawn();
                 }
             }
             continue;
         }
 
-        // Ship hit. Grazing the planet's surface costs crew (shield-aware).
+        // Ship hit. Canon `Planet::inflict_damage` (mcbodies.cpp:121) does
+        // `ceil(crew / 3)` DIRECT damage (shields don't stop it). Canon's
+        // elastic bounce separates the bodies in the same frame, so one
+        // contact is one hit; Avian's restitution-1 bounce does the same.
         let Ok(ship) = ships.get(other_e) else { continue; };
         let Ok(mut crew) = crews.get_mut(other_e) else { continue; };
-        // Canon `Planet::inflict_damage` (`mcbodies.cpp:121`) ran every
-        // frame the ship's sprite overlapped the planet's — `collide()`
-        // is a per-frame pixel-overlap test, not a "started overlapping"
-        // event like Avian's `CollisionStart`. So canon effectively
-        // dealt `ceil(crew/3)` damage at 20 Hz while in contact, which
-        // means near-instant death when pinned.
-        //
-        // Avian only fires `CollisionStart` once per fresh contact, so
-        // we model the same thing two ways:
-        //   - per-event chunk here (small, just so a clean bounce
-        //     visibly costs crew),
-        //   - continuous grind in `tick_planet_grind` for the pinned
-        //     case (a ship dragged in by gravity and stuck against the
-        //     surface dies in a couple of seconds, like canon).
-        let factor = shields.get(other_e).map(|s| s.damage_factor).unwrap_or(1.0);
-        let dmg = ((1.0 * factor).round() as i32).max(0);
+        let _ = &shields;
+        let dmg = (crew.current as f32 / 3.0).ceil() as i32;
+        crashes.0.push((other_e, tick.0, dmg));
         if dmg > 0 {
             crew.current = (crew.current - dmg).max(0);
-            info!("P{} bounced the planet: -{} crew", ship.player_slot + 1, dmg);
+            info!("P{} hit the planet: -{} crew", ship.player_slot + 1, dmg);
         }
+    }
+}
+
+/// Ship-vs-planet bumps reported by the sim as (ship, tick, damage).
+/// A rollback re-simulation reports the same (ship, tick) again, so the
+/// sound plays once per pair. Not rollback state.
+#[derive(Resource, Default)]
+pub struct PlanetCrashes(pub Vec<(Entity, u64, i32)>);
+
+/// Canon `Planet::inflict_damage` (mcbodies.cpp) plays MELEE_BOOM +
+/// min(damage / 2, 3): our boom_pl01..04.
+fn play_planet_crashes(
+    mut commands: Commands,
+    assets: Res<AssetServer>,
+    mut crashes: ResMut<PlanetCrashes>,
+    mut played: Local<std::collections::VecDeque<(Entity, u64)>>,
+) {
+    for (e, t, dmg) in crashes.0.drain(..) {
+        if played.iter().any(|p| *p == (e, t)) {
+            continue;
+        }
+        played.push_back((e, t));
+        while played.len() > 64 {
+            played.pop_front();
+        }
+        let i = (dmg.max(1) / 2).clamp(0, 3) + 1;
+        commands.spawn((
+            AudioPlayer::<AudioSource>(assets.load(format!("sfx/boom_pl{i:02}.wav"))),
+            PlaybackSettings::DESPAWN,
+        ));
     }
 }
 
@@ -8066,40 +15085,25 @@ fn tick_planet_contact(
 /// calls then return cached handles without round-tripping the
 /// loader. Eliminates the "first time the Mycon fires a plasmoid
 /// the sprite isn't ready" stutter on the very first encounter.
-#[derive(Resource, Default)]
+#[derive(Resource, Default, Clone)]
 pub struct PreloadedAssets {
     pub handles: Vec<UntypedHandle>,
+    /// The hyper combos' portraits and voices are among them.
+    pub combo_art: bool,
 }
 
-/// Walk every class in the catalog + every shared asset (asteroids,
-/// ultimate portraits + voices, shaders) and `load` it now so the
-/// asset server has it cached by the time gameplay code asks.
-pub fn preload_all_assets(
-    assets: Res<AssetServer>,
-    mut preloaded: ResMut<PreloadedAssets>,
-) {
-    // KEEP THIS LIST TIGHT. Every asset path we list here becomes
-    // a fetch on first page load. Earlier versions speculatively
-    // requested 4000+ paths (mostly non-existent shot-sprite
-    // permutations) — every 404 still counts against GitHub
-    // Pages' rate limit and we tripped Cloudflare's 429 throttle.
-    // Only enumerate files we KNOW exist + are likely on the
-    // first match's critical path.
-
-    // Asteroid rotation frames (1..=64, all guaranteed to exist).
-    for i in 1..=64u32 {
-        let path = format!("asteroids/astero{:02}.png", i);
-        preloaded
-            .handles
-            .push(assets.load::<Image>(path).untyped());
-    }
-
-    // Ultimate portraits + voices — eight known captains, all
-    // copied into assets/ultimate/ (missing ones just won't load,
-    // no harm done, but the asset server still avoids re-fetching
-    // the misses repeatedly).
+/// Captains' portraits and voices.
+fn load_combo_art(assets: &AssetServer, preloaded: &mut PreloadedAssets) {
+    preloaded.combo_art = true;
+    // Ultimate portraits + voices. Preload EVERY captain's portrait (all
+    // 25 files exist) so the first ultimate of a match doesn't flash a
+    // blank frame while the texture decodes — previously only 8 were
+    // warmed, so any other captain's first ult showed nothing. Each code
+    // has a matching `_voi.wav`, so we warm both in one pass.
     for code in [
-        "arisk", "earcr", "yehte", "spael", "chebr", "shosc", "pkufu", "slypr",
+        "andgu", "arisk", "chebr", "chmav", "druma", "earcr", "ilwav", "kohma", "meltr",
+        "mmrxf", "mypo", "orzne", "pkufu", "shosc", "slypr", "spael", "supbl", "sypen", "thrto",
+        "umgdr", "urqdr", "utwju", "vuxin", "yehte", "zoqst",
     ] {
         preloaded.handles.push(
             assets
@@ -8117,12 +15121,57 @@ pub fn preload_all_assets(
             .load::<AudioSource>("ultimate/arisk_stinger.mp3")
             .untyped(),
     );
+}
 
-    // Title + combat music and the global ship-death boom. Title
+/// Came in through an invite link: fetch the combo art once the fight has
+/// been going for a while and the ships are in.
+pub fn preload_combo_art(
+    assets: Res<AssetServer>,
+    mut preloaded: ResMut<PreloadedAssets>,
+    time: Res<Time<Real>>,
+    mut played: Local<f32>,
+) {
+    *played += time.delta_secs().min(0.1);
+    if !preloaded.combo_art && *played > 15.0 {
+        load_combo_art(&assets, &mut preloaded);
+    }
+}
+
+/// Walk every class in the catalog + every shared asset (asteroids,
+/// ultimate portraits + voices, shaders) and `load` it now so the
+/// asset server has it cached by the time gameplay code asks.
+pub fn preload_all_assets(
+    assets: Res<AssetServer>,
+    mut preloaded: ResMut<PreloadedAssets>,
+    launch: Option<Res<crate::netplay::NetLaunchParams>>,
+) {
+    // An invite link has to be playable at once: the 75 MB of hyper-combo
+    // portraits wait until the player is flying (`preload_combo_art`).
+    let menu_first = launch.is_none_or(|l| l.battle.is_none());
+    if menu_first {
+        load_combo_art(&assets, &mut preloaded);
+        preloaded.handles.push(assets.load::<AudioSource>("music/title.mp3").untyped());
+    }
+    // KEEP THIS LIST TIGHT. Every asset path we list here becomes
+    // a fetch on first page load. Earlier versions speculatively
+    // requested 4000+ paths (mostly non-existent shot-sprite
+    // permutations) — every 404 still counts against GitHub
+    // Pages' rate limit and we tripped Cloudflare's 429 throttle.
+    // Only enumerate files we KNOW exist + are likely on the
+    // first match's critical path.
+
+    // Asteroid rotation frames (1..=64, all guaranteed to exist).
+    for i in 1..=64u32 {
+        let path = format!("asteroids/astero{:02}.png", i);
+        preloaded
+            .handles
+            .push(assets.load::<Image>(path).untyped());
+    }
+
+    // Title (above) + combat music and the global ship-death boom. Title
     // music plays the moment the menu loads, so warming the handle
     // during the Loading state avoids a hitch at the transition.
     for path in [
-        "music/title.mp3",
         "music/melee.mp3",
         "sfx/boom_ship.wav",
     ] {
@@ -8151,7 +15200,7 @@ pub fn preload_all_assets(
 /// Short-lived animated explosion spawned in place of an asteroid
 /// when it's destroyed. 20 KABOOM frames cycle over `total_s`,
 /// then the entity despawns. Pure visual — no physics, no damage.
-#[derive(Component, Debug)]
+#[derive(Component, Debug, Clone)]
 pub struct AsteroidExplosion {
     pub remaining_s: f32,
     pub total_s: f32,
@@ -8172,7 +15221,7 @@ fn tick_asteroid_explosions(
         expl.remaining_s -= dt;
         if expl.remaining_s <= 0.0 {
             if let Ok(mut ec) = commands.get_entity(e) {
-                ec.try_despawn();
+                ec.sim_despawn();
             }
             continue;
         }
@@ -8252,6 +15301,28 @@ pub fn spawn_asteroid_explosion(
     pos: Vec2,
     radius: f32,
 ) {
+    spawn_explosion_entity(commands, assets, pos, radius);
+    // Canon plays a size-indexed BOOM sample on a body's death
+    // (mcbodies.cpp: `play_sound(melee[MELEE_BOOM + i])`). Map the
+    // explosion radius to one of the four `boom_pl0N` clips and fire a
+    // throwaway audio entity. Runs wherever the explosion is spawned —
+    // host, solo, and the guest's `ExplosionSpawn` mirror path all call
+    // here — so the kaboom is heard on every screen.
+    let boom = ((radius / 8.0) as i32 - 1).clamp(0, 3) + 1;
+    commands.spawn((
+        AudioPlayer::<AudioSource>(assets.load(format!("sfx/boom_pl{boom:02}.wav"))),
+        PlaybackSettings::DESPAWN,
+    ));
+}
+
+/// The KABOOM sprite entity alone (no sound). The particle burst is
+/// added by `vfx::explosion_bursts`.
+pub fn spawn_explosion_entity(
+    commands: &mut Commands,
+    assets: &AssetServer,
+    pos: Vec2,
+    radius: f32,
+) -> Entity {
     let frames: Vec<Handle<Image>> = (0..20u32)
         .map(|i| {
             let path = format!("asteroids/explosion/kaboom_{:02}.png", i);
@@ -8272,7 +15343,8 @@ pub fn spawn_asteroid_explosion(
             ..default()
         },
         Transform::from_translation(pos.extend(0.15)),
-    ));
+    ))
+    .id()
 }
 
 /// Ship-vs-asteroid collisions are deliberately NOT handled here:
@@ -8299,79 +15371,70 @@ pub fn spawn_asteroid_explosion(
 fn replenish_asteroids(
     mut commands: Commands,
     assets: Res<AssetServer>,
-    cameras: Query<(&Transform, &Projection), With<Camera2d>>,
-    windows: Query<&Window>,
+    ships: Query<(&Ship, &Position)>,
     asteroids: Query<(), With<Asteroid>>,
     mut rng: ResMut<crate::rng::GameRng>,
     role: Res<crate::netcode::NetRole>,
+    config: Res<MatchConfig>,
     mut alloc: ResMut<crate::netcode::NetIdAllocator>,
 ) {
     if role.is_guest() {
         return;
     }
+    // Boss co-op and the heist clear the arena of drifting rocks; don't
+    // refill it.
+    if config.boss || config.heist {
+        return;
+    }
     use std::f32::consts::TAU;
-    const TARGET_ASTEROID_COUNT: usize = 8;
-    const HALF: f32 = 3000.0;
+    let canon = crate::physics::arena_canon();
+    let target = if canon { CANON_ASTEROID_COUNT } else { CLASSIC_ASTEROID_COUNT };
+    let half = crate::physics::arena_half();
     const KEEP_OUT_X: f32 = 600.0;
     const KEEP_OUT_Y: f32 = 350.0;
 
     let count = asteroids.iter().count();
-    if count >= TARGET_ASTEROID_COUNT {
+    if count >= target {
         return;
     }
 
-    // Compute the camera's visible half-extents so we can prefer
-    // spawn positions outside the current view ("off-screen").
-    let (cam_xy, view_hx, view_hy) = if let (Ok((cam_xf, proj)), Ok(win)) =
-        (cameras.single(), windows.single())
-    {
-        let scale = match proj {
-            Projection::Orthographic(o) => o.scale,
-            _ => 1.0,
-        };
-        (
-            cam_xf.translation.truncate(),
-            win.width() * 0.5 * scale,
-            win.height() * 0.5 * scale,
-        )
-    } else {
-        (Vec2::ZERO, 1280.0 * 0.5, 720.0 * 0.5)
-    };
+    // Prefer spawn positions well away from every ship ("off-screen"
+    // for any reasonable camera). Deliberately NOT based on the local
+    // camera/window: the sim must be a pure function of game state so
+    // every peer (and every rollback re-simulation) places the rock in
+    // the same spot. Ships are sorted by slot so the fallback anchor is
+    // order-independent.
+    const VIEW_HX: f32 = 900.0;
+    const VIEW_HY: f32 = 600.0;
+    let mut ship_xy: Vec<(usize, Vec2)> =
+        ships.iter().map(|(s, p)| (s.player_slot, p.0)).collect();
+    ship_xy.sort_by_key(|(slot, _)| *slot);
+    let anchor = ship_xy.first().map(|(_, p)| *p).unwrap_or(Vec2::ZERO);
 
-    // Only the host (or a solo player) runs this, so the camera-aware
-    // "spawn off-screen" scoring is unambiguous — there's exactly one
-    // authoritative camera. The guest receives the resulting rock via
-    // snapshot, so it doesn't matter that the host placed it relative
-    // to the host's own view.
     let mut candidates: Vec<Vec2> = Vec::with_capacity(16);
     for _ in 0..16 {
-        let x = rng.signed_unit() * HALF;
-        let y = rng.signed_unit() * HALF;
+        let x = rng.signed_unit() * half;
+        let y = rng.signed_unit() * half;
         candidates.push(Vec2::new(x, y));
     }
     let fallback_theta = rng.f32() * TAU;
-    let fallback_r = HALF * (0.6 + 0.4 * rng.f32());
+    let fallback_r = half * (0.6 + 0.4 * rng.f32());
     let pos = candidates
         .iter()
         .copied()
         .find(|p| {
-            let near_left = (p.x - (-740.0)).abs() < KEEP_OUT_X && p.y.abs() < KEEP_OUT_Y;
-            let near_right = (p.x - 740.0).abs() < KEEP_OUT_X && p.y.abs() < KEEP_OUT_Y;
-            let off_screen = (p.x - cam_xy.x).abs() > view_hx
-                || (p.y - cam_xy.y).abs() > view_hy;
+            let near_left = !canon && (p.x - (-740.0)).abs() < KEEP_OUT_X && p.y.abs() < KEEP_OUT_Y;
+            let near_right = !canon && (p.x - 740.0).abs() < KEEP_OUT_X && p.y.abs() < KEEP_OUT_Y;
+            let off_screen = ship_xy.iter().all(|(_, s)| {
+                (p.x - s.x).abs() > VIEW_HX || (p.y - s.y).abs() > VIEW_HY
+            });
             !near_left && !near_right && off_screen
         })
         .unwrap_or_else(|| {
-            cam_xy + Vec2::new(fallback_theta.cos(), fallback_theta.sin()) * fallback_r
+            anchor + Vec2::new(fallback_theta.cos(), fallback_theta.sin()) * fallback_r
         });
 
-    let theta = rng.f32() * TAU;
-    let speed = 18.0 + rng.f32() * 28.0;
-    let vel = Vec2::new(theta.cos(), theta.sin()) * speed;
-    let radius = 22.0 + rng.f32() * 16.0;
-    let frame_idx = (1 + rng.usize_range(0..ASTEROID_FRAMES)) as u8;
-    let mass = 4.0 + rng.f32() * 3.0;
-    let ang_vel = rng.signed_unit() * 0.3;
+    let (vel, radius, frame_idx, mass, ang_vel) = roll_asteroid(&mut rng);
     spawn_one_asteroid(
         &mut commands,
         &assets,
@@ -8387,4 +15450,123 @@ fn replenish_asteroids(
             as_static: false,
         },
     );
+}
+
+#[cfg(test)]
+mod split_conflict_tests {
+    use super::*;
+    // B0001 probe for the beam/tractor systems (camera read vs body
+    // &mut Transform) after the PrimaryCamera repoint.
+    #[test]
+    fn beam_tractor_have_no_query_conflict() {
+        let mut world = World::new();
+        let mut sched = Schedule::default();
+        sched.add_systems((tick_beams, tick_tractors));
+        let _ = sched.initialize(&mut world);
+    }
+}
+
+
+/// Rollback registration for this module's simulation state (see
+/// `crate::rollback`). Generated from every `Component`/`Resource` here;
+/// new sim types must be added or SyncTest will flag them.
+pub(crate) fn register_rollback(app: &mut App) {
+    use crate::rollback::RollbackAppExt;
+    app
+        .rollback_component::<Ship>()
+        .rollback_component::<ShipClass>()
+        .rollback_component::<Crew>()
+        .rollback_component::<Battery>()
+        .rollback_component::<RechargeTimer>()
+        .rollback_component::<WeaponCooldown>()
+        .rollback_component::<SpecialCooldown>()
+        .rollback_component::<ShipPhysicsDerived>()
+        .rollback_component::<ShieldActive>()
+        .rollback_component::<OverspeedAllowance>()
+        .rollback_component::<PointDefenseActive>()
+        .rollback_component::<Projectile>()
+        .rollback_component::<AndroBubble>()
+        .rollback_component::<Homing>()
+        .rollback_component::<HomingCone>()
+        .rollback_component::<FuelSap>()
+        .rollback_component::<DamageZone>()
+        .rollback_component::<CapitalShip>()
+        .rollback_component::<BossPart>()
+        .rollback_component::<BossHealth>()
+        .rollback_component::<BossHpBar>()
+        .rollback_component::<CapitalCore>()
+        .rollback_component::<CoreAperture>()
+        .rollback_component::<CoreHalo>()
+        .rollback_component::<TurretBarrel>()
+        .rollback_component::<BossDrift>()
+        .rollback_component::<CoreShield>()
+        .rollback_component::<PowerUpGlow>()
+        .rollback_component::<Turret>()
+        .rollback_component::<BossProjectile>()
+        .rollback_component::<BazookaActive>()
+        .rollback_component::<NitrousActive>()
+        .rollback_component::<OverchargeActive>()
+        .rollback_component::<PowerUp>()
+        .rollback_resource::<PowerUpSpawner>()
+        .rollback_component::<AttachedDamageZone>()
+        .rollback_component::<ShipFrames>()
+        .rollback_component::<OrzTurret>()
+        .rollback_component::<OrzMarineBoarded>()
+        .rollback_component::<SlylandroDrift>()
+        .rollback_component::<MeltrChargeState>()
+        .rollback_component::<ShofixtiGlory>()
+        .rollback_component::<CrystalCarrier>()
+        .rollback_component::<AlaryMirvState>()
+        .rollback_component::<AlaryTurrets>()
+        .rollback_component::<AlaryTorpedo>()
+        .rollback_component::<InertialessDrive>()
+        .rollback_component::<TauglState>()
+        .rollback_component::<TauarState>()
+        .rollback_component::<TauemState>()
+        .rollback_component::<TauleState>()
+        .rollback_component::<TaumcState>()
+        .rollback_component::<NeodrState>()
+        .rollback_component::<IcecoState>()
+        .rollback_component::<LeimuState>()
+        .rollback_component::<UxjbaState>()
+        .rollback_component::<ViogeState>()
+        .rollback_component::<HubdeState>()
+        .rollback_component::<NeccrState>()
+        .rollback_component::<RogsqState>()
+        .rollback_component::<ControlScramble>()
+        .rollback_component::<ConfusionDart>()
+        .rollback_component::<BlockingShot>()
+        .rollback_component::<TauStormState>()
+        .rollback_component::<StormMissile>()
+        .rollback_component::<TauMcTorpedo>()
+        .rollback_component::<SlimeBall>()
+        .rollback_component::<LeviathanFood>()
+        .rollback_component::<ControlJam>()
+        .rollback_component::<EmpWaveVisual>()
+        .rollback_component::<LastTurnInput>()
+        .rollback_component::<TractorBeam>()
+        .rollback_component::<Invisible>()
+        .rollback_component::<DamageToBattery>()
+        .rollback_component::<ShotArmour>()
+        .rollback_component::<Beam>()
+        .rollback_component::<ShipModes>()
+        .rollback_component::<ModeToggleRequest>()
+        .rollback_component::<Limpet>()
+        .rollback_component::<OverlaySprite>()
+        .rollback_component::<SubEntity>()
+        .rollback_component::<SubEntityAi>()
+        .rollback_component::<LeviathanMissile>()
+        .rollback_component::<ArchonSpiral>()
+        .rollback_component::<SyreenDrainRequest>()
+        .rollback_component::<SlypHarvestRequest>()
+        .rollback_component::<MyconPlasmaShooter>()
+        .rollback_component::<MyconPlasmaPulse>()
+        .rollback_component::<NeedsChmmrSatellites>()
+        .rollback_component::<ChmmrSatellite>()
+        .rollback_component::<ZapFlash>()
+        .rollback_component::<KohrAhBladeCarrier>()
+        .rollback_component::<KohrAhBladePassive>()
+        .rollback_component::<Asteroid>()
+        .rollback_component::<Planet>()
+        .rollback_component::<AsteroidExplosion>();
 }

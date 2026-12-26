@@ -110,6 +110,14 @@ pub enum NetMessage {
         tick: u32,
         input: crate::input::PlayerInput,
     },
+    /// Either direction during online-melee team build. Broadcasts a
+    /// peer's chosen fleet (its slot + `ALL_CLASSES` indices). Re-sent
+    /// every frame until the match starts, so dropping it on the
+    /// unreliable channel is self-healing.
+    FleetRoster {
+        slot: u8,
+        classes: Vec<u8>,
+    },
     /// Host → Guest. Periodic full-world snapshot. Carries every
     /// netplay entity's `NetId` + gameplay state (pose, velocity,
     /// crew, batt). Guest applies straight onto local entities,
@@ -160,17 +168,27 @@ pub enum NetMessage {
         /// segments, asteroid ghosts). Accumulated since the last
         /// snapshot via `Added<>` queries on the host.
         cinematic_spawns: Vec<CinematicSpawn>,
+        /// Fleet-melee state (choosing / reserve pools). `active=false`
+        /// on heartbeats and in non-melee matches; the guest only
+        /// applies it when `active` is set.
+        melee: MeleeNet,
     },
-    /// Host → Guest. Lobby state echo so the guest can render the
-    /// per-slot READY / class status during PostMatch.
-    Lobby { slots: Vec<LobbySlot> },
-    /// Guest → Host. Lobby vote update. Sent only when the vote
-    /// changes — the reliable channel guarantees delivery so we
-    /// don't need to keep re-sending.
-    LobbyVote {
-        class: u8,
-        ready: bool,
-    },
+}
+
+/// Melee fleet state mirrored to the guest so it can render the
+/// next-ship picker and fleet counter. The host owns the authoritative
+/// `FleetMatch`; this is the wire projection of it.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct MeleeNet {
+    pub active: bool,
+    /// Bitmask of slots currently choosing their next ship.
+    pub choosing: u8,
+    /// Bitmask of slots whose fleet is wiped.
+    pub eliminated: u8,
+    /// Selection cursor per slot.
+    pub cursor: [u8; 4],
+    /// Remaining reserve ships per slot, as `ALL_CLASSES` indices.
+    pub pool: [Vec<u8>; 4],
 }
 
 /// One row of a `NetMessage::Snapshot`. Minimal for now — covers
@@ -204,6 +222,13 @@ pub struct EntityState {
     /// during the opponent's ability — without it, the guest sees
     /// damage being absorbed with no visible cause.
     pub shield_factor: Option<f32>,
+    /// Active `ShipModes` index (Mmrnmhrm X↔Y form, Androsynth
+    /// normal↔Blazer). 0 for ships without modes / non-ship rows. The
+    /// guest copies this onto its local ship's `ShipModes.current` so
+    /// `tick_ship_modes` applies the matching sprite + stats — otherwise
+    /// a mode change (e.g. the Blazer comet) is invisible on the guest
+    /// because mode transitions only happen host-side.
+    pub mode: u8,
 }
 
 /// Which family of game object an `EntityState` is describing.
@@ -254,8 +279,19 @@ pub struct ProjState {
 /// Marker on a guest-side render-only projectile mirror. Carries a
 /// `Transform` + `Sprite` only; the host's snapshot stream is the
 /// sole driver of its pose and lifetime (no local physics/collision).
-#[derive(Component)]
+#[derive(Component, Clone)]
 pub struct ProjectileMirror;
+
+/// Last-known snapshot velocity (world units/sec) for a moving mirror
+/// (projectiles, sub-entities). Between snapshots — which arrive at
+/// `SNAPSHOT_INTERVAL_S`, ~33 ms apart — `extrapolate_mirrors` advances
+/// the mirror's `Transform` by this velocity so fast-moving projectiles
+/// glide smoothly instead of stepping once per snapshot. Each snapshot
+/// resets both pose and velocity, so prediction error never accumulates
+/// past one interval. Ships don't need this: the guest spawns them as
+/// real Avian bodies that integrate their snapshot velocity already.
+#[derive(Component, Default, Clone)]
+pub struct MirrorVel(pub Vec2);
 
 // ----------------------------------------------------------------
 // Visual-mirror wire formats.
@@ -298,7 +334,7 @@ pub struct BeamState {
 }
 
 /// A render-only mirror of a host-side `Beam` entity.
-#[derive(Component)]
+#[derive(Component, Clone)]
 pub struct BeamMirror;
 
 /// A free-standing damage zone (Glory Device burst, Kohr-Ah blade
@@ -319,7 +355,7 @@ pub struct DamageZoneState {
     pub sprite_path: String,
 }
 
-#[derive(Component)]
+#[derive(Component, Clone)]
 pub struct DamageZoneMirror;
 
 /// An attached damage zone (Umgah cone, Zoq-Fot-Pik tongue) — like
@@ -335,7 +371,7 @@ pub struct AttachedZoneState {
     pub color: [f32; 4],
 }
 
-#[derive(Component)]
+#[derive(Component, Clone)]
 pub struct AttachedZoneMirror;
 
 /// A tractor / repulsor beam visual. `tick_tractors` paints the
@@ -353,7 +389,7 @@ pub struct TractorState {
     pub sprite_path: String,
 }
 
-#[derive(Component)]
+#[derive(Component, Clone)]
 pub struct TractorMirror;
 
 /// A `SubEntity` — DOGI, Orz marine, Syreen crew pod, Kzer-Za
@@ -375,7 +411,7 @@ pub struct SubEntityState {
     pub color: [f32; 4],
 }
 
-#[derive(Component)]
+#[derive(Component, Clone)]
 pub struct SubEntityMirror;
 
 /// One of the three satellites orbiting a Chmmr Avatar. Pose-only;
@@ -392,7 +428,7 @@ pub struct SatelliteState {
     pub color: [f32; 4],
 }
 
-#[derive(Component)]
+#[derive(Component, Clone)]
 pub struct SatelliteMirror;
 
 /// Fire-and-forget asteroid explosion (KABOOM animation) spawn
@@ -590,7 +626,7 @@ pub struct CinematicSpawn {
 /// explosion, satellite zap, fighter laser) push into this; the
 /// snapshot sender drains it into the outgoing `Snapshot` message
 /// and clears. Empty on the guest / in solo.
-#[derive(Resource, Default, Debug)]
+#[derive(Resource, Default, Debug, Clone)]
 pub struct VisualEventQueue {
     pub explosions: Vec<ExplosionSpawn>,
     pub zaps: Vec<ZapSpawn>,
@@ -604,19 +640,9 @@ pub struct VisualEventQueue {
 /// queries — Bevy systems are capped at ~16 params and the
 /// snapshot sender is already near the limit with combat-mirror
 /// queries. Cleared after each successful drain.
-#[derive(Resource, Default, Debug)]
+#[derive(Resource, Default, Debug, Clone)]
 pub struct CinematicVisualBuffer {
     pub rows: Vec<CinematicVisualState>,
-}
-
-/// Per-slot lobby state echoed by the host so the guest's
-/// `update_status_banner` sees the same READY / class for every
-/// slot the host computed.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct LobbySlot {
-    pub slot: u8,
-    pub class: u8,
-    pub ready: bool,
 }
 
 /// Which slot the local peer owns. Replaces `bevy_ggrs::LocalPlayers`
@@ -649,6 +675,141 @@ pub struct NetSocket {
     /// `NetMessage::Input` from `peer` back to the slot whose
     /// `NetInputs.current` entry the host should write into.
     pub slot_to_peer: Vec<PeerId>,
+    /// Latest melee state received from the host (guest side). Stashed
+    /// here by `drain_messages` (which holds the channel borrow and
+    /// can't touch other resources) and consumed by `guest_melee_apply`.
+    pub latest_melee: MeleeNet,
+    /// Latest per-slot ship class + pose seen in a snapshot (guest side),
+    /// so `guest_melee_apply` can spawn/replace a slot's mirror ship when
+    /// the host swaps it mid-melee. `None` = no ship for that slot.
+    pub latest_ship_pose: [Option<GuestShipPose>; 4],
+    /// Fleet rosters received from peers during online-melee team build
+    /// (`ALL_CLASSES` indices per slot). Consumed by
+    /// `melee::online_roster_exchange`.
+    pub received_rosters: [Option<Vec<u8>>; 4],
+    /// Debug network simulator settings (`?netsim=`). Disabled = every
+    /// send goes straight to the channel.
+    pub sim: NetSimConfig,
+    /// Packets held back by the simulator: (release time, peer, bytes).
+    pub sim_queue: Vec<(f64, PeerId, Box<[u8]>)>,
+    /// Real-time clock (seconds) as of this frame's `netsim_pump`. The
+    /// simulator stamps release times against it.
+    pub now: f64,
+}
+
+impl NetSocket {
+    /// Build the socket resource around a freshly taken channel.
+    pub fn new(
+        channel: WebRtcChannel,
+        peers: Vec<PeerId>,
+        slot_to_peer: Vec<PeerId>,
+        sim: NetSimConfig,
+    ) -> Self {
+        Self {
+            channel: Some(channel),
+            heartbeat_s: 0.0,
+            peers,
+            slot_to_peer,
+            latest_melee: Default::default(),
+            latest_ship_pose: [None; 4],
+            received_rosters: [None, None, None, None],
+            sim,
+            sim_queue: Vec::new(),
+            now: 0.0,
+        }
+    }
+
+    /// Send `bytes` to one peer — the single outbound path for all game
+    /// traffic, so the network simulator sees every packet. Never panics
+    /// (a closed channel just logs), matching the old `try_send` sites.
+    pub fn send_to(&mut self, peer: PeerId, bytes: &[u8]) {
+        if self.sim.enabled() {
+            if self.sim.loss > 0.0 && fastrand::f32() * 100.0 < self.sim.loss {
+                return; // simulated packet loss
+            }
+            let jitter = (fastrand::f32() * 2.0 - 1.0) * self.sim.jitter_ms;
+            let delay_s = ((self.sim.latency_ms + jitter).max(0.0) / 1000.0) as f64;
+            self.sim_queue.push((self.now + delay_s, peer, bytes.into()));
+            return;
+        }
+        self.send_now(peer, bytes.into());
+    }
+
+    /// Send `bytes` to every remote peer.
+    pub fn send_all(&mut self, bytes: &[u8]) {
+        for peer in self.peers.clone() {
+            self.send_to(peer, bytes);
+        }
+    }
+
+    fn send_now(&mut self, peer: PeerId, packet: Box<[u8]>) {
+        let Some(channel) = self.channel.as_mut() else {
+            return;
+        };
+        if let Err(e) = channel.try_send(packet, peer) {
+            warn!("netcode: send to {peer:?} failed: {e:?}");
+        }
+    }
+
+    /// Release every simulator-held packet whose time has come.
+    fn flush_sim(&mut self) {
+        if self.sim_queue.is_empty() {
+            return;
+        }
+        let now = self.now;
+        let mut i = 0;
+        while i < self.sim_queue.len() {
+            if self.sim_queue[i].0 <= now {
+                let (_, peer, bytes) = self.sim_queue.swap_remove(i);
+                self.send_now(peer, bytes);
+            } else {
+                i += 1;
+            }
+        }
+    }
+}
+
+/// Debug network conditions, from `?netsim=LATENCY_MS,JITTER_MS,LOSS_PCT`
+/// (e.g. `netsim=80,15,2`). Applied to this peer's OUTGOING packets, so
+/// set it on both peers for a symmetric round trip of 2×latency.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct NetSimConfig {
+    pub latency_ms: f32,
+    pub jitter_ms: f32,
+    /// Percent of packets dropped (0–100).
+    pub loss: f32,
+}
+
+impl NetSimConfig {
+    pub fn parse(s: &str) -> Self {
+        let mut it = s.split(',').map(|p| p.trim().parse::<f32>().unwrap_or(0.0).max(0.0));
+        Self {
+            latency_ms: it.next().unwrap_or(0.0),
+            jitter_ms: it.next().unwrap_or(0.0),
+            loss: it.next().unwrap_or(0.0).min(100.0),
+        }
+    }
+
+    pub fn enabled(&self) -> bool {
+        self.latency_ms > 0.0 || self.jitter_ms > 0.0 || self.loss > 0.0
+    }
+}
+
+/// First thing each frame: advance the socket clock and release any
+/// simulator-held packets that are due.
+fn netsim_pump(time: Res<Time<Real>>, mut sock: ResMut<NetSocket>) {
+    sock.now = time.elapsed_secs_f64();
+    sock.flush_sim();
+}
+
+/// A slot's ship class + pose as last seen in a guest snapshot.
+#[derive(Clone, Copy, Default)]
+pub struct GuestShipPose {
+    pub class_idx: u8,
+    pub pos_x: f32,
+    pub pos_y: f32,
+    pub rot_cos: f32,
+    pub rot_sin: f32,
 }
 
 /// Host snapshot cadence. Driven against `Time<Real>` in the
@@ -660,9 +821,20 @@ pub struct NetSocket {
 /// host with the guest's extrapolation using the stale, pre-tick
 /// velocity) bounded to one frame's worth.
 ///
-/// Bandwidth budget: a 10-entity snapshot is ~500 bytes encoded, so
-/// 60 Hz × 500 B = ~30 kB/s — fine even on a slow connection.
-const SNAPSHOT_INTERVAL_S: f32 = 1.0 / 60.0;
+/// Bandwidth note: the original 60 Hz looked cheap for a 10-entity
+/// snapshot (~500 B → ~30 kB/s), but during heavy combat a snapshot
+/// balloons to ~3 kB (a sprite-path string in every projectile / sub-
+/// entity / zone row), so 60 Hz ≈ 180 kB/s. On the *unreliable*
+/// matchbox channel (channel 0) that's enough to outrun a relayed /
+/// internet path: the SCTP send buffer backs up, latency climbs, and
+/// after a while projectile frames get dropped (they "vanish" on the
+/// guest while still dealing damage host-side) and even the tiny input
+/// packets — which carry the rematch READY bit — stall behind the
+/// backlog. 30 Hz halves the steady-state load while staying smooth
+/// enough without client-side interpolation. Interning sprite paths
+/// to a `u16` id (see NETCODE_REFACTOR.md) is the complementary
+/// size-side fix if 30 Hz isn't enough.
+const SNAPSHOT_INTERVAL_S: f32 = 1.0 / 30.0;
 
 /// Cadence of the connectivity heartbeat sent before / between
 /// snapshots. Once the host snapshot loop is running the heartbeat
@@ -676,6 +848,7 @@ impl Plugin for NetcodePlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<NetRole>()
             .init_resource::<NetIdAllocator>()
+            .init_resource::<LocalHandle>()
             .init_resource::<VisualEventQueue>()
             .init_resource::<CinematicVisualBuffer>()
             .add_systems(
@@ -687,6 +860,7 @@ impl Plugin for NetcodePlugin {
             .add_systems(
                 Update,
                 (
+                    netsim_pump,
                     send_heartbeat,
                     // Sample the live cinematic visuals before
                     // `send_ship_snapshot` drains the buffer, so a
@@ -698,7 +872,77 @@ impl Plugin for NetcodePlugin {
                 )
                     .chain()
                     .run_if(resource_exists::<NetSocket>),
+            )
+            // Guest mirrors are pure `Transform`+`Sprite` (no `Position`),
+            // so `starfield::apply_toroidal_render_offset` — which keys off
+            // `Position` — skips them and they render at their raw snapshot
+            // cell, vanishing off-screen until the player wraps around the
+            // torus to that cell. Re-image them around the camera in the
+            // same PostUpdate / pre-Propagate slot as the real bodies.
+            .add_systems(
+                PostUpdate,
+                // Smooth fast movers between 30 Hz snapshots, THEN re-image
+                // the result around the camera — both before transform
+                // propagation, same slot as the real bodies' offset pass.
+                (extrapolate_mirrors, wrap_guest_mirrors)
+                    .chain()
+                    .before(bevy::transform::TransformSystems::Propagate)
+                    .run_if(resource_exists::<NetSocket>),
             );
+    }
+}
+
+/// Dead-reckon moving mirrors (projectiles, sub-entities) by their last
+/// snapshot velocity so they glide smoothly between the ~33 ms snapshot
+/// steps instead of teleporting once per snapshot. Each snapshot resets
+/// pose + velocity in `drain_messages`, so error never accumulates past
+/// one interval; `wrap_guest_mirrors` (next in the chain) re-images the
+/// advanced position around the camera.
+fn extrapolate_mirrors(time: Res<Time>, mut q: Query<(&mut Transform, &MirrorVel)>) {
+    let dt = time.delta_secs();
+    if dt <= 0.0 {
+        return;
+    }
+    for (mut xf, vel) in &mut q {
+        xf.translation.x += vel.0.x * dt;
+        xf.translation.y += vel.0.y * dt;
+    }
+}
+
+/// PostUpdate (pre-Propagate): re-image guest mirror entities to the
+/// torus copy nearest the camera, mirroring what
+/// `starfield::apply_toroidal_render_offset` does for `Position`-bearing
+/// bodies. `nearest_image` depends only on the position's equivalence
+/// class mod the arena size, so imaging an already-imaged transform on a
+/// frame with no fresh snapshot is stable.
+#[allow(clippy::type_complexity)]
+fn wrap_guest_mirrors(
+    camera: Query<&Transform, With<crate::starfield::PrimaryCamera>>,
+    mut mirrors: Query<
+        &mut Transform,
+        (
+            Without<Camera2d>,
+            Without<crate::starfield::PrimaryCamera>,
+            Or<(
+                With<ProjectileMirror>,
+                With<BeamMirror>,
+                With<DamageZoneMirror>,
+                With<AttachedZoneMirror>,
+                With<TractorMirror>,
+                With<SubEntityMirror>,
+                With<SatelliteMirror>,
+                With<CinematicVisualMirror>,
+                With<crate::ultimate::GuestCinematicFade>,
+            )>,
+        ),
+    >,
+) {
+    let Ok(cam) = camera.single() else { return };
+    let focus = cam.translation.truncate();
+    for mut xf in &mut mirrors {
+        let img = crate::physics::nearest_image(xf.translation.truncate(), focus);
+        xf.translation.x = img.x;
+        xf.translation.y = img.y;
     }
 }
 
@@ -707,12 +951,6 @@ impl Plugin for NetcodePlugin {
 /// no NetSocket, but the gate stays consistent).
 pub fn role_is_authoritative(role: Res<NetRole>) -> bool {
     role.is_authoritative()
-}
-
-/// True iff we're the guest in netplay — used to gate snapshot
-/// application.
-pub fn role_is_guest(role: Res<NetRole>) -> bool {
-    role.is_guest()
 }
 
 /// Per-FixedUpdate, online only: rotate `NetInputs.previous = current`,
@@ -739,6 +977,7 @@ fn push_local_input_to_netinputs(
 ) {
     let slot = local.0.min(3);
     let mut local_input = crate::input::read_local_input_with_virtual(&keys, Some(&virt), 0);
+    crate::input::apply_pending_pick(&mut local_input, slot);
 
     // Pack the local peer's lobby-vote bits into the input so the
     // remote peer sees them without a separate side channel. Both are
@@ -752,7 +991,7 @@ fn push_local_input_to_netinputs(
     //     PostMatch the bit must read zero or `detect_all_ready` could
     //     trip from a stray value that survived state reset.
     if let Some(slot_cfg) = config.slots.get(slot) {
-        local_input.class = crate::ship::class_to_index(slot_cfg.class);
+        local_input.class = crate::ship::class_to_index(slot_cfg.first());
     }
     if *phase == crate::hud::MatchPhase::PostMatch && lobby.ready {
         local_input.flags |= crate::input::FLAG_READY;
@@ -780,27 +1019,26 @@ fn push_local_input_to_netinputs(
     let Ok(bytes) = bincode::serde::encode_to_vec(&msg, bincode::config::standard()) else {
         return;
     };
-    let peers = sock.peers.clone();
-    let Some(channel) = sock.channel.as_mut() else {
-        return;
-    };
-    for peer in peers {
-        if let Err(e) = channel.try_send(bytes.clone().into(), peer) {
-            warn!("netcode: input send to {peer:?} failed: {e:?}");
-        }
-    }
+    sock.send_all(&bytes);
 }
 
 fn send_heartbeat(
     time: Res<Time<Real>>,
-    role: Res<NetRole>,
     mut sock: ResMut<NetSocket>,
+    mut heartbeat_s: Local<f32>,
 ) {
-    sock.heartbeat_s += time.delta_secs();
-    if sock.heartbeat_s < HEARTBEAT_INTERVAL_S {
+    // Own accumulator — must NOT share `sock.heartbeat_s` with
+    // `send_ship_snapshot`. Both run every Update (chained); if both
+    // add `delta` to the same field, the snapshot accumulator advances
+    // at ~2× real time and the host streams snapshots at up to twice
+    // the intended `SNAPSHOT_INTERVAL_S` rate — extra load on the
+    // unreliable channel that shows up as dropped projectile frames on
+    // the guest under combat.
+    *heartbeat_s += time.delta_secs();
+    if *heartbeat_s < HEARTBEAT_INTERVAL_S {
         return;
     }
-    sock.heartbeat_s = 0.0;
+    *heartbeat_s = 0.0;
     if sock.peers.is_empty() {
         return;
     }
@@ -822,26 +1060,12 @@ fn send_heartbeat(
         zaps: Vec::new(),
         cinematic_visuals: Vec::new(),
         cinematic_spawns: Vec::new(),
+        melee: MeleeNet::default(),
     };
     let Ok(bytes) = bincode::serde::encode_to_vec(&msg, bincode::config::standard()) else {
         return;
     };
-    let peers = sock.peers.clone();
-    let Some(channel) = sock.channel.as_mut() else {
-        return;
-    };
-    for peer in peers {
-        // try_send instead of send: `WebRtcChannel::send` panics if
-        // the channel's outbound queue is closed (which happens when
-        // the WebRTC data channel hasn't fully come up yet, or when
-        // the peer drops). A disconnect mid-match is a real
-        // network-layer event we want to surface as a log, not a
-        // crash that kills the whole window.
-        if let Err(e) = channel.try_send(bytes.clone().into(), peer) {
-            warn!("netcode: heartbeat send to {peer:?} failed: {e:?}");
-        }
-    }
-    let _ = role; // role isn't acted on yet; the dispatcher uses it next session
+    sock.send_all(&bytes);
 }
 
 /// Host-only: every `SNAPSHOT_INTERVAL_S`, gather the state of every
@@ -869,6 +1093,8 @@ fn send_ship_snapshot(
             &crate::ship::Crew,
             &crate::ship::Battery,
             Option<&crate::ship::ShieldActive>,
+            Option<&crate::ship::ShipModes>,
+            &crate::ship::ShipClass,
         ),
     >,
     asteroids: Query<(
@@ -924,11 +1150,14 @@ fn send_ship_snapshot(
     // queries the cinematic scan owns would push us over.
     mut cinematic_buffer: ResMut<CinematicVisualBuffer>,
     mut snapshot_tick: Local<u32>,
+    mut size_log_s: Local<f32>,
+    fleet: Res<crate::melee::FleetMatch>,
 ) {
+    // `sock.heartbeat_s` is the snapshot accumulator, owned solely by
+    // this system — `send_heartbeat` keeps its own `Local` so the two
+    // don't double-advance it (which used to inflate the send rate to
+    // ~2× `SNAPSHOT_INTERVAL_S`).
     sock.heartbeat_s += time.delta_secs();
-    // Reuse `heartbeat_s` as the snapshot accumulator — gated by the
-    // shorter `SNAPSHOT_INTERVAL_S` here. The standalone `send_heartbeat`
-    // also reads it but its threshold (1 s) catches up too.
     if sock.heartbeat_s < SNAPSHOT_INTERVAL_S {
         return;
     }
@@ -936,18 +1165,15 @@ fn send_ship_snapshot(
 
     let mut entities: Vec<EntityState> = ships
         .iter()
-        .map(|(ship, pos, rot, lin, ang, crew, batt, shield)| EntityState {
+        .map(|(ship, pos, rot, lin, ang, crew, batt, shield, modes, class)| EntityState {
             net_id: NetId(0),
             kind: EntityKind::Ship {
-                // Guest reads the class for this slot from its own
-                // `MatchConfig` (set at match start) rather than
-                // from the snapshot — `Ship.stats` doesn't expose
-                // the canonical `ShipClass` enum directly, just the
-                // 5-char code. Class is stable for the duration of
-                // a match so the snapshot byte is redundant; leave
-                // it for the future "host says use class X for slot
-                // Y" path when class can change mid-match.
-                class_idx: 0,
+                // The guest needs the real class so it can swap a slot's
+                // mirror ship when a melee deploy changes it mid-match
+                // (it can't otherwise tell from `Ship.stats`, which only
+                // carries the 5-char code). In a non-melee match this is
+                // constant and the guest's by-class reconcile is a no-op.
+                class_idx: crate::ship::class_to_index(*class),
                 slot: ship.player_slot as u8,
             },
             pos_x: pos.0.x,
@@ -960,6 +1186,7 @@ fn send_ship_snapshot(
             crew: crew.current,
             batt: batt.current,
             shield_factor: shield.map(|s| s.damage_factor),
+            mode: modes.map(|m| m.current as u8).unwrap_or(0),
         })
         .collect();
 
@@ -980,6 +1207,7 @@ fn send_ship_snapshot(
             crew: 0,
             batt: 0,
             shield_factor: None,
+            mode: 0,
         }
     }));
 
@@ -1129,8 +1357,35 @@ fn send_ship_snapshot(
     let cinematic_spawns = std::mem::take(&mut events.cinematics);
     let cinematic_visuals = std::mem::take(&mut cinematic_buffer.rows);
 
+    // Project the authoritative melee state for the guest's picker/HUD.
+    let melee_net = if fleet.active {
+        let mut m = MeleeNet {
+            active: true,
+            ..default()
+        };
+        for slot in 0..4 {
+            if fleet.choosing[slot] {
+                m.choosing |= 1 << slot;
+            }
+            if fleet.eliminated[slot] {
+                m.eliminated |= 1 << slot;
+            }
+            m.cursor[slot] = fleet.cursor[slot].min(255) as u8;
+            m.pool[slot] = fleet.pool[slot]
+                .iter()
+                .map(|c| crate::ship::class_to_index(*c))
+                .collect();
+        }
+        m
+    } else {
+        MeleeNet::default()
+    };
+
     let tick = *snapshot_tick;
     *snapshot_tick = snapshot_tick.wrapping_add(1);
+    // Counts captured before the vecs move into `msg`, for the size
+    // diagnostic below.
+    let (n_entities, n_proj, n_sub) = (entities.len(), projectiles.len(), sub_entities.len());
     let msg = NetMessage::Snapshot {
         tick,
         entities,
@@ -1145,19 +1400,38 @@ fn send_ship_snapshot(
         zaps,
         cinematic_visuals,
         cinematic_spawns,
+        melee: melee_net,
     };
     let Ok(bytes) = bincode::serde::encode_to_vec(&msg, bincode::config::standard()) else {
         return;
     };
-    let peers = sock.peers.clone();
-    let Some(channel) = sock.channel.as_mut() else {
-        return;
-    };
-    for peer in peers {
-        if let Err(e) = channel.try_send(bytes.clone().into(), peer) {
-            warn!("netcode: snapshot send to {peer:?} failed: {e:?}");
-        }
+    // Bug-#2 diagnostic: the snapshot rides matchbox channel 0
+    // (`ChannelConfig::unreliable()`). Oversized messages get dropped
+    // by the WebRTC data channel, and sending 60 Hz of multi-KB
+    // payloads can saturate its send buffer — both show up on the
+    // guest as projectiles that "stop appearing but still deal damage"
+    // during heavy combat. ~16 KB is the conservative cross-browser
+    // SCTP single-message ceiling; warn past it so a playtest tells us
+    // immediately whether size is the culprit. Periodic info log keeps
+    // an eye on the steady-state size without flooding the console.
+    const SNAPSHOT_WARN_BYTES: usize = 16_000;
+    if bytes.len() > SNAPSHOT_WARN_BYTES {
+        warn!(
+            "netcode: snapshot {} bytes over {SNAPSHOT_WARN_BYTES} ceiling \
+             ({n_entities} entities, {n_proj} projectiles, {n_sub} sub-entities) \
+             — guest may drop this frame",
+            bytes.len()
+        );
     }
+    *size_log_s += time.delta_secs();
+    if *size_log_s >= 2.0 {
+        *size_log_s = 0.0;
+        info!(
+            "netcode: snapshot {} bytes ({n_entities} entities, {n_proj} projectiles, {n_sub} sub-entities)",
+            bytes.len()
+        );
+    }
+    sock.send_all(&bytes);
 }
 
 /// Host-only: every Update tick, sample the pose + sprite descriptor
@@ -1319,11 +1593,74 @@ pub fn scan_cinematic_visuals(
     }
 }
 
+/// Cross-call state for `drain_messages`, bundled into one `Local` so
+/// the system stays under Bevy's 16-param ceiling.
+#[derive(Default)]
+struct DrainState {
+    /// Highest snapshot tick applied, for out-of-order discard.
+    last_snapshot_tick: u32,
+    /// Ship slots present in the previous REAL snapshot. The death
+    /// sweep is edge-triggered off this (present→absent = a death) so
+    /// it never despawns a freshly-spawned rematch ship just because a
+    /// stale snapshot from the host's previous match phase listed fewer
+    /// ships.
+    last_seen_ship_slots: Vec<u8>,
+    /// Netplay feel metrics (guest only), logged every couple of seconds
+    /// as one `netstat:` line the harness parses: how far each snapshot
+    /// moved the local ship ("correction") and remote ships ("pop").
+    stats: NetFeelStats,
+}
+
+#[derive(Default)]
+struct NetFeelStats {
+    since_log_s: f32,
+    frames: u32,
+    snapshots: u32,
+    local_n: u32,
+    local_sum: f32,
+    local_max: f32,
+    remote_n: u32,
+    remote_sum: f32,
+    remote_max: f32,
+}
+
+impl NetFeelStats {
+    fn local(&mut self, d: f32) {
+        self.local_n += 1;
+        self.local_sum += d;
+        self.local_max = self.local_max.max(d);
+    }
+    fn remote(&mut self, d: f32) {
+        self.remote_n += 1;
+        self.remote_sum += d;
+        self.remote_max = self.remote_max.max(d);
+    }
+    fn maybe_log(&mut self, dt: f32) {
+        self.since_log_s += dt;
+        self.frames += 1;
+        if self.since_log_s < 2.0 {
+            return;
+        }
+        let avg = |s: f32, n: u32| if n > 0 { s / n as f32 } else { 0.0 };
+        info!(
+            "netstat: fps={:.0} snaps={} local_avg={:.1} local_max={:.1} remote_avg={:.1} remote_max={:.1}",
+            self.frames as f32 / self.since_log_s,
+            self.snapshots,
+            avg(self.local_sum, self.local_n),
+            self.local_max,
+            avg(self.remote_sum, self.remote_n),
+            self.remote_max
+        );
+        *self = Self::default();
+    }
+}
+
 fn drain_messages(
     mut commands: Commands,
     assets: Res<AssetServer>,
     mut sock: ResMut<NetSocket>,
-    role: Res<NetRole>,
+    // Bundled: the system is at Bevy's 16-parameter cap.
+    (role, local, real_time): (Res<NetRole>, Res<LocalHandle>, Res<Time<Real>>),
     mut net_inputs: ResMut<crate::input::NetInputs>,
     mut ships: Query<
         (
@@ -1336,6 +1673,7 @@ fn drain_messages(
             &mut crate::ship::Crew,
             &mut crate::ship::Battery,
             Option<&mut crate::ship::ShieldActive>,
+            Option<&mut crate::ship::ShipModes>,
         ),
         Without<crate::ship::Asteroid>,
     >,
@@ -1357,7 +1695,7 @@ fn drain_messages(
     // gets its own mirror query so the despawn sweep at the bottom
     // of the snapshot arm can drop NetIds the host dropped.
     mut proj_mirrors: Query<
-        (Entity, &NetId, &mut Transform),
+        (Entity, &NetId, &mut Transform, &mut MirrorVel),
         (With<ProjectileMirror>, Without<BeamMirror>),
     >,
     mut beam_mirrors: Query<
@@ -1409,7 +1747,7 @@ fn drain_messages(
         ),
     >,
     mut sub_mirrors: Query<
-        (Entity, &NetId, &mut Transform, &mut Sprite),
+        (Entity, &NetId, &mut Transform, &mut Sprite, &mut MirrorVel),
         (
             With<SubEntityMirror>,
             Without<ProjectileMirror>,
@@ -1450,7 +1788,7 @@ fn drain_messages(
             Without<SatelliteMirror>,
         ),
     >,
-    mut last_snapshot_tick: Local<u32>,
+    mut state: Local<DrainState>,
 ) {
     // Snapshot the slot lookup before taking the channel mut-borrow so
     // we don't fight the borrow checker mid-loop.
@@ -1461,6 +1799,16 @@ fn drain_messages(
     // two snapshots in one frame both listing a new NetId would spawn
     // it twice.
     let mut spawned_this_drain: Vec<NetId> = Vec::new();
+    // Melee state + per-slot ship pose from the newest snapshot this
+    // pass. Collected while the channel borrow is held, then stashed on
+    // `sock` after the loop for `guest_melee_apply` to consume.
+    let is_guest = role.is_guest();
+    let mut newest_melee: Option<MeleeNet> = None;
+    let mut newest_ship_pose: [Option<GuestShipPose>; 4] = [None; 4];
+    let mut got_rosters: [Option<Vec<u8>>; 4] = [None, None, None, None];
+    // Lifted out of the `Local` because the snapshot loop below shadows
+    // `state`; put back after the receive loop.
+    let mut stats = std::mem::take(&mut state.stats);
     let Some(channel) = sock.channel.as_mut() else {
         return;
     };
@@ -1496,6 +1844,11 @@ fn drain_messages(
                     net_inputs.current[slot] = input;
                 }
             }
+            NetMessage::FleetRoster { slot, classes } => {
+                if (slot as usize) < 4 {
+                    got_rosters[slot as usize] = Some(classes);
+                }
+            }
             NetMessage::Snapshot {
                 tick,
                 entities,
@@ -1510,6 +1863,7 @@ fn drain_messages(
                 zaps,
                 cinematic_visuals,
                 cinematic_spawns,
+                melee,
             } => {
                 // Guest applies snapshots onto its local ships;
                 // host ignores them (it IS the authority).
@@ -1520,10 +1874,10 @@ fn drain_messages(
                 // unreliable doesn't guarantee delivery order, but
                 // we want the latest authority state — older ticks
                 // would overwrite with stale poses.
-                if tick != 0 && tick < *last_snapshot_tick {
+                if tick != 0 && tick < state.last_snapshot_tick {
                     continue;
                 }
-                *last_snapshot_tick = tick;
+                state.last_snapshot_tick = tick;
 
                 // A real world snapshot always carries the ships. An
                 // empty / shipless one is a connectivity heartbeat —
@@ -1532,11 +1886,27 @@ fn drain_messages(
                 let has_ships = entities
                     .iter()
                     .any(|e| matches!(e.kind, EntityKind::Ship { .. }));
+                if has_ships {
+                    stats.snapshots += 1;
+                }
 
                 let mut seen_asteroids: Vec<NetId> = Vec::with_capacity(entities.len());
+                // Stash this snapshot's melee projection for the guest.
+                if is_guest {
+                    newest_melee = Some(melee.clone());
+                }
                 for state in &entities {
                     match state.kind {
-                        EntityKind::Ship { slot, .. } => {
+                        EntityKind::Ship { slot, class_idx } => {
+                            if is_guest && (slot as usize) < 4 {
+                                newest_ship_pose[slot as usize] = Some(GuestShipPose {
+                                    class_idx,
+                                    pos_x: state.pos_x,
+                                    pos_y: state.pos_y,
+                                    rot_cos: state.rot_cos,
+                                    rot_sin: state.rot_sin,
+                                });
+                            }
                             for (
                                 ship_entity,
                                 ship,
@@ -1547,10 +1917,22 @@ fn drain_messages(
                                 mut crew,
                                 mut batt,
                                 shield,
+                                modes,
                             ) in &mut ships
                             {
                                 if ship.player_slot as u8 != slot {
                                     continue;
+                                }
+                                if is_guest {
+                                    let jump = crate::physics::min_image(
+                                        Vec2::new(state.pos_x, state.pos_y) - pos.0,
+                                    )
+                                    .length();
+                                    if ship.player_slot == local.0 {
+                                        stats.local(jump);
+                                    } else {
+                                        stats.remote(jump);
+                                    }
                                 }
                                 pos.0.x = state.pos_x;
                                 pos.0.y = state.pos_y;
@@ -1561,6 +1943,19 @@ fn drain_messages(
                                 ang.0 = state.ang_vel;
                                 crew.current = state.crew;
                                 batt.current = state.batt;
+                                // Follow the host's active mode (Blazer,
+                                // Mmrnmhrm form). `tick_ship_modes` runs on
+                                // the guest too and will swap sprite + stats
+                                // when `current` changes — without this the
+                                // guest never sees the mode change because
+                                // toggles only happen host-side.
+                                if let Some(mut modes) = modes {
+                                    let want = (state.mode as usize)
+                                        .min(modes.modes.len().saturating_sub(1));
+                                    if modes.current != want {
+                                        modes.current = want;
+                                    }
+                                }
                                 // Mirror the host's shield presence
                                 // onto the guest's ship. `draw_shield_rings`
                                 // (in Update on both peers) renders an
@@ -1668,6 +2063,45 @@ fn drain_messages(
                     }
                 }
 
+                // Reconcile ship deaths. Ships are keyed by `player_slot`,
+                // not NetId, so the asteroid sweep above doesn't cover
+                // them. When a ship dies on the host (crew hits 0), the
+                // host despawns it *the same FixedUpdate tick* via
+                // `destroy_zero_crew_ships` — so the crew=0 value never
+                // makes it into a snapshot, and the ship's row simply
+                // stops appearing. Without handling this the guest keeps
+                // a ghost ship at its last-synced crew (the "died on one
+                // screen, alive on the other" bug).
+                //
+                // EDGE-TRIGGERED, not level: only despawn a ship whose
+                // slot was present in the PREVIOUS real snapshot and is
+                // absent now (a genuine death). A purely "absent now"
+                // test would also kill freshly-spawned rematch ships when
+                // a stale snapshot from the host's previous match phase
+                // (fewer ships) lands in the window after the guest has
+                // already respawned — which manifested as the guest stuck
+                // a match behind. Skipped for heartbeats (no ships).
+                if has_ships {
+                    let seen_ship_slots: Vec<u8> = entities
+                        .iter()
+                        .filter_map(|e| match e.kind {
+                            EntityKind::Ship { slot, .. } => Some(slot),
+                            _ => None,
+                        })
+                        .collect();
+                    for (e, ship, ..) in &ships {
+                        let slot = ship.player_slot as u8;
+                        if state.last_seen_ship_slots.contains(&slot)
+                            && !seen_ship_slots.contains(&slot)
+                        {
+                            if let Ok(mut ec) = commands.get_entity(e) {
+                                ec.try_despawn();
+                            }
+                        }
+                    }
+                    state.last_seen_ship_slots = seen_ship_slots;
+                }
+
                 // --- Projectile mirrors ---
                 // Same reconcile shape as asteroids: update the pose of
                 // any mirror we already have, spawn a render-only mirror
@@ -1677,13 +2111,14 @@ fn drain_messages(
                 for p in &projectiles {
                     let angle = p.rot_sin.atan2(p.rot_cos);
                     let mut hit = false;
-                    for (_e, net_id, mut xf) in &mut proj_mirrors {
+                    for (_e, net_id, mut xf, mut vel) in &mut proj_mirrors {
                         if *net_id != p.net_id {
                             continue;
                         }
                         xf.translation.x = p.pos_x;
                         xf.translation.y = p.pos_y;
                         xf.rotation = Quat::from_rotation_z(angle);
+                        vel.0 = Vec2::new(p.vel_x, p.vel_y);
                         hit = true;
                         break;
                     }
@@ -1692,6 +2127,7 @@ fn drain_messages(
                         let custom_size = (p.size > 0.0).then(|| Vec2::splat(p.size));
                         commands.spawn((
                             ProjectileMirror,
+                            MirrorVel(Vec2::new(p.vel_x, p.vel_y)),
                             p.net_id,
                             Sprite {
                                 image: assets.load(p.sprite_path.clone()),
@@ -1707,7 +2143,7 @@ fn drain_messages(
                     }
                 }
                 if has_ships {
-                    for (e, net_id, _) in &proj_mirrors {
+                    for (e, net_id, _, _) in &proj_mirrors {
                         if !projectiles.iter().any(|p| p.net_id == *net_id) {
                             if let Ok(mut ec) = commands.get_entity(e) {
                                 ec.try_despawn();
@@ -1933,7 +2369,7 @@ fn drain_messages(
                 for s in &sub_entities {
                     let angle = s.rot_sin.atan2(s.rot_cos);
                     let mut hit = false;
-                    for (_e, net_id, mut xf, mut sprite) in &mut sub_mirrors {
+                    for (_e, net_id, mut xf, mut sprite, mut vel) in &mut sub_mirrors {
                         if *net_id != s.net_id {
                             continue;
                         }
@@ -1941,6 +2377,7 @@ fn drain_messages(
                         xf.translation.y = s.pos_y;
                         xf.translation.z = 0.4;
                         xf.rotation = Quat::from_rotation_z(angle);
+                        vel.0 = Vec2::new(s.vel_x, s.vel_y);
                         sprite.custom_size = Some(Vec2::splat(s.size));
                         sprite.color = Color::linear_rgba(
                             s.color[0], s.color[1], s.color[2], s.color[3],
@@ -1968,6 +2405,7 @@ fn drain_messages(
                         };
                         commands.spawn((
                             SubEntityMirror,
+                            MirrorVel(Vec2::new(s.vel_x, s.vel_y)),
                             s.net_id,
                             sprite,
                             Transform::from_translation(Vec3::new(s.pos_x, s.pos_y, 0.4))
@@ -1976,7 +2414,7 @@ fn drain_messages(
                     }
                 }
                 if has_ships {
-                    for (e, net_id, _, _) in &sub_mirrors {
+                    for (e, net_id, _, _, _) in &sub_mirrors {
                         if !sub_entities.iter().any(|s| s.net_id == *net_id) {
                             if let Ok(mut ec) = commands.get_entity(e) {
                                 ec.try_despawn();
@@ -2134,14 +2572,25 @@ fn drain_messages(
                     ));
                 }
             }
-            NetMessage::Lobby { slots } => {
-                debug!("netcode: rx Lobby slots={} from {peer:?}", slots.len());
-            }
-            NetMessage::LobbyVote { class, ready } => {
-                debug!("netcode: rx LobbyVote class={class} ready={ready} from {peer:?}");
-            }
         }
     }
+    // Hand the newest melee projection + ship poses to the guest-side
+    // reconciler. Only when a snapshot was actually applied this pass, so
+    // an empty drain doesn't wipe the last-known poses. No-op for host.
+    if is_guest {
+        if let Some(m) = newest_melee {
+            sock.latest_melee = m;
+            sock.latest_ship_pose = newest_ship_pose;
+        }
+    }
+    // Roster exchange (online-melee team build) flows both directions.
+    for slot in 0..4 {
+        if got_rosters[slot].is_some() {
+            sock.received_rosters[slot] = got_rosters[slot].take();
+        }
+    }
+    stats.maybe_log(real_time.delta_secs());
+    state.stats = stats;
 }
 
 /// Spawn a guest-side `CinematicVisualMirror` for a freshly-seen
@@ -2197,4 +2646,29 @@ fn spawn_cinematic_visual_mirror(
         Transform::from_translation(Vec3::new(v.pos_x, v.pos_y, z))
             .with_rotation(Quat::from_rotation_z(angle)),
     ));
+}
+
+#[cfg(test)]
+mod split_conflict_tests {
+    use super::*;
+    // B0001 probe for the guest mirror-wrap system after the PrimaryCamera
+    // repoint. See starfield::split_conflict_tests.
+    #[test]
+    fn wrap_guest_mirrors_has_no_query_conflict() {
+        let mut world = World::new();
+        let mut sched = Schedule::default();
+        sched.add_systems(wrap_guest_mirrors);
+        let _ = sched.initialize(&mut world);
+    }
+}
+
+
+/// Rollback registration for this module's simulation state (see
+/// `crate::rollback`). Generated from every `Component`/`Resource` here;
+/// new sim types must be added or SyncTest will flag them.
+pub(crate) fn register_rollback(app: &mut App) {
+    use crate::rollback::RollbackAppExt;
+    app
+        .rollback_component::<NetId>()
+        .rollback_resource::<NetIdAllocator>();
 }

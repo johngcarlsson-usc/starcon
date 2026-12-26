@@ -1,0 +1,48 @@
+{
+ "scale": "2 px per world unit",
+ "world_bounds": {
+  "x_min": -1250,
+  "x_max": 1250,
+  "y_min": 170,
+  "y_max": 1710
+ },
+ "tiles": [
+  {
+   "file": "hull/hull_w.png",
+   "px": [
+    2500,
+    3080
+   ],
+   "world_bounds": {
+    "x_min": -1250.0,
+    "x_max": 0.0,
+    "y_min": 170,
+    "y_max": 1710
+   },
+   "anchor": "image top-left = (x_min, y_max); +y is north, image rows go south"
+  },
+  {
+   "file": "hull/hull_e.png",
+   "px": [
+    2500,
+    3080
+   ],
+   "world_bounds": {
+    "x_min": 0.0,
+    "x_max": 1250.0,
+    "y_min": 170,
+    "y_max": 1710
+   },
+   "anchor": "image top-left = (x_min, y_max); +y is north, image rows go south"
+  }
+ ],
+ "transparent": "outside the hull, and the interior notch x -900..900, y < 1100 (the interior walls draw on top)",
+ "light": {
+  "from": "north-east",
+  "azimuth_deg_from_north_clockwise": 45,
+  "elevation_deg": 30,
+  "note": "shadows fall to the south-west; props use the same light"
+ },
+ "z_order": "below the deck/walls layer is not needed: the hull only covers space outside the interior",
+ "source": "artgen/scripts/heist_hull3d.py (procedural 3D, Cycles top-down orthographic)"
+}

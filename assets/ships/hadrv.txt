@@ -1,0 +1,26 @@
+The Hasegawa Dervish has never seen the point of flying
+in a straight line.
+
+Captain Ayako was a stunt pilot until people began to shoot
+at her. She changed nothing but the audience.
+
+The hull is white on top and red underneath, so that the
+crowd can count the rolls.
+
+Primary: two light guns.
+
+Special: a dodge. Nothing can hit the ship while it is
+tumbling. Hold a direction to choose the move:
+ toward the enemy: a flip over it, to land behind it, facing it
+ away: a backflip
+ left or right: a barrel roll
+ toward and to the side: a corkscrew round the enemy
+ away and to the side: a cartwheel that leaves a star
+ nothing: a roll out of the way of the nearest shot
+
+Tap Special again in the air for up to three moves in a
+row. Hold Fire during a move and it attacks as well: a
+body slam, a spray of bolts, a thrown star.
+
+After the last move she wobbles for a moment. That is
+the time to hit her.

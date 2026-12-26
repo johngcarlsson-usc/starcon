@@ -1,0 +1,13 @@
+Olidandee Habitat (TW-Light)
+
+fire = one shot (1 damage, range 480) from the tip of each arm. The
+arms swing with speed: at rest they trail behind and shoot astern; at
+full speed they sweep forward and shoot straight out to the sides.
+
+special = leave a habitat behind, manned by 4 of your crew (needs more
+than 4 crew; at most 5 habitats). A habitat grows one crewman every
+4 seconds and lasers the nearest enemy ship, shot or asteroid within
+200 (1 damage, five times a second) using its own 10-point battery,
+which refuels from the mothership when it flies within 240. Fly into
+a habitat to take its crew back aboard. Enemy shots and rams wear it
+down.

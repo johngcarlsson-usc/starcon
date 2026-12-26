@@ -1,0 +1,9 @@
+Ilwrath Spider (TW-Light)
+
+fire = two short-range bolts from the forward mandibles, angled 7°
+outward (1 damage each, very rapid fire, reach about 145 units).
+
+special = spray five web mines astern in a wide 210° fan. They wobble
+as they drift, slow to a stop and whirl for 8 seconds. The first enemy
+ship or shot to touch a mine is frozen dead for half a second (a ship
+also cannot steer or thrust), and the mine is spent. Mines do no damage.

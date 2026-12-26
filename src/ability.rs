@@ -206,6 +206,9 @@ pub enum AbilityKind {
     /// `Sequence([ApplyImpulse, SpawnDamageZone])`. Nested Sequences
     /// flatten naturally because each element re-enters apply_ability.
     Sequence(Vec<AbilityKind>),
+    /// Run `then` only while the firer has more than `min` crew (the
+    /// Kzer-Za launches a fighter only if it can spare the crew).
+    IfCrewAbove { min: i32, then: Vec<AbilityKind> },
 
     /// Behaviour that needs a primitive we haven't built yet. The
     /// dispatcher logs the ident once per activation and applies no
@@ -310,6 +313,7 @@ impl Plugin for AbilityPlugin {
         app.add_systems(
             FixedUpdate,
             (dispatch_primary, dispatch_special)
+                .after(crate::ultimate::SignalFilter)
                 .run_if(crate::netcode::role_is_authoritative),
         );
     }
@@ -319,7 +323,7 @@ fn dispatch_primary(
     mut commands: Commands,
     slot_inputs: Res<input::SlotInputs>,
     assets: Res<AssetServer>,
-    mut rng: ResMut<crate::rng::GameRng>,
+    rand: crate::rng::SimRand,
     mut q: Query<(
         Entity,
         &Ship,
@@ -334,10 +338,10 @@ fn dispatch_primary(
         Option<&crate::ultimate::PkunkClone>,
         Option<&crate::ai::AiControlled>,
         Option<&Invisible>,
+        Option<&mut crate::ship::RechargeTimer>,
     )>,
 ) {
-    for (entity, ship, abilities, mut pos, rot, mut vel, mut cd, mut batt, mut crew, mmrxf_active, pkunk_clone, ai, invisible) in &mut q {
-        // While Mmrnmhrm's ultimate is active the tangled laser
+    for (entity, ship, abilities, mut pos, rot, mut vel, mut cd, mut batt, mut crew, mmrxf_active, pkunk_clone, ai, invisible, recharge) in &mut q {        // While Mmrnmhrm's ultimate is active the tangled laser
         // owns the primary. Skip the normal Mmrxf beams so the
         // two don't stack.
         if mmrxf_active.is_some() {
@@ -366,6 +370,7 @@ fn dispatch_primary(
         }
         batt.current = (batt.current - ship.stats.weapon_drain).max(0);
         let damage = ship.stats.weapon_damage.max(1);
+        let mut rng = rand.keyed(crate::rng::salt("primary"), crate::rng::ship_key(ship.player_slot, pos.0));
         let mut ctx = AbilityCtx {
             commands: &mut commands,
             assets: &assets,
@@ -377,11 +382,18 @@ fn dispatch_primary(
             batt: &mut batt,
             crew: &mut crew,
             damage,
+            armour: 0,
             invisible: invisible.map(|_| ()),
             rng: &mut rng,
         };
+        ctx.armour = ship.stats.weapon_armour;
         apply_kind(&mut ctx, &abilities.primary.kind);
-        cd.0 = abilities.primary.cooldown_s;
+        cd.0 += abilities.primary.cooldown_s;
+        // Canon (mship.cpp:783): firing restarts the recharge timer when
+        // RechargeAmount > 1.
+        if let Some(mut t) = recharge {
+            crate::ship::restart_recharge_on_fire(&ship.stats, &mut t);
+        }
         // Canon Ilwrath: firing the primary uncloaks the ship as a
         // side effect (`shpilwav.cpp:activate_weapon` sets
         // `cloak = FALSE` after spawning the shot). Apply to any
@@ -411,7 +423,7 @@ fn dispatch_special(
     mut commands: Commands,
     slot_inputs: Res<input::SlotInputs>,
     assets: Res<AssetServer>,
-    mut rng: ResMut<crate::rng::GameRng>,
+    rand: crate::rng::SimRand,
     mut q: Query<(
         Entity,
         &Ship,
@@ -497,25 +509,36 @@ fn dispatch_special(
         // Recharge specials (AddBattery, e.g. the Pkunk taunt) are never
         // battery-gated and never drain — otherwise they'd be unusable at
         // 0 battery, which is exactly when you need to recharge.
-        let is_recharge = matches!(abilities.special.kind, AbilityKind::AddBattery { .. });
+        // The Druuge furnace too: its `.ini` SpecialDrain=16 is the battery
+        // GAINED per crewman burned, not a cost.
+        let is_recharge = matches!(
+            abilities.special.kind,
+            AbilityKind::AddBattery { .. } | AbilityKind::BurnCrewForBattery { .. }
+        );
         // Ilwrath toggle-off is free in canon: if already cloaked,
         // skip both the battery gate and the deduction. The toggle's
         // apply_kind branch will not refund anything in this case
         // (it only refunds when the dispatcher charged it upfront).
         let is_free_uncloak = matches!(abilities.special.kind, AbilityKind::ToggleInvisibility)
             && invisible.is_some();
-        if !is_recharge && !is_free_uncloak {
+        // Earthling point defense pays (and plays its sound) only when
+        // the laser actually finds something in range — `shpearcr.cpp`
+        // spawn_point_defense charges SPECIAL_ENERGY_COST on the first
+        // target. `tick_point_defense` handles both.
+        let is_point_defense = matches!(abilities.special.kind, AbilityKind::GrantPointDefense { .. });
+        if is_point_defense && (ship.stats.special_drain > 0 && batt.current < ship.stats.special_drain) {
+            continue;
+        }
+        if !is_recharge && !is_free_uncloak && !is_point_defense {
             if ship.stats.special_drain > 0 && batt.current < ship.stats.special_drain {
                 continue;
             }
             batt.current = (batt.current - ship.stats.special_drain).max(0);
         }
-        // Specials reuse weapon_damage for projectile damage today;
-        // when a per-ability damage override is needed (e.g. Syreen
-        // siren song damage scales with range, not weapon_damage),
-        // that lands as a `damage_override: Option<i32>` field on
-        // `VolleySpec`. Not needed yet.
-        let damage = ship.stats.weapon_damage.max(1);
+        // Special projectiles use the `.ini` `[Special] Damage`
+        // (Spathi rear missile 2, Kohr-Ah F.R.I.E.D. 3).
+        let damage = ship.stats.special_damage.max(1);
+        let mut rng = rand.keyed(crate::rng::salt("special"), crate::rng::ship_key(ship.player_slot, pos.0));
         let mut ctx = AbilityCtx {
             commands: &mut commands,
             assets: &assets,
@@ -527,11 +550,16 @@ fn dispatch_special(
             batt: &mut batt,
             crew: &mut crew,
             damage,
+            armour: 0,
             invisible: invisible.map(|_| ()),
             rng: &mut rng,
         };
+        ctx.armour = ship.stats.special_armour;
         apply_kind(&mut ctx, &abilities.special.kind);
-        cd.0 = abilities.special.cooldown_s;
+        cd.0 += abilities.special.cooldown_s;
+        if is_point_defense {
+            continue;
+        }
         // Canon special SFX. sampleSpecial[0] = wave_b01.wav for
         // every ship. Pkunk is the only canon ship with multiple
         // sampleSpecial entries (the 14 taunt clips); pick one
@@ -565,6 +593,9 @@ struct AbilityCtx<'a, 'w, 's> {
     batt: &'a mut Battery,
     crew: &'a mut Crew,
     damage: i32,
+    /// `.ini` Armour of the shots this activation fires (weapon or
+    /// special): how much enemy-shot damage they soak (`ShotArmour`).
+    armour: i32,
     /// Present iff the firer is currently cloaked. The Ilwrath
     /// `ToggleInvisibility` reads this to decide whether to cloak or
     /// uncloak; everything else ignores it.
@@ -677,6 +708,7 @@ fn apply_kind(ctx: &mut AbilityCtx, kind: &AbilityKind) {
                     speed: *speed,
                     damage_on_hit: *damage_on_hit,
                     batt_sap: *batt_sap,
+                    bounce_s: 0.0,
                 },
                 SubEntityAiSpec::AttachAndDrain {
                     turn_rate,
@@ -705,12 +737,13 @@ fn apply_kind(ctx: &mut AbilityCtx, kind: &AbilityKind) {
                     // ~0.6 s grace = enough for the launch velocity to
                     // clear the dreadnought's collider before owner
                     // contact starts counting as a dock.
-                    air_grace_s: 0.6,
+                    air_grace_s: 0.35,
                 },
                 SubEntityAiSpec::DriftAndCollect { crew_value } => {
                     SubEntityAi::DriftAndCollect {
                         owner_slot: ctx.ship.player_slot,
                         crew_value: *crew_value,
+                        grace_s: 0.5,
                     }
                 }
             };
@@ -741,8 +774,8 @@ fn apply_kind(ctx: &mut AbilityCtx, kind: &AbilityKind) {
                 range: *range,
                 damage_per_tick: *damage_per_tick,
                 cooldown_s: 0.0,
+                drain: ctx.ship.stats.special_drain,
             });
-            info!("P{} point defense online", slot);
         }
         AbilityKind::GrantShield {
             duration_s,
@@ -870,11 +903,20 @@ fn apply_kind(ctx: &mut AbilityCtx, kind: &AbilityKind) {
                 *damage_per_sec,
                 *duration_s,
                 *color,
+                &ctx.ship.stats.code,
+                ctx.assets,
             );
         }
         AbilityKind::Sequence(steps) => {
             for step in steps {
                 apply_kind(ctx, step);
+            }
+        }
+        AbilityKind::IfCrewAbove { min, then } => {
+            if ctx.crew.current > *min {
+                for step in then {
+                    apply_kind(ctx, step);
+                }
             }
         }
         AbilityKind::ManagedExternally { .. } => {
@@ -915,19 +957,49 @@ fn spawn_volley(ctx: &mut AbilityCtx, volley: &VolleySpec) {
                 world_dir.x * s + world_dir.y * c,
             );
         }
-        spawn_one_projectile(
+        let proj = spawn_one_projectile(
             ctx.commands,
             ctx.assets,
             ctx.entity,
             ctx.pos.0 + world_pos_offset,
             world_dir,
-            ctx.vel.0,
+            ctx.vel.0 * canon_relativity(&ctx.ship.stats.code, volley),
             volley,
             ctx.damage,
         );
+        if ctx.armour > crate::ship::DEFAULT_SHOT_ARMOUR {
+            ctx.commands.entity(proj).try_insert(crate::ship::ShotArmour(ctx.armour));
+        }
+        // Androsynth primary fires wandering bubbles (shpandgu.cpp).
+        // Tag them so `tick_andro_bubbles` drives the random-drift +
+        // loose-homing course. Andgu's only projectile source is this
+        // primary, so keying off the ship code is unambiguous.
+        if ctx.ship.stats.code == "andgu" {
+            ctx.commands
+                .entity(proj)
+                .try_insert(crate::ship::AndroBubble { speed: volley.speed, course_s: 0.0 });
+        }
         if volley.recoil_impulse > 0.0 {
             ctx.vel.0 -= world_dir * volley.recoil_impulse / mass;
         }
+    }
+}
+
+/// Share of the firing ship's velocity a generic projectile inherits.
+/// Canon: `HomingMissile` passes 0; plain `Shot`/`Missile`/`AnimatedShot`
+/// use `game->shot_relativity` (0.49) unless the ship's `.cpp` passes its
+/// own value. Per-ship values from the audit (docs/PARITY_AUDIT.md).
+pub(crate) fn canon_relativity(code: &str, volley: &VolleySpec) -> f32 {
+    match code {
+        // Explicit relativity 1.0 in the ship's activate_weapon.
+        "pkufu" | "ilwav" => 1.0,
+        // VUX limpet: velocity overwritten on spawn (shpvuxin.cpp:104).
+        _ if volley.is_limpet => 0.0,
+        _ if volley.homing_turn_rate > 0.0 => 0.0,
+        // Stationary drops (Thraddash flame) are Animations in canon: no
+        // inherited velocity.
+        _ if volley.speed == 0.0 => 0.0,
+        _ => crate::ship::SHOT_RELATIVITY,
     }
 }
 
@@ -940,7 +1012,8 @@ fn spawn_one_projectile(
     ship_vel: Vec2,
     volley: &VolleySpec,
     damage: i32,
-) {
+) -> Entity {
+    // `ship_vel` is already scaled by the canon relativity.
     let projectile_vel = ship_vel + world_dir * volley.speed;
     // Sprite frame 1 points +Y (up). Rotate by the velocity vector's
     // angle minus π/2 so the art faces the direction of travel at spawn.
@@ -967,14 +1040,11 @@ fn spawn_one_projectile(
         Transform::from_translation(muzzle.extend(0.5)),
         RigidBody::Dynamic,
         Collider::circle(volley.sprite_size * 0.5),
-        // Projectile mass scales with damage. The collision impulse
-        // Avian imparts on the target is mass·velocity, so this gives
-        // heavy weapons (Mycon plasmoid dmg=10, Kzer-Za fusion dmg=6,
-        // Druuge cannon dmg=6) a real physical kick on top of their
-        // crew damage — heavy hits visibly spin / shove the target
-        // in Inertial mode. Spathi-pellet (dmg=1) stays at 0.5 kg
-        // so machine-gun fire doesn't make ships endlessly tumble.
-        Mass(0.5 + damage.max(0) as f32 * 0.4),
+        // Canon shots have mass 0 (mframe.cpp:1055): they never push what
+        // they hit. A sensor reports the contact without a physical shove,
+        // like the sc3/twl shots.
+        Sensor,
+        Mass(0.3),
         // `Position` is required because `PhysicsTransformConfig::
         // transform_to_position` is disabled — without this Avian
         // would default the projectile to (0, 0) on its first sync
@@ -1003,4 +1073,15 @@ fn spawn_one_projectile(
             slowdown_factor: 0.5,
         });
     }
+    ent.id()
+}
+
+
+/// Rollback registration for this module's simulation state (see
+/// `crate::rollback`). Generated from every `Component`/`Resource` here;
+/// new sim types must be added or SyncTest will flag them.
+pub(crate) fn register_rollback(app: &mut App) {
+    use crate::rollback::RollbackAppExt;
+    app
+        .rollback_component::<ShipAbilities>();
 }

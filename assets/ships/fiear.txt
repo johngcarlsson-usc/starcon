@@ -1,0 +1,10 @@
+Fieras Arbiter (TW-Light)
+
+fire = a guided missile (6 damage, 1200 units of range). Keep fire
+held and it flies wherever the ship points, its fuel topped up; let
+go and it coasts on its last heading.
+
+special = repulsor field. An expanding ring (out to 240 units) shoves
+enemy ships and asteroids away and reflects enemy shots back along
+the line from the Arbiter. Near a planet it pushes the Arbiter off
+the planet instead.

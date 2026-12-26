@@ -1,0 +1,11 @@
+Bipole Katamaran (TW-Light)
+
+fire = missiles (1 damage, range 840, 2 battery), alternately from
+each of the two hulls.
+
+special = push the hulls further apart (2 battery a step, up to 500
+units); the gap slowly closes again by itself. The two hulls are
+joined by a laser tether that burns any enemy ship crossing it.
+Steering is by differential thrust: each turn key pushes one hull
+forward and the other back. If one hull is destroyed the other flies
+on alone, firing every shot, and its special becomes a brake.

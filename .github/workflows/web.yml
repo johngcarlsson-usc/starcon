@@ -3,6 +3,7 @@ name: Build & deploy WASM to GitHub Pages
 on:
   push:
     branches:
+      - claude/repository-review-u5WAK
       - claude/review-timewarp-legacy-ABWTL
       - main
   workflow_dispatch:
@@ -19,8 +20,64 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  build:
+  # Deploy the signaling Worker (signal/) to Cloudflare, then hand its URL
+  # to the game build. Needs repo secrets CLOUDFLARE_API_TOKEN and
+  # CLOUDFLARE_ACCOUNT_ID; TURN_KEY_ID + TURN_KEY_API_TOKEN are optional
+  # (Cloudflare TURN relay). Without the Cloudflare secrets this job is a
+  # no-op and the game falls back to `?signal=` / its compiled default.
+  signal:
     runs-on: ubuntu-latest
+    outputs:
+      url: ${{ steps.url.outputs.url }}
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      TURN_KEY_ID: ${{ secrets.TURN_KEY_ID }}
+      TURN_KEY_API_TOKEN: ${{ secrets.TURN_KEY_API_TOKEN }}
+    steps:
+      - name: Checkout
+        if: env.CLOUDFLARE_API_TOKEN != ''
+        uses: actions/checkout@v4
+
+      - name: Install wrangler
+        if: env.CLOUDFLARE_API_TOKEN != ''
+        working-directory: signal
+        run: npm ci --no-audit --no-fund
+
+      - name: Deploy Worker
+        if: env.CLOUDFLARE_API_TOKEN != ''
+        working-directory: signal
+        # pipefail: without it `tee` hides a failed deploy (GitHub's default
+        # shell is `bash -e` with no pipefail).
+        run: |
+          set -o pipefail
+          npx wrangler deploy 2>&1 | tee deploy.log
+
+      - name: Set TURN secrets
+        if: env.CLOUDFLARE_API_TOKEN != '' && env.TURN_KEY_ID != '' && env.TURN_KEY_API_TOKEN != ''
+        working-directory: signal
+        run: |
+          printf '%s' "$TURN_KEY_ID" | npx wrangler secret put TURN_KEY_ID
+          printf '%s' "$TURN_KEY_API_TOKEN" | npx wrangler secret put TURN_KEY_API_TOKEN
+
+      - name: Signaling URL
+        id: url
+        if: env.CLOUDFLARE_API_TOKEN != ''
+        working-directory: signal
+        run: |
+          HTTPS=$(grep -oE 'https://[a-zA-Z0-9.-]+\.workers\.dev' deploy.log | head -1)
+          echo "Worker: $HTTPS"
+          if [ -n "$HTTPS" ]; then echo "url=${HTTPS/https:/wss:}" >> "$GITHUB_OUTPUT"; fi
+          echo "## Signaling server: ${HTTPS:-not found}" >> "$GITHUB_STEP_SUMMARY"
+
+  build:
+    needs: signal
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    env:
+      STARCON_SIGNAL_URL: ${{ needs.signal.outputs.url }}
+      BUTLER_API_KEY: ${{ secrets.BUTLER_API_KEY }}
+      ITCH_TARGET: ${{ vars.ITCH_TARGET }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -58,23 +115,29 @@ jobs:
           SHA=$(git rev-parse --short HEAD)
           sed "s|__BUILD_SHA__|${SHA}|g" web/index.html > dist/index.html
           sed "s|__BUILD_SHA__|${SHA}|g" web/manifest.json > dist/manifest.json
-          # Copy `assets/` minus the raw Allegro `.dat` archives. Those
-          # live under `assets/legacy-dat/` and exist only as input to
-          # the offline `extract_dat` tool that *generates* the per-ship
-          # PNGs / WAVs the runtime actually loads. Shipping them was
-          # ~19 MB of pure deadweight on every visitor's first page hit.
-          mkdir -p dist/assets
-          rsync -a --exclude='legacy-dat' assets/ dist/assets/
+          # Bundle assets/ into ~350 files instead of ~34,000: Pages
+          # rate-limits bursts of requests and itch.io allows 1,000 files.
+          python3 tools/pack/pack.py dist | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Show build size
         run: |
           echo "## Build sizes" >> $GITHUB_STEP_SUMMARY
-          du -sh dist/starcon_bg.wasm dist/assets >> $GITHUB_STEP_SUMMARY || true
+          du -sh dist/starcon_bg.wasm dist/packs >> $GITHUB_STEP_SUMMARY || true
 
       - name: Upload artifact
         uses: actions/upload-pages-artifact@v3
         with:
           path: dist
+
+      # Optional itch.io copy of the same build. Needs the repo secret
+      # BUTLER_API_KEY and the repo variable ITCH_TARGET (user/game).
+      - name: Push to itch.io
+        if: env.BUTLER_API_KEY != '' && env.ITCH_TARGET != ''
+        continue-on-error: true
+        run: |
+          curl -fsSL -o butler.zip https://broth.itch.zone/butler/linux-amd64/LATEST/archive/default
+          unzip -q butler.zip -d butler && chmod +x butler/butler
+          ./butler/butler push dist "$ITCH_TARGET:html5" --userversion "$(git rev-parse --short HEAD)"
 
   deploy:
     needs: build

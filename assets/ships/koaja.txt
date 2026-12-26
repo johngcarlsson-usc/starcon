@@ -1,0 +1,9 @@
+Koanua Javelin (TW-Light)
+
+fire = drop a javelin missile behind the ship. It drifts for half a
+second, then ignites and rockets off in the direction the ship was
+facing at launch, reaching extreme speed. It deals 6 damage once lit
+(none before), burns for 1.5 s and coasts for 1.25 s more.
+
+special = a shotgun blast of eight pellets forward in a 50° cone (1
+damage each, short range).

@@ -1,0 +1,14 @@
+{
+  "code": "samat",
+  "frames": 64,
+  "scale": 2,
+  "orig_w": 615,
+  "orig_h": 275,
+  "hd_w": 1352,
+  "hd_h": 1352,
+  "source": "concept: Qwen-Image-Edit Rapid AIO v23 (s7c); mesh: Hunyuan3D-2.1 shape; texture: top-down projection of the concept; render: Blender 4.5 EEVEE",
+  "model": "artgen/models/samat.glb",
+  "notes": "Mode A (faithful reconstruction of the original art)",
+  "palette": 96,
+  "check": "pass"
+}

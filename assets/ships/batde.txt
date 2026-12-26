@@ -1,0 +1,14 @@
+Batha Deviant (TW-Light)
+
+fire = a slow homing plasma missile (3 damage, range 1800, 6
+battery).
+
+special = brake and puff a gas cloud (1 battery, repeats while held).
+Each cloud drifts nearby for 4 s; it deals 1 damage to an enemy ship
+that touches it, vanishes when an enemy shot hits it, and lures one
+enemy homing missile aimed at the Batha onto itself.
+
+The Deviant also pushes nearby ships, asteroids and itself away with
+an anti-gravity field (stronger the fuller its battery, nothing
+directly ahead is pushed), loses a battery point for every 80 units
+travelled, and ramming hurts both ships (4 damage each).

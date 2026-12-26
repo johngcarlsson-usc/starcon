@@ -23,21 +23,20 @@
 //! seed will produce the same `GameRng` output stream **as long
 //! as call order and call count are identical**. Beware:
 //!
-//!   - Iterating an unordered `Query` and consuming RNG calls
-//!     per entity is order-sensitive. Sort by `Entity` first
-//!     (`q.iter().sort_by_key(|(e, _)| e.index())`) or pre-bake
-//!     the iteration order.
+//!   - Iterating a `Query` and drawing from `GameRng` per entity
+//!     is order-sensitive, and query order differs between peers
+//!     (it follows each machine's own spawn/rollback history).
+//!     Sorting by `Entity` does NOT fix it: Entity ids differ
+//!     between machines too. Use [`SimRand::keyed`] with a key
+//!     from the entity's own state (`ship_key`, `pos_key`).
 //!   - Branching on `Time<Real>` to decide whether to consume
 //!     RNG is non-deterministic. Use `Time<Physics>` /
 //!     `Time<Fixed>` for gameplay logic instead.
 //!   - Conditional RNG draws (e.g. `if some_flag { rng.f32() }`)
 //!     must be driven only by deterministic state.
 //!
-//! Until the full GGRS schedule lands, the seed defaults to 0 —
-//! matches replay identically across the same binary but not
-//! across peers. Once the matchmaking handshake negotiates a
-//! shared seed, populate it via `MatchSeed.0` before
-//! transitioning into InMatch.
+//! Online, `netplay` derives `MatchSeed` from the sorted peer ids, so
+//! every peer starts each match from the same seed.
 
 use bevy::prelude::*;
 
@@ -63,6 +62,61 @@ impl Default for GameRng {
     fn default() -> Self {
         Self(fastrand::Rng::with_seed(0))
     }
+}
+
+/// SplitMix64 finaliser: turns any 64-bit key into well-mixed bits.
+/// Use it to derive per-entity randomness from one RNG draw plus the
+/// entity's own state, so the result doesn't depend on query order.
+pub fn mix64(mut z: u64) -> u64 {
+    z = z.wrapping_add(0x9e37_79b9_7f4a_7c15);
+    z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+    z ^ (z >> 31)
+}
+
+/// Order-independent randomness for draws made inside a query loop.
+///
+/// Drawing from the shared [`GameRng`] once per entity in query order
+/// desyncs online play: query order follows each peer's own spawn and
+/// rollback history, so peers hand the same draws to different
+/// entities. Instead, seed a small RNG per entity from things every
+/// peer agrees on: the match seed, the sim tick, a per-system salt and
+/// a key taken from the entity's own state (player slot, position).
+#[derive(bevy::ecs::system::SystemParam)]
+pub struct SimRand<'w> {
+    tick: Res<'w, crate::rollback::SimTick>,
+    seed: Res<'w, MatchSeed>,
+}
+
+impl SimRand<'_> {
+    /// A fresh RNG for this (system, entity) on this tick. Calling it
+    /// twice with the same salt and key gives the same stream.
+    pub fn keyed(&self, salt: u64, key: u64) -> GameRng {
+        GameRng(fastrand::Rng::with_seed(mix64(self.seed.0 ^ mix64(self.tick.0 ^ mix64(salt ^ mix64(key))))))
+    }
+}
+
+/// Key from a position (exact bits: identical on every peer in sync).
+pub fn pos_key(p: Vec2) -> u64 {
+    (p.x.to_bits() as u64) | ((p.y.to_bits() as u64) << 32)
+}
+
+/// Key for a ship: its slot plus position (clones share a slot).
+pub fn ship_key(slot: usize, p: Vec2) -> u64 {
+    mix64(slot as u64) ^ pos_key(p)
+}
+
+/// Compile-time salt from a name, so each system draws its own stream.
+pub const fn salt(name: &str) -> u64 {
+    let b = name.as_bytes();
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    let mut i = 0;
+    while i < b.len() {
+        h ^= b[i] as u64;
+        h = h.wrapping_mul(0x0100_0000_01b3);
+        i += 1;
+    }
+    h
 }
 
 impl GameRng {

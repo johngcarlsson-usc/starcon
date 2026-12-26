@@ -1,0 +1,13 @@
+Gerl Hero (TW-Light)
+
+You fly the tiny hero craft (2 armour; each loss costs one crew to
+rebuild it next to the slow, invulnerable carrier). The battery is
+fuel: thrusting burns it, the carrier refuels you within 200 units,
+and running dry is fatal. Ram an enemy ship or asteroid to crawl
+aboard; while latched on, thrust drags the victim around.
+
+fire = while latched on: smash the victim for 4 damage (10 fuel).
+
+special = while latched on: let go. Near the carrier: park on its bow
+and get catapulted forward at high speed. Fire and special together
+while latched on blow the hero up for 1 damage.

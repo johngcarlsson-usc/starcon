@@ -36,11 +36,13 @@ impl Plugin for LobbyPlugin {
                 (
                     tick_local_class_cycle,
                     tick_local_ready_toggle,
-                    detect_all_ready,
+                    // Rollback netplay decides the rematch on confirmed
+                    // inputs instead (`rollnet::check_rematch`).
+                    detect_all_ready.run_if(resource_exists::<crate::netcode::NetSocket>),
                 )
                     .chain()
                     .run_if(in_state(AppState::InMatch))
-                    .run_if(resource_exists::<crate::netcode::NetSocket>),
+                    .run_if(resource_exists::<crate::rollnet::OnlineMatch>),
             );
         // `project_local_vote_into_inputs` is gone. `push_local_input_to_netinputs`
         // (netcode plugin, FixedUpdate) packs MatchConfig.class + the
@@ -94,11 +96,11 @@ fn tick_local_class_cycle(
         None
     };
     if let Some(dir) = cycle {
-        if let Some(class_ref) = config.class_mut(local_slot) {
-            let cur_idx = class_to_index(*class_ref) as i32;
+        if let Some(cur) = config.first(local_slot) {
+            let cur_idx = class_to_index(cur) as i32;
             let n = ALL_CLASSES.len() as i32;
             let new_idx = (cur_idx + dir).rem_euclid(n);
-            *class_ref = class_from_index(new_idx as u8);
+            config.set_single(local_slot, class_from_index(new_idx as u8));
             info!(
                 "lobby: P{} cycled to {:?}",
                 local_slot + 1,
@@ -113,15 +115,22 @@ fn tick_local_class_cycle(
 /// instead of mashing in and out of Ready while the key's held.
 fn tick_local_ready_toggle(
     keys: Res<ButtonInput<KeyCode>>,
+    virt: Res<crate::input::VirtualInput>,
     phase: Res<MatchPhase>,
     mut lobby: ResMut<LobbyVote>,
 ) {
     if *phase != MatchPhase::PostMatch {
         return;
     }
+    // `R` toggles; the on-screen REMATCH button (touch devices have no
+    // keyboard) *sets* ready — a one-way "I want a rematch" so a single
+    // tap can't accidentally un-ready.
     if keys.just_pressed(KeyCode::KeyR) {
         lobby.ready = !lobby.ready;
         info!("lobby: local peer ready = {}", lobby.ready);
+    } else if virt.rematch_just_pressed && !lobby.ready {
+        lobby.ready = true;
+        info!("lobby: local peer ready = true (touch)");
     }
 }
 
@@ -166,14 +175,14 @@ fn detect_all_ready(
         if matches!(slot_cfg.kind, PlayerKind::Human | PlayerKind::Remote) {
             let vote = slot_inputs.held[i].class;
             let class = class_from_index(vote);
-            if slot_cfg.class != class {
+            if slot_cfg.first() != class {
                 info!(
                     "lobby: P{} locked in {:?} (was {:?})",
                     i + 1,
                     class,
-                    slot_cfg.class
+                    slot_cfg.first()
                 );
-                slot_cfg.class = class;
+                slot_cfg.fleet = vec![class];
             }
         }
     }

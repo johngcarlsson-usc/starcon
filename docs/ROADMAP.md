@@ -1,117 +1,63 @@
 # Roadmap
 
-Milestone-driven. Each milestone produces something runnable before moving on.
+Status as of December 2026. The original milestone plan (M0-M7) is complete or superseded;
+it is summarised at the end.
 
-## M0 — Scaffold ✅
+## Where things stand
 
-- Cargo project compiles
-- Six ships' `.ini`/`.txt` salvaged into `assets/ships/`
-- `.dat` sprite/sound archives parked in `assets/legacy-dat/` for later extraction
-- Module skeleton: `ship`, `physics`, `input`, `netplay`
+- **Roster:** all 153 TW-Light 0.5 ships are playable, plus three ships made for this game, the Sigma Gateway (portal gun), the Kitamura Variable (nine weapons) and the Hasegawa Dervish (acrobatic dodges): the 25 Star Control 1/2 ships, the Star
+  Control 3 ships and the TimeWarp / TW-Light fan ships (`src/twl/b1.rs`-`b11.rs`, `src/sc3.rs`,
+  the rest in `src/ship.rs`). 154 have HD art.
+- **Canon parity:** a full audit against the C++ source is in `docs/PARITY_AUDIT.md`. The engine
+  phases (rates, battery, thrust, turning, collisions, gravity, shot relativity, shot-vs-shot
+  armour) are done, with owner-approved exceptions listed there. Per-ship fixes continue.
+- **Modes:** local versus and 3-4 player hotseat, fleet melee with the in-match opening pick,
+  versus AI (duel, fleet, free-for-all, Ship Tour), boss co-op, heist co-op, and online quick
+  match / fleet melee / heist over rollback netcode (GGRS + WebRTC).
+- **Netcode:** rollback is the default online mode, verified by SyncTest and the two-browser
+  harness (`tools/netharness/`). The older host-authoritative snapshot mode remains behind
+  `?net=host`.
+- **Hyper combos** now cover the SC1/SC2 roster, the Alary and all 14 Tau ships.
+  See `docs/HYPER_COMBOS.md` for each attack and its counterplay.
+  The other ships use the Arilou blade. See `docs/HYPER_COMBOS.md`.
+- **AI:** scripted pilots (Easy / Medium / Hard) and a Trained tier flown by RL policies
+  (`docs/AI_TRAINING.md`).
+- **Presentation:** splash, themed menus, grouped ship selector, HD/Classic art, explosion
+  styles, particle effects, touch controls, key rebinding.
 
-## M2 — Sprite extraction ✅
+## Next
 
-(Got bumped earlier than originally planned because it was easy.) Allegro 4
-`dat` CLI shell-out, BMP → PNG with the engine's magenta key converted to
-RGBA alpha, per-ship `manifest.json`. Run `cargo run --bin extract_dat --features tools`
-to (re)generate.
+- **Hyper combos** for the remaining fan ships and SC3 ships.
+- **Counterplay pass on older combos:** the Chmmr swarm plays out entirely in frozen time.
+- **Parity Phase 3:** remaining per-ship differences in `docs/PARITY_AUDIT.md` (mass-0 ships
+  passing through bodies, per-call relativity in the sc3/twl ports, open ship items).
+- **Trained AI:** more policies (one per ship, then a league), difficulty tiers, human-like
+  reaction delay (`docs/AI_TRAINING.md` "Next steps").
+- **Heist:** alarm cool-down, revivable ships, walls that stop hitscan beams, more missions
+  (`docs/coop-missions.md`).
+- **Boss co-op online** (local only today).
+- **Split screen** for local play (`src/splitscreen.rs`, work in progress).
 
-## M1 — Local 1v1 melee ✅
+## Speculative: exotic mechanics
 
-Two ships, full gameplay loop:
-
-- Avian 2D physics with real angular momentum and per-class damping
-  (big ships boat-feel, small ships agile)
-- Per-class dispatch in three independent surfaces: physics (`physics_spec`),
-  primary weapon (`primary_weapon`), special ability (`trigger_specials`)
-- Projectiles, weapon cooldown, crew counts, ram damage, win detection
-- Match restart on R, running score, class picker (1-6 / F1-F6)
-- Time-scale debug controls + extensibility seam doc (`src/timeflow.rs`)
-
-## M3 — Class behaviour fill-in
-
-The full canonical SC2 Ur-Quan Masters 25-ship roster is loaded and
-selectable; physics + weapons + a per-class special arm all dispatch
-correctly. Several specials are still placeholders (flagged with
-`info!(... placeholder)` in `trigger_specials`) because they need
-engine primitives we haven't built yet. Grouped by what's missing:
-
-**AoE damage zones / area effects** (needed for): Shofixti Glory Device,
-Kohr-Ah sawblades, Chenjesu DOGI mines, Slylandro self-destruct.
-
-**Sub-entity AI / fighters** (needed for): Ur-Quan Kzer-Za fighters,
-Chmmr satellites, Orz space marines.
-
-**Targeting-without-damage** (needed for): Ilwrath cloak (untargetable
-but visible), VUX limpet attachment, Mycon homing plasmoid.
-
-**Mode-toggle abilities** (need a state component swap + re-derive of
-ShipPhysicsDerived at runtime): Mmrnmhrm X↔Y form, Androsynth Blazer
-mode, Melnorme charging fire.
-
-**Cross-ship queries / mind effects** (need cross-entity reads in the
-special arms): Syreen siren song, Melnorme confusion ray.
-
-Each of these primitives is one focused commit. Adding them
-incrementally lets the placeholder specials light up one at a time
-without changing any class-dispatch shape.
-
-## M4 — Rollback netplay
-
-This is the big one. Three pieces, in order:
-
-1. **Determinism audit + lockdown.** Move every gameplay system out of
-   `Update`/`FixedUpdate` into `bevy_ggrs::GgrsSchedule`. Audit for non-
-   determinism — no `Time` reads, no `HashMap` iteration, no random
-   without a rollback-safe RNG. Disable Avian's SIMD paths (already off
-   by feature flag) and pin its substep schedule to the GGRS clock.
-2. **State snapshot ring buffer.** GGRS requires this; it's also the
-   foundation for the time-rewind ability documented in `src/timeflow.rs`.
-   Snapshot: ship transforms, velocities, crew, cooldowns, projectile
-   list, match phase.
-3. **Matchbox wiring.** Public signaling server (`wss://match.helsing.studio`)
-   for dev; document self-host in M7. Two-peer melee, desync detection
-   via per-frame state hash, optional resync via snapshot exchange.
-
-## M5 — Fleet selection + rounds
-
-- Pre-match fleet builder reading `fleets.ini` (500-point budget, ship caps)
-- Multi-ship per side: when your active hull dies, next ship in fleet enters
-- Match ends when a side has no ships left
-
-## M6 — User-contributed TW-Light ships (deferred)
-
-The legacy TW-Light repository has ~170 ships, of which 25 are canonical
-SC2 (now all loaded — see M3). The remaining ~145 are user-contributed
-hulls of varying quality. Not in scope for the initial port; revisit
-once netplay and the M3 mechanic primitives are settled.
-
-## M7 — Polish
-
-- Audio (mix legacy WAVs through `bevy_audio` or `kira`)
-- Title screen, fleet builder UI, match settings
-- Web (WASM) build pipeline + self-host matchbox docs
-- Replay recording / desync diagnostics
-- Authentic projectile sprites (currently solid colour rectangles)
-
-## Speculative — exotic abilities
-
-These motivated the Avian + GGRS architectural choices. None of them require
-a rewrite from where we are now; they're all single-class arms or single new
-systems on top of the existing seams:
-
-- **Time bubble** (per-region slow zone) — see `docs/EXTENSIBILITY.md`
-- **Time rewind** (replay from snapshot ring buffer) — pairs cleanly with M4
-- **Wormhole** (Avian teleport-on-overlap, two-entity pairing)
-- **Tether / chain weapons** (Avian distance joints, already supported)
-- **Subjective time** (per-ship clock scaling)
-
----
+The architecture leaves room for these (see `docs/EXTENSIBILITY.md` and `src/timeflow.rs`):
+time bubbles (per-region slow zones), time rewind from the rollback snapshot ring, wormholes,
+tether and chain weapons (Avian joints), per-ship subjective time.
 
 ## Non-goals (for now)
 
-- Adventure/exploration mode (TW had ambitions; we keep it melee-first)
-- Mod loading (data-driven loading from `.ini` is the foundation, but no
-  plugin API yet)
-- Spectator mode
-- Matchmaking lobbies (use plain Matchbox rooms; users share a URL)
+- Adventure / exploration mode: the game stays melee-first.
+- Mod loading or a plugin API (the `.ini` data loading is the foundation).
+- Spectator mode.
+
+## History: the original milestones
+
+| Milestone | Outcome |
+|---|---|
+| M0 Scaffold, M2 sprite extraction | Done: assets salvaged, `extract_dat` converts the legacy `.dat` archives |
+| M1 Local 1v1 | Done |
+| M3 Class behaviour | Done: every special implemented through `ability.rs` and the per-batch modules |
+| M4 Rollback netplay | Done after a detour: GGRS was dropped for a host-authoritative model (`NETCODE_REFACTOR.md`), then rollback was rebuilt on a custom snapshot core (`src/rollback.rs`) and became the default |
+| M5 Fleet selection | Done: fleet melee, team builder, reinforcements |
+| M6 Fan ships | Done: all TW-Light fan ships ported |
+| M7 Polish | Mostly done: audio, menus, wasm deploy to GitHub Pages, effects |

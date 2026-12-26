@@ -1,3 +1,9 @@
+> **Superseded (December 2026).** This plan was carried out, then reversed: rollback
+> netcode came back on a custom snapshot core (`src/rollback.rs`, `src/rollnet.rs`) and is the
+> default online mode. The host-authoritative path described here survives only behind
+> `?net=host` (`src/netcode.rs`). Kept for history because code comments still cite it; see
+> `CLAUDE.md` for the current architecture.
+
 # TODO: Netcode refactor — drop GGRS rollback, move to authoritative host
 
 ## Why

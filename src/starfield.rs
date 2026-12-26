@@ -18,6 +18,7 @@
 //! non-physics system: background visuals).
 
 use avian2d::prelude::Position;
+use bevy::ecs::schedule::common_conditions::not;
 use bevy::input::mouse::MouseWheel;
 use bevy::prelude::*;
 
@@ -52,6 +53,13 @@ pub struct ZoomStar {
     pub peak_alpha: f32,
 }
 
+/// Marks the single camera that the world-rendering systems (toroidal
+/// re-image, starfield, follow/zoom, indicators, minimap, beams) treat as
+/// "the" view. Split-screen panes (added later) are extra `Camera2d`s
+/// WITHOUT this marker, so those systems keep targeting exactly one camera.
+#[derive(Component, Debug)]
+pub struct PrimaryCamera;
+
 /// Scratch state for the zoom system. Tracks the player's desired
 /// scale (`target_scale`) separately from the camera's actual
 /// rendered scale — `smooth_zoom_scale` tweens between them each
@@ -60,6 +68,12 @@ pub struct ZoomStar {
 #[derive(Resource)]
 pub struct ZoomState {
     pub target_scale: f32,
+    /// Persistent user zoom multiplier applied on top of the auto-follow
+    /// fit. Scroll wheel / pinch nudge this; the follow camera keeps
+    /// centring + tracking the ships but at `autofit × user_zoom`. 1.0 =
+    /// the default fit; <1 zoomed in, >1 zoomed out. This replaces the old
+    /// "scroll flips to a frozen Manual mode" behaviour.
+    pub user_zoom: f32,
     pub last_scroll_dir: f32,
     /// Pinch baseline: distance between the two active touches on
     /// the previous frame, in screen-pixel units. `None` when fewer
@@ -107,6 +121,7 @@ impl Default for ZoomState {
     fn default() -> Self {
         Self {
             target_scale: 1.0,
+            user_zoom: 1.0,
             last_scroll_dir: 0.0,
             last_pinch_dist: None,
             pivot: None,
@@ -152,8 +167,10 @@ impl Plugin for StarfieldPlugin {
                 Update,
                 (
                     toggle_camera_follow_mode,
-                    follow_ships_with_camera,
+                    follow_ships_with_camera
+                        .run_if(not(crate::splitscreen::split_active)),
                     handle_zoom_input,
+                    pan_manual_camera,
                     handle_pinch_zoom,
                     smooth_zoom_scale,
                     tick_starfield_parallax,
@@ -167,10 +184,16 @@ impl Plugin for StarfieldPlugin {
             // its say, and before Bevy propagates GlobalTransforms.
             // That ordering is what keeps bodies glued to whichever
             // camera is in charge this frame.
+            //
+            // Suspended while a split is active: it images every body
+            // around the single primary camera, which would yank them
+            // away from the (multiple) pane cameras. Panes render at
+            // canonical coords until the torus-tiling stage lands.
             .add_systems(
                 PostUpdate,
                 apply_toroidal_render_offset
-                    .before(bevy::transform::TransformSystems::Propagate),
+                    .before(bevy::transform::TransformSystems::Propagate)
+                    .run_if(not(crate::splitscreen::split_active)),
             );
     }
 }
@@ -217,8 +240,8 @@ fn setup_starfield(mut commands: Commands) {
 /// stars (parallax ≈ 0) follow the camera so they appear nearly
 /// stationary on screen. The remaining stars slide at intermediate
 /// rates → classic multi-layer parallax.
-fn tick_starfield_parallax(
-    cameras: Query<&Transform, (With<Camera2d>, Without<BackgroundStar>)>,
+pub(crate) fn tick_starfield_parallax(
+    cameras: Query<&Transform, (With<crate::starfield::PrimaryCamera>, Without<BackgroundStar>)>,
     mut stars: Query<(&BackgroundStar, &mut Transform), Without<Camera2d>>,
 ) {
     let Ok(cam) = cameras.single() else { return };
@@ -256,14 +279,48 @@ fn wrap_to_tile(v: Vec2, tile: f32) -> Vec2 {
 const ZOOM_STEP: f32 = 1.05;
 const SCALE_MIN: f32 = 0.15;
 const SCALE_MAX: f32 = 6.0;
+/// Bounds on the persistent user zoom multiplier (applied over the
+/// auto-follow fit). <1 = zoomed in tighter than the fit, >1 = pulled out.
+const USER_ZOOM_MIN: f32 = 0.25;
+const USER_ZOOM_MAX: f32 = 4.0;
 /// How many seconds of zoom-input silence before the camera
 /// auto-reverts from Manual back to Auto follow. The follow's
 /// existing lerp then gradually slides the framing back to the
 /// bounding box — no jarring snap.
-const MANUAL_REVERT_DELAY_S: f32 = 3.5;
+// (Scroll/pinch no longer flip to a timed Manual mode — they adjust the
+// persistent `user_zoom` and keep following. `C` still toggles a permanent
+// free-pan Manual mode.)
 /// Higher = snappier tween (1/seconds). At 8.0 the actual scale
 /// reaches ~95% of target in ~0.4 s — smooth but not laggy.
 const SMOOTHING_RATE: f32 = 8.0;
+
+/// Manual camera: drag with the right or middle mouse button to pan (the
+/// left button picks ships). Auto mode ignores it.
+fn pan_manual_camera(
+    mode: Res<CameraFollowMode>,
+    buttons: Res<ButtonInput<MouseButton>>,
+    mut motion: MessageReader<bevy::input::mouse::MouseMotion>,
+    mut zoom_state: ResMut<ZoomState>,
+    mut cameras: Query<(&mut Transform, &Projection), With<crate::starfield::PrimaryCamera>>,
+) {
+    let delta: Vec2 = motion.read().map(|m| m.delta).sum();
+    if *mode != CameraFollowMode::Manual || !(buttons.pressed(MouseButton::Right) || buttons.pressed(MouseButton::Middle)) {
+        return;
+    }
+    if delta == Vec2::ZERO {
+        return;
+    }
+    // A drag overrides any zoom pivot still easing in.
+    zoom_state.pivot = None;
+    for (mut tf, proj) in &mut cameras {
+        let scale = match proj {
+            Projection::Orthographic(o) => o.scale,
+            _ => 1.0,
+        };
+        tf.translation.x -= delta.x * scale;
+        tf.translation.y += delta.y * scale;
+    }
+}
 
 /// Read scroll wheel, adjust the *target* scale only. The actual
 /// camera scale is tweened toward this target by `smooth_zoom_scale`
@@ -276,7 +333,7 @@ fn handle_zoom_input(
     mut zoom_state: ResMut<ZoomState>,
     mut follow_mode: ResMut<CameraFollowMode>,
     windows: Query<&Window>,
-    cameras: Query<(&Transform, &Projection), With<Camera2d>>,
+    cameras: Query<(&Transform, &Projection), With<crate::starfield::PrimaryCamera>>,
 ) {
     let mut delta_total = 0.0_f32;
     for ev in scroll.read() {
@@ -290,47 +347,42 @@ fn handle_zoom_input(
         return;
     }
 
-    // Wheel input switches the camera to Manual mode briefly so
-    // the auto-follow doesn't immediately undo the zoom — but
-    // schedule a revert to Auto after REVERT_DELAY_S of stillness
-    // so the player isn't permanently locked out of bbox-follow.
-    *follow_mode = CameraFollowMode::Manual;
-    zoom_state.manual_revert_at = time.elapsed_secs() + MANUAL_REVERT_DELAY_S;
+    // Scroll no longer freezes the camera. Instead it nudges a persistent
+    // `user_zoom` multiplier; `follow_ships_with_camera` keeps centring +
+    // tracking the ships but multiplies its auto-fit by this, so the view
+    // holds the chosen zoom AND keeps following. (Cursor-pivot zoom is
+    // dropped here — it can't be honoured while the camera is recentring
+    // on the ships every frame.)
+    let _ = (&time, &mut follow_mode);
+    zoom_state.pivot = None;
 
     let zoom_dir = delta_total.signum();
     zoom_state.last_scroll_dir = zoom_dir;
 
-    // Capture the mouse-pivot *before* changing the target scale.
-    // `smooth_zoom_scale` uses it each frame to keep the world point
-    // under the cursor pinned during the tween.
-    if let (Ok(window), Ok((cam_xf, projection))) = (windows.single(), cameras.single())
-    {
-        if let Some(cursor) = window.cursor_position() {
-            let scale = match projection {
-                Projection::Orthographic(o) => o.scale,
-                _ => 1.0,
-            };
-            // Pixel offset from window centre. Bevy window Y points
-            // down; flip so +Y matches world up.
-            let offset_px = Vec2::new(
-                cursor.x - window.width() * 0.5,
-                -(cursor.y - window.height() * 0.5),
-            );
-            let world = cam_xf.translation.truncate() + offset_px * scale;
-            zoom_state.pivot = Some(ZoomPivot { offset_px, world });
+    let factor = ZOOM_STEP.powf(delta_total.abs());
+    if *follow_mode == CameraFollowMode::Manual {
+        // Manual: zoom the camera itself, toward the point under the
+        // cursor (the follow camera, which applies `user_zoom`, is off).
+        zoom_state.target_scale = if delta_total > 0.0 {
+            zoom_state.target_scale / factor
+        } else {
+            zoom_state.target_scale * factor
+        }
+        .clamp(SCALE_MIN, SCALE_MAX);
+        if let (Ok(win), Ok((cam_tf, proj))) = (windows.single(), cameras.single()) {
+            if let (Some(cursor), Projection::Orthographic(o)) = (win.cursor_position(), proj) {
+                let offset_px = Vec2::new(cursor.x - win.width() * 0.5, win.height() * 0.5 - cursor.y);
+                let world = cam_tf.translation.truncate() + offset_px * o.scale;
+                zoom_state.pivot = Some(ZoomPivot { offset_px, world });
+            }
         }
     }
-
-    // Adjust the target scale only. Small step per scroll notch
-    // (5%) keeps each "tick" feeling like one smooth nudge rather
-    // than a big jump. The visible animation comes from the tween.
-    let factor = ZOOM_STEP.powf(delta_total.abs());
     if delta_total > 0.0 {
-        zoom_state.target_scale /= factor; // zoom in
+        zoom_state.user_zoom /= factor; // zoom in
     } else {
-        zoom_state.target_scale *= factor; // zoom out
+        zoom_state.user_zoom *= factor; // zoom out
     }
-    zoom_state.target_scale = zoom_state.target_scale.clamp(SCALE_MIN, SCALE_MAX);
+    zoom_state.user_zoom = zoom_state.user_zoom.clamp(USER_ZOOM_MIN, USER_ZOOM_MAX);
 
     // Spawn a handful of zoom-burst stars. Count scales with the
     // scroll magnitude — a single notch gets 4 stars; a fling gets
@@ -379,11 +431,18 @@ fn handle_zoom_input(
 /// offset for the entire tween — i.e. scroll-wheel zoom centres on
 /// the cursor, not on screen-centre. Pivot clears when the scale
 /// settles.
-fn smooth_zoom_scale(
+pub(crate) fn smooth_zoom_scale(
     time: Res<Time>,
     mut zoom_state: ResMut<ZoomState>,
-    mut camera_q: Query<(&mut Projection, &mut Transform), With<Camera2d>>,
+    mut camera_q: Query<(&mut Projection, &mut Transform), With<crate::starfield::PrimaryCamera>>,
+    ultimate: Option<Res<crate::ultimate::UltimateState>>,
 ) {
+    // A hyper combo's close-up owns the camera: pulling the scale back
+    // toward the ordinary fit here made its zoom jitter.
+    if ultimate.is_some_and(|u| crate::ultimate::is_cinematic_camera_phase(u.phase)) {
+        zoom_state.pivot = None;
+        return;
+    }
     let dt = time.delta_secs();
     let blend = (SMOOTHING_RATE * dt).min(1.0);
     let mut settled = true;
@@ -420,7 +479,7 @@ fn smooth_zoom_scale(
 fn tick_zoom_stars(
     mut commands: Commands,
     time: Res<Time>,
-    cameras: Query<&Transform, (With<Camera2d>, Without<ZoomStar>)>,
+    cameras: Query<&Transform, (With<crate::starfield::PrimaryCamera>, Without<ZoomStar>)>,
     mut q: Query<(Entity, &mut ZoomStar, &mut Transform, &mut Sprite)>,
 ) {
     let dt = time.delta_secs();
@@ -464,15 +523,15 @@ fn tick_zoom_stars(
 /// `ZoomState.target_scale`, so the existing `smooth_zoom_scale`
 /// tween picks up the change automatically.
 fn handle_pinch_zoom(
-    time: Res<Time<Real>>,
     touches: Res<Touches>,
+    fingers: Res<crate::mobile_controls::Fingers>,
     mut zoom_state: ResMut<ZoomState>,
-    mut follow_mode: ResMut<CameraFollowMode>,
 ) {
     // Collect up to two active touches. If there's a third we still
     // pinch on the first two — common mobile-browser idiom and
     // tolerates accidental third-finger taps.
-    let mut iter = touches.iter();
+    // Fingers on the on-screen controls are never part of a pinch.
+    let mut iter = touches.iter().filter(|t| !fingers.busy.contains(&t.id()));
     let (Some(t0), Some(t1)) = (iter.next(), iter.next()) else {
         zoom_state.last_pinch_dist = None;
         return;
@@ -489,19 +548,14 @@ fn handle_pinch_zoom(
     };
     let ratio = dist / prev;
     if (ratio - 1.0).abs() < 0.0005 {
-        // Sub-pixel jitter; ignore so the scale doesn't drift while
+        // Sub-pixel jitter; ignore so the zoom doesn't drift while
         // fingers are still.
         zoom_state.last_pinch_dist = Some(dist);
         return;
     }
-    // Active pinch implies intentional zooming — switch to Manual
-    // briefly, but schedule a revert so the user isn't locked out
-    // of the bbox follow forever.
-    *follow_mode = CameraFollowMode::Manual;
-    zoom_state.manual_revert_at = time.elapsed_secs() + MANUAL_REVERT_DELAY_S;
-    // Spread fingers (ratio>1) = zoom in = smaller ortho scale.
-    let new_scale = (zoom_state.target_scale / ratio).clamp(SCALE_MIN, SCALE_MAX);
-    zoom_state.target_scale = new_scale;
+    // Spread fingers (ratio>1) = zoom in = smaller user_zoom. The camera
+    // keeps following at the new zoom (no Manual freeze).
+    zoom_state.user_zoom = (zoom_state.user_zoom / ratio).clamp(USER_ZOOM_MIN, USER_ZOOM_MAX);
     zoom_state.last_pinch_dist = Some(dist);
 }
 
@@ -554,20 +608,30 @@ fn toggle_camera_follow_mode(
 /// The lerps make the follow feel weighty rather than snapping.
 /// The cinematic-aware skip is so the Ultimate's dramatic zoom-in
 /// isn't fought by this system.
-fn follow_ships_with_camera(
+pub(crate) fn follow_ships_with_camera(
     time: Res<Time>,
     mode: Res<CameraFollowMode>,
     ultimate: Option<Res<crate::ultimate::UltimateState>>,
     mut zoom_state: ResMut<ZoomState>,
     mut unwrap: ResMut<CameraUnwrap>,
-    ships: Query<(Entity, &Position), With<Ship>>,
+    ships: Query<(Entity, &Position, Has<crate::ship::Invisible>), With<Ship>>,
     windows: Query<&Window>,
-    mut cameras: Query<(&mut Transform, &mut Projection), With<Camera2d>>,
+    config: Res<crate::ship::MatchConfig>,
+    mut cameras: Query<(&mut Transform, &mut Projection), With<crate::starfield::PrimaryCamera>>,
+    sim_tick: Res<crate::rollback::SimTick>,
+    battle: Res<crate::netlobby::battle::Battle>,
+    mut last_tick: Local<u64>,
 ) {
+    // Ships move only on sim ticks; easing the camera every rendered
+    // frame instead made the ship shuffle against the camera between
+    // ticks (a visible wiggle when zoomed in tight, e.g. on the winner).
+    // Ease per elapsed tick so camera and ships step together.
+    let ticks = sim_tick.0.saturating_sub(*last_tick).min(8) as i32;
+    *last_tick = sim_tick.0;
     if *mode != CameraFollowMode::Auto {
         return;
     }
-    if let Some(u) = ultimate {
+    if let Some(u) = ultimate.as_deref() {
         // Only the dramatic zoom-in / zoom-out beats lock the camera to
         // the cinematic driver. During the paused wind-ups the virtual
         // clock is stopped so our lerps below are no-ops anyway (the
@@ -634,8 +698,17 @@ fn follow_ships_with_camera(
     // edge — chasing the camera with it — `fresh` tracked the same stretched
     // framing as `sticky`, so the camera never noticed the ships were actually
     // closing from the other side and only reframed when they nearly touched.
-    let anchor = ships.iter().next().map(|(_, p)| p.0).unwrap_or(focus);
-    for (e, p) in &ships {
+    // A cloaked ship (Ilwrath) drops out of the framing: the camera loses
+    // track of it and settles on whoever is still visible, at a moderate
+    // zoom (`span_floor` below). If every ship is cloaked, frame them all.
+    let all_hidden = ships.iter().all(|(_, _, inv)| inv);
+    let hidden_any = !all_hidden && ships.iter().any(|(_, _, inv)| inv);
+    let framed = |inv: bool| all_hidden || !inv;
+    let anchor = ships.iter().find(|(_, _, inv)| framed(*inv)).map(|(_, p, _)| p.0).unwrap_or(focus);
+    for (e, p, inv) in &ships {
+        if !framed(inv) {
+            continue;
+        }
         // Pull any remembered image into the current focus cell first.
         // For normal continuity this is a no-op (last frame's image is
         // already near the focus); but if the focus was rebased while
@@ -681,7 +754,26 @@ fn follow_ships_with_camera(
     // 150 trips the reframe at true sep ~1425, so the ships never get more
     // than slightly-wide before the view tightens, and the snap is small.
     const HYSTERESIS_WU: f32 = 150.0;
-    let force_fresh = sticky_extent > crate::physics::ARENA_SIZE * 0.85;
+    // Window pixel size — used both to decide whether the sticky framing
+    // still fits on screen and (below) to convert the fit span to scale.
+    let Ok(window) = windows.single() else { return };
+    let win = Vec2::new(window.width().max(1.0), window.height().max(1.0));
+    // If the sticky (continuous) framing has stretched so far it can no
+    // longer fit even at max zoom-out, a ship is about to slide off the
+    // edge — reframe to the tighter wrapped images NOW instead of waiting
+    // on the hysteresis margin. This is the mobile "opponent off-screen
+    // until it clicks back" fix: a narrow viewport hits SCALE_MAX much
+    // sooner, so the stale unwrapped framing used to persist far too long.
+    // Only fires when a genuinely tighter wrapped framing actually exists.
+    let sticky_fits = {
+        let sspan = (s_max - s_min).max(Vec2::splat(200.0));
+        let spad = (sspan.max_element() * 0.35).max(150.0);
+        let sneeded = sspan + Vec2::splat(spad * 2.0);
+        (sneeded.x / win.x).max(sneeded.y / win.y) <= SCALE_MAX
+    };
+    let overflow_reframe = !sticky_fits && fresh_extent + 1.0 < sticky_extent;
+    let force_fresh =
+        sticky_extent > crate::physics::arena_size() * 0.85 || overflow_reframe;
     let use_fresh = force_fresh || fresh_extent + HYSTERESIS_WU < sticky_extent;
     // A genuine reframe (the images actually move to the other side) —
     // we snap the camera straight there rather than pan, so it can't
@@ -700,12 +792,30 @@ fn follow_ships_with_camera(
         max = max.max(img);
     }
     center /= count as f32;
-    let span = (max - min).max(Vec2::splat(200.0));
+    // Boss co-op deliberately does NOT fold the whole dreadnought into
+    // the framing — forcing the entire hull on screen zoomed the view
+    // out too far. The hull is huge and sits right by the fleet, so a
+    // slab of it is in frame at normal follow-zoom anyway, and more
+    // slides into view as the fighters push toward the prow. But the
+    // tight fighter-only fit sat a touch too close for the boss arena,
+    // so we hold the framing back to a minimum span — enough to read
+    // the incoming turret fire and the hull looming north.
+    // The heist wants a wide view too: you need to see sentry cones
+    // sweeping before you fly into them.
+    let span_floor = if config.boss {
+        1700.0
+    } else if config.heist {
+        1300.0
+    } else if hidden_any || (battle.active() && count == 1) {
+        // Alone in an open battle, or lost track of a cloaked opponent: hold a mid-range view rather
+        // than zooming right in on the lone visible ship.
+        900.0
+    } else {
+        200.0
+    };
+    let span = (max - min).max(Vec2::splat(span_floor));
 
-    // Window pixel size — needed to convert "fit span into screen"
-    // to an orthographic scale.
-    let Ok(window) = windows.single() else { return };
-    let win = Vec2::new(window.width().max(1.0), window.height().max(1.0));
+    // (`win` was computed above, before the sticky-fit check.)
 
     // Pad the bounding box so the ships sit in the central zone, not
     // at the screen edges. The padding is *proportional* to the
@@ -713,8 +823,22 @@ fn follow_ships_with_camera(
     // in tight — the padding shrinks with the ships — while a wide
     // separation still leaves breathing room around the pair.
     let pad = (span.max_element() * 0.35).max(150.0);
-    let needed = span + Vec2::splat(pad * 2.0);
-    let raw_scale = (needed.x / win.x).max(needed.y / win.y).clamp(SCALE_MIN, SCALE_MAX);
+    let mut needed = span + Vec2::splat(pad * 2.0);
+    // Frame the entire combo, including off-centre effects. Expand the
+    // bounds for a fleeing pilot instead of leaving them off screen.
+    if let Some((origin, radius)) = ultimate.as_deref().and_then(|u| u.mirror_frame().or_else(|| u.metal_frame()).or_else(|| u.hell_frame()).or_else(|| u.armada_frame()).or_else(|| u.deep_frame())) {
+        let mid = crate::physics::nearest_image(origin, center);
+        let half = Vec2::splat(radius + 140.0);
+        let lo = (mid - half).min(min - 85.0);
+        let hi = (mid + half).max(max + 85.0);
+        center = (lo + hi) * 0.5;
+        needed = hi - lo;
+    }
+    // Persistent user zoom rides on top of the auto-fit: the camera still
+    // follows + frames the ships, but at the zoom level the player dialled
+    // in with the wheel/pinch (so zooming never freezes the follow).
+    let uz = zoom_state.user_zoom;
+    let raw_scale = ((needed.x / win.x).max(needed.y / win.y) * uz).clamp(SCALE_MIN, SCALE_MAX);
 
     // `snap` was determined up top (it gates the focus re-anchor).
     // Consume the flags now.
@@ -726,8 +850,7 @@ fn follow_ships_with_camera(
     let snap_scale = {
         let pad = (span.max_element() * 0.25).max(120.0);
         let needed_tight = span + Vec2::splat(pad * 2.0);
-        (needed_tight.x / win.x)
-            .max(needed_tight.y / win.y)
+        ((needed_tight.x / win.x).max(needed_tight.y / win.y) * uz)
             .clamp(SCALE_MIN, SCALE_MAX)
     };
 
@@ -762,8 +885,10 @@ fn follow_ships_with_camera(
         let cur = zoom_state.target_scale;
         zoom_state.target_scale = cur + (raw_scale - cur) * blend;
     } else {
-        cam_xf.translation.x += (center.x - cam_xf.translation.x) * blend;
-        cam_xf.translation.y += (center.y - cam_xf.translation.y) * blend;
+        let step = 4.0 * crate::rollback::SIM_DT.as_secs_f32();
+        let follow = 1.0 - (1.0 - step).powi(ticks);
+        cam_xf.translation.x += (center.x - cam_xf.translation.x) * follow;
+        cam_xf.translation.y += (center.y - cam_xf.translation.y) * follow;
         // Continuous zoom: track the exact fit-scale every frame (no
         // hysteresis dead-band) so the view tightens smoothly as the
         // ships close and widens as they separate. The two lerps
@@ -781,9 +906,9 @@ fn follow_ships_with_camera(
 /// the camera is rebased into the acting ship's canonical cell (see
 /// `hyper_trigger`), so this keeps the ship and its effects framed
 /// correctly there too.
-fn apply_toroidal_render_offset(
-    camera: Query<&Transform, With<Camera2d>>,
-    mut bodies: Query<(&Position, &mut Transform), Without<Camera2d>>,
+pub fn apply_toroidal_render_offset(
+    camera: Query<&Transform, With<crate::starfield::PrimaryCamera>>,
+    mut bodies: Query<(&Position, &mut Transform), (Without<Camera2d>, Without<PrimaryCamera>)>,
 ) {
     let Ok(cam) = camera.single() else { return };
     let focus = cam.translation.truncate();
@@ -806,4 +931,23 @@ pub fn reset_for_new_match(mut zoom_state: ResMut<ZoomState>) {
     zoom_state.last_ship_count = 0;
     zoom_state.manual_revert_at = 0.0;
     zoom_state.pending_initial_snap = true;
+}
+
+#[cfg(test)]
+mod split_conflict_tests {
+    use super::*;
+
+    // Directly exercises Bevy's B0001 access-compatibility check (the one
+    // that panics at schedule-init) for the world-render systems whose
+    // disjointness used to come from `Without<Camera2d>` and now must come
+    // from `Without<PrimaryCamera>` after the PrimaryCamera repoint.
+    // `Schedule::initialize` calls each system's `initialize`, which runs
+    // the assert — no window, GPU, or resources required.
+    #[test]
+    fn render_systems_have_no_query_conflicts() {
+        let mut world = World::new();
+        let mut sched = Schedule::default();
+        sched.add_systems((apply_toroidal_render_offset, tick_starfield_parallax));
+        let _ = sched.initialize(&mut world);
+    }
 }

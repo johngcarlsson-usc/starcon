@@ -1,0 +1,15 @@
+Imperial Katana (TW-Light)
+
+fire = heat the blade. The battery gauge is HEAT: it starts empty and
+cools by one point every 50 ms. Holding fire adds heat, and the energy
+blade in front of the ship (always on, 280 units long) cuts whatever it
+touches harder as it heats up: damage grows with the square of the heat,
+up to several crew per tick near the top. If the gauge would overflow,
+the ship explodes. Above 24 heat radioactivity builds up; after 3 s at
+that level the ship becomes irradiated and loses 1 crew every 3 s.
+
+special = vent the radioactivity (only while irradiated). With zero heat
+it is ejected as seven drifting clouds; a cloud that touches an enemy
+ship sticks to it, costs it 1 crew every 3 s for the rest of the fight
+and spreads to other ships that touch it. Venting while hot just dumps
+it and costs you a quarter of your heat in crew.

@@ -528,8 +528,6 @@ checksum = "c08606f8c3cbf4ce6ec8e28fb0014a2c086708fe954eaa885384a6165172e7e8"
 [[package]]
 name = "avian2d"
 version = "0.6.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ca2e2e4ff95a98637980909357a9e05c7fe906b3bff3c5dc12e735b29bb42c4d"
 dependencies = [
  "approx",
  "arrayvec",
@@ -911,6 +909,37 @@ checksum = "d4fee46eeddcbc00a805ae00ffa973f224671fc5cf0fe1a796963804faeade90"
 dependencies = [
  "bevy_macro_utils",
  "encase_derive_impl",
+]
+
+[[package]]
+name = "bevy_enoki"
+version = "0.6.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "15ebdad99579866a4b2f5674196878ff32c213cdd08e4551bb58bd42286b6528"
+dependencies = [
+ "bevy_app",
+ "bevy_asset",
+ "bevy_camera",
+ "bevy_color",
+ "bevy_core_pipeline",
+ "bevy_derive",
+ "bevy_ecs",
+ "bevy_image",
+ "bevy_log",
+ "bevy_math",
+ "bevy_mesh",
+ "bevy_reflect",
+ "bevy_render",
+ "bevy_shader",
+ "bevy_sprite",
+ "bevy_sprite_render",
+ "bevy_tasks",
+ "bevy_time",
+ "bevy_transform",
+ "getrandom 0.3.4",
+ "rand 0.9.4",
+ "ron",
+ "serde",
 ]
 
 [[package]]
@@ -3263,9 +3292,11 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "899def5c37c4fd7b2664648c28120ecec138e4d395b459e5ca34f9cce2dd77fd"
 dependencies = [
  "cfg-if",
+ "js-sys",
  "libc",
  "r-efi 5.3.0",
  "wasip2",
+ "wasm-bindgen",
 ]
 
 [[package]]
@@ -4114,8 +4145,6 @@ dependencies = [
 [[package]]
 name = "matchbox_socket"
 version = "0.14.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "11ee21421327e145fab424cadb542bef9f745a8938b9eb8c81d3286e98f18be9"
 dependencies = [
  "async-compat",
  "async-trait",
@@ -6106,17 +6135,19 @@ version = "0.0.1"
 dependencies = [
  "avian2d",
  "bevy",
+ "bevy_enoki",
  "bevy_matchbox",
  "bincode 2.0.1",
  "bytemuck",
  "fastrand",
+ "ggrs",
  "image",
  "js-sys",
  "rust-ini",
  "serde",
  "serde_json",
- "virtual_joystick",
  "wasm-bindgen",
+ "wasm-bindgen-futures",
  "web-sys",
 ]
 
@@ -6804,17 +6835,6 @@ name = "version_check"
 version = "0.9.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
-
-[[package]]
-name = "virtual_joystick"
-version = "2.7.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "dbdf4bdf7e07affe66c10dbd6f863d199f5253a0f36a7078a3df655e84fb8ac4"
-dependencies = [
- "bevy",
- "serde",
- "variadics_please",
-]
 
 [[package]]
 name = "virtue"

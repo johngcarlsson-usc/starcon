@@ -1,0 +1,13 @@
+{
+  "code": "andgu@shot_c",
+  "frames": 64,
+  "scale": 2,
+  "orig_w": 120,
+  "orig_h": 120,
+  "hd_w": 240,
+  "hd_h": 240,
+  "source": "concept: Qwen-Image-Edit Rapid AIO v23 (s1); 2D route: concept rotated, no 3D model",
+  "notes": "2D route: the hull is a lacy lattice a mesh cannot represent; lighting rotates with the ship",
+  "palette": 192,
+  "check": "pass"
+}
