@@ -32,6 +32,8 @@
 //            far; see firewall().
 //   style 14 flower (Supox): params2.z = open 0..1, params2.w = petals still
 //            on 0..1.
+//   style 16 spluttering gout of flame (Thraddash), a ragged cone;
+//            params2.z = how far it has shot out, params2.w = burnt out 0..1.
 //   style 15 thorned vine (Supox): params2.z = 1 while it drinks.
 //
 // Output is premultiplied and added to the frame (see fxlab::additive).
@@ -577,6 +579,41 @@ fn vine(along: f32, x: f32) -> vec3<f32> {
     return col * smoothstep(1.0, 0.9, abs(x)) * smoothstep(0.0, 0.03, along);
 }
 
+fn gout(along: f32, x: f32) -> vec3<f32> {
+    let t = b.params.x;
+    let seed = b.params2.x;
+    let front = b.params2.z;
+    let over = b.params2.w;
+    // Torn sideways, more the farther out.
+    let tear = fbm(vec2<f32>(along * 3.5 - t * 3.0 + seed, x * 2.0)) - 0.5;
+    let e = x + tear * 0.75 * along;
+    let half = 0.07 + 0.74 * along;
+    let off = abs(e) / half;
+    // Clots of burning fuel racing outward in polar streaks.
+    let fan = e / (along + 0.16);
+    let big = fbm(vec2<f32>(fan * 2.6 + seed, along * 3.2 - t * 4.2));
+    let small = fbm(vec2<f32>(fan * 7.5 - seed, along * 8.5 - t * 8.0));
+    // Spatter: loose drops past the edge of the flame.
+    let g = vec2<f32>(fan * 7.0 + seed * 3.0, along * 11.0 - t * 5.0);
+    let cell = floor(g);
+    let h = hash(cell + vec2<f32>(seed, 1.7));
+    let at = fract(g) - vec2<f32>(0.3 + 0.4 * h, 0.3 + 0.4 * fract(h * 7.3));
+    let drop = step(0.60, h) * smoothstep(0.24, 0.05, length(at)) * smoothstep(1.35, 0.9, off);
+    let tip = front * (0.80 + 0.35 * big);
+    let reach = smoothstep(tip, tip - 0.18, along);
+    let solid = (1.0 - smoothstep(0.35, 1.15, off)) * 0.62 - along * 0.30 + 0.12;
+    let eat = over * 0.95;
+    let body = smoothstep(0.42, 0.72, solid + big * 0.72 + (small - 0.5) * 0.55 - eat);
+    let heart = smoothstep(0.62, 1.0, solid + big * 0.55 + (small - 0.5) * 0.4 - eat - along * 0.35);
+    let hot = body * (0.35 + 0.75 * small) + heart * 0.8;
+    let col = b.edge.rgb * body * (0.35 + 0.7 * big)
+        + b.mid.rgb * hot * hot * 0.95
+        + b.core.rgb * pow(hot * 0.66, 4.0)
+        + (b.mid.rgb * 0.9 + b.core.rgb * 0.5) * drop * (1.0 - over)
+        + b.edge.rgb * exp(-off * off * 1.6) * 0.10 * (1.0 - over);
+    return col * reach * smoothstep(1.0, 0.85, abs(x)) * smoothstep(1.0, 0.88, along) * smoothstep(0.0, 0.02, along);
+}
+
 @fragment
 fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let style = b.params.z;
@@ -595,6 +632,8 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         col = flare(in.uv);
     } else if (style < 3.5) {
         col = lockline(along, x);
+    } else if (style > 15.5) {
+        col = gout(along, x);
     } else if (style > 14.5) {
         col = vine(along, x);
     } else if (style > 13.5) {

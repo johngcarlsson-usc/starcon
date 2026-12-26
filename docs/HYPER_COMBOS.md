@@ -70,7 +70,7 @@ aspect, seed, flash)`. Styles:
 
 | Style | Look | Used by |
 |---|---|---|
-| 0 | fusion flame column: white-hot core, churning orange body, flame tongues, heat shimmer | Kzer-Za column; flame tubes of the Ilwrath web; Thraddash afterburner |
+| 0 | fusion flame column: white-hot core, churning orange body, flame tongues, heat shimmer | Kzer-Za column; flame tubes of the Ilwrath web |
 | 1 | antimatter beam: cyan core, twin helix, energy rings | Umgah (beam variant) |
 | 2 | radial flare / muzzle bloom, any colours | almost every combo (flares, halos, blasts) |
 | 3 | targeting line with racing dashes | Kohr-Ah blade locks |
@@ -86,6 +86,7 @@ aspect, seed, flash)`. Styles:
 | 13 | ring-shaped wall of fire, whole or in part | Thraddash ignition |
 | 14 | flower with three whorls of petals | Supox |
 | 15 | writhing thorned vine | Supox |
+| 16 | spluttering gout of flame with flying drops | Thraddash |
 
 ### Hyper meter (open battle)
 
@@ -179,7 +180,7 @@ Other materials in `ultimate.rs`: `PortraitMaterial`, `GlowMaterial` (`lightspee
 | Melnorme Trader (`meltr`) | Cosmic Billiards | A rainbow ball ricochets off the planet, asteroids, the table edges and the enemy for 5 s, 3 damage a hit | `melnorme.rs` | Dodge the ball |
 | Androsynth Guardian (`andgu`) | Chain Reaction | A 14-bubble acid cloud round the enemy, then the comet form pinballs through it, each bubble exploding | `androsynth.rs` | Get clear of the bubble cloud |
 | Mycon Podship (`mycpo`) | Volcanic World | A spore turns the planet volcanic; it erupts about 37 lava blobs at the enemy | `mycon.rs` | Dodge the blobs; use asteroids as cover |
-| Thraddash Torch (`thrto`) | Runaway Afterburner | A huge column of fire out of the tail for 2.4 s; the ship whips its stern onto the enemy and rides away out of control, up to 24 damage | `thraddash.rs` | Slip through the gaps as the tail lashes; keep your distance |
+| Thraddash Torch (`thrto`) | Runaway Afterburner | The afterburner coughs short, ragged cones of fire and burning splatter for 3.8 s, each cough kicking the ship off on a new heading; up to 24 damage | `thraddash.rs` | Keep away: the cones are short; don't fly through the splatter |
 | Alary Battle Cruiser (`alabc`) | Double size | Permanently doubles its size and collider (once per ship) | `ultimate.rs` | A bigger target |
 | Tau Archon (`tauar`) | Ice Age | A sweeping beam traps a ship in ice before an eight-crew burst | `tauar.rs` | Dodge the beam or hold Fire for 40 ticks |
 | Tau Dagger (`tauda`) | Iaijutsu | Dagger stops and marks a fixed line through the closest visible enemy. After 72 ticks the arena image splits for 44 ticks. The cut deals 12 damage once to enemies within 26 units of the line. | `tauda.rs` | Thrust sideways beyond either red boundary before impact. |

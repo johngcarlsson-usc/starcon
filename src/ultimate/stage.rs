@@ -42,6 +42,7 @@ pub(super) const BIRD: f32 = 12.0;
 pub(super) const FIREWALL: f32 = 13.0;
 pub(super) const BLOOM: f32 = 14.0;
 pub(super) const VINE: f32 = 15.0;
+pub(super) const GOUT: f32 = 16.0;
 
 /// One quad to draw this frame.
 pub(super) struct Quad {

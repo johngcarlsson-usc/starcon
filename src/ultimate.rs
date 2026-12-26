@@ -264,11 +264,8 @@ pub struct UltimateState {
     pub myc_from: Vec2,
     pub myc_vent: Vec2,
     pub myc_radius: f32,
-    /// Thraddash afterburner: the bearing the nose holds, the phase of its
-    /// lashing, and the crew burnt so far.
-    pub thr_aim: f32,
-    pub thr_lash: f32,
-    pub thr_burnt: i32,
+    /// Thraddash afterburner: its coughs, heading and burning fuel.
+    pub thr: thraddash::Runaway,
     ice: tauar::Ice,
     signal: [tauem::Receiver; 4],
     storm: taust::Storm,
@@ -797,7 +794,7 @@ pub enum UltimatePhase {
     // ---- Thraddash runaway afterburner ----
     /// Paused. The afterburner ignites.
     ThrIgnite,
-    /// Unpaused. The column of fire out of the tail; the ship runs wild.
+    /// Unpaused. The afterburner coughs fire; the ship runs wild.
     ThrBlast,
     IceAim,
     IceSweep,
