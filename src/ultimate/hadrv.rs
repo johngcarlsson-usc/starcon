@@ -27,7 +27,10 @@
 //! time it comes upright.
 //!
 //! Hyper combo (4.6 s after a 0.5 s run-up): the ship bounces off the enemy
-//! seven times, 2 damage each. Enemies fly at 70 % and shots at 50 % speed.
+//! seven times, 2 damage each, then glides off. Enemies fly at 70 % and shots at 50 % speed.
+//!
+//! Every blow, and the body slam's, shoves the enemy and turns its nose away
+//! (`Knock`); it can steer against that.
 //!
 //! Counterplay: each strike goes to a point fixed when the ship leaps, marked
 //! by its shadow. A ship that
@@ -60,15 +63,17 @@ const WOBBLE_S: f32 = 0.35;
 /// A move that would end inside something goes on for this long at most.
 const CLEAR_S: f32 = 0.8;
 const SLAM: i32 = 3;
+/// A blow shoves the enemy (for a ship of mass 10) and turns it off course.
+const SHOVE: f32 = 150.0;
+const SHOVE_TOP: f32 = 340.0;
+const DAZE: f32 = 6.0;
+const DAZE_S: f32 = 0.24;
 const TURN: f32 = 14.0;
 /// How far off an enemy can be for a front flip to go over it.
 const OVER: f32 = 600.0;
 /// Where in that flip the ship, upside down and pointing back at the enemy,
 /// starts the half roll that brings it upright.
 const TWIST: f32 = 0.62;
-/// Speed the ship keeps after the combo: little, so it doesn't run into what
-/// it lands next to.
-const EXIT_SPEED: f32 = 150.0;
 /// The ship's own top speed: a glide out of a move eases down to it.
 const CRUISE: f32 = 288.0;
 const GLIDE_S: f32 = 1.5;
@@ -148,6 +153,15 @@ pub struct Ring {
     pub out: bool,
 }
 
+/// What a blow does to the enemy: a push, once, and a spin that dies away. It
+/// can steer against the spin.
+#[derive(Clone, Copy, Debug)]
+pub struct Knock {
+    pub foe: Entity,
+    pub push: Vec2,
+    pub spin: f32,
+}
+
 /// The combo's current leap.
 #[derive(Clone, Copy, Debug)]
 pub struct Leap {
@@ -176,6 +190,7 @@ pub struct Hadrv {
     pub tricks: u32,
     pub leap: Option<Leap>,
     pub ring: Option<Ring>,
+    pub knock: Option<Knock>,
     /// Seconds left of the glide out of a move.
     pub glide: f32,
     /// This component put the ship's shield up.
@@ -273,7 +288,7 @@ pub struct DrvShot {
 pub(super) fn build(app: &mut App) {
     app.add_systems(
         FixedUpdate,
-        (acrobatics, bounce, hush, cover)
+        (acrobatics, bounce, shove, hush, cover)
             .chain()
             .in_set(crate::twl::TwlSimSet)
             .after(crate::ship::apply_player_input)
@@ -515,8 +530,8 @@ fn acrobatics(
         }
         if j.leap.take().is_some() {
             j.wobble = WOBBLE_S;
-            j.heard[LAND_SND] += 1;
-            vel.0 = vel.0.clamp_length_max(EXIT_SPEED);
+            j.glide = GLIDE_S;
+            vel.0 = vel.0.clamp_length_max(480.0);
         }
         if locked {
             (j.act, j.ring) = (None, None);
@@ -665,6 +680,7 @@ fn acrobatics(
                 m.hit = true;
                 j.heard[SLAM_SND] += 1;
                 strike(&mut crews, &shields, f.e, SLAM);
+                j.knock = blow(&shields, &f, at, m.line, j.shots + j.tricks);
             }
         }
 
@@ -709,6 +725,39 @@ fn strike(crews: &mut Query<&mut Crew>, shields: &Query<&ShieldActive>, foe: Ent
     }
 }
 
+/// The blow of a ship flying along `dir` from `at`. A shield takes it.
+fn blow(shields: &Query<&ShieldActive>, foe: &Body, at: Vec2, dir: Vec2, n: u32) -> Option<Knock> {
+    if shields.get(foe.e).is_ok_and(|s| s.damage_factor < 0.5) {
+        return None;
+    }
+    // Hit off its middle it turns that way, and either way by turns if not.
+    let off = to(at, foe.at).perp_dot(dir);
+    let way = if off.abs() > 6.0 { off.signum() } else if n % 2 == 0 { 1.0 } else { -1.0 };
+    Some(Knock { foe: foe.e, push: dir * SHOVE, spin: way * DAZE })
+}
+
+/// The push and the spin of a blow.
+fn shove(mut ships: Query<(&Ship, &mut Hadrv)>, mut foes: Query<(&Ship, &mut LinearVelocity, &mut Rotation)>) {
+    let mut blows: Vec<_> = ships.iter_mut().filter(|(_, j)| j.knock.is_some()).collect();
+    blows.sort_by_key(|(s, _)| s.player_slot);
+    for (_, mut j) in blows {
+        let Some(mut k) = j.knock else { continue };
+        let Ok((ship, mut vel, mut rot)) = foes.get_mut(k.foe) else {
+            j.knock = None;
+            continue;
+        };
+        let light = (10.0 / ship.stats.mass.max(1.0)).sqrt().clamp(0.4, 1.4);
+        if k.push != Vec2::ZERO {
+            let top = vel.0.length().max(SHOVE_TOP);
+            vel.0 = (vel.0 + k.push * light).clamp_length_max(top);
+            k.push = Vec2::ZERO;
+        }
+        *rot = Rotation::radians(rot.as_radians() + k.spin * light * DT);
+        k.spin *= (-DT / DAZE_S).exp();
+        j.knock = (k.spin.abs() > 0.2).then_some(k);
+    }
+}
+
 /// Where the enemy will be when a strike lands, as far as the ship guesses.
 fn mark(foe: &Body) -> Vec2 {
     wrap_pos(foe.at + foe.vel * (1.0 - SLOW_SHIP) * STRIKE_S * LEAD)
@@ -746,6 +795,7 @@ fn bounce(
         if l.strike {
             if foe.slot.is_some() && to(at, foe.at).length() < foe.r + HULL_R + 8.0 {
                 strike(&mut crews, &shields, foe.e, STRIKE_DAMAGE);
+                j.knock = blow(&shields, &foe, at, to(l.from, l.to).normalize_or(nose), l.n);
                 j.heard[SLAM_SND] += 1;
             } else {
                 j.heard[LAND_SND] += 1;
@@ -760,7 +810,14 @@ fn bounce(
     }
     let len = if l.strike { STRIKE_S } else { REBOUND_S };
     let k = ((l.age + DT) / len).min(1.0);
-    let k = if l.strike { k.powf(1.7) } else { 1.0 - (1.0 - k).powi(2) };
+    let k = if l.strike {
+        k.powf(1.7)
+    } else if l.n as usize == BOUNCES.len() {
+        // The last one flies on into the glide.
+        1.5 * k - 0.5 * k * k
+    } else {
+        1.0 - (1.0 - k).powi(2)
+    };
     let spot = l.from + to(l.from, l.to) * k;
     vel.0 = (to(at, spot) / DT).clamp_length_max(1800.0);
     spin.0 = 0.0;
@@ -898,6 +955,8 @@ fn pose(j: &Hadrv, frac: f32, wind: Option<f32>) -> Option<(usize, f32, f32)> {
         let done = match (l.strike, l.n) {
             (true, 0) => k,
             (true, _) => 0.5 * k + 0.5,
+            // The last one comes out upright.
+            (false, n) if n as usize == BOUNCES.len() => k,
             _ => 0.5 * k,
         };
         let up = if l.strike { (FRAC_PI_2 * k).cos() } else { (FRAC_PI_2 * k).sin() };
@@ -1132,6 +1191,7 @@ mod tests {
         }
         check(acrobatics);
         check(bounce);
+        check(shove);
         check(hush);
         check(cover);
         check(draw);
