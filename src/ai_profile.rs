@@ -145,6 +145,8 @@ fn default_plan(class: ShipClass) -> Option<ShipPlan> {
         // Kitamura Variable: hold off and shoot; `Bustr::ai_switches` picks
         // the weapon.
         C::Bustr => p(380.0, Kite, S::Never, 0.0, 950.0),
+        // Hasegawa Dervish: stay close; `Hadrv::ai_moves` does the dodging.
+        C::Hadrv => p(260.0, Hold, S::Never, 0.0, 860.0),
         // Spathi: the dedicated run-and-B.U.T.T. loop in `ai.rs` flies it.
         C::Spael => p(320.0, Hold, S::Ini, 0.0, v(96.0)),
         // Yehat: twin forward cannons and a shield that blocks anything.

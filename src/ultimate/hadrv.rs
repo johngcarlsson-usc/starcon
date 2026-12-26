@@ -1,0 +1,996 @@
+//! Hasegawa Dervish (`hadrv`): an original ship that never stops
+//! tumbling, and its hyper combo, Too Slow.
+//!
+//! Special always dodges: nothing can hit the ship while it is in the air.
+//! What is held with it picks the move, and it is read against the enemy
+//! (thrust = toward, back = away, a touch stick = where it points):
+//!
+//! | held | move | with Fire (2 battery) |
+//! |---|---|---|
+//! | nothing | barrel roll out of the nearest shot's way | spray |
+//! | toward | front flip over the enemy, landing behind | a flying kick, 3 damage |
+//! | away | backflip | fan of three bolts |
+//! | left, right | barrel roll | spray of five bolts |
+//! | toward + side | corkscrew round the enemy, three bolts | six bolts |
+//! | away + side | cartwheel that leaves a spinning star | the star is thrown |
+//!
+//! The ship turns to the enemy during every move. Special again in the air
+//! chains into the next one, three at most, for 3, 4 and 5 battery. Every
+//! chain ends in a wobble (0.35 s) without a dodge.
+//!
+//! Hyper combo (4.6 s after a 0.5 s run-up): the ship bounces off the enemy
+//! seven times, 2 damage each. Enemies fly at 70 % and shots at 50 % speed.
+//!
+//! Counterplay: each strike goes to a point fixed when the ship leaps, marked
+//! by its shadow. A ship that
+//! turns, brakes or speeds up meanwhile gets off that point; one that just
+//! flies on doesn't.
+//!
+//! Sim (rolled back): `Hadrv` on the ship, `DrvShot` on its shots. Render:
+//! the frames in `assets/ships_hd/hadrv/{flip,roll,tumble}`.
+
+use avian2d::prelude::*;
+use bevy::prelude::*;
+use std::collections::HashMap;
+use std::f32::consts::{FRAC_PI_2, PI, TAU};
+
+use super::stage::{Look, Pool, Quad, Stage, COMET, FLARE};
+use super::{UltimatePhase, UltimateState, UltimateVariant, DT};
+use crate::input::{SlotInputs, INPUT_ABSOLUTE, INPUT_BACKWARD, INPUT_FIRE, INPUT_LEFT, INPUT_RIGHT, INPUT_SPECIAL, INPUT_THRUST};
+use crate::ship::{hostile, Asteroid, Battery, Crew, Planet, Projectile, ShieldActive, Ship, ShipClass, ShipFrames, ShotArmour};
+
+const HULL_R: f32 = 24.0;
+const GUNS: Vec2 = Vec2::new(8.0, 30.0);
+const GUN_REST: f32 = 0.2;
+const MOVE_COST: [i32; 3] = [3, 4, 5];
+const ATTACK_COST: i32 = 2;
+const CHAIN: usize = 3;
+/// Where in a move the next one may start.
+const LINK_AT: f32 = 0.8;
+const WOBBLE_S: f32 = 0.35;
+/// A move that would end inside something goes on for this long at most.
+const CLEAR_S: f32 = 0.8;
+const KICK: i32 = 3;
+const TURN: f32 = 14.0;
+/// Speed the ship keeps after a move: little, so it doesn't run into what
+/// it lands next to.
+const EXIT_SPEED: f32 = 150.0;
+// ---- combo ----
+pub(super) const HAD_WIND_S: f32 = 0.5;
+pub(super) const HAD_BOUNCE_S: f32 = 4.62;
+const STRIKE_S: f32 = 0.4;
+const REBOUND_S: f32 = 0.26;
+const PERCH: f32 = 230.0;
+const STRIKE_DAMAGE: i32 = 2;
+/// How much of the enemy's flight a strike allows for.
+const LEAD: f32 = 0.8;
+const SLOW_SHIP: f32 = 0.3;
+const SLOW_SHOT: f32 = 0.5;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    Front,
+    Back,
+    Barrel,
+    Corkscrew,
+    Cartwheel,
+}
+
+impl Kind {
+    fn len(self) -> f32 {
+        match self {
+            Kind::Front => 0.65,
+            Kind::Back => 0.6,
+            Kind::Barrel => 0.46,
+            Kind::Corkscrew => 0.8,
+            Kind::Cartwheel => 0.7,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Move {
+    pub kind: Kind,
+    /// +1 = to the left of the line to the enemy, -1 = to the right.
+    pub side: f32,
+    pub age: f32,
+    /// Toward the enemy when it began, and how far that was.
+    pub line: Vec2,
+    pub far: f32,
+    pub attack: bool,
+    pub hit: bool,
+    pub shots: u32,
+}
+
+/// The combo's current leap.
+#[derive(Clone, Copy, Debug)]
+pub struct Leap {
+    pub from: Vec2,
+    pub to: Vec2,
+    pub age: f32,
+    pub strike: bool,
+    pub n: u32,
+}
+
+#[derive(Component, Clone, Debug, Default)]
+pub struct Hadrv {
+    pub cd: f32,
+    pub gun: bool,
+    pub fire: bool,
+    pub special: bool,
+    pub act: Option<Move>,
+    /// The move that follows this one.
+    pub next: Option<(Kind, f32)>,
+    /// Moves in this chain.
+    pub chain: usize,
+    pub wobble: f32,
+    /// Which way the next idle roll goes.
+    pub other: bool,
+    pub leap: Option<Leap>,
+    /// This component put the ship's shield up.
+    pub cover: bool,
+    pub shots: u32,
+    /// Sound counters, see `SOUNDS`.
+    pub heard: [u32; 7],
+}
+
+const GUN_SND: usize = 0;
+const FLIP_SND: usize = 1;
+const ROLL_SND: usize = 2;
+const LAND_SND: usize = 3;
+const KICK_SND: usize = 4;
+const STAR_SND: usize = 5;
+const SPRAY_SND: usize = 6;
+
+impl Hadrv {
+    /// In the air for some ticks already (for tests).
+    pub fn airborne(&self) -> bool {
+        self.act.is_some_and(|m| m.age > 3.0 * DT) || self.leap.is_some_and(|l| l.n > 0)
+    }
+    fn dodging(&self) -> bool {
+        self.act.is_some() || self.leap.is_some()
+    }
+    fn start(&mut self, kind: Kind, side: f32, line: Vec2, far: f32) {
+        self.act = Some(Move { kind, side, age: 0.0, line, far, attack: false, hit: false, shots: 0 });
+        self.next = None;
+        self.chain += 1;
+        self.heard[if matches!(kind, Kind::Front | Kind::Back) { FLIP_SND } else { ROLL_SND }] += 1;
+    }
+    /// The AI's Special: the keys to press with it, or None. It rolls away
+    /// from shots, and now and then goes round or over an enemy in reach.
+    pub fn ai_moves(&self, distance: f32, batt: i32, incoming: bool) -> Option<u8> {
+        if self.special || self.wobble > 0.0 || self.leap.is_some() {
+            return None;
+        }
+        if let Some(m) = &self.act {
+            let go = self.next.is_none() && self.chain < CHAIN && m.age > 0.3 && batt >= 9 && (incoming || distance < 300.0);
+            return go.then_some(if self.other { INPUT_THRUST | INPUT_LEFT } else { INPUT_THRUST | INPUT_RIGHT });
+        }
+        if incoming && batt >= MOVE_COST[0] {
+            return Some(0);
+        }
+        (distance < 420.0 && batt >= 13).then_some(if self.other { INPUT_THRUST } else { INPUT_THRUST | INPUT_LEFT })
+    }
+}
+
+#[derive(Component, Clone, Copy, Debug)]
+pub struct DrvShot {
+    pub star: bool,
+    pub n: u32,
+}
+
+pub(super) fn build(app: &mut App) {
+    app.add_systems(
+        FixedUpdate,
+        (acrobatics, bounce, hush, cover)
+            .chain()
+            .in_set(crate::twl::TwlSimSet)
+            .after(crate::ship::apply_player_input)
+            .before(crate::ship::handle_projectile_hits)
+            .run_if(crate::netcode::role_is_authoritative)
+            .run_if(in_state(crate::AppState::InMatch)),
+    )
+    .add_systems(
+        Update,
+        (draw.after(super::sync_ultimate_fx), dress.after(crate::ship::swap_rotation_frame).after(super::sync_ultimate_fx))
+            .run_if(in_state(crate::AppState::InMatch)),
+    )
+    .add_systems(OnExit(crate::AppState::InMatch), clear);
+}
+
+pub(super) fn register_rollback(app: &mut App) {
+    use crate::rollback::RollbackAppExt;
+    app.rollback_component::<Hadrv>().rollback_component::<DrvShot>();
+}
+
+fn wrap_pos(p: Vec2) -> Vec2 {
+    let h = crate::physics::arena_half();
+    let wrap = |v: f32| (v + h).rem_euclid(2.0 * h) - h;
+    Vec2::new(wrap(p.x), wrap(p.y))
+}
+fn to(a: Vec2, b: Vec2) -> Vec2 {
+    crate::physics::min_image(b - a)
+}
+fn turned(rot: &Rotation, v: Vec2) -> Vec2 {
+    Vec2::new(rot.cos * v.x - rot.sin * v.y, rot.sin * v.x + rot.cos * v.y)
+}
+fn in_combo(state: &UltimateState, me: Entity) -> bool {
+    state.variant == UltimateVariant::Hasegawa
+        && state.player_entity == Some(me)
+        && matches!(state.phase, UltimatePhase::HadWind | UltimatePhase::HadBounce)
+}
+/// Turn the nose toward `dir`.
+fn face(rot: &mut Rotation, dir: Vec2, rate: f32) {
+    if dir != Vec2::ZERO {
+        let off = rot.angle_between(Rotation::radians(dir.to_angle() - FRAC_PI_2));
+        *rot = Rotation::radians(rot.as_radians() + off.clamp(-rate * DT, rate * DT));
+    }
+}
+
+/// Which move a push asks for: `toward` the enemy and to its `left`.
+fn pick(toward: f32, left: f32) -> Option<(Kind, f32)> {
+    if toward.hypot(left) < 0.25 {
+        return None;
+    }
+    let side = if left >= 0.0 { 1.0 } else { -1.0 };
+    let eighth = (left.abs().atan2(toward) / (PI / 4.0)).round() as i32;
+    Some((
+        match eighth {
+            0 => Kind::Front,
+            1 => Kind::Corkscrew,
+            2 => Kind::Barrel,
+            3 => Kind::Cartwheel,
+            _ => Kind::Back,
+        },
+        side,
+    ))
+}
+
+/// What the pilot pushes, against the line to the enemy.
+fn push(held: &crate::input::PlayerInput, line: Vec2) -> (f32, f32) {
+    let stick = held.aim_vec();
+    if held.pressed(INPUT_ABSOLUTE) && stick.length() > 0.25 {
+        return (stick.dot(line), stick.dot(line.perp()));
+    }
+    let k = |m: u8| held.pressed(m) as i32 as f32;
+    let turn = held.turn_f32();
+    let left = if turn.abs() > 0.25 { turn.signum() } else { k(INPUT_LEFT) - k(INPUT_RIGHT) };
+    (k(INPUT_THRUST) - k(INPUT_BACKWARD), left)
+}
+
+/// The side to roll to, away from the path of the nearest shot coming in.
+fn away_from_shots(me: Vec2, line: Vec2, shots: impl Iterator<Item = (Vec2, Vec2)>) -> Option<f32> {
+    shots
+        .filter_map(|(p, v)| {
+            let d = to(p, me);
+            let dir = v.normalize_or_zero();
+            (d.length() < 520.0 && dir.dot(d.normalize_or_zero()) > 0.7).then(|| (d.length(), crate::rng::pos_key(p), dir, d))
+        })
+        .min_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)))
+        .map(|(_, _, dir, d)| {
+            let out = if dir.perp().dot(d) >= 0.0 { dir.perp() } else { -dir.perp() };
+            if out.dot(line.perp()) >= 0.0 { 1.0 } else { -1.0 }
+        })
+}
+
+fn shoot(commands: &mut Commands, owner: Entity, slot: usize, at: Vec2, dir: Vec2, vel: Vec2, star: bool, n: u32) {
+    let (life, damage, size) = if star { (if vel.length() > 100.0 { 1.2 } else { 5.0 }, 2, 13.0) } else { (0.5, 1, 6.0) };
+    commands.spawn((
+        Projectile { owner, damage, lifetime: life },
+        ShotArmour(damage),
+        DrvShot { star, n },
+        Transform::from_translation(at.extend(0.5)),
+        RigidBody::Dynamic,
+        Collider::circle(size),
+        (Sensor, crate::ship::projectile_layers(slot)),
+        Mass(0.3),
+        Position(wrap_pos(at)),
+        Rotation::radians(dir.to_angle() - FRAC_PI_2),
+        LinearVelocity(vel),
+        AngularVelocity::ZERO,
+        (LinearDamping(0.0), AngularDamping(0.0), CollisionEventsEnabled),
+    ));
+}
+const BOLT_SPEED: f32 = 860.0;
+
+/// Everything the ship must not end a move inside of.
+#[derive(Clone, Copy)]
+struct Body {
+    e: Entity,
+    at: Vec2,
+    vel: Vec2,
+    r: f32,
+    /// Its slot, if it is a ship.
+    slot: Option<usize>,
+}
+
+type Things<'w, 's> = Query<
+    'w,
+    's,
+    (Entity, &'static Position, &'static LinearVelocity, Option<(&'static Ship, &'static ShipClass)>, Option<&'static Asteroid>),
+    (Or<(With<Ship>, With<Asteroid>)>, Without<Hadrv>),
+>;
+
+fn nearest(bodies: &[Body], slot: usize, at: Vec2) -> Option<Body> {
+    bodies
+        .iter()
+        .filter(|b| b.slot.is_some_and(|s| hostile(s, slot)))
+        .min_by(|a, b| to(at, a.at).length().total_cmp(&to(at, b.at).length()).then(a.slot.cmp(&b.slot)))
+        .copied()
+}
+
+type Me<'w, 's> = Query<
+    'w,
+    's,
+    (
+        Entity,
+        &'static Ship,
+        &'static Position,
+        &'static mut Rotation,
+        &'static mut LinearVelocity,
+        &'static mut AngularVelocity,
+        &'static mut Battery,
+        &'static mut Hadrv,
+        Has<super::HyperActive>,
+    ),
+>;
+
+/// Ships (these ones too) and asteroids; `planets` are added separately.
+fn gather(things: &Things, mine: &Me, planets: &Query<(Entity, &Position, &Planet)>) -> Vec<Body> {
+    let mut out: Vec<Body> = things
+        .iter()
+        .filter_map(|(e, p, v, ship, rock)| {
+            let (r, slot) = match (ship, rock) {
+                (Some((s, c)), _) => (crate::ship::physics_spec(*c).collider_radius, Some(s.player_slot)),
+                (_, Some(a)) => (a.radius, None),
+                _ => return None,
+            };
+            Some(Body { e, at: p.0, vel: v.0, r, slot })
+        })
+        .collect();
+    out.extend(mine.iter().map(|m| Body { e: m.0, at: m.2 .0, vel: m.4 .0, r: HULL_R, slot: Some(m.1.player_slot) }));
+    out.extend(planets.iter().map(|(e, p, pl)| Body { e, at: p.0, vel: Vec2::ZERO, r: pl.radius, slot: None }));
+    out
+}
+
+/// Where the current move takes the ship: its velocity this tick.
+fn path(m: &Move, k: f32, at: Vec2, foe: Option<Body>) -> Vec2 {
+    let left = m.line.perp() * m.side;
+    let rest = (m.kind.len() - m.age).max(DT);
+    // Quick off the ground, soft on landing.
+    let ease = 1.45 - 0.9 * k;
+    match m.kind {
+        Kind::Front => match foe.filter(|_| m.far < 460.0) {
+            Some(f) => {
+                let goal = to(at, f.at + m.line * (f.r + 95.0));
+                (goal / rest).clamp_length_max(1300.0)
+            }
+            None => m.line * 560.0 * ease,
+        },
+        Kind::Back => (-m.line * 520.0 + left * 60.0) * ease,
+        Kind::Barrel => (left * 520.0 + m.line * 40.0) * ease,
+        Kind::Corkscrew => match foe.filter(|_| m.far < 620.0) {
+            // Round the enemy, closing in or backing off to a good range.
+            Some(f) => {
+                let sweep = 2.3 * (240.0 / m.far.max(240.0));
+                let r = m.far + (185.0 - m.far) * k;
+                let spot = f.at - Vec2::from_angle(-m.side * sweep * k).rotate(m.line) * r;
+                (to(at, spot) / DT).clamp_length_max(1100.0)
+            }
+            None => Vec2::from_angle(m.side * (0.9 - 1.8 * k)).rotate(m.line) * 560.0,
+        },
+        Kind::Cartwheel => Vec2::from_angle(m.side * (PI * 0.62 + 0.55 * k)).rotate(m.line) * 560.0 * ease,
+    }
+}
+
+/// The guns and the moves.
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
+fn acrobatics(
+    mut commands: Commands,
+    inputs: Res<SlotInputs>,
+    state: Res<UltimateState>,
+    mut ships: Me,
+    things: Things,
+    planets: Query<(Entity, &Position, &Planet)>,
+    slots: Query<&Ship>,
+    shots: Query<(&Position, &LinearVelocity, &Projectile), Without<Ship>>,
+    shields: Query<&ShieldActive>,
+    mut crews: Query<&mut Crew>,
+) {
+    let mut order: Vec<(usize, Entity)> = ships.iter().map(|s| (s.1.player_slot, s.0)).collect();
+    if order.is_empty() {
+        return;
+    }
+    order.sort();
+    let bodies = gather(&things, &ships, &planets);
+    for (slot, me) in order {
+        let Ok((_, _, pos, mut rot, mut vel, mut spin, mut batt, mut j, locked)) = ships.get_mut(me) else { continue };
+        let j = &mut *j;
+        let at = pos.0;
+        let (fire, special) = (inputs.pressed(slot, INPUT_FIRE), inputs.pressed(slot, INPUT_SPECIAL));
+        let tap = special && !j.special;
+        (j.fire, j.special) = (fire, special);
+        j.cd = (j.cd - DT).max(0.0);
+        j.wobble = (j.wobble - DT).max(0.0);
+        if in_combo(&state, me) {
+            j.act = None;
+            j.next = None;
+            j.chain = 0;
+            continue;
+        }
+        if j.leap.take().is_some() {
+            j.wobble = WOBBLE_S;
+            j.heard[LAND_SND] += 1;
+            vel.0 = vel.0.clamp_length_max(EXIT_SPEED);
+        }
+        if locked {
+            j.act = None;
+            j.chain = 0;
+            continue;
+        }
+        let nose = turned(&rot, Vec2::Y);
+        let foe = nearest(&bodies, slot, at);
+        let line = foe.map_or(nose, |f| to(at, f.at).normalize_or(nose));
+        let far = foe.map_or(9999.0, |f| to(at, f.at).length());
+        if tap && j.wobble <= 0.0 && j.chain < CHAIN && j.next.is_none() && batt.current >= MOVE_COST[j.chain] {
+            let (toward, left) = push(&inputs.held[slot.min(3)], line);
+            let (kind, side) = pick(toward, left).unwrap_or_else(|| {
+                let incoming = shots
+                    .iter()
+                    .filter(|(_, _, s)| slots.get(s.owner).is_ok_and(|o| hostile(o.player_slot, slot)))
+                    .map(|(p, v, _)| (p.0, v.0));
+                (Kind::Barrel, away_from_shots(at, line, incoming).unwrap_or(if j.other { 1.0 } else { -1.0 }))
+            });
+            batt.current -= MOVE_COST[j.chain];
+            j.other = !j.other;
+            if j.act.is_some() {
+                j.next = Some((kind, side));
+            } else {
+                j.start(kind, side, line, far);
+            }
+        }
+        let Some(mut m) = j.act else {
+            if fire && j.cd <= 0.0 && batt.current >= 1 {
+                batt.current -= 1;
+                j.cd = GUN_REST;
+                j.gun = !j.gun;
+                j.shots += 1;
+                j.heard[GUN_SND] += 1;
+                let from = at + turned(&rot, Vec2::new(if j.gun { GUNS.x } else { -GUNS.x }, GUNS.y));
+                shoot(&mut commands, me, slot, from, nose, nose * BOLT_SPEED + vel.0, false, j.shots);
+            }
+            continue;
+        };
+        m.age += DT;
+        let k = (m.age / m.kind.len()).min(1.0);
+        if fire && !m.attack && k < 0.75 && batt.current >= ATTACK_COST {
+            m.attack = true;
+            batt.current -= ATTACK_COST;
+        }
+        spin.0 = 0.0;
+        if m.age <= m.kind.len() {
+            vel.0 = path(&m, k, at, foe);
+        }
+        face(&mut rot, line, TURN);
+
+        // What the move does to the enemy.
+        let (first, every, count): (f32, f32, u32) = match (m.kind, m.attack) {
+            (Kind::Corkscrew, false) => (0.25, 0.25, 3),
+            (Kind::Corkscrew, true) => (0.2, 0.12, 6),
+            (Kind::Barrel, true) => (0.2, 0.15, 5),
+            (Kind::Back, true) => (0.45, 0.0, 3),
+            (Kind::Cartwheel, _) => (0.15, 0.0, 1),
+            _ => (0.0, 0.0, 0),
+        };
+        while m.shots < count && k >= first + every * m.shots as f32 {
+            let i = m.shots as f32;
+            m.shots += 1;
+            j.shots += 1;
+            let (dir, star) = match m.kind {
+                Kind::Barrel => (Vec2::from_angle(m.side * 0.16 * (2.0 - i)).rotate(line), false),
+                Kind::Back => (Vec2::from_angle(0.2 * (i - 1.0)).rotate(line), false),
+                Kind::Cartwheel => (line, true),
+                _ => (line, false),
+            };
+            j.heard[if star { STAR_SND } else { SPRAY_SND }] += (every > 0.0 || i == 0.0) as u32;
+            let v = if !star {
+                dir * BOLT_SPEED
+            } else if m.attack {
+                dir * 640.0
+            } else {
+                Vec2::ZERO
+            };
+            shoot(&mut commands, me, slot, at + if star { Vec2::ZERO } else { dir * 30.0 }, dir, v, star, j.shots);
+        }
+        if m.kind == Kind::Front && m.attack && !m.hit {
+            if let Some(f) = foe.filter(|f| to(at, f.at).length() < f.r + HULL_R + 6.0) {
+                m.hit = true;
+                j.heard[KICK_SND] += 1;
+                strike(&mut crews, &shields, f.e, KICK);
+            }
+        }
+
+        if let Some((kind, side)) = j.next.filter(|_| k >= LINK_AT) {
+            j.start(kind, side, line, far);
+            continue;
+        }
+        if m.age >= m.kind.len() {
+            // Not on top of something: slide off it first.
+            let under = bodies
+                .iter()
+                .filter(|b| b.e != me)
+                .map(|b| (to(b.at, at), b.r + HULL_R + 6.0, b.vel))
+                .filter(|(d, r, _)| d.length() < *r)
+                .min_by(|a, b| (a.0.length() - a.1).total_cmp(&(b.0.length() - b.1)));
+            if let Some((d, _, v)) = under.filter(|_| m.age < m.kind.len() + CLEAR_S) {
+                vel.0 = v + d.normalize_or(line) * 480.0;
+            } else {
+                vel.0 = vel.0.clamp_length_max(EXIT_SPEED);
+                j.act = None;
+                j.next = None;
+                j.chain = 0;
+                j.wobble = WOBBLE_S;
+                j.heard[LAND_SND] += 1;
+                continue;
+            }
+        }
+        j.act = Some(m);
+    }
+}
+
+fn strike(crews: &mut Query<&mut Crew>, shields: &Query<&ShieldActive>, foe: Entity, damage: i32) {
+    let factor = shields.get(foe).map_or(1.0, |s| s.damage_factor).round() as i32;
+    if let Ok(mut c) = crews.get_mut(foe) {
+        c.current = (c.current - damage * factor.max(0)).max(0);
+    }
+}
+
+/// Where the enemy will be when a strike lands, as far as the ship guesses.
+fn mark(foe: &Body) -> Vec2 {
+    wrap_pos(foe.at + foe.vel * (1.0 - SLOW_SHIP) * STRIKE_S * LEAD)
+}
+
+/// The combo: leap at the enemy, kick off it, and round again.
+fn bounce(
+    state: Res<UltimateState>,
+    mut ships: Me,
+    things: Things,
+    planets: Query<(Entity, &Position, &Planet)>,
+    shields: Query<&ShieldActive>,
+    mut crews: Query<&mut Crew>,
+) {
+    if state.variant != UltimateVariant::Hasegawa || state.phase != UltimatePhase::HadBounce {
+        return;
+    }
+    let Some(p1) = state.player_entity else { return };
+    let bodies = gather(&things, &ships, &planets);
+    let Ok((_, ship, pos, mut rot, mut vel, mut spin, _, mut j, _)) = ships.get_mut(p1) else { return };
+    let at = pos.0;
+    let nose = turned(&rot, Vec2::Y);
+    // With nobody left it bounces on the spot.
+    let foe = nearest(&bodies, ship.player_slot, at).unwrap_or(Body { e: p1, at: wrap_pos(at + nose * 60.0), vel: Vec2::ZERO, r: 0.0, slot: None });
+    let mut l = match j.leap {
+        Some(l) => l,
+        None => {
+            j.heard[FLIP_SND] += 1;
+            Leap { from: at, to: mark(&foe), age: 0.0, strike: true, n: 0 }
+        }
+    };
+    let len = if l.strike { STRIKE_S } else { REBOUND_S };
+    l.age += DT;
+    if l.age >= len {
+        if l.strike {
+            if foe.slot.is_some() && to(at, foe.at).length() < foe.r + HULL_R + 8.0 {
+                strike(&mut crews, &shields, foe.e, STRIKE_DAMAGE);
+                j.heard[KICK_SND] += 1;
+            } else {
+                j.heard[LAND_SND] += 1;
+            }
+            // Off to another side every time.
+            let side = Vec2::from_angle(2.4 * (l.n + 1) as f32).rotate(to(l.from, l.to).normalize_or(nose));
+            l = Leap { from: at, to: wrap_pos(at + side * PERCH), age: 0.0, strike: false, n: l.n + 1 };
+        } else {
+            l = Leap { from: at, to: mark(&foe), age: 0.0, strike: true, n: l.n };
+            j.heard[if l.n % 2 == 0 { FLIP_SND } else { ROLL_SND }] += 1;
+        }
+    }
+    let len = if l.strike { STRIKE_S } else { REBOUND_S };
+    let k = ((l.age + DT) / len).min(1.0);
+    let k = if l.strike { k.powf(1.7) } else { 1.0 - (1.0 - k).powi(2) };
+    let spot = l.from + to(l.from, l.to) * k;
+    vel.0 = (to(at, spot) / DT).clamp_length_max(1800.0);
+    spin.0 = 0.0;
+    face(&mut rot, to(at, foe.at).normalize_or_zero(), TURN);
+    j.leap = Some(l);
+}
+
+/// The combo slows its enemies and their shots.
+#[allow(clippy::type_complexity)]
+fn hush(
+    state: Res<UltimateState>,
+    slots: Query<&Ship>,
+    mut bodies: Query<(&mut Position, &mut Rotation, &LinearVelocity, &AngularVelocity, Option<&Ship>, Option<&mut Projectile>), Or<(With<Ship>, With<Projectile>)>>,
+) {
+    if state.variant != UltimateVariant::Hasegawa || state.phase != UltimatePhase::HadBounce {
+        return;
+    }
+    let Some(slot) = state.player_entity.and_then(|p| slots.get(p).ok()).map(|s| s.player_slot) else { return };
+    for (mut pos, mut rot, vel, spin, ship, shot) in &mut bodies {
+        let owner = match (ship, &shot) {
+            (Some(s), _) => Some(s.player_slot),
+            (_, Some(p)) => slots.get(p.owner).ok().map(|s| s.player_slot),
+            _ => None,
+        };
+        if !owner.is_some_and(|o| hostile(o, slot)) {
+            continue;
+        }
+        // Taken off before the physics step, so it moves less far.
+        let off = if ship.is_some() { SLOW_SHIP } else { SLOW_SHOT };
+        pos.0 -= vel.0 * off * DT;
+        *rot = Rotation::radians(rot.as_radians() - spin.0 * off * DT);
+        if let Some(mut p) = shot {
+            p.lifetime += off * DT;
+        }
+    }
+}
+
+/// Nothing touches a tumbling ship: no contacts, no beams, no blasts.
+fn cover(mut commands: Commands, mut ships: Query<(Entity, &mut Hadrv, Has<ColliderDisabled>, Option<&ShieldActive>)>) {
+    for (e, mut j, off, shield) in &mut ships {
+        let want = j.dodging();
+        if want != off {
+            if want {
+                commands.entity(e).try_insert(ColliderDisabled);
+            } else {
+                commands.entity(e).try_remove::<ColliderDisabled>();
+            }
+        }
+        if want && shield.is_none() {
+            commands.entity(e).try_insert(ShieldActive { remaining: f32::INFINITY, damage_factor: 0.0 });
+            j.cover = true;
+        } else if !want && j.cover {
+            j.cover = false;
+            if shield.is_some_and(|s| s.remaining == f32::INFINITY) {
+                commands.entity(e).try_remove::<ShieldActive>();
+            }
+        }
+    }
+}
+
+// ----------------------------------------------------------------
+// Render.
+// ----------------------------------------------------------------
+
+const fn l(core: [f32; 3], mid: [f32; 3], edge: [f32; 3]) -> Look {
+    Look { core: Vec3::from_array(core), mid: Vec3::from_array(mid), edge: Vec3::from_array(edge) }
+}
+/// Hot exhaust and tracer.
+const HOT: Look = l([1.0, 0.95, 0.75], [1.0, 0.56, 0.14], [0.85, 0.16, 0.04]);
+/// Sparks off the jets.
+const SPARK: Look = l([1.0, 0.9, 0.7], [1.0, 0.62, 0.28], [0.7, 0.2, 0.08]);
+/// Jet flames: colour rather than white.
+const JET: Look = l([1.0, 0.72, 0.36], [1.0, 0.4, 0.1], [0.7, 0.1, 0.05]);
+/// The spinning star.
+const STAR_Q: f32 = 27.0;
+
+const FRAMES: usize = 24;
+const SETS: [&str; 3] = ["flip", "roll", "tumble"];
+const FLIP: usize = 0;
+const ROLL: usize = 1;
+const TUMBLE: usize = 2;
+const SIZE: f32 = 72.0;
+/// Where the legs' flames start.
+const JETS: Vec2 = Vec2::new(9.0, -26.0);
+
+const SOUNDS: [&str; 7] = [
+    "ultimate/hadrv_gun.wav",
+    "ultimate/hadrv_flip.wav",
+    "ultimate/hadrv_roll.wav",
+    "ultimate/hadrv_land.wav",
+    "ultimate/hadrv_kick.wav",
+    "ultimate/hadrv_star.wav",
+    "ultimate/hadrv_spray.wav",
+];
+
+/// How a tumbling ship looks: frame set, turns made (signed), height 0..1.
+fn pose(j: &Hadrv, frac: f32, wind: Option<f32>) -> Option<(usize, f32, f32)> {
+    if let Some(t) = wind {
+        // Rocks harder and harder on the spot before the first leap.
+        return Some((ROLL, 0.07 * t * (t * 60.0).sin(), 0.1 * t));
+    }
+    if let Some(l) = &j.leap {
+        let len = if l.strike { STRIKE_S } else { REBOUND_S };
+        let k = ((l.age + frac) / len).clamp(0.0, 1.0);
+        let done = if l.strike { 0.5 * k + 0.5 } else { 0.5 * k };
+        let up = if l.strike { (FRAC_PI_2 * k).cos() } else { (FRAC_PI_2 * k).sin() };
+        let dir = if l.n % 2 == 0 { 1.0 } else { -1.0 };
+        return Some(((l.n as usize) % 3, dir * done * 2.0, up));
+    }
+    if let Some(m) = &j.act {
+        let k = ((m.age + frac) / m.kind.len()).clamp(0.0, 1.0);
+        // Chained moves turn twice as often.
+        let more = if j.chain > 1 { 2.0 } else { 1.0 };
+        // Smooth start and stop.
+        let s = k * k * (3.0 - 2.0 * k);
+        let s = 0.5 * (s + k);
+        let (set, turns) = match m.kind {
+            Kind::Front => (FLIP, more),
+            Kind::Back => (FLIP, -more),
+            Kind::Barrel => (ROLL, -m.side * more),
+            Kind::Corkscrew => (ROLL, -m.side * 2.0),
+            Kind::Cartwheel => (TUMBLE, -m.side * more),
+        };
+        return Some((set, turns * s, (PI * k).sin()));
+    }
+    (j.wobble > 0.0).then(|| {
+        let k = (j.wobble - frac).max(0.0) / WOBBLE_S;
+        (ROLL, 0.06 * k * (k * 16.0).sin(), 0.0)
+    })
+}
+
+#[derive(Default)]
+struct Fx {
+    pool: Pool,
+    heard: [(Option<Entity>, [u32; 7]); 4],
+}
+
+#[allow(clippy::type_complexity)]
+fn draw(
+    mut stage: Stage,
+    mut fx: Local<Fx>,
+    assets: Res<AssetServer>,
+    ships: Query<(Entity, &Ship, &Hadrv, &Position, &Rotation, &LinearVelocity)>,
+    shots: Query<(&DrvShot, &Position, &LinearVelocity)>,
+) {
+    let fx = &mut *fx;
+    let frac = stage.frac();
+    let mut id = 200;
+    for (s, p, v) in &shots {
+        let at = stage.place(p.0 + v.0 * frac);
+        let dir = v.0.normalize_or_zero();
+        if s.star {
+            stage.quad(&mut fx.pool, id, &HOT, Quad { seed: s.n as f32, ..Quad::round(at, 0.44, 78.0, STAR_Q, 1.1) });
+            if dir != Vec2::ZERO {
+                stage.quad(&mut fx.pool, id + 1, &SPARK, Quad::between(at, at - dir * 80.0, 0.43, 30.0, COMET, 0.7));
+            }
+        } else {
+            stage.quad(&mut fx.pool, id, &HOT, Quad::round(at, 0.5, 30.0, FLARE, 0.9));
+            stage.quad(&mut fx.pool, id + 1, &HOT, Quad::between(at + dir * 8.0, at - dir * 40.0, 0.49, 15.0, COMET, 1.0));
+        }
+        id += 2;
+    }
+    let wind = stage.state.phase == UltimatePhase::HadWind;
+    for (e, ship, j, pos, rot, vel) in &ships {
+        let slot = ship.player_slot.min(3);
+        let base = slot as u32 * 20;
+        let at = stage.place(pos.0 + vel.0 * frac);
+        if fx.heard[slot].0 != Some(e) {
+            fx.heard[slot] = (Some(e), j.heard);
+        }
+        for k in 0..SOUNDS.len() {
+            if j.heard[k] <= fx.heard[slot].1[k] {
+                continue;
+            }
+            fx.heard[slot].1[k] = j.heard[k];
+            stage.commands.spawn((AudioPlayer::<AudioSource>(assets.load(SOUNDS[k])), PlaybackSettings::DESPAWN));
+            let seed = j.heard[k] * 17 + k as u32;
+            match k {
+                FLIP_SND | ROLL_SND => stage.burst(at, 16, 260.0, &SPARK, seed),
+                LAND_SND => stage.burst(at, 12, 190.0, &SPARK, seed),
+                KICK_SND => {
+                    stage.burst(at, 34, 520.0, &HOT, seed);
+                    stage.warp.shock(at, 170.0, 0.35, 18.0);
+                    stage.light(at, HOT.mid, 420.0, 2.6, 0.2);
+                    stage.shake(0.25);
+                }
+                _ => {}
+            }
+        }
+        let on = in_combo(&stage.state, e);
+        let Some((set, turns, up)) = pose(j, frac, None).filter(|_| j.dodging()) else {
+            if on && wind {
+                // Revving: fire out of the back, sparks all round.
+                let back = turned(rot, -Vec2::Y);
+                let t = (stage.t() / HAD_WIND_S).min(1.0);
+                stage.quad(&mut fx.pool, base, &HOT, Quad::between(at + back * 24.0, at + back * (60.0 + 90.0 * t), 0.2, 42.0, COMET, 0.7 + t));
+                stage.shake(0.12 * t);
+            }
+            continue;
+        };
+        // Flames out of both legs, turning with the ship.
+        let size = 1.0 + 0.42 * up;
+        let c = (turns * TAU).cos();
+        let c = match set {
+            FLIP => Vec2::new(1.0, c),
+            ROLL => Vec2::new(c, 1.0),
+            _ => Vec2::splat(0.5 + 0.5 * c),
+        };
+        let speed = vel.0.length();
+        for (i, x) in [-JETS.x, JETS.x].into_iter().enumerate() {
+            let from = at + turned(rot, Vec2::new(x, JETS.y) * c * size);
+            let long = 26.0 + (speed * 0.07).min(60.0);
+            let out = turned(rot, Vec2::new(0.0, -c.y)) * long * 0.6 - vel.0.normalize_or_zero() * long * 0.6;
+            stage.quad(&mut fx.pool, base + 1 + i as u32, &JET, Quad::between(from, from + out, 0.24, 20.0, COMET, 0.7));
+        }
+        if on {
+            stage.warp.grade(Vec3::new(1.12, 1.0, 0.86), 0.18, 0.28);
+        }
+    }
+    stage.sweep(&mut fx.pool);
+}
+
+/// A fading copy of the ship behind it, or its shadow.
+#[derive(Component)]
+struct Ghost {
+    left: f32,
+}
+#[derive(Component)]
+struct Shade;
+
+#[allow(clippy::type_complexity)]
+fn clear(mut commands: Commands, q: Query<Entity, Or<(With<Ghost>, With<Shade>)>>) {
+    for e in &q {
+        commands.entity(e).try_despawn();
+    }
+}
+
+const GHOST_S: f32 = 0.26;
+
+#[derive(Default)]
+struct Wear {
+    art: Option<([Vec<Handle<Image>>; 3], Handle<Image>)>,
+    /// Seconds to the next ghost, by ship.
+    ghost: HashMap<Entity, f32>,
+    /// Ships drawn larger last frame.
+    big: HashMap<Entity, f32>,
+    shades: Vec<Entity>,
+}
+
+/// Put the tumbling frames on the ship, with ghosts and shadow.
+#[allow(clippy::type_complexity)]
+fn dress(
+    stage: Stage,
+    mut commands: Commands,
+    time: Res<Time>,
+    assets: Res<AssetServer>,
+    images: Res<Assets<Image>>,
+    mut wear: Local<Wear>,
+    mut ships: Query<(Entity, &Hadrv, &ShipFrames, &Rotation, &LinearVelocity, &mut Sprite, &mut Transform), (With<Ship>, Without<Ghost>, Without<Shade>, Without<crate::starfield::PrimaryCamera>)>,
+    mut ghosts: Query<(Entity, &mut Ghost, &mut Sprite), (Without<Ship>, Without<Shade>)>,
+    mut shades: Query<(&mut Sprite, &mut Transform, &mut Visibility), (With<Shade>, Without<Ship>, Without<Ghost>, Without<crate::starfield::PrimaryCamera>)>,
+) {
+    let dt = time.delta_secs();
+    for (e, mut g, mut s) in &mut ghosts {
+        g.left -= dt;
+        if g.left <= 0.0 {
+            commands.entity(e).try_despawn();
+        } else {
+            s.color.set_alpha(0.4 * (g.left / GHOST_S).powi(2));
+        }
+    }
+    let wear = &mut *wear;
+    if ships.is_empty() {
+        for e in wear.shades.drain(..) {
+            commands.entity(e).try_despawn();
+        }
+        wear.ghost.clear();
+        wear.big.clear();
+        return;
+    }
+    let (sets, shade) = wear.art.get_or_insert_with(|| {
+        let set = |dir: &str, n: usize| (0..n).map(|i| assets.load(format!("ships_hd/hadrv/{dir}/r{i:02}.png"))).collect::<Vec<_>>();
+        (SETS.map(|s| set(s, FRAMES)), assets.load("ultimate/hadrv_shadow.png"))
+    });
+    let frac = stage.frac();
+    let mut shadows: Vec<(Vec2, f32, f32)> = Vec::new();
+    for (e, j, frames, rot, vel, mut sprite, mut xf) in &mut ships {
+        let on = in_combo(&stage.state, e);
+        let wind = (on && stage.state.phase == UltimatePhase::HadWind).then(|| (stage.t() / HAD_WIND_S).min(1.0));
+        let posed = pose(j, frac, wind).and_then(|(set, turns, up)| {
+            let i = (turns * FRAMES as f32).round().rem_euclid(FRAMES as f32) as usize % FRAMES;
+            let image = &sets[set][i];
+            images.contains(image).then(|| (image.clone(), turns, up))
+        });
+        let Some((image, _, up)) = posed else {
+            if let Some(z) = wear.big.remove(&e) {
+                xf.translation.z = z;
+                if frames.scale == 1.0 {
+                    sprite.custom_size = None;
+                }
+            }
+            continue;
+        };
+        wear.big.entry(e).or_insert(xf.translation.z);
+        // Toward the camera: larger, and above everything it leaps over.
+        sprite.image = image;
+        sprite.custom_size = Some(Vec2::splat(SIZE * (1.0 + 0.42 * up)));
+        xf.rotation = Quat::from_rotation_z(rot.as_radians());
+        xf.translation.z = 0.3 + 0.1 * up;
+        if !j.dodging() {
+            continue;
+        }
+        let at = xf.translation.truncate();
+        shadows.push((at + Vec2::new(26.0, -34.0) * up, SIZE * (1.0 + 0.25 * up), 0.6 * up.sqrt()));
+        if let Some(l) = j.leap.filter(|l| l.strike) {
+            // Where it will come down.
+            let k = (l.age / STRIKE_S).min(1.0);
+            shadows.push((stage.place(l.to), SIZE * (2.1 - 0.9 * k), 0.75 * k.sqrt()));
+        }
+        let due = wear.ghost.entry(e).or_insert(0.0);
+        *due -= dt;
+        if *due <= 0.0 && vel.0.length() > 60.0 {
+            *due = 0.045;
+            let mut ghost = sprite.clone();
+            ghost.color = Color::srgba(1.0, 0.72, 0.42, 0.4);
+            commands.spawn((Ghost { left: GHOST_S }, ghost, Transform { translation: at.extend(0.22), ..*xf }));
+        }
+    }
+    while wear.shades.len() < shadows.len() {
+        wear.shades.push(commands.spawn((Shade, Sprite::from_image(shade.clone()), Transform::default(), Visibility::Hidden)).id());
+    }
+    for (i, e) in wear.shades.iter().enumerate() {
+        let Ok((mut s, mut xf, mut vis)) = shades.get_mut(*e) else { continue };
+        let Some((at, size, dark)) = shadows.get(i) else {
+            *vis = Visibility::Hidden;
+            continue;
+        };
+        *vis = Visibility::Visible;
+        s.custom_size = Some(Vec2::splat(*size));
+        s.color = Color::srgba(1.0, 1.0, 1.0, dark.clamp(0.0, 0.8));
+        xf.translation = at.extend(0.21);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn systems_have_no_conflicting_queries() {
+        fn check<M>(s: impl IntoSystem<(), (), M>) {
+            IntoSystem::into_system(s).initialize(&mut World::new());
+        }
+        check(acrobatics);
+        check(bounce);
+        check(hush);
+        check(cover);
+        check(draw);
+        check(dress);
+        check(clear);
+    }
+
+    #[test]
+    fn every_direction_has_its_move() {
+        let kind = |t, l| pick(t, l).map(|p| p.0);
+        assert_eq!(kind(0.0, 0.0), None);
+        assert_eq!(kind(1.0, 0.0), Some(Kind::Front));
+        assert_eq!(kind(-1.0, 0.0), Some(Kind::Back));
+        for side in [1.0, -1.0] {
+            assert_eq!(pick(0.0, side), Some((Kind::Barrel, side)));
+            assert_eq!(pick(1.0, side), Some((Kind::Corkscrew, side)));
+            assert_eq!(pick(-1.0, side), Some((Kind::Cartwheel, side)));
+        }
+    }
+
+    #[test]
+    fn rolls_away_from_the_path_of_a_shot() {
+        // The shot flies up and passes on the ship's left (-x): go right.
+        let line = Vec2::NEG_Y;
+        let side = away_from_shots(Vec2::ZERO, line, [(Vec2::new(-20.0, -200.0), Vec2::Y * 500.0)].into_iter()).unwrap();
+        assert!((line.perp() * side).x > 0.0);
+        // One that has gone by doesn't count.
+        assert_eq!(away_from_shots(Vec2::ZERO, line, [(Vec2::new(0.0, 200.0), Vec2::Y * 500.0)].into_iter()), None);
+    }
+
+    #[test]
+    fn a_front_flip_lands_behind_the_enemy() {
+        let foe = Body { e: Entity::PLACEHOLDER, at: Vec2::new(0.0, 300.0), vel: Vec2::ZERO, r: 30.0, slot: Some(1) };
+        let mut m = Move { kind: Kind::Front, side: 1.0, age: 0.0, line: Vec2::Y, far: 300.0, attack: false, hit: false, shots: 0 };
+        let mut at = Vec2::ZERO;
+        while m.age < m.kind.len() {
+            m.age += DT;
+            at += path(&m, m.age / m.kind.len(), at, Some(foe)) * DT;
+        }
+        assert!(at.y > 380.0, "{at}");
+    }
+}

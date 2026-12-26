@@ -34,6 +34,7 @@
 //            on 0..1.
 //   styles 20-26 Kitamura shots: saw blade, tornado, bubble, boomerang, leaf,
 //            bomb (params2.z = blink) and the slowed-space field.
+//   style 27 spinning throwing star (Hasegawa Dervish).
 //   style 19 light spilling out of the front of a door (Sigma).
 //   style 18 round boiling fireball (Thraddash); params2.w = burnt out 0..1.
 //   style 17 rim of a door in space (Sigma); params2.z = open 0..1.4,
@@ -692,6 +693,19 @@ fn weapon(style: f32, q: vec2<f32>) -> vec3<f32> {
         let lamp = exp(-dot(q - vec2<f32>(0.0, 0.03), q - vec2<f32>(0.0, 0.03)) * 60.0);
         return halo * (0.5 + blink) + mid * body * shade * (1.0 - 0.45 * groove) + core * band * 0.55
             + core * lamp * (0.25 + 1.6 * blink) + edge * exp(-pow(d / 0.05, 2.0)) * 0.5;
+    }
+    if (style > 26.5) {
+        // Throwing star: four hooked points, whirling, with a bright hub.
+        let p = spin(q, -t * 15.0 + seed);
+        let a = atan2(p.y, p.x) + r * 1.5;
+        let c = pow(abs(cos(a * 2.0)), 3.0);
+        let rim = 0.24 + 0.56 * c;
+        let d = r - rim;
+        let body = smoothstep(0.03, -0.05, d);
+        let line = exp(-pow(d / 0.05, 2.0)) * smoothstep(0.92, 0.7, r);
+        let hub = exp(-pow((r - 0.13) / 0.04, 2.0));
+        let blur = smoothstep(0.86, 0.6, r) * smoothstep(0.2, 0.6, r) * 0.14;
+        return halo * 1.6 + mid * body * (0.55 + 0.6 * (1.0 - r)) + core * (line * 0.8 + hub * 0.9) + edge * blur;
     }
     // Slowed space: a soft shell with rings sinking slowly inward.
     let n = fbm(q * 3.2 + vec2<f32>(t * 0.12, -t * 0.09));

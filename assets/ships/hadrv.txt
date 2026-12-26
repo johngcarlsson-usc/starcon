@@ -1,0 +1,23 @@
+The Hasegawa Dervish has never seen the point of flying
+in a straight line.
+
+Captain Mai was a stunt pilot until people began to shoot
+at her. She changed nothing but the audience.
+
+Primary: two light guns.
+
+Special: a dodge. Nothing can hit the ship while it is
+tumbling. Hold a direction to choose the move:
+ toward the enemy: a front flip over it, to its back
+ away: a backflip
+ left or right: a barrel roll
+ toward and to the side: a corkscrew round the enemy
+ away and to the side: a cartwheel that leaves a star
+ nothing: a roll out of the way of the nearest shot
+
+Tap Special again in the air for up to three moves in a
+row. Hold Fire during a move and it attacks as well: a
+flying kick, a spray of bolts, a thrown star.
+
+After the last move she wobbles for a moment. That is
+the time to hit her.

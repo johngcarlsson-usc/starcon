@@ -67,6 +67,7 @@ mod warp;
 pub(crate) use warp::Water;
 pub(crate) mod sigga;
 pub(crate) mod bustr;
+pub(crate) mod hadrv;
 mod yehat;
 mod zfp;
 mod ilwrath;
@@ -608,6 +609,9 @@ pub enum UltimateVariant {
     /// Kitamura: All Eight — the ship splits into its eight weapons (see
     /// `bustr`).
     Kitamura,
+    /// Hasegawa: Too Slow — it bounces off the enemy again and again (see
+    /// `hadrv`).
+    Hasegawa,
     /// Utwig: Ultron Discharge — a giant absorbing shield, then a
     /// beam scaled by what it soaked up (see `utwig`).
     Utwig,
@@ -781,6 +785,10 @@ pub enum UltimatePhase {
     BusSplit,
     /// Unpaused. All eight fly and fire in formation.
     BusFleet,
+    /// Paused. The Hasegawa revs up.
+    HadWind,
+    /// Unpaused. It bounces.
+    HadBounce,
     /// Unpaused. The giant shield soaks up all incoming fire.
     UtwShield,
     /// Unpaused. The discharge beam, scaled by what was absorbed.
@@ -1080,6 +1088,7 @@ impl Plugin for UltimatePlugin {
         utwig::build(app);
         sigga::build(app);
         bustr::build(app);
+        hadrv::build(app);
         syreen::build(app);
         vux::build(app);
         melnorme::build(app);
@@ -1458,6 +1467,7 @@ fn portrait_path(variant: UltimateVariant) -> &'static str {
         UltimateVariant::Androsynth => "ultimate/portrait_andgu.png",
         UltimateVariant::Sigma => "ultimate/portrait_sigga.png",
         UltimateVariant::Kitamura => "ultimate/portrait_bustr.png",
+        UltimateVariant::Hasegawa => "ultimate/portrait_hadrv.png",
         UltimateVariant::Utwig => "ultimate/portrait_utwju.png",
         UltimateVariant::Orz => "ultimate/portrait_orzne.png",
         UltimateVariant::Umgah => "ultimate/portrait_umgdr.png",
@@ -1511,6 +1521,7 @@ fn voice_path(variant: UltimateVariant) -> &'static str {
         UltimateVariant::Androsynth => "ultimate/andgu_voi.wav",
         UltimateVariant::Sigma => "ultimate/sigga_voi.wav",
         UltimateVariant::Kitamura => "ultimate/bustr_voi.wav",
+        UltimateVariant::Hasegawa => "ultimate/hadrv_voi.wav",
         UltimateVariant::Utwig => "ultimate/utwju_voi.wav",
         UltimateVariant::ZoqFotPik => "ultimate/zoqst_voi.wav",
         UltimateVariant::Orz => "ultimate/orzne_voi.wav",
@@ -1565,6 +1576,7 @@ fn variant_for_class(class: ShipClass) -> UltimateVariant {
         ShipClass::Andgu => UltimateVariant::Androsynth,
         ShipClass::Sigga => UltimateVariant::Sigma,
         ShipClass::Bustr => UltimateVariant::Kitamura,
+        ShipClass::Hadrv => UltimateVariant::Hasegawa,
         ShipClass::Utwju => UltimateVariant::Utwig,
         ShipClass::Zfpst => UltimateVariant::ZoqFotPik,
         ShipClass::Orzne => UltimateVariant::Orz,
@@ -1657,6 +1669,7 @@ pub fn phase_freezes(phase: UltimatePhase) -> bool {
             | ThrIgnite
             | SigOpen
             | BusSplit
+            | HadWind
             | TauHush
             | ChmmrCharging
             // Time stays frozen while the swarm's lasers fire.
@@ -1736,6 +1749,8 @@ fn phase_total_s(phase: UltimatePhase) -> f32 {
         SigSwarm => sigga::SIG_SWARM_S,
         BusSplit => bustr::BUS_SPLIT_S,
         BusFleet => bustr::BUS_FLEET_S,
+        HadWind => hadrv::HAD_WIND_S,
+        HadBounce => hadrv::HAD_BOUNCE_S,
         UtwShield => utwig::UTW_SHIELD_S,
         UtwBeam => utwig::UTW_BEAM_S,
         SyrWave => syreen::SYR_WAVE_S,
@@ -1850,6 +1865,7 @@ fn next_phase(phase: UltimatePhase, variant: UltimateVariant) -> Option<Ultimate
         (P::DramaticZoomOut, V::Supox) => P::SupBloom,
         (P::DramaticZoomOut, V::Sigma) => P::SigOpen,
         (P::DramaticZoomOut, V::Kitamura) => P::BusSplit,
+        (P::DramaticZoomOut, V::Hasegawa) => P::HadWind,
         (P::DramaticZoomOut, V::Utwig) => P::UtwShield,
         (P::DramaticZoomOut, V::Syreen) => P::SyrWave,
         (P::DramaticZoomOut, V::Vux) => P::VuxChase,
@@ -1885,6 +1901,7 @@ fn next_phase(phase: UltimatePhase, variant: UltimateVariant) -> Option<Ultimate
         (P::SupVolley, _) => P::SupCollapse,
         (P::SigOpen, _) => P::SigSwarm,
         (P::BusSplit, _) => P::BusFleet,
+        (P::HadWind, _) => P::HadBounce,
         (P::UtwShield, _) => P::UtwBeam,
         (P::SyrWave, _) => P::SyrVortex,
         (P::SyrVortex, _) => P::SyrHurl,
@@ -1924,6 +1941,7 @@ fn needs_lock(variant: UltimateVariant) -> bool {
             | UltimateVariant::Supox
             | UltimateVariant::Sigma
             | UltimateVariant::Kitamura
+            | UltimateVariant::Hasegawa
             | UltimateVariant::Vux
             | UltimateVariant::Melnorme
             | UltimateVariant::Mycon
@@ -5402,6 +5420,7 @@ pub(crate) fn register_rollback(app: &mut App) {
     vux::register_rollback(app);
     sigga::register_rollback(app);
     bustr::register_rollback(app);
+    hadrv::register_rollback(app);
     app
         .rollback_resource::<UltimateState>()
         .rollback_resource::<ChmmrSwarm>()

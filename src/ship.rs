@@ -399,6 +399,7 @@ const SHIP_INIS: &[(&str, &str, &str)] = &[
     ("meltr", include_str!("../assets/ships/meltr.ini"), include_str!("../assets/ships/meltr.txt")),
     ("alabc", include_str!("../assets/ships/alabc.ini"), include_str!("../assets/ships/alabc.txt")),
     ("bustr", include_str!("../assets/ships/bustr.ini"), include_str!("../assets/ships/bustr.txt")),
+    ("hadrv", include_str!("../assets/ships/hadrv.ini"), include_str!("../assets/ships/hadrv.txt")),
     ("sigga", include_str!("../assets/ships/sigga.ini"), include_str!("../assets/ships/sigga.txt")),
     ("taugl", include_str!("../assets/ships/taugl.ini"), include_str!("../assets/ships/taugl.txt")),
     ("tauar", include_str!("../assets/ships/tauar.ini"), include_str!("../assets/ships/tauar.txt")),
@@ -694,7 +695,7 @@ impl Default for MatchConfig {
 /// Stable order — picker keys (Digit1..0 for P1, F1..F10 for P2) map to
 /// `ALL_CLASSES[i]` by index. Don't reorder existing entries without
 /// updating the README key table.
-pub const ALL_CLASSES: [ShipClass; 155] = [
+pub const ALL_CLASSES: [ShipClass; 156] = [
     // bank 1 (unmodified picker keys)
     ShipClass::Earcr,
     ShipClass::Spael,
@@ -854,6 +855,7 @@ pub const ALL_CLASSES: [ShipClass; 155] = [
     // New ships go last: the index is what the trained pilots know.
     ShipClass::Sigga,
     ShipClass::Bustr,
+    ShipClass::Hadrv,
 ];
 
 /// How rotation responds to forces.
@@ -1101,6 +1103,9 @@ pub enum ShipClass {
     /// Kitamura Variable (original to this game). Primary: one of nine
     /// weapons. Special: a barrel roll to the next (`ultimate::bustr`).
     Bustr,
+    /// Hasegawa Dervish (original to this game). Primary: light bolts.
+    /// Special: a dodge, by the direction held (`ultimate::hadrv`).
+    Hadrv,
     /// Kolory Flamer (GeomanNL). Primary: twin flame beams (fore + aft).
     /// Special: a tractor field that drags/disrupts nearby ships.
     Kolfl,
@@ -1364,6 +1369,7 @@ impl ShipClass {
             ShipClass::Arkpi => "arkpi",
             ShipClass::Sigga => "sigga",
             ShipClass::Bustr => "bustr",
+            ShipClass::Hadrv => "hadrv",
             ShipClass::Kolfl => "kolfl",
             ShipClass::Dakvi => "dakvi",
             ShipClass::Plopl => "plopl",
@@ -4880,6 +4886,9 @@ fn spawn_ship(
     if matches!(class, ShipClass::Bustr) {
         entity.insert(crate::ultimate::bustr::Bustr::default());
     }
+    if matches!(class, ShipClass::Hadrv) {
+        entity.insert(crate::ultimate::hadrv::Hadrv::default());
+    }
     if matches!(class, ShipClass::Tauar) {
         entity.insert(TauarState::default());
     }
@@ -6386,7 +6395,7 @@ fn abilities_for(class: ShipClass) -> Option<crate::ability::ShipAbilities> {
         // Ported in `crate::twl::b9` (its systems read input directly).
         ShipClass::Dajem | ShipClass::Arkpi | ShipClass::Kolfl => crate::twl::abilities_for(class),
         // Its guns and doors read input directly (`ultimate::sigga`).
-        ShipClass::Sigga | ShipClass::Bustr => Some(crate::twl::managed()),
+        ShipClass::Sigga | ShipClass::Bustr | ShipClass::Hadrv => Some(crate::twl::managed()),
         // Star Control 3 ships: all managed by `crate::sc3`.
         ShipClass::Dakvi | ShipClass::Plopl | ShipClass::Ktacr | ShipClass::Vyrin | ShipClass::Exqen | ShipClass::Dooco | ShipClass::Clapi | ShipClass::Xchex | ShipClass::Harra | ShipClass::LkSa | ShipClass::Owavo => Some(ShipAbilities {
             primary: AbilitySpec { kind: AbilityKind::ManagedExternally { ident: "sc3-primary" }, cooldown_s: 0.0 },
@@ -7347,6 +7356,7 @@ pub(crate) fn physics_spec(class: ShipClass) -> PhysicsSpec {
         ShipClass::Kolfl => 30.0,
         ShipClass::Sigga => 27.0,
         ShipClass::Bustr => 25.0,
+        ShipClass::Hadrv => 24.0,
         ShipClass::Lyrwa => 32.0,
         ShipClass::Hubde => 24.0,
         ShipClass::Uxjba => 30.0,

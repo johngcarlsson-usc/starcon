@@ -311,6 +311,7 @@ pub(crate) fn tick_ai_pilots(
             Option<&OrzTurret>,
             Option<&crate::ship::ShipModes>,
             Option<&crate::ultimate::bustr::Bustr>,
+            Option<&crate::ultimate::hadrv::Hadrv>,
         ),
         With<AiControlled>,
     >,
@@ -324,7 +325,7 @@ pub(crate) fn tick_ai_pilots(
     use std::f32::consts::FRAC_PI_2;
     let dt = time.delta_secs();
     let inertial_active = matches!(angular_override.0, Some(AngularControl::Inertial));
-    for (entity, ship, class, pos, rot, ang_vel, batt, crew, mut brain, turret, modes, weapons) in
+    for (entity, ship, class, pos, rot, ang_vel, batt, crew, mut brain, turret, modes, weapons, tumbler) in
         &mut pilots
     {
         let slot = ship.player_slot.min(3);
@@ -693,6 +694,11 @@ pub(crate) fn tick_ai_pilots(
         }
         if want_special {
             bits |= input::INPUT_SPECIAL;
+        }
+        if let Some(keys) = tumbler.and_then(|j| j.ai_moves(distance, batt.current, incoming)) {
+            // The keys held with Special pick the move.
+            const STEER: u8 = input::INPUT_LEFT | input::INPUT_RIGHT | input::INPUT_THRUST;
+            bits = bits & !STEER | keys | input::INPUT_SPECIAL;
         }
         write_input(&mut slot_inputs, slot, &mut brain, bits);
     }

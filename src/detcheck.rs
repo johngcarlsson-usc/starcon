@@ -138,6 +138,8 @@ impl DetCheck {
 ///   pulse      pulse fire (10 ticks on / 10 off) instead of holding it
 ///   holdsp     hold special through the special phase instead of pulsing
 ///   nosp       never press special
+///   acts       key presses for the Hasegawa Dervish: every dodge, then every
+///              dodge with Fire, then chains
 ///   mode=N     the Kitamura Variable starts with weapon N (0-8)
 ///   show       film script: the Kitamura Variable flies around the target,
 ///              uses every weapon in turn, then its combo; nobody dies.
@@ -178,6 +180,8 @@ pub struct ShipTestOpts {
     pub mash_delay: u64,
     /// `show`: the Kitamura Variable shows off every weapon and its combo.
     pub show: bool,
+    /// `acts`: slot 0 plays the Hasegawa Dervish by its keys alone.
+    pub acts: bool,
     /// `mode=N`: the Kitamura Variable starts with weapon N.
     pub mode: usize,
 }
@@ -225,6 +229,7 @@ impl ShipTestOpts {
                 "tlive" => o.target_live = true,
                 "mash" => o.mash = true,
                 "show" => o.show = true,
+                "acts" => o.acts = true,
                 "mode" => o.mode = v.parse().unwrap_or(0),
                 "mashd" => o.mash_delay = v.parse().unwrap_or(0),
                 _ => {}
@@ -288,7 +293,7 @@ impl Plugin for DetCheckPlugin {
             .add_systems(Last, log_sounds.run_if(in_state(AppState::InMatch)))
             .add_systems(FixedLast, tick_end.run_if(in_state(AppState::InMatch)))
             .add_systems(FixedUpdate, shiptest_place.before(crate::input::SlotInputProducerSet).run_if(in_state(AppState::InMatch)))
-            .add_systems(FixedLast, shiptest_report.before(tick_end).run_if(in_state(AppState::InMatch)))
+            .add_systems(FixedLast, (shiptest_report, untouched).before(tick_end).run_if(in_state(AppState::InMatch)))
             .add_systems(
                 RunFixedMainLoop,
                 synctest_rollback
@@ -416,8 +421,37 @@ fn shiptest_phase(t: u64) -> &'static str {
     SHIPTEST_PHASES.iter().rev().find(|(start, _)| t >= *start).map_or("idle", |p| p.1)
 }
 
+/// One dodge every 1.75 s: the keys held with Special, and whether Fire is.
+/// A pilot could press all of this.
+fn acts_script(t: u64) -> u8 {
+    const T: u8 = INPUT_THRUST;
+    const B: u8 = crate::input::INPUT_BACKWARD;
+    const L: u8 = INPUT_LEFT;
+    const R: u8 = INPUT_RIGHT;
+    const F: u8 = INPUT_FIRE;
+    const ACTS: [&[u8]; 14] = [
+        &[L], &[T], &[B], &[T | R], &[B | L], &[0],
+        &[T | F], &[R | F], &[B | F], &[T | L | F], &[B | R | F],
+        &[L, T], &[T, B, T | L], &[R | F, T | F],
+    ];
+    let Some(t) = t.checked_sub(60) else { return 0 };
+    let (n, k) = ((t / 112) as usize, t % 112);
+    let act = ACTS[n % ACTS.len()];
+    for (i, keys) in act.iter().enumerate() {
+        let from = i as u64 * 26;
+        if (from..from + 9).contains(&k) {
+            return keys & !F | if k - from >= 3 { INPUT_SPECIAL } else { 0 } | keys & F;
+        }
+    }
+    // A short burst from the guns between dodges.
+    if act.len() == 1 && (66..92).contains(&k) { F } else { 0 }
+}
+
 fn shiptest_script(o: &ShipTestOpts, t: u64, slot: usize) -> PlayerInput {
     let mut buttons = 0u8;
+    if o.acts && slot == 0 && o.ult_tick.is_none_or(|u| t < u) {
+        return PlayerInput { buttons: acts_script(t), ..default() };
+    }
     if slot == 0 {
         let phase = shiptest_phase(t);
         let fire_on = (!o.pulse || (t / 10) % 2 == 0) && o.skip & phase_bit(phase) == 0;
@@ -808,6 +842,19 @@ fn shiptest_place(
             let x = (i as f32 - (n as f32 - 1.0) / 2.0) * 90.0 + 40.0;
             p.0 = Vec2::new(x, d * 0.5);
             v.0 = Vec2::ZERO;
+        }
+    }
+}
+
+/// The Hasegawa Dervish must not lose crew while it tumbles.
+fn untouched(det: Res<DetCheck>, tick: Res<SimTick>, ships: Query<(&Ship, &Crew, &crate::ultimate::hadrv::Hadrv)>, mut last: Local<[i32; 4]>) {
+    if !det.active() || det.resimulating {
+        return;
+    }
+    for (s, c, j) in &ships {
+        let was = std::mem::replace(&mut last[s.player_slot.min(3)], c.current);
+        if j.airborne() {
+            info!("untouched: tick={} {}", tick.0, if c.current < was { "HIT IN THE AIR" } else { "ok" });
         }
     }
 }
