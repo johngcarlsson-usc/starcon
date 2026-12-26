@@ -8,8 +8,10 @@
 //! long as what it sticks to. While both are open, ships, shots and asteroids
 //! that enter one leave by the other with their speed, turned as the doors
 //! are turned. Anyone may use them, except the thing a door is stuck to. A
-//! shot leaving a door that sits on its shooter's enemy flies into that
-//! enemy, so a door on the hull lets the short guns reach across the arena.
+//! door on an enemy's hull is a way to come out next to them; shots leave it
+//! away from the hull and never hit the ship it sits on. The enemy can shoot
+//! it off: an enemy shot that reaches either door (or leaves a nose with the
+//! door on it) breaks it.
 //!
 //! Hyper combo (4.9 s): time stops for 0.7 s while doors open on the planet
 //! and the asteroids nearest the enemy (and in empty space if there are
@@ -108,8 +110,9 @@ pub struct Sigga {
     pub doors: [Option<Door>; 2],
     /// Who has just been through, and for how long they must wait.
     pub waiting: Vec<(Entity, f32)>,
-    /// Counters for the sounds: shots, seeds, doors opened, trips.
-    pub heard: [u32; 4],
+    /// Counters for the sounds: shots, seeds, doors opened, trips, doors
+    /// shot off.
+    pub heard: [u32; 5],
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -306,6 +309,7 @@ fn passage(vel: Vec2, from: &Door, to: &Door) -> (f32, Vec2) {
 
 #[allow(clippy::type_complexity)]
 fn travel(
+    mut commands: Commands,
     mut owners: Query<(Entity, &Ship, &mut Sigga)>,
     mut movers: Query<
         (Entity, &mut Position, &mut Rotation, &mut LinearVelocity, Option<&Ship>, Option<&mut Projectile>),
@@ -315,13 +319,18 @@ fn travel(
 ) {
     let mut order: Vec<(usize, Entity)> = owners.iter().map(|o| (o.1.player_slot, o.0)).collect();
     order.sort();
-    for (_, owner) in order {
+    for (mine, owner) in order {
         let Ok((_, _, mut j)) = owners.get_mut(owner) else { continue };
         let [Some(a), Some(b)] = j.doors else { continue };
         if a.age < DOOR_OPEN_S || b.age < DOOR_OPEN_S {
             continue;
         }
         let j = &mut *j;
+        let foes = |e: Entity| slots.get(e).is_ok_and(|s| hostile(s.player_slot, mine));
+        // Doors on an enemy's hull. They break after the loop, so the order
+        // of the shots doesn't matter.
+        let on_foe = [a, b].map(|d| d.on_ship && d.host.is_some_and(|h| foes(h.e)));
+        let mut broken = false;
         for (e, mut pos, mut rot, mut vel, ship, shot) in &mut movers {
             let hosts = [a, b].iter().any(|d| d.host.is_some_and(|h| h.e == e));
             if hosts || j.waiting.iter().any(|w| w.0 == e) {
@@ -332,13 +341,19 @@ fn travel(
                 // Still coming, or already right inside.
                 way.length() < ENTER_R && (way.dot(vel.0) > 0.0 || way.length() < 14.0)
             };
-            let (from, dest) = if near(&a) {
-                (a, b)
+            let into = if near(&a) {
+                0
             } else if near(&b) {
-                (b, a)
+                1
             } else {
                 continue;
             };
+            if on_foe.contains(&true) && shot.as_ref().is_some_and(|s| foes(s.owner)) {
+                broken = true;
+                commands.entity(e).sim_despawn();
+                continue;
+            }
+            let (from, dest) = if into == 0 { (a, b) } else { (b, a) };
             let (turn, out) = passage(vel.0, &from, &dest);
             let turn_by = Vec2::from_angle(turn);
             vel.0 = turn_by.rotate(vel.0);
@@ -346,16 +361,16 @@ fn travel(
             let mut exit = dest.at + out * 8.0;
             if let Some(mut shot) = shot {
                 shot.lifetime = shot.lifetime.max(BOLT_LIFE);
-                // Out of a door on the shooter's enemy: straight into it.
-                let foe = dest.on_ship
-                    && match (dest.host.and_then(|h| slots.get(h.e).ok()), slots.get(shot.owner)) {
-                        (Some(host), Ok(shooter)) => hostile(host.player_slot, shooter.player_slot),
-                        _ => false,
-                    };
-                if foe {
-                    vel.0 = -out * vel.0.length().max(300.0);
-                    *rot = Rotation::radians((-out).to_angle() - FRAC_PI_2);
-                    exit = dest.at + out * 4.0;
+                // Off a hull or a rock, never back into it. Long ships reach
+                // well past their radius, so a shot starts clear of the
+                // hull and goes straight out.
+                if dest.host.is_some() {
+                    let speed = vel.0.length();
+                    if dest.on_ship || vel.0.dot(out) < 0.5 * speed {
+                        vel.0 = out * speed;
+                        *rot = Rotation::radians(out.to_angle() - FRAC_PI_2);
+                    }
+                    exit += out * if dest.on_ship { 48.0 } else { 10.0 };
                 }
                 j.waiting.push((e, SHOT_WAIT));
             } else {
@@ -370,6 +385,12 @@ fn travel(
             }
             pos.0 = wrap_pos(exit);
             j.heard[3] += 1;
+        }
+        if broken {
+            for k in (0..2).filter(|&k| on_foe[k]) {
+                j.doors[k] = None;
+            }
+            j.heard[4] += 1;
         }
     }
 }
@@ -516,7 +537,7 @@ const LOOKS: [&Look; 2] = [&ORANGE, &BLUE];
 struct Fx {
     pool: Pool,
     /// Per slot: whose counters these are, and the highest heard.
-    heard: [(Option<Entity>, [u32; 4]); 4],
+    heard: [(Option<Entity>, [u32; 5]); 4],
     /// Per slot and door: how it was last seen, for its closing.
     was: [[Option<Vec2>; 2]; 4],
     emit: f32,
@@ -568,8 +589,8 @@ fn draw(mut stage: Stage, mut fx: Local<Fx>, assets: Res<AssetServer>, ships: Qu
         if fx.heard[slot].0 != Some(e) {
             fx.heard[slot] = (Some(e), j.heard);
         }
-        const SOUNDS: [&str; 4] = ["ultimate/sigga_bolt.wav", "ultimate/sigga_throw.wav", "ultimate/sigga_door.wav", "ultimate/sigga_through.wav"];
-        for k in 0..4 {
+        const SOUNDS: [&str; 5] = ["ultimate/sigga_bolt.wav", "ultimate/sigga_throw.wav", "ultimate/sigga_door.wav", "ultimate/sigga_through.wav", "ultimate/sigga_break.wav"];
+        for k in 0..5 {
             if j.heard[k] > fx.heard[slot].1[k] {
                 fx.heard[slot].1[k] = j.heard[k];
                 stage.commands.spawn((AudioPlayer::<AudioSource>(assets.load(SOUNDS[k])), PlaybackSettings::DESPAWN));

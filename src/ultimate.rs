@@ -1457,7 +1457,7 @@ fn portrait_path(variant: UltimateVariant) -> &'static str {
         UltimateVariant::ZoqFotPik => "ultimate/portrait_zoqst.png",
         UltimateVariant::Androsynth => "ultimate/portrait_andgu.png",
         UltimateVariant::Sigma => "ultimate/portrait_sigga.png",
-        UltimateVariant::Kitamura => "ships_hd/bustr/r08.png",
+        UltimateVariant::Kitamura => "ultimate/portrait_bustr.png",
         UltimateVariant::Utwig => "ultimate/portrait_utwju.png",
         UltimateVariant::Orz => "ultimate/portrait_orzne.png",
         UltimateVariant::Umgah => "ultimate/portrait_umgdr.png",

@@ -706,7 +706,7 @@ fn showcase_doors(
             ..default()
         }
     };
-    let foe = aim(at[0] - at[1], if *all % 160 < 24 && matches!(*step, 3 | 9 | 10) { INPUT_FIRE } else { 0 });
+    let foe = aim(at[0] - at[1], if *all % 160 < 24 && matches!(*step, 3 | 9 | 10) || (*step == 7 && t > 60) { INPUT_FIRE } else { 0 });
     for (i, cur) in [aim(face - at[0], buttons), foe].into_iter().enumerate() {
         inputs.held[i] = cur;
         inputs.just_pressed[i] = PlayerInput { buttons: cur.buttons & !prev[i].buttons, ..default() };

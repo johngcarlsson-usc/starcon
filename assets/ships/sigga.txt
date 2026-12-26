@@ -13,6 +13,8 @@ out of the other with all its speed. A door sticks to an
 asteroid, a planet or a ship, or opens in empty space
 where the shot runs out.
 
-Stick one door on your enemy, keep the other in front of
-your guns, and they reach as far as you like. Be careful:
-the doors are open to everybody.
+Stick one door on your enemy, fly into the other, and you
+come out right beside them. Shots go through as well, but
+they fly away from the ship the door sits on. Be careful:
+the doors are open to everybody, and an enemy shot into
+either one knocks it off their hull.
