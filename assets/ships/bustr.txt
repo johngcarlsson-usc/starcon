@@ -8,9 +8,13 @@ buster.
 
 Special: a barrel roll that loads the next weapon and
 changes the paint. Always the same order: saw blades,
-tornadoes, bubbles, boomerangs, crash bombs, slowed time
-(your own gun keeps its speed), a fireball you charge, a
-shield of leaves, and back to the buster.
+tornadoes, bubbles, boomerangs, crash bombs, slowed time,
+a fireball you charge, a shield of leaves, and back to
+the buster.
+
+Slowed time takes a full battery to start and lasts six
+seconds. It stays on while you roll on to the other
+weapons, so set it up first and then attack.
 
 With the saw blades, hold Fire and tap a direction to
 throw them that way.

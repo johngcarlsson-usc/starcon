@@ -13,9 +13,11 @@
 //! | 3 bubble | slow bubble, drawn to planets | 3 | 3 |
 //! | 4 quick | three boomerangs that come back | 1 each | 3 |
 //! | 5 crash | bomb that sticks, then bursts; hurts its owner too | 5 | 7 |
-//! | 6 flash | held: pellets, and enemies and their shots near it move at half speed | 1 | 5 a second net |
+//! | 6 flash | needs a full battery: for 6 s enemies and their shots near the ship move at half speed, whatever weapon it goes on to; pellets meanwhile | 1 | 10, then 1 |
 //! | 7 heat | held: charges; let go: fireball | 1, 3, 6 | 1, 3, 6 |
 //! | 8 wood | four leaves that each stop a shot; Fire or thrust throws them | 1 each | 6 |
+//!
+//! The slowed field goes with the ship and outlasts a switch of weapons.
 //!
 //! Metal: while Fire is held the direction keys aim instead of steering
 //! (left, right, back, thrust = ahead, and the diagonals). A tap is enough:
@@ -63,18 +65,19 @@ const WOOD: usize = 8;
 const MUZZLE: Vec2 = Vec2::new(16.0, 30.0);
 const HULL_R: f32 = 25.0;
 const ROLL_S: f32 = 0.4;
-/// Battery and rest (s) per weapon. Flash and heat pay their own way.
+/// Battery and rest (s) per weapon. Heat pays its own way.
 const COST: [i32; MODES] = [1, 1, 5, 3, 3, 7, 1, 1, 6];
-const REST: [f32; MODES] = [0.2, 0.2, 0.8, 0.5, 0.6, 0.6, 0.0, 0.25, 0.4];
+const REST: [f32; MODES] = [0.2, 0.2, 0.8, 0.5, 0.6, 0.6, 0.25, 0.25, 0.4];
 const QUICK_OUT: f32 = 0.6;
 const BOMB_SPEED: f32 = 560.0;
 const BOMB_FLY: f32 = 1.1;
 const BOMB_FUSE: f32 = 0.9;
 const BOMB_R: f32 = 105.0;
 const FLASH_R: f32 = 430.0;
-/// Includes what the battery recharges meanwhile.
-const FLASH_DRAIN: f32 = 8.3;
-const FLASH_REST: f32 = 0.25;
+/// The field takes a full battery to start and half of it to run, which
+/// leaves something to attack with.
+const FLASH_COST: i32 = 10;
+const FLASH_S: f32 = 6.0;
 const CHARGE_AT: [f32; 2] = [0.35, 0.95];
 const CHARGE_MAX: f32 = 2.4;
 const LEAF_R: f32 = 50.0;
@@ -119,8 +122,8 @@ pub struct Bustr {
     pub roll: f32,
     pub cd: f32,
     pub charge: f32,
-    pub drain: f32,
-    pub flash: bool,
+    /// Flash: seconds of slowed time left.
+    pub field: f32,
     /// Metal: where blades go, in the ship's frame (nose = up).
     pub aim: Vec2,
     pub aiming: bool,
@@ -153,8 +156,7 @@ impl Default for Bustr {
             roll: 0.0,
             cd: 0.0,
             charge: 0.0,
-            drain: 0.0,
-            flash: false,
+            field: 0.0,
             aim: Vec2::Y,
             aiming: false,
             fire: false,
@@ -186,7 +188,7 @@ impl Bustr {
         let n = self.shots.wrapping_sub(self.loaded);
         match self.mode {
             METAL | WOOD => true,
-            FLASH => n >= 8 || distance > 480.0,
+            FLASH => self.field > 0.0 || distance < 500.0 && batt < 20,
             BUBBLE => n >= 2 || distance > 500.0,
             AIR | CRASH | HEAT => n >= 3 && distance > 200.0,
             QUICK => n >= 5 || distance > 600.0,
@@ -196,7 +198,6 @@ impl Bustr {
     fn put_away(&mut self) {
         self.charge = 0.0;
         self.leaves = 0;
-        self.flash = false;
         self.aiming = false;
     }
 }
@@ -367,6 +368,7 @@ fn arsenal(
         (j.fire, j.special) = (fire, special);
         j.cd -= DT;
         j.roll = (j.roll - DT).max(0.0);
+        j.field = (j.field - DT).max(0.0);
         for o in &mut j.offline {
             *o = (*o - DT).max(0.0);
         }
@@ -391,7 +393,6 @@ fn arsenal(
             (j.was, j.mode, j.roll) = (METAL, BUSTER, ROLL_S);
             j.heard[ROLL_SND] += 1;
         }
-        j.flash = false;
         if locked {
             j.charge = 0.0;
             continue;
@@ -411,23 +412,17 @@ fn arsenal(
         let at = pos.0 + turned(rot, MUZZLE);
         let m = j.mode;
         if m == FLASH {
-            if fire && batt.current > 0 {
-                j.flash = true;
-                if tap {
-                    j.heard[m] += 1;
-                }
-                j.drain += FLASH_DRAIN * DT;
-                if j.drain >= 1.0 {
-                    j.drain -= 1.0;
-                    batt.current -= 1;
-                }
-                // The gun keeps its own time.
-                if j.cd <= 0.0 {
-                    j.cd = FLASH_REST;
-                    j.shots += 1;
-                    j.heard[BUSTER] += 1;
-                    shoot(&mut commands, me, slot, at, fwd, vel.0, m, (1000.0, 0.62, 1, 6.0), j.shots);
-                }
+            if fire && j.field <= 0.0 && batt.current >= batt.max {
+                batt.current -= FLASH_COST;
+                j.field = FLASH_S;
+                j.cd = 0.3;
+                j.heard[m] += 1;
+            } else if fire && j.field > 0.0 && j.cd <= 0.0 && batt.current >= COST[m] {
+                batt.current -= COST[m];
+                j.cd = REST[m];
+                j.shots += 1;
+                j.heard[BUSTER] += 1;
+                shoot(&mut commands, me, slot, at, fwd, vel.0, m, (1000.0, 0.62, 1, 6.0), j.shots);
             }
             continue;
         }
@@ -667,7 +662,7 @@ fn slow(
 ) {
     let mut fields: Vec<(usize, Vec2, f32, bool)> = Vec::new();
     for (e, s, j) in &ships {
-        if j.flash {
+        if j.field > 0.0 {
             if let Ok(b) = bodies.get(e) {
                 fields.push((s.player_slot, b.1 .0, FLASH_R, true));
             }
@@ -973,9 +968,13 @@ fn draw(
             stage.quad(&mut fx.pool, base + 6, &LOOKS[HEAT], Quad::round(p, 0.53, 26.0 + 66.0 * k, FIREBALL, 0.6 + 0.7 * k + full));
             stage.quad(&mut fx.pool, base + 7, &LOOKS[HEAT], Quad::round(p, 0.52, 60.0 + 90.0 * k, FLARE, 0.25 + 0.5 * k + full));
         }
-        if j.flash {
-            stage.quad(&mut fx.pool, base + 8, &LOOKS[FLASH], Quad::round(at, 0.2, FLASH_R * 2.1, FIELD, 0.17));
-            stage.warp.lens(Kind::Haze, at, FLASH_R, 2.0, 0.0);
+        if j.field > 0.0 {
+            // Spreads out, and closes in on the ship as it runs out.
+            let open = 1.0 - (1.0 - ((FLASH_S - j.field) / 0.35).min(1.0)).powi(3);
+            let left = (j.field / 0.8).min(1.0);
+            let r = FLASH_R * open * (0.35 + 0.65 * left);
+            stage.quad(&mut fx.pool, base + 8, &LOOKS[FLASH], Quad::round(at, 0.2, r * 2.1, FIELD, 0.17 * left.sqrt()));
+            stage.warp.lens(Kind::Haze, at, r, 2.0 * left, 0.0);
         }
         if j.aiming {
             // A short glint where the next blade goes.
