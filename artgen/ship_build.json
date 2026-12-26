@@ -195,5 +195,9 @@
  "bustr": {
   "route": "scripts/bustr_model.py + scripts/two_tone_all.sh",
   "new_design": true
+ },
+ "hadrv": {
+  "route": "scripts/hadrv_scout.py + render_turntable.py + scripts/acro_render.py",
+  "new_design": true
  }
 }

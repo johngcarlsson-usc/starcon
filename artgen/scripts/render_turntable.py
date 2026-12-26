@@ -76,6 +76,9 @@ def import_model(path: str):
     meshes = [o for o in bpy.context.scene.objects if o.type == "MESH"]
     if not meshes:
         raise SystemExit("no mesh in model")
+    for o in meshes:  # see-through canopies (materials named bubble*) must not shade what is inside
+        if any(m and m.name.startswith("bubble") for m in o.data.materials):
+            o.visible_shadow = False
     # Parent everything under one empty that we scale/rotate.
     root = bpy.data.objects.new("ship_root", None)
     bpy.context.scene.collection.objects.link(root)

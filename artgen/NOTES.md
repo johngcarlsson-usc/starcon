@@ -311,3 +311,9 @@ sefn2@ship_y; they need an owner-approved `iou_exempt` like strsc.
 - `scripts/bustr_model.py -- bustr` builds the GLB; `scripts/two_tone_all.sh bustr <outdir>` renders hull, mask/, roll/ and roll_mask/ with render_turntable.py's camera.
 - Masks come from material names: main* = red, second* = green, the rest black. Keep every paint shade under one of those prefixes.
 - Paint roughness 0.42: at 0.28 the highlights were too hot to recolour well.
+
+## Asymmetric scout with a glass bubble and acrobatics (hadrv)
+
+- `scripts/hadrv_scout.py -- hadrv` builds the model from measured reference views (photos not in the repo); `scripts/acro_render.py -- hadrv <outdir>` adds `flip/`, `roll/` and `tumble/` (24 frames each).
+- See-through bubble with an opaque sprite: a 13% alpha glass sphere outside, and inside it a second sphere with flipped normals and backface culling, so only its far wall shows. Materials named `bubble*` cast no shadow (render_turntable.py), otherwise the pilot sits in the dark. Highlights are small meshes on the glass.
+- Neon paint: about half of the colour is emission, so shade never turns it brick red. The input colour is a little deeper than the target because the key light lifts it.
