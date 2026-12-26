@@ -14,7 +14,7 @@ Contributors (human or AI): start with **[CLAUDE.md](CLAUDE.md)**. More notes ar
 
 ### Ships
 
-- **153 ships**, ported weapon by weapon from the TW-Light 0.5 C++ source and its `.ini` stat
+- **154 ships**: the Sigma Gateway, a portal-gun ship made for this game, and 153 ported weapon by weapon from the TW-Light 0.5 C++ source and its `.ini` stat
   sheets (vendored in `reference/tw-light/`):
   - the 25 Star Control 1 and 2 races;
   - the Star Control 3 ships (Daktaklakpak, Ploxis, K'tang, Vyro-Ingo, Exquivan, Doog,
@@ -22,9 +22,9 @@ Contributors (human or AI): start with **[CLAUDE.md](CLAUDE.md)**. More notes ar
   - over a hundred TimeWarp and TW-Light fan ships (Tau, GeomanNL, orz & Launchpad and many
     other authors), among them the Rogue Squadron microfighter swarm.
 - The ship selector groups ships by origin (Star Control, Star Control II, Star Control 3,
-  TimeWarp, TW-Light) and splits the big fan lists by author. Each card shows art, cost, stat
+  TimeWarp, TW-Light, Starcon Originals) and splits the big fan lists by author. Each card shows art, cost, stat
   bars and what the weapons do.
-- **HD or Classic art:** 151 ships have re-rendered HD rotation sets; the original sprites are
+- **HD or Classic art:** 152 ships have re-rendered HD rotation sets; the original sprites are
   one setting away. Art never changes hitboxes.
 - Canon-faithful physics: TW-Light rates, battery and recharge, thrust, gravity whips,
   elastic collisions, shot relativity, shots that collide with and trade armour against shots.

@@ -464,7 +464,9 @@ fn shiptest_script(o: &ShipTestOpts, t: u64, slot: usize) -> PlayerInput {
     } else if slot == 1 && o.target_fire && shiptest_phase(t) == "fire" {
         buttons |= INPUT_FIRE;
     }
-    PlayerInput { buttons, ..default() }
+    // Steering reads the analog axis, not the key bits.
+    let key = |bit: u8| (buttons & bit != 0) as i8 * 100;
+    PlayerInput { buttons, turn: key(INPUT_LEFT) - key(INPUT_RIGHT), ..default() }
 }
 
 /// Ship test: on the first ticks, put slot 0 at the origin facing +Y and

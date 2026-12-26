@@ -1,7 +1,8 @@
 //! Earthling hyper-combo wake: the lightspeed blast leaves the same
-//! gaseous blue smoke as the Arilou blade (see `bladefx`), plus a
-//! shock-wave ripple that spreads out from its path and makes the
-//! background stars wobble like they're seen through water.
+//! gaseous blue smoke as the Arilou blade (see `bladefx`), and ploughs
+//! waves that roll out from its path: a real water surface, through which
+//! the whole picture (stars, planet, ships) is refracted by the screen warp
+//! (`ultimate::Water`).
 //!
 //! Both live on one long grid laid along the (locked) blast direction.
 //! While the ship blasts, the grid scrolls forward with it in whole
@@ -22,8 +23,7 @@ use bevy::sprite_render::{AlphaMode2d, Material2d, Material2dPlugin};
 use avian2d::prelude::Position;
 
 use crate::bladefx::{fbm, smoothstep, BladeFx};
-use crate::starfield::BackgroundStar;
-use crate::ultimate::{UltimatePhase, UltimateState, UltimateVariant};
+use crate::ultimate::{UltimatePhase, UltimateState, UltimateVariant, Water};
 use crate::AppState;
 
 /// Cells along the blast direction.
@@ -36,6 +36,12 @@ const CELL: f32 = 12.0;
 const SHIP_U: f32 = NL as f32 * 0.86;
 /// Half-width of the smoke the hull lays down, in cells.
 const HULL_R: f32 = 2.2;
+/// Height difference across two cells -> refraction, and its reach at full
+/// slope (world units).
+const SLOPE_GAIN: f32 = 1.1;
+const REFRACT: f32 = 46.0;
+/// The hull bobs once in this many cells, so it sheds trains of waves.
+const BOB: f32 = 21.0;
 
 pub struct WakeFxPlugin;
 
@@ -45,12 +51,6 @@ impl Plugin for WakeFxPlugin {
             .add_plugins(Material2dPlugin::<EarthWakeMaterial>::default())
             .add_systems(OnExit(AppState::InMatch), end_wake)
             .add_systems(Update, drive_wake.run_if(in_state(AppState::InMatch)))
-            .add_systems(
-                Update,
-                ripple_stars
-                    .after(crate::starfield::tick_starfield_parallax)
-                    .run_if(in_state(AppState::InMatch)),
-            )
             .add_systems(
                 PostUpdate,
                 place_wake
@@ -197,6 +197,9 @@ impl Wake {
         let ab = b - a;
         let len2 = ab.length_squared().max(1e-4);
         let r = HULL_R * 3.0;
+        // Same push per unit of path however long the frame was.
+        let push = ripple * strength * (len2.sqrt() / (HULL_R * 2.0)).min(3.0);
+        let along = self.origin.dot(self.dir) / CELL;
         let (u0, u1) = ((a.x.min(b.x) - r).floor().max(0.0) as usize, ((a.x.max(b.x) + r).ceil() as usize).min(NL - 1));
         let (v0, v1) = ((a.y.min(b.y) - r).floor().max(0.0) as usize, ((a.y.max(b.y) + r).ceil() as usize).min(NW - 1));
         for v in v0..=v1 {
@@ -214,7 +217,8 @@ impl Wake {
                 self.d[i] = (self.d[i] + w * strength * lump).min(2.0);
                 // Wider, softer push for the shock wave.
                 let wr = (-d2 / (HULL_R * HULL_R * 4.0)).exp();
-                self.h[i] -= wr * strength * ripple * 0.6;
+                let bob = ((c.x + along) * std::f32::consts::TAU / BOB).sin();
+                self.h[i] -= wr * push * 0.5 * bob;
             }
         }
     }
@@ -272,7 +276,7 @@ impl Wake {
     /// One step of the damped wave equation (fixed rate, see caller).
     fn step_wave(&mut self) {
         const C2: f32 = 0.42;
-        const DAMP: f32 = 0.985;
+        const DAMP: f32 = 0.992;
         for v in 1..NW - 1 {
             for u in 1..NL - 1 {
                 let i = at(u, v);
@@ -293,32 +297,24 @@ impl Wake {
         std::mem::swap(&mut self.h, &mut self.tmp);
     }
 
-    /// Ripple slope at grid coords (cells of height per cell).
-    fn slope(&self, uv: Vec2) -> Vec2 {
-        Vec2::new(
-            sample(&self.h, uv.x + 1.0, uv.y) - sample(&self.h, uv.x - 1.0, uv.y),
-            sample(&self.h, uv.x, uv.y + 1.0) - sample(&self.h, uv.x, uv.y - 1.0),
-        ) * 0.5
-    }
-
     fn write_image(&self, bytes: &mut [u8]) {
         for v in 0..NW {
             let row = NW - 1 - v;
             for u in 0..NL {
                 let i = at(u, v);
                 let dens = (self.d[i] * 0.5).clamp(0.0, 1.0).sqrt();
-                // Light the ripple from the upper left: crests catch it.
+                // The water's slope, along and across.
                 let (gx, gy) = if u > 0 && u < NL - 1 && v > 0 && v < NW - 1 {
                     (self.h[i + 1] - self.h[i - 1], self.h[i + NL] - self.h[i - NL])
                 } else {
                     (0.0, 0.0)
                 };
-                let lit = (0.5 + (gx * 0.7 + gy * 0.7) * 2.5).clamp(0.0, 1.0);
+                let slope = |g: f32| ((g * SLOPE_GAIN).tanh() * 127.0 + 128.0) as u8;
                 let o = (row * NL + u) * 4;
                 bytes[o] = (dens * 255.0) as u8;
-                bytes[o + 1] = (lit * 255.0) as u8;
-                bytes[o + 2] = 0;
-                bytes[o + 3] = 255;
+                bytes[o + 1] = 0;
+                bytes[o + 2] = slope(gx);
+                bytes[o + 3] = slope(gy);
             }
         }
     }
@@ -331,7 +327,8 @@ impl Wake {
 #[derive(Component)]
 struct WakeQuad;
 
-fn end_wake(mut commands: Commands, mut w: ResMut<Wake>) {
+fn end_wake(mut commands: Commands, mut w: ResMut<Wake>, mut water: ResMut<Water>) {
+    *water = Water::default();
     retire(&mut commands, &mut w);
 }
 
@@ -356,6 +353,7 @@ fn drive_wake(
     mut images: ResMut<Assets<Image>>,
     mut mats: ResMut<Assets<EarthWakeMaterial>>,
     mut meshes: ResMut<Assets<Mesh>>,
+    mut water: ResMut<Water>,
 ) {
     let dt = time.delta_secs().clamp(0.001, 0.05);
     w.clock += dt;
@@ -383,7 +381,7 @@ fn drive_wake(
                 let mut img = Image::new_fill(
                     Extent3d { width: NL as u32, height: NW as u32, depth_or_array_layers: 1 },
                     TextureDimension::D2,
-                    &[0, 128, 0, 255],
+                    &[0, 0, 128, 128],
                     TextureFormat::Rgba8Unorm,
                     RenderAssetUsages::default(),
                 );
@@ -471,6 +469,13 @@ fn drive_wake(
     if !blasting && w.since_end > fx.wake_life * 5.0 + 2.0 {
         retire(&mut commands, &mut w);
     }
+    *water = Water {
+        field: w.image.clone().filter(|_| w.active),
+        centre: w.centre(),
+        dir: w.dir,
+        size: Vec2::new(NL as f32, NW as f32) * CELL,
+        strength: REFRACT * fxv.ripple * w.alpha,
+    };
 }
 
 /// Draw the quad at the copy of the torus nearest the camera.
@@ -484,33 +489,5 @@ fn place_wake(
     for mut xf in &mut q {
         xf.translation.x = c.x;
         xf.translation.y = c.y;
-    }
-}
-
-/// Push background stars along the ripple's slope, like looking at
-/// them through disturbed water.
-fn ripple_stars(
-    w: Res<Wake>,
-    fx: Res<BladeFx>,
-    mut stars: Query<&mut Transform, With<BackgroundStar>>,
-) {
-    if !w.active || fx.ripple <= 0.0 {
-        return;
-    }
-    let centre = w.centre();
-    let half = Vec2::new(NL as f32, NW as f32) * CELL * 0.5;
-    for mut xf in &mut stars {
-        let p = xf.translation.truncate();
-        let c = crate::physics::nearest_image(centre, p);
-        let r = p - c;
-        let local = Vec2::new(r.dot(w.dir), r.dot(w.nrm));
-        if local.x.abs() >= half.x || local.y.abs() >= half.y {
-            continue;
-        }
-        let uv = Vec2::new(local.x / CELL + NL as f32 / 2.0, local.y / CELL + NW as f32 / 2.0);
-        let s = w.slope(uv);
-        let push = (w.dir * s.x + w.nrm * s.y) * 140.0 * w.alpha.max(0.3);
-        xf.translation.x += push.x;
-        xf.translation.y += push.y;
     }
 }

@@ -71,7 +71,7 @@ stderr; `STARCON_TRAIN_LOG=info` turns them up).
 
 ```
 {"cmd":"info"}
-  -> {"obs_dim":80,"k_proj":8,"n_classes":153,"classes":["earcr",...],"tick_hz":64,"buttons":[...]}
+  -> {"obs_dim":80,"k_proj":8,"n_classes":154,"classes":["earcr",...],"tick_hz":64,"buttons":[...]}
 {"cmd":"reset","ship_a":"kzedr","ship_b":"spael","seed":1,"opponent":"builtin_ai",
  "difficulty":"medium","ticks_per_step":4,"max_ticks":19200,
  "draw_penalty":0.8,"shaping":0.5,"step_penalty":0.0}

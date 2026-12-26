@@ -18,7 +18,7 @@ are in `docs/` (index at the end of this file).
 | Module | What it owns |
 |---|---|
 | `main.rs` | App setup, plugin list, `AppState` (Loading → MainMenu → ShipSelect/TeamSelect/LobbyOnline → InMatch → Resetting) |
-| `ship.rs` | **~15k lines.** `ShipClass` enum (153 ships), `ALL_CLASSES`, `code()`, ini stat loading (`ShipCatalog`), `spawn_class` / `spawn_match`, movement and steering, damage and crew, planets and asteroids, the boss fight, power-ups, many original-roster weapon systems, `hostile()`, `register_rollback`. Don't read it whole: grep it. |
+| `ship.rs` | **~15k lines.** `ShipClass` enum (154 ships), `ALL_CLASSES`, `code()`, ini stat loading (`ShipCatalog`), `spawn_class` / `spawn_match`, movement and steering, damage and crew, planets and asteroids, the boss fight, power-ups, many original-roster weapon systems, `hostile()`, `register_rollback`. Don't read it whole: grep it. |
 | `ability.rs` | Data-driven primary/special layer: `AbilitySpec` / `AbilityKind` + `dispatch_primary` / `dispatch_special`. Ships with bespoke code use `ManagedExternally`. |
 | `twl/mod.rs`, `twl/b1.rs` … `b11.rs` | TW-Light fan-ship ports, one batch per file. `mod.rs` only dispatches (`owns`, `abilities_for`, `insert_ship_components`, `collider_radius`, `register_rollback`). Each batch header lists its ships and the canon unit conversions. |
 | `sc3.rs` | Star Control 3 ships (dakvi, plopl, ktacr, vyrin, exqen, dooco, clapi, xchex, harra, lk_sa, owavo); the reference style for ports. |
@@ -237,7 +237,7 @@ context with `recordVideo: { dir, size }` (ffmpeg ships with the Playwright brow
 - `assets/ships/<code>/{sprites,sounds,manifest.json}`: classic art and sounds extracted from
   the legacy `.dat` files (`cargo run --bin extract_dat --features tools`).
 - `assets/ships_hd/<code>/r00.png … r63.png` + `meta.json`: HD rotation frames (64 headings,
-  2x scale), listed in `assets/ships_hd/index.json` (151 ships). Extra parts (turrets, hyper art)
+  2x scale), listed in `assets/ships_hd/index.json` (152 ships). Extra parts (turrets, hyper art)
   live in subfolders with their own README/manifest. Made by `artgen/` (see `artgen/SPEC.md`).
   HD art is purely visual: colliders come from the classic sprites.
 - `assets/ultimate/`: hyper-combo captain portraits (`portrait_<code>.png`), voices

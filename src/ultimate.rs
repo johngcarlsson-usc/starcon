@@ -64,6 +64,8 @@ mod slylandro;
 mod spathi;
 mod stage;
 mod warp;
+pub(crate) use warp::Water;
+pub(crate) mod sigga;
 mod yehat;
 mod zfp;
 mod ilwrath;
@@ -264,8 +266,10 @@ pub struct UltimateState {
     pub myc_from: Vec2,
     pub myc_vent: Vec2,
     pub myc_radius: f32,
-    /// Thraddash afterburner: its coughs, heading and burning fuel.
-    pub thr: thraddash::Runaway,
+    /// Thraddash afterburner: its fireballs and the crew burnt so far.
+    pub thr: thraddash::Torch,
+    /// Sigma: the doors open everywhere and the echoes out of them.
+    pub sig: sigga::Swarm,
     ice: tauar::Ice,
     signal: [tauem::Receiver; 4],
     storm: taust::Storm,
@@ -595,6 +599,9 @@ pub enum UltimateVariant {
     /// Androsynth: Chain Reaction — a bubble cloud, then a comet pinball
     /// through it (see `androsynth`).
     Androsynth,
+    /// Sigma: Every Door at Once — doors on every rock, and echoes of the
+    /// ship out of them (see `sigga`).
+    Sigma,
     /// Utwig: Ultron Discharge — a giant absorbing shield, then a
     /// beam scaled by what it soaked up (see `utwig`).
     Utwig,
@@ -760,6 +767,10 @@ pub enum UltimatePhase {
     /// Unpaused. Vines and flower wither.
     SupCollapse,
     // ---- Utwig ultron discharge ----
+    /// Paused. The Sigma's doors open on the planet and the asteroids.
+    SigOpen,
+    /// Unpaused. Its echoes come through and shoot.
+    SigSwarm,
     /// Unpaused. The giant shield soaks up all incoming fire.
     UtwShield,
     /// Unpaused. The discharge beam, scaled by what was absorbed.
@@ -794,7 +805,7 @@ pub enum UltimatePhase {
     // ---- Thraddash runaway afterburner ----
     /// Paused. The afterburner ignites.
     ThrIgnite,
-    /// Unpaused. The afterburner coughs fire; the ship runs wild.
+    /// Unpaused. The afterburner burns flat out; its pilot steers.
     ThrBlast,
     IceAim,
     IceSweep,
@@ -1057,6 +1068,7 @@ impl Plugin for UltimatePlugin {
         ilwrath::build(app);
         supox::build(app);
         utwig::build(app);
+        sigga::build(app);
         syreen::build(app);
         vux::build(app);
         melnorme::build(app);
@@ -1433,6 +1445,7 @@ fn portrait_path(variant: UltimateVariant) -> &'static str {
         UltimateVariant::Syreen => "ultimate/portrait_sypen.png",
         UltimateVariant::ZoqFotPik => "ultimate/portrait_zoqst.png",
         UltimateVariant::Androsynth => "ultimate/portrait_andgu.png",
+        UltimateVariant::Sigma => "ultimate/portrait_sigga.png",
         UltimateVariant::Utwig => "ultimate/portrait_utwju.png",
         UltimateVariant::Orz => "ultimate/portrait_orzne.png",
         UltimateVariant::Umgah => "ultimate/portrait_umgdr.png",
@@ -1484,6 +1497,7 @@ fn voice_path(variant: UltimateVariant) -> &'static str {
         UltimateVariant::Supox => "ultimate/supbl_voi.wav",
         UltimateVariant::Syreen => "ultimate/sypen_voi.wav",
         UltimateVariant::Androsynth => "ultimate/andgu_voi.wav",
+        UltimateVariant::Sigma => "ultimate/sigga_voi.wav",
         UltimateVariant::Utwig => "ultimate/utwju_voi.wav",
         UltimateVariant::ZoqFotPik => "ultimate/zoqst_voi.wav",
         UltimateVariant::Orz => "ultimate/orzne_voi.wav",
@@ -1536,6 +1550,7 @@ fn variant_for_class(class: ShipClass) -> UltimateVariant {
         ShipClass::Supbl => UltimateVariant::Supox,
         ShipClass::Syrpe => UltimateVariant::Syreen,
         ShipClass::Andgu => UltimateVariant::Androsynth,
+        ShipClass::Sigga => UltimateVariant::Sigma,
         ShipClass::Utwju => UltimateVariant::Utwig,
         ShipClass::Zfpst => UltimateVariant::ZoqFotPik,
         ShipClass::Orzne => UltimateVariant::Orz,
@@ -1626,12 +1641,28 @@ pub fn phase_freezes(phase: UltimatePhase) -> bool {
             | UmgahCharging
             | OrzRoll
             | ThrIgnite
+            | SigOpen
             | TauHush
             | ChmmrCharging
             // Time stays frozen while the swarm's lasers fire.
             | ChmmrVolley
             | AlaryGrowing
     )
+}
+
+/// The new nose direction after one tick of the player's own steering at
+/// `rate` rad/s, for combos that let their pilot aim: turn keys or tilt, or
+/// the touch stick's heading.
+fn steered(inputs: &crate::input::SlotInputs, slot: usize, fwd: Vec2, rate: f32) -> Vec2 {
+    let input = inputs.held[slot.min(3)];
+    let aim = input.aim_vec();
+    let step = rate * DT;
+    let turn = if input.pressed(crate::input::INPUT_ABSOLUTE) && aim.length() > 0.25 {
+        fwd.angle_to(aim).clamp(-step, step)
+    } else {
+        input.turn_f32().clamp(-1.0, 1.0) * step
+    };
+    Vec2::from_angle(turn).rotate(fwd).normalize_or(fwd)
 }
 
 /// Length of a phase in seconds (rounded to whole ticks when run).
@@ -1686,6 +1717,8 @@ fn phase_total_s(phase: UltimatePhase) -> f32 {
         SupBloom => supox::SUP_BLOOM_S,
         SupVolley => supox::SUP_VOLLEY_S,
         SupCollapse => supox::SUP_COLLAPSE_S,
+        SigOpen => sigga::SIG_OPEN_S,
+        SigSwarm => sigga::SIG_SWARM_S,
         UtwShield => utwig::UTW_SHIELD_S,
         UtwBeam => utwig::UTW_BEAM_S,
         SyrWave => syreen::SYR_WAVE_S,
@@ -1798,6 +1831,7 @@ fn next_phase(phase: UltimatePhase, variant: UltimateVariant) -> Option<Ultimate
         (P::DramaticZoomOut, V::ZoqFotPik) => P::ZfpLash,
         (P::DramaticZoomOut, V::Ilwrath) => P::IlwWeb,
         (P::DramaticZoomOut, V::Supox) => P::SupBloom,
+        (P::DramaticZoomOut, V::Sigma) => P::SigOpen,
         (P::DramaticZoomOut, V::Utwig) => P::UtwShield,
         (P::DramaticZoomOut, V::Syreen) => P::SyrWave,
         (P::DramaticZoomOut, V::Vux) => P::VuxChase,
@@ -1831,6 +1865,7 @@ fn next_phase(phase: UltimatePhase, variant: UltimateVariant) -> Option<Ultimate
         (P::IlwWeb, _) => P::IlwTighten,
         (P::SupBloom, _) => P::SupVolley,
         (P::SupVolley, _) => P::SupCollapse,
+        (P::SigOpen, _) => P::SigSwarm,
         (P::UtwShield, _) => P::UtwBeam,
         (P::SyrWave, _) => P::SyrVortex,
         (P::SyrVortex, _) => P::SyrHurl,
@@ -1868,6 +1903,7 @@ fn needs_lock(variant: UltimateVariant) -> bool {
             | UltimateVariant::Orz
             | UltimateVariant::ZoqFotPik
             | UltimateVariant::Supox
+            | UltimateVariant::Sigma
             | UltimateVariant::Vux
             | UltimateVariant::Melnorme
             | UltimateVariant::Mycon
@@ -5344,6 +5380,7 @@ pub(crate) fn register_rollback(app: &mut App) {
     zfp::register_rollback(app);
     syreen::register_rollback(app);
     vux::register_rollback(app);
+    sigga::register_rollback(app);
     app
         .rollback_resource::<UltimateState>()
         .rollback_resource::<ChmmrSwarm>()

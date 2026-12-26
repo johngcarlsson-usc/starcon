@@ -1,9 +1,11 @@
 // Hyper-combo screen warp: bends the finished world image (before the UI)
-// with up to eight lenses, then grades it. See `ultimate/warp.rs`.
+// with up to sixteen lenses, then grades it. See `ultimate/warp.rs`.
 //   kind 0 shock ring   aux = ring width (px)
 //   kind 1 lens         strength > 0 magnifies, < 0 pinches inward
 //   kind 2 heat haze
 //   kind 3 swirl        strength in radians at the centre
+//   kind 5 door         strength = short/long axis (< 0: nothing to show),
+//                       aux = facing on screen, then the shift of the view
 //   kind 4 crystal      shattered-glass facets, aux = facet size (px)
 #import bevy_core_pipeline::fullscreen_vertex_shader::FullscreenVertexOutput
 
@@ -16,13 +18,17 @@ struct Warp {
     // vignette, flash, extra colour split
     misc: vec4<f32>,
     // x, y, radius, strength (px)
-    lens: array<vec4<f32>, 8>,
+    lens: array<vec4<f32>, 16>,
     // kind, aux
-    kind: array<vec4<f32>, 8>,
+    kind: array<vec4<f32>, 16>,
+    // water sheet: centre, size (px); its axis, strength (px), on
+    water: vec4<f32>,
+    water_axis: vec4<f32>,
 }
 @group(0) @binding(0) var scene: texture_2d<f32>;
 @group(0) @binding(1) var scene_sampler: sampler;
 @group(0) @binding(2) var<uniform> fx: Warp;
+@group(0) @binding(3) var water_t: texture_2d<f32>;
 
 fn hash2(p: vec2<f32>) -> vec2<f32> {
     let q = vec3<f32>(p.xyx) * vec3<f32>(0.1031, 0.1030, 0.0973);
@@ -74,6 +80,7 @@ fn fragment(input: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     let t = fx.screen.z;
     var off = vec2(0.);
     var glint = 0.;
+    var door = vec4(0.);
     let n = i32(fx.screen.w);
     for (var i = 0; i < n; i++) {
         let l = fx.lens[i];
@@ -82,7 +89,14 @@ fn fragment(input: FullscreenVertexOutput) -> @location(0) vec4<f32> {
         let r = max(length(d), 0.001);
         let dir = d / r;
         let u = r / max(l.z, 1.);
-        if k.x < 0.5 {
+        if k.x > 4.5 {
+            let f = vec2(cos(k.y), sin(k.y));
+            let e = vec2(dot(d, f) / max(abs(l.w), 0.1), dot(d, vec2(-f.y, f.x))) / max(l.z, 1.);
+            let w = smoothstep(1., 0.84, length(e));
+            if w > door.w {
+                door = vec4(k.zw, sign(l.w), w);
+            }
+        } else if k.x < 0.5 {
             let x = (r - l.z) / max(k.y, 1.);
             off -= dir * l.w * x * exp(-x * x) * 2.33;
         } else if u < 1. {
@@ -106,13 +120,48 @@ fn fragment(input: FullscreenVertexOutput) -> @location(0) vec4<f32> {
             }
         }
     }
+    // Disturbed water (the Earthling wake): refract along its slope.
+    var shine = 0.;
+    var wet = vec2(0.);
+    if fx.water_axis.w > 0.5 {
+        let ax = fx.water_axis.xy;
+        let nr = vec2(ax.y, -ax.x);
+        let d = p - fx.water.xy;
+        let q = vec2(dot(d, ax), -dot(d, nr)) / fx.water.zw + 0.5;
+        if all(q > vec2(0.)) && all(q < vec2(1.)) {
+            // Five taps, so the coarse grid never shows as facets.
+            let e = 0.75 / vec2<f32>(textureDimensions(water_t));
+            var s = textureSampleLevel(water_t, scene_sampler, q, 0.).ba * 2.;
+            s += textureSampleLevel(water_t, scene_sampler, q + e, 0.).ba;
+            s += textureSampleLevel(water_t, scene_sampler, q - e, 0.).ba;
+            s += textureSampleLevel(water_t, scene_sampler, q + vec2(e.x, -e.y), 0.).ba;
+            s += textureSampleLevel(water_t, scene_sampler, q + vec2(-e.x, e.y), 0.).ba;
+            // The sheet calms towards its borders, so it has no visible edge.
+            let calm = smoothstep(vec2(0.), vec2(0.14), q) * smoothstep(vec2(0.), vec2(0.14), 1. - q);
+            s = (s / 6. - 128. / 255.) * 2. * calm.x * calm.y;
+            let slope = ax * s.x + nr * s.y;
+            wet = slope * fx.water_axis.z;
+            off += wet;
+            // Light from the upper left catches the faces of the waves.
+            shine = dot(slope, vec2(0.6, 0.8));
+        }
+    }
     // Colour split: red bends more than blue, plus a radial fringe.
     let mid = (fx.viewport.xy + fx.viewport.zw) * 0.5;
     let half = (fx.viewport.zw - fx.viewport.xy) * 0.5;
     let c = (p - mid) / max(half.x, 1.);
-    let split = off * 0.22 + c * fx.misc.z;
+    let split = (off - wet * 0.75) * 0.22 + c * fx.misc.z;
     var col = vec3(pick(p + off + split).r, pick(p + off).g, pick(p + off - split).b);
+    if door.w > 0. {
+        // Through the door: another part of the picture, or the dark.
+        let there = select(vec3(0.01, 0.012, 0.03), pick(p + door.xy) * 0.92, door.z > 0.);
+        col = mix(col, there, door.w);
+    }
     col += vec3(0.55, 0.75, 1.) * glint * 0.35;
+    col *= 1. + 0.6 * clamp(shine, -0.6, 0.8);
+    // Only a faint glint on the steepest faces: the bending does the work.
+    let crest = smoothstep(0.25, 0.95, shine);
+    col += vec3(0.2, 0.45, 1.) * crest * 0.045;
     let gray = dot(col, vec3(0.3, 0.59, 0.11));
     col = mix(col, (col * 0.55 + gray * 0.6) * fx.tint.rgb, fx.tint.w);
     let v = length((p - mid) / half);

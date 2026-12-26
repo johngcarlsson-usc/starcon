@@ -227,6 +227,11 @@ fn draw(mut stage: Stage, mut fx: Local<Fx>, assets: Res<AssetServer>, ships: Qu
         let vines = stage.state.sup_vines;
         let ticks = stage.state.phase_ticks;
         let mut held: Vec<(Entity, u32)> = Vec::new();
+        // A wet gulp for every third crew it drinks.
+        let gulps = stage.state.sup_drunk.max(0) as u32 / 3;
+        if gulps > 0 && fx.cues.first(key, 40 + gulps) {
+            stage.commands.spawn((AudioPlayer::<AudioSource>(assets.load("ultimate/supbl_drink.wav")), PlaybackSettings::DESPAWN));
+        }
         for (k, v) in vines.iter().enumerate() {
             let tip = v.tip * there;
             let sprouted = phase == UltimatePhase::SupCollapse || ticks >= k as u32 * SPROUT_TICKS;
@@ -242,7 +247,7 @@ fn draw(mut stage: Stage, mut fx: Local<Fx>, assets: Res<AssetServer>, ships: Qu
                         stage.burst(at + v.tip, 18, 260.0, &FLOWER, k as u32 + 60);
                         stage.shake(0.3);
                         if fx.cues.first(key, 10 + k as u32) {
-                            stage.commands.spawn((AudioPlayer::<AudioSource>(assets.load("ultimate/ilwav_snap.wav")), PlaybackSettings::DESPAWN));
+                            stage.commands.spawn((AudioPlayer::<AudioSource>(assets.load("ultimate/supbl_stab.wav")), PlaybackSettings::DESPAWN));
                         }
                     }
                     Grip::Seeking => {}

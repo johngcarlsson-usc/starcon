@@ -30,7 +30,9 @@ pub(super) const ICE: Look = look([0.95, 0.98, 1.0], [0.4, 0.66, 1.0], [0.42, 0.
 pub(super) const PHOENIX: Look = look([1.0, 0.95, 0.75], [1.0, 0.55, 0.12], [0.95, 0.14, 0.22]);
 /// Slylandro: lightning.
 pub(super) const STORM: Look = look([0.9, 0.97, 1.0], [0.3, 0.62, 1.0], [0.3, 0.2, 1.0]);
-const TAILS: [Look; 3] = [ROYAL, PANIC, ICE];
+/// Sigma guns: hot white and red.
+const PULSE: Look = look([1.0, 0.95, 0.9], [1.0, 0.3, 0.16], [0.95, 0.05, 0.12]);
+const TAILS: [Look; 4] = [ROYAL, PANIC, ICE, PULSE];
 
 /// Shader styles (see `hyper_beam.wgsl`).
 pub(super) const FLARE: f32 = 2.0;
@@ -43,6 +45,9 @@ pub(super) const FIREWALL: f32 = 13.0;
 pub(super) const BLOOM: f32 = 14.0;
 pub(super) const VINE: f32 = 15.0;
 pub(super) const GOUT: f32 = 16.0;
+pub(super) const PORTAL: f32 = 17.0;
+pub(super) const FIREBALL: f32 = 18.0;
+pub(super) const SPILL: f32 = 19.0;
 
 /// One quad to draw this frame.
 pub(super) struct Quad {
@@ -238,7 +243,7 @@ pub(super) fn nearest_enemy<'a>(
 /// all on the render side.
 #[derive(Component, Clone, Copy, Debug)]
 pub struct HyperTail {
-    /// 0 Yehat, 1 Spathi, 2 Chenjesu.
+    /// 0 Yehat, 1 Spathi, 2 Chenjesu, 3 Sigma.
     pub look: u8,
     pub len: f32,
     pub width: f32,

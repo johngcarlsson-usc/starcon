@@ -32,6 +32,10 @@
 //            far; see firewall().
 //   style 14 flower (Supox): params2.z = open 0..1, params2.w = petals still
 //            on 0..1.
+//   style 19 light spilling out of the front of a door (Sigma).
+//   style 18 round boiling fireball (Thraddash); params2.w = burnt out 0..1.
+//   style 17 rim of a door in space (Sigma); params2.z = open 0..1.4,
+//            params2.w = 1 linked, less when it leads nowhere yet.
 //   style 16 spluttering gout of flame (Thraddash), a ragged cone;
 //            params2.z = how far it has shot out, params2.w = burnt out 0..1.
 //   style 15 thorned vine (Supox): params2.z = 1 while it drinks.
@@ -579,6 +583,62 @@ fn vine(along: f32, x: f32) -> vec3<f32> {
     return col * smoothstep(1.0, 0.9, abs(x)) * smoothstep(0.0, 0.03, along);
 }
 
+fn fireball(q: vec2<f32>) -> vec3<f32> {
+    let t = b.params.x;
+    let seed = b.params2.x;
+    let over = b.params2.w;
+    let r = length(q);
+    // Boils outward: the noise is pulled in along the radius with time.
+    let big = fbm(q * (1.9 + 0.5 * r) + vec2<f32>(seed, -t * 1.3));
+    let small = fbm(q * 5.2 + vec2<f32>(-t * 1.1, seed * 1.7 - t * 2.0));
+    let solid = 0.95 - r * 1.35 + (big - 0.5) * 1.25 + (small - 0.5) * 0.5 - over * 0.85;
+    let body = smoothstep(0.0, 0.42, solid);
+    let heart = smoothstep(0.35, 0.95, solid);
+    let hot = body * (0.3 + 0.7 * small) + heart * 0.6;
+    let col = b.edge.rgb * body * (0.35 + 0.7 * big) + b.mid.rgb * hot * hot * 1.1 + b.core.rgb * pow(hot * 0.72, 4.0);
+    return col * smoothstep(1.0, 0.7, r);
+}
+
+fn spill(along: f32, x: f32) -> vec3<f32> {
+    let t = b.params.x;
+    let half = 0.50 + 0.32 * along;
+    let soft = exp(-pow(abs(x) / half, 2.0) * 3.0) * smoothstep(1.0, 0.7, abs(x));
+    let fade = pow(1.0 - along, 1.7) * smoothstep(0.0, 0.10, along);
+    // Faint ripples, bowed, moving away from the door.
+    let bow = along + 0.10 * x * x;
+    let wave = pow(0.5 + 0.5 * sin(bow * 17.0 - t * 6.5 + b.params2.x), 3.0);
+    return (b.edge.rgb * 0.5 + b.mid.rgb * (0.45 + 0.9 * wave)) * soft * fade;
+}
+
+fn portal(q: vec2<f32>) -> vec3<f32> {
+    let t = b.params.x;
+    let seed = b.params2.x;
+    let r = length(q);
+    let dir = q / max(r, 0.001);
+    // Fire running round the rim: noise on a circle, so it has no seam.
+    let c1 = cos(t * 1.9);
+    let s1 = sin(t * 1.9);
+    let run = vec2<f32>(dir.x * c1 - dir.y * s1, dir.x * s1 + dir.y * c1);
+    let n = fbm(run * 2.2 + vec2<f32>(seed, r * 3.0 - t * 0.7));
+    let n2 = fbm(run * 5.5 + vec2<f32>(-seed, r * 6.0 + t * 1.3));
+    let edge = 0.70 + 0.05 * (n - 0.5);
+    let d = r - edge;
+    let lick = max(d, 0.0) / (0.05 + 0.20 * n * n2);
+    // The front (up) is a heavy lip, the back a thin line; the wall of the
+    // short tunnel shows inside the front.
+    let front = smoothstep(-0.75, 0.95, dir.y);
+    let deep = 0.020 + 0.105 * front * front;
+    let rim = exp(-pow(abs(min(d, 0.0)) / deep, 1.6)) * exp(-lick * 1.5) * (0.55 + 0.6 * front);
+    let line = exp(-pow(abs(d) / (0.014 + 0.026 * front), 2.0)) * (0.5 + 0.6 * front);
+    let halo = exp(-abs(d) * 9.0) * 0.35;
+    // Faint spiral drawn into the middle.
+    let a = atan2(q.y, q.x);
+    let arm = pow(0.5 + 0.5 * sin(a * 3.0 + log(max(r, 0.02)) * 5.0 + t * 4.0), 3.0);
+    let inner = arm * smoothstep(0.1, 0.66, r) * step(r, edge) * 0.22;
+    let col = b.edge.rgb * (rim * 1.1 + halo) + b.mid.rgb * (rim * (0.5 + n2) + inner) + b.core.rgb * line * (0.45 + 0.8 * n);
+    return col * (0.55 + 0.45 * b.params2.w) * smoothstep(1.0, 0.82, r);
+}
+
 fn gout(along: f32, x: f32) -> vec3<f32> {
     let t = b.params.x;
     let seed = b.params2.x;
@@ -603,8 +663,10 @@ fn gout(along: f32, x: f32) -> vec3<f32> {
     let reach = smoothstep(tip, tip - 0.18, along);
     let solid = (1.0 - smoothstep(0.35, 1.15, off)) * 0.62 - along * 0.30 + 0.12;
     let eat = over * 0.95;
-    let body = smoothstep(0.42, 0.72, solid + big * 0.72 + (small - 0.5) * 0.55 - eat);
-    let heart = smoothstep(0.62, 1.0, solid + big * 0.55 + (small - 0.5) * 0.4 - eat - along * 0.35);
+    // Nothing burns far outside the cone, however hot the noise.
+    let inside = 1.0 - smoothstep(1.0, 1.55, off);
+    let body = inside * smoothstep(0.42, 0.72, solid + big * 0.72 + (small - 0.5) * 0.55 - eat);
+    let heart = inside * smoothstep(0.62, 1.0, solid + big * 0.55 + (small - 0.5) * 0.4 - eat - along * 0.35);
     let hot = body * (0.35 + 0.75 * small) + heart * 0.8;
     let col = b.edge.rgb * body * (0.35 + 0.7 * big)
         + b.mid.rgb * hot * hot * 0.95
@@ -632,6 +694,12 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         col = flare(in.uv);
     } else if (style < 3.5) {
         col = lockline(along, x);
+    } else if (style > 18.5) {
+        col = spill(along, x);
+    } else if (style > 17.5) {
+        col = fireball(vec2<f32>(x, along * 2.0 - 1.0));
+    } else if (style > 16.5) {
+        col = portal(vec2<f32>(x, along * 2.0 - 1.0));
     } else if (style > 15.5) {
         col = gout(along, x);
     } else if (style > 14.5) {

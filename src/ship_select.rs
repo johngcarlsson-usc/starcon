@@ -235,10 +235,12 @@ pub enum ShipOrigin {
     Sc3,
     TimeWarp,
     TwLight,
+    /// Made for this game.
+    Original,
 }
 
 impl ShipOrigin {
-    pub const ALL: [ShipOrigin; 5] = [Self::Sc1, Self::Sc2, Self::Sc3, Self::TimeWarp, Self::TwLight];
+    pub const ALL: [ShipOrigin; 6] = [Self::Sc1, Self::Sc2, Self::Sc3, Self::TimeWarp, Self::TwLight, Self::Original];
 
     pub fn label(self) -> &'static str {
         match self {
@@ -247,13 +249,15 @@ impl ShipOrigin {
             Self::Sc3 => "Star Control 3",
             Self::TimeWarp => "TimeWarp",
             Self::TwLight => "TW-Light",
+            Self::Original => "Starcon Originals",
         }
     }
 }
 
 /// Origin of a ship. Star Control races are known by code; the fan-made
 /// rest follow the `.ini` `Origin` tag: `TWa`/`TWs` mark ships from the
-/// TimeWarp project itself, anything else came later with TW-Light.
+/// TimeWarp project itself, `Starcon` ships
+/// new to this game, and anything else came later with TW-Light.
 pub fn origin_of(class: ShipClass, catalog: &ShipCatalog) -> ShipOrigin {
     const SC1: [&str; 14] = [
         "earcr", "spael", "yehte", "umgdr", "kzedr", "mycpo", "shosc", "arisk", "andgu", "chebr", "ilwav", "mmrxf",
@@ -279,6 +283,9 @@ pub fn origin_of(class: ShipClass, catalog: &ShipCatalog) -> ShipOrigin {
     // Fan ships tagged SC3 in their .ini (the Herald Eradicator).
     if tag.starts_with("sc3") {
         return ShipOrigin::Sc3;
+    }
+    if tag == "starcon" {
+        return ShipOrigin::Original;
     }
     if tag.starts_with("tw") {
         ShipOrigin::TimeWarp

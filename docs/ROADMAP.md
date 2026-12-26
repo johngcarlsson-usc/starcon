@@ -5,9 +5,9 @@ it is summarised at the end.
 
 ## Where things stand
 
-- **Roster:** all 153 TW-Light 0.5 ships are playable: the 25 Star Control 1/2 ships, the Star
+- **Roster:** all 153 TW-Light 0.5 ships are playable, plus the Sigma Gateway (a portal-gun ship made for this game): the 25 Star Control 1/2 ships, the Star
   Control 3 ships and the TimeWarp / TW-Light fan ships (`src/twl/b1.rs`-`b11.rs`, `src/sc3.rs`,
-  the rest in `src/ship.rs`). 151 have HD art.
+  the rest in `src/ship.rs`). 152 have HD art.
 - **Canon parity:** a full audit against the C++ source is in `docs/PARITY_AUDIT.md`. The engine
   phases (rates, battery, thrust, turning, collisions, gravity, shot relativity, shot-vs-shot
   armour) are done, with owner-approved exceptions listed there. Per-ship fixes continue.

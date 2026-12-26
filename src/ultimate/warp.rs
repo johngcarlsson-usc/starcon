@@ -1,5 +1,5 @@
 //! Screen warp for the hyper combos (render only): a Core2d pass that bends
-//! the finished world image, below the UI, through up to eight lenses and
+//! the finished world image, below the UI, through up to sixteen lenses and
 //! grades its colours (`warp.wgsl`).
 //!
 //! Combo renderers ask for effects afresh every frame through [`Warp`]
@@ -18,17 +18,33 @@ use bevy::{
             ComponentUniforms, DynamicUniformIndex, ExtractComponent, ExtractComponentPlugin, UniformComponentPlugin,
         },
         render_graph::{NodeRunError, RenderGraphContext, RenderGraphExt, RenderLabel, ViewNode, ViewNodeRunner},
+        extract_resource::{ExtractResource, ExtractResourcePlugin},
+        render_asset::RenderAssets,
         render_resource::{
             binding_types::{sampler, texture_2d, uniform_buffer},
             *,
         },
         renderer::{RenderContext, RenderDevice},
+        texture::{FallbackImage, GpuImage},
         view::ViewTarget,
         RenderApp, RenderStartup,
     },
 };
 
-const MAX: usize = 8;
+const MAX: usize = 16;
+
+/// A sheet of disturbed water laid over the world: the picture behind it is
+/// refracted along the surface's slope (B along, A across, 0.5 = flat).
+/// Driven by `wakefx`.
+#[derive(Resource, Clone, Default, ExtractResource)]
+pub(crate) struct Water {
+    pub field: Option<Handle<Image>>,
+    pub centre: Vec2,
+    pub dir: Vec2,
+    pub size: Vec2,
+    /// Greatest shift, in world units.
+    pub strength: f32,
+}
 
 #[derive(Clone, Copy, Debug)]
 pub(super) enum Kind {
@@ -41,6 +57,8 @@ pub(super) enum Kind {
     Swirl = 3,
     /// Broken-glass facets; `aux` = facet size.
     Crystal = 4,
+    /// A door: shows the picture from somewhere else.
+    Gate = 5,
 }
 
 struct Lens {
@@ -49,6 +67,9 @@ struct Lens {
     radius: f32,
     strength: f32,
     aux: f32,
+    /// Gate: which way it faces, and where it looks.
+    face: f32,
+    look: Option<Vec2>,
 }
 
 struct Ring {
@@ -74,8 +95,13 @@ pub(super) struct Warp {
 impl Warp {
     pub fn lens(&mut self, kind: Kind, at: Vec2, radius: f32, strength: f32, aux: f32) {
         if radius > 1.0 && strength.abs() > 0.001 {
-            self.lenses.push(Lens { kind, at, radius, strength, aux });
+            self.lenses.push(Lens { kind, at, radius, strength, aux, face: 0.0, look: None });
         }
+    }
+    /// An oval door at `at` facing `face` (its short axis, `squash` of its
+    /// half-width `radius`), through which one sees the picture at `look`.
+    pub fn gate(&mut self, at: Vec2, radius: f32, squash: f32, face: f32, look: Option<Vec2>) {
+        self.lenses.push(Lens { kind: Kind::Gate, at, radius, strength: squash, aux: 0.0, face, look });
     }
     /// Start a self-running shock ring growing to `radius` over `life`.
     pub fn shock(&mut self, at: Vec2, radius: f32, life: f32, strength: f32) {
@@ -106,10 +132,14 @@ struct WarpView {
     misc: Vec4,
     lens: [Vec4; MAX],
     kind: [Vec4; MAX],
+    /// Water sheet: its centre and its size (along, across) in px.
+    water: Vec4,
+    /// Its axis on screen (unit), strength in px, on/off.
+    water_axis: Vec4,
 }
 
 pub(super) fn build(app: &mut App) {
-    app.init_resource::<Warp>().add_systems(
+    app.init_resource::<Warp>().init_resource::<Water>().add_systems(
         PostUpdate,
         prepare
             .after(bevy::camera::CameraUpdateSystems)
@@ -118,7 +148,7 @@ pub(super) fn build(app: &mut App) {
     if app.get_sub_app(RenderApp).is_none() {
         return;
     }
-    app.add_plugins((ExtractComponentPlugin::<WarpView>::default(), UniformComponentPlugin::<WarpView>::default()));
+    app.add_plugins((ExtractResourcePlugin::<Water>::default(), ExtractComponentPlugin::<WarpView>::default(), UniformComponentPlugin::<WarpView>::default()));
     app.sub_app_mut(RenderApp)
         .add_systems(RenderStartup, init)
         .add_render_graph_node::<ViewNodeRunner<WarpNode>>(Core2d, WarpLabel)
@@ -130,6 +160,7 @@ fn prepare(
     mut commands: Commands,
     time: Res<Time<Real>>,
     mut warp: ResMut<Warp>,
+    water: Res<Water>,
     cameras: Query<
         (Entity, &Camera, &GlobalTransform, Has<WarpView>),
         Or<(With<crate::starfield::PrimaryCamera>, With<crate::splitscreen::PaneCamera>)>,
@@ -152,6 +183,8 @@ fn prepare(
             radius: r.radius * (1.0 - (1.0 - k).powi(3)),
             strength: r.strength * (1.0 - k).powf(1.4),
             aux: r.width * (0.5 + k),
+            face: 0.0,
+            look: None,
         });
         true
     });
@@ -159,7 +192,8 @@ fn prepare(
     all.truncate(MAX);
     let (tint, vignette, flash, split) = (w.tint, w.vignette, w.flash, w.split);
     (w.tint, w.vignette, w.flash, w.split) = (Vec4::ZERO, 0.0, 0.0, 0.0);
-    let idle = all.is_empty() && tint.w <= 0.001 && vignette <= 0.001 && flash <= 0.001 && split <= 0.01;
+    let wet = water.field.is_some() && water.strength > 0.01;
+    let idle = !wet && all.is_empty() && tint.w <= 0.001 && vignette <= 0.001 && flash <= 0.001 && split <= 0.01;
     for (e, cam, xf, had) in &cameras {
         let view = (|| {
             if idle || !cam.is_active {
@@ -181,12 +215,26 @@ fn prepare(
                 misc: Vec4::new(vignette, flash, split, 0.0),
                 lens: [Vec4::ZERO; MAX],
                 kind: [Vec4::ZERO; MAX],
+                water: Vec4::ZERO,
+                water_axis: Vec4::ZERO,
             };
+            if wet {
+                let at = project(crate::physics::nearest_image(water.centre, eye))?;
+                v.water = Vec4::new(at.x, at.y, water.size.x * px, water.size.y * px);
+                v.water_axis = Vec4::new(water.dir.x, -water.dir.y, water.strength * px, 1.0);
+            }
             for (i, l) in all.iter().enumerate() {
                 let at = project(crate::physics::nearest_image(l.at, eye))?;
                 let strength = if matches!(l.kind, Kind::Swirl) { l.strength } else { l.strength * px };
                 v.lens[i] = Vec4::new(at.x, at.y, l.radius * px, strength);
                 v.kind[i] = Vec4::new(l.kind as u8 as f32, l.aux * px, 0.0, 0.0);
+                if matches!(l.kind, Kind::Gate) {
+                    // Off screen there is nothing to show: a dark void.
+                    let seen = l.look.and_then(|p| project(crate::physics::nearest_image(p, eye))).filter(|p| rect.contains(*p));
+                    let shift = seen.map_or(Vec2::ZERO, |p| p - at);
+                    v.lens[i].w = if seen.is_some() { l.strength } else { -l.strength };
+                    v.kind[i] = Vec4::new(l.kind as u8 as f32, -l.face, shift.x, shift.y);
+                }
             }
             Some(v)
         })();
@@ -224,6 +272,7 @@ fn init(
                 texture_2d(TextureSampleType::Float { filterable: true }),
                 sampler(SamplerBindingType::Filtering),
                 uniform_buffer::<WarpView>(true),
+                texture_2d(TextureSampleType::Float { filterable: true }),
             ),
         ),
     );
@@ -268,11 +317,17 @@ impl ViewNode for WarpNode {
         let Some(binding) = world.resource::<ComponentUniforms<WarpView>>().uniforms().binding() else {
             return Ok(());
         };
+        let water = world
+            .resource::<Water>()
+            .field
+            .as_ref()
+            .and_then(|h| world.resource::<RenderAssets<GpuImage>>().get(h))
+            .map_or(&world.resource::<FallbackImage>().d2.texture_view, |i| &i.texture_view);
         let pass = target.post_process_write();
         let group = ctx.render_device().create_bind_group(
             "Hyper warp",
             &cache.get_bind_group_layout(&fx.layout),
-            &BindGroupEntries::sequential((pass.source, &fx.sampler, binding)),
+            &BindGroupEntries::sequential((pass.source, &fx.sampler, binding, water)),
         );
         let mut rp = ctx.begin_tracked_render_pass(RenderPassDescriptor {
             label: Some("Hyper warp"),

@@ -86,7 +86,10 @@ aspect, seed, flash)`. Styles:
 | 13 | ring-shaped wall of fire, whole or in part | Thraddash ignition |
 | 14 | flower with three whorls of petals | Supox |
 | 15 | writhing thorned vine | Supox |
-| 16 | spluttering gout of flame with flying drops | Thraddash |
+| 16 | ragged flame with flying drops | Thraddash plume |
+| 19 | light spilling out of a door's front | Sigma Gateway |
+| 18 | round boiling fireball | Thraddash fireballs |
+| 17 | rim of a door in space (the view through it is `Warp::gate`) | Sigma Gateway |
 
 ### Hyper meter (open battle)
 
@@ -157,7 +160,7 @@ Other materials in `ultimate.rs`: `PortraitMaterial`, `GlowMaterial` (`lightspee
 | Ship | Combo | What happens | Module | Counterplay |
 |---|---|---|---|---|
 | Arilou Skiff (`arisk`) | Spinning blade | Spins and slashes with a huge lightsaber while the camera pulls out | `ultimate.rs` | Stay out of the blade's reach |
-| Earthling Cruiser (`earcr`) | Light-speed ram | Glows, stretches like a spring, then blasts forward at 4x top speed for 3 s; contact deals massive damage | `ultimate.rs`, `wakefx.rs` | The direction is locked at launch: get off the line |
+| Earthling Cruiser (`earcr`) | Light-speed ram | Glows, stretches like a spring, then blasts forward at 4x top speed for 3 s; contact deals massive damage. Its wake bends the picture like water | `ultimate.rs`, `wakefx.rs` | The direction is locked at launch: get off the line |
 | Yehat Terminator (`yehte`) | Royal Star | A star is drawn round the Terminator. For 4 s it swallows enemy shots that touch it, then throws back 5 homing bolts plus one per point of damage swallowed (18 at most, 2 damage each) | `yehat.rs` | Hold fire while the star is up, then out-turn or shoot the bolts |
 | Spathi Eluder (`spael`) | Panicked Retreat | Flees from the nearest enemy, weaving, and spills two braided ribbons of missiles for 1.7 s; each missile homes after about a second (2 damage) | `spathi.rs` | Get off its tail while the ribbons dance; out-turn or shoot the missiles |
 | Chenjesu Broodhome (`chebr`) | Crystal Resonance | A giant crystal cluster grows, then shatters in five waves of 16 shards. Each wave hangs glinting while light leaps between the shards, then darts at the enemy (2 damage a shard) | `chenjesu.rs` | A wave aims once, when the glint ends: move across it |
@@ -174,13 +177,14 @@ Other materials in `ultimate.rs`: `PortraitMaterial`, `GlowMaterial` (`lightspee
 | Zoq-Fot-Pik Stinger (`zfpst`) | Frog's tongue | Tongue (600 reach) grabs an enemy, swallows it (7 damage) and spits it at the planet | `zfp.rs` | Stay beyond the tongue's reach |
 | Ilwrath Avenger (`ilwav`) | Web of Torment | Six cloaked blink-jumps lay a burning web round the enemy, which then tightens | `ilwrath.rs` | Break out between the strands before it closes |
 | Supox Blade (`supbl`) | Strangler Bloom | A giant flower opens and six thorned vines hunt the enemy for 4 s; each one that holds drags it in and drinks crew (22 at most) | `supox.rs` | Outrun their reach, or shoot the vines: any shot cuts one |
-| Utwig Jugger (`utwju`) | Ultron Discharge | A giant shield absorbs all shots for 1.2 s while the ship swings onto the enemy, then a sweeping beam scaled by what it soaked up (10 to 30 damage) | `utwig.rs` | Don't feed the shield; get in close and outrun the sweep |
+| Utwig Jugger (`utwju`) | Ultron Discharge | A giant shield absorbs all shots for 1.2 s, then a beam scaled by what it soaked up (10 to 30 damage); the pilot turns the ship freely and fast throughout, no auto-aim | `utwig.rs` | Don't feed the shield; keep moving across the beam |
 | Syreen Penetrator (`syrpe`) | Mass Hysteria | A 700-wide pink wave lures up to 8 enemy crew out; they orbit an eclipsed sun and are hurled back as homing kamikazes when the corona erupts | `syreen.rs`, `syreen/eclipse.rs` | Stay out of the wave; dodge the pods |
 | VUX Intruder (`vuxin`) | The Great Infestation | A giant limpet chases the enemy for up to 2.5 s; on contact limpets cover the hull, gnawing crew and slowing it | `vux.rs` | Out-run or out-turn the giant limpet |
 | Melnorme Trader (`meltr`) | Cosmic Billiards | A rainbow ball ricochets off the planet, asteroids, the table edges and the enemy for 5 s, 3 damage a hit | `melnorme.rs` | Dodge the ball |
 | Androsynth Guardian (`andgu`) | Chain Reaction | A 14-bubble acid cloud round the enemy, then the comet form pinballs through it, each bubble exploding | `androsynth.rs` | Get clear of the bubble cloud |
 | Mycon Podship (`mycpo`) | Volcanic World | A spore turns the planet volcanic; it erupts about 37 lava blobs at the enemy | `mycon.rs` | Dodge the blobs; use asteroids as cover |
-| Thraddash Torch (`thrto`) | Runaway Afterburner | The afterburner coughs short, ragged cones of fire and burning splatter for 3.8 s, each cough kicking the ship off on a new heading; up to 24 damage | `thraddash.rs` | Keep away: the cones are short; don't fly through the splatter |
+| Thraddash Torch (`thrto`) | Runaway Afterburner | The normal special writ large: for 3 s the pilot steers a ship hurtling on a long tail plume that throws big fireballs far back, where they hang and burn; up to 30 damage | `thraddash.rs` | Stay off its tail; don't fly through the trail |
+| Sigma Gateway (`sigga`) | Every Door at Once | Time stops while doors open on the planet and the asteroids near the enemy; then for 4.2 s ten echoes of the ship come out of them, circle the enemy and shoot (1 damage a shot, 24 shots at most). The pilot keeps flying | `sigga.rs` | Any shot destroys an echo; their shots are short-ranged; run from the ring |
 | Alary Battle Cruiser (`alabc`) | Double size | Permanently doubles its size and collider (once per ship) | `ultimate.rs` | A bigger target |
 | Tau Archon (`tauar`) | Ice Age | A sweeping beam traps a ship in ice before an eight-crew burst | `tauar.rs` | Dodge the beam or hold Fire for 40 ticks |
 | Tau Dagger (`tauda`) | Iaijutsu | Dagger stops and marks a fixed line through the closest visible enemy. After 72 ticks the arena image splits for 44 ticks. The cut deals 12 damage once to enemies within 26 units of the line. | `tauda.rs` | Thrust sideways beyond either red boundary before impact. |

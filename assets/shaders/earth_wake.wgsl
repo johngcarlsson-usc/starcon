@@ -1,6 +1,6 @@
 // Earthling hyper-combo wake (see src/wakefx.rs). A long quad laid
-// along the blast: R = smoke density (sqrt-encoded), G = ripple
-// lighting (0.5 = flat). Same palette and glow handling as the Arilou
+// along the blast: R = smoke density (sqrt-encoded), B, A =
+// the water's slope, used by the screen warp (warp.wgsl). Same palette and glow handling as the Arilou
 // trail (blade_trail.wgsl).
 #import bevy_sprite::mesh2d_vertex_output::VertexOutput
 
@@ -60,10 +60,6 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     var c = g * (1.0 - exp(-dens * 2.6)) * 1.6
         + vec3<f32>(0.55, 0.8, 1.0) * smoothstep(0.9, 2.0, dens) * 0.5;
     c = c * P.a.y;
-    // Ripple crests catch a little pale light.
-    // Only the sharpest crests, faintly: it should read as a shimmer.
-    let lit = smoothstep(0.62, 0.9, f.g);
-    c = c + vec3<f32>(0.45, 0.7, 1.0) * lit * 0.12 * P.a.z;
     c = 1.0 - exp(-c * 1.4);
     // Soft edges all round (the grid also absorbs towards them).
     let e = smoothstep(0.0, 0.12, in.uv.x) * smoothstep(1.0, 0.96, in.uv.x)
