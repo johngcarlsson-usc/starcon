@@ -188,8 +188,8 @@
  "yusra": {
   "iou_exempt": "owner-approved 2026-12-15: the original's side-facing frames are not rotations of frame 0 (frame 0 rotated scores 0.59 against frame 16)"
  },
- "janth": {
-  "route": "scripts/janth_model.py",
+ "sigga": {
+  "route": "scripts/sigga_model.py",
   "new_design": true
  }
 }

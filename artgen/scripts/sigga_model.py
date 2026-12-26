@@ -1,7 +1,7 @@
-"""Janari Threshold (janth): exact 3D model measured from reference views.
-    blender -b -P scripts/janth_model.py
+"""Sigma Gateway (sigga): exact 3D model measured from reference views.
+    blender -b -P scripts/sigga_model.py
 Units: pixels of the top view. s = distance from the nose side (small = nose), x = right,
-z = up. Writes work/models/janth.glb (nose +Y, top +Z) and work/inputs/janth/info.json."""
+z = up. Writes work/models/sigga.glb (nose +Y, top +Z) and work/inputs/sigga/info.json."""
 import bpy, bmesh, json, math
 from mathutils import Vector, Matrix
 from pathlib import Path
@@ -187,9 +187,9 @@ x0, x1 = min(p[0] for p in pts), max(p[0] for p in pts); y0, y1 = min(p[1] for p
 cx, cy = (x0 + x1) / 2, (y0 + y1) / 2; R = max(math.hypot(p[0] - cx, p[1] - cy) for p in pts)
 C = 72; k = (C / 2 - .7) / R
 hw, hh = (x1 - x0) / 2 * k, (y1 - y0) / 2 * k
-info = {"code": "janth", "name": "Janari Threshold", "origin": "starcon (new design)", "description": "Portal-gun ship.",
+info = {"code": "sigga", "name": "Sigma Gateway", "origin": "starcon (new design)", "description": "Portal-gun ship.",
         "scale": 2, "orig_w": C, "orig_h": C, "hd_w": 2 * C, "hd_h": 2 * C, "single_sprite": False,
         "orig_bbox": [C / 2 - hw, C / 2 - hh, C / 2 + hw, C / 2 + hh]}
-(A / "work/inputs/janth/info.json").write_text(json.dumps(info, indent=2))
-bpy.ops.export_scene.gltf(filepath=str(A / "work/models/janth.glb"), export_format="GLB")
-print("JANTH bbox", x1 - x0, y1 - y0, "R", R, "scale", k, "hull px", 301 * k, "size px", 2 * hw, 2 * hh, "verts", len(pts))
+(A / "work/inputs/sigga/info.json").write_text(json.dumps(info, indent=2))
+bpy.ops.export_scene.gltf(filepath=str(A / "work/models/sigga.glb"), export_format="GLB")
+print("SIGGA bbox", x1 - x0, y1 - y0, "R", R, "scale", k, "hull px", 301 * k, "size px", 2 * hw, 2 * hh, "verts", len(pts))

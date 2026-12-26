@@ -297,10 +297,10 @@ sefn2@ship_y; they need an owner-approved `iou_exempt` like strsc.
 - `scripts/leviathan_sheets.py` turns the frames into back.png and front.png (8x4 cells of 512), manifest.json and a preview. Front frames 0-7 have the mouth cut out, teeth kept, so the victim shows between the jaws. Frame 8 is shut, at 2.5 s.
 - Frames are spaced by how much the picture changes, not evenly; the game must use `time_s`.
 
-## New design without an original sprite (janth, Janari Threshold)
+## New design without an original sprite (sigga, Sigma Gateway)
 
-- `scripts/janth_model.py` builds the whole model in Blender from measured orthographic views (lofts, rods, bevelled boxes), writes the GLB and `work/inputs/janth/info.json`. Then run `render_turntable.py` directly. Much more exact than image-to-3D when several views exist.
+- `scripts/sigga_model.py` builds the whole model in Blender from measured orthographic views (lofts, rods, bevelled boxes), writes the GLB and `work/inputs/sigga/info.json`. Then run `render_turntable.py` directly. Much more exact than image-to-3D when several views exist.
 - The scale makes the ship just fit a 72 px canvas at every angle; the whole ship is about 60x56 original px, its red main hull 40.
 - `ship_build.json` `"new_design": true` makes `check_frames.py` check the format only.
 - The reference photos are not ours: never commit them.
-- `scripts/janth_concept.py`: the captain portrait (Qwen text-to-image, 1088x1456). Its ship concepts were not used.
+- `scripts/sigga_concept.py`: the captain portrait (Qwen text-to-image, 1088x1456). Its ship concepts were not used.

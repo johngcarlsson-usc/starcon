@@ -1,12 +1,12 @@
-"""Janari Threshold (janth): new ship, no original sprite. Draws the layout from the
+"""Sigma Gateway (sigga): new ship, no original sprite. Draws the layout from the
 written brief, has Qwen turn it into a finished concept, and makes captain portraits.
-    python scripts/janth_concept.py layout|ship|portrait [first_seed]"""
+    python scripts/sigga_concept.py layout|ship|portrait [first_seed]"""
 import sys, shutil
 from pathlib import Path
 from PIL import Image, ImageDraw
 sys.path.insert(0, str(Path(__file__).parent))
 from concept import graph, run, COMFY, WORK
-D = WORK / "concepts" / "janth"
+D = WORK / "concepts" / "sigga"
 CK = "Qwen-Rapid-AIO-NSFW-v23.safetensors"
 RED, DRED, WHITE, GREY, BLACK, GLASS = (196, 22, 28), (140, 12, 20), (238, 240, 242), (130, 136, 142), (28, 29, 33), (38, 44, 54)
 
@@ -64,9 +64,9 @@ if __name__ == "__main__":
     what = sys.argv[1]; s0 = int(sys.argv[2]) if len(sys.argv) > 2 else 1
     if what == "layout": layout()
     if what == "ship":
-        shutil.copy(D / "prep.png", COMFY / "input" / "artgen_janth.png")
+        shutil.copy(D / "prep.png", COMFY / "input" / "artgen_sigga.png")
         (D / "prompt.txt").write_text(SHIP + "\n")
-        for s in range(s0, s0 + 4): go(graph("artgen_janth.png", SHIP, CK, s), f"s{s}.png")
+        for s in range(s0, s0 + 4): go(graph("artgen_sigga.png", SHIP, CK, s), f"s{s}.png")
     if what == "portrait":
         for i, (v, w) in enumerate(V):
             for s in range(s0, s0 + 2):
