@@ -432,7 +432,7 @@ fn acts_script(t: u64) -> u8 {
     const ACTS: [&[u8]; 14] = [
         &[L], &[T], &[B], &[T | R], &[B | L], &[0],
         &[T | F], &[R | F], &[B | F], &[T | L | F], &[B | R | F],
-        &[L, T], &[T, B, T | L], &[R | F, T | F],
+        &[L, T | L, B | R], &[T, B, T | L], &[R | F, T | F],
     ];
     let Some(t) = t.checked_sub(60) else { return 0 };
     let (n, k) = ((t / 112) as usize, t % 112);

@@ -8,7 +8,7 @@
 //! | held | move | with Fire (2 battery) |
 //! |---|---|---|
 //! | nothing | barrel roll out of the nearest shot's way | spray |
-//! | toward | front flip over the enemy, landing behind | a flying kick, 3 damage |
+//! | toward | front flip over the enemy, landing behind and facing it | a body slam, 3 damage |
 //! | away | backflip | fan of three bolts |
 //! | left, right | barrel roll | spray of five bolts |
 //! | toward + side | corkscrew round the enemy, three bolts | six bolts |
@@ -40,7 +40,10 @@ use crate::input::{SlotInputs, INPUT_ABSOLUTE, INPUT_BACKWARD, INPUT_FIRE, INPUT
 use crate::ship::{hostile, Asteroid, Battery, Crew, Planet, Projectile, ShieldActive, Ship, ShipClass, ShipFrames, ShotArmour};
 
 const HULL_R: f32 = 24.0;
-const GUNS: Vec2 = Vec2::new(8.0, 30.0);
+/// The two guns sit one above the other on the ship's right arm. Their bolts
+/// lean inwards to meet its line of flight at `GUN_AIM`.
+const GUNS: [Vec2; 2] = [Vec2::new(22.0, 24.0), Vec2::new(24.0, 24.0)];
+const GUN_AIM: f32 = 420.0;
 const GUN_REST: f32 = 0.2;
 const MOVE_COST: [i32; 3] = [3, 4, 5];
 const ATTACK_COST: i32 = 2;
@@ -50,8 +53,13 @@ const LINK_AT: f32 = 0.8;
 const WOBBLE_S: f32 = 0.35;
 /// A move that would end inside something goes on for this long at most.
 const CLEAR_S: f32 = 0.8;
-const KICK: i32 = 3;
+const SLAM: i32 = 3;
 const TURN: f32 = 14.0;
+/// How far off an enemy can be for a front flip to go over it.
+const OVER: f32 = 600.0;
+/// Where in that flip the ship, upside down and pointing back at the enemy,
+/// starts the half roll that brings it upright.
+const TWIST: f32 = 0.62;
 /// Speed the ship keeps after a move: little, so it doesn't run into what
 /// it lands next to.
 const EXIT_SPEED: f32 = 150.0;
@@ -97,6 +105,8 @@ pub struct Move {
     /// Toward the enemy when it began, and how far that was.
     pub line: Vec2,
     pub far: f32,
+    /// A front flip that goes right over the enemy and comes down facing it.
+    pub over: bool,
     pub attack: bool,
     pub hit: bool,
     pub shots: u32,
@@ -138,7 +148,7 @@ const GUN_SND: usize = 0;
 const FLIP_SND: usize = 1;
 const ROLL_SND: usize = 2;
 const LAND_SND: usize = 3;
-const KICK_SND: usize = 4;
+const SLAM_SND: usize = 4;
 const STAR_SND: usize = 5;
 const SPRAY_SND: usize = 6;
 
@@ -151,7 +161,7 @@ impl Hadrv {
         self.act.is_some() || self.leap.is_some()
     }
     fn start(&mut self, kind: Kind, side: f32, line: Vec2, far: f32) {
-        self.act = Some(Move { kind, side, age: 0.0, line, far, attack: false, hit: false, shots: 0 });
+        self.act = Some(Move { kind, side, age: 0.0, line, far, over: false, attack: false, hit: false, shots: 0 });
         self.next = None;
         self.chain += 1;
         self.heard[if matches!(kind, Kind::Front | Kind::Back) { FLIP_SND } else { ROLL_SND }] += 1;
@@ -360,7 +370,7 @@ fn path(m: &Move, k: f32, at: Vec2, foe: Option<Body>) -> Vec2 {
     // Quick off the ground, soft on landing.
     let ease = 1.45 - 0.9 * k;
     match m.kind {
-        Kind::Front => match foe.filter(|_| m.far < 460.0) {
+        Kind::Front => match foe.filter(|_| m.over) {
             Some(f) => {
                 let goal = to(at, f.at + m.line * (f.r + 95.0));
                 (goal / rest).clamp_length_max(1300.0)
@@ -456,11 +466,16 @@ fn acrobatics(
                 j.gun = !j.gun;
                 j.shots += 1;
                 j.heard[GUN_SND] += 1;
-                let from = at + turned(&rot, Vec2::new(if j.gun { GUNS.x } else { -GUNS.x }, GUNS.y));
-                shoot(&mut commands, me, slot, from, nose, nose * BOLT_SPEED + vel.0, false, j.shots);
+                let gun = GUNS[j.gun as usize];
+                let from = at + turned(&rot, gun);
+                let dir = turned(&rot, (Vec2::new(0.0, GUN_AIM) - gun).normalize());
+                shoot(&mut commands, me, slot, from, dir, dir * BOLT_SPEED + vel.0, false, j.shots);
             }
             continue;
         };
+        if m.age == 0.0 {
+            m.over = m.kind == Kind::Front && m.far < OVER && foe.is_some();
+        }
         m.age += DT;
         let k = (m.age / m.kind.len()).min(1.0);
         if fire && !m.attack && k < 0.75 && batt.current >= ATTACK_COST {
@@ -471,7 +486,14 @@ fn acrobatics(
         if m.age <= m.kind.len() {
             vel.0 = path(&m, k, at, foe);
         }
-        face(&mut rot, line, TURN);
+        if !m.over {
+            face(&mut rot, line, TURN);
+        } else if k < TWIST {
+            face(&mut rot, m.line, TURN);
+        } else {
+            // Half a flip has turned the ship round already: `pose` shows it.
+            face(&mut rot, if foe.is_some() { line } else { -m.line }, f32::MAX);
+        }
 
         // What the move does to the enemy.
         let (first, every, count): (f32, f32, u32) = match (m.kind, m.attack) {
@@ -505,8 +527,8 @@ fn acrobatics(
         if m.kind == Kind::Front && m.attack && !m.hit {
             if let Some(f) = foe.filter(|f| to(at, f.at).length() < f.r + HULL_R + 6.0) {
                 m.hit = true;
-                j.heard[KICK_SND] += 1;
-                strike(&mut crews, &shields, f.e, KICK);
+                j.heard[SLAM_SND] += 1;
+                strike(&mut crews, &shields, f.e, SLAM);
             }
         }
 
@@ -550,7 +572,7 @@ fn mark(foe: &Body) -> Vec2 {
     wrap_pos(foe.at + foe.vel * (1.0 - SLOW_SHIP) * STRIKE_S * LEAD)
 }
 
-/// The combo: leap at the enemy, kick off it, and round again.
+/// The combo: leap at the enemy, bounce off it, and round again.
 fn bounce(
     state: Res<UltimateState>,
     mut ships: Me,
@@ -582,7 +604,7 @@ fn bounce(
         if l.strike {
             if foe.slot.is_some() && to(at, foe.at).length() < foe.r + HULL_R + 8.0 {
                 strike(&mut crews, &shields, foe.e, STRIKE_DAMAGE);
-                j.heard[KICK_SND] += 1;
+                j.heard[SLAM_SND] += 1;
             } else {
                 j.heard[LAND_SND] += 1;
             }
@@ -665,29 +687,49 @@ const fn l(core: [f32; 3], mid: [f32; 3], edge: [f32; 3]) -> Look {
     Look { core: Vec3::from_array(core), mid: Vec3::from_array(mid), edge: Vec3::from_array(edge) }
 }
 /// Hot exhaust and tracer.
-const HOT: Look = l([1.0, 0.95, 0.75], [1.0, 0.56, 0.14], [0.85, 0.16, 0.04]);
+const HOT: Look = l([1.0, 0.93, 0.86], [1.0, 0.3, 0.38], [0.8, 0.06, 0.18]);
 /// Sparks off the jets.
-const SPARK: Look = l([1.0, 0.9, 0.7], [1.0, 0.62, 0.28], [0.7, 0.2, 0.08]);
+const SPARK: Look = l([1.0, 0.94, 0.82], [1.0, 0.46, 0.42], [0.7, 0.1, 0.18]);
 /// Jet flames: colour rather than white.
-const JET: Look = l([1.0, 0.72, 0.36], [1.0, 0.4, 0.1], [0.7, 0.1, 0.05]);
+const JET: Look = l([1.0, 0.56, 0.5], [1.0, 0.24, 0.32], [0.65, 0.04, 0.14]);
 /// The spinning star.
 const STAR_Q: f32 = 27.0;
 
 const FRAMES: usize = 24;
-const SETS: [&str; 3] = ["flip", "roll", "tumble"];
+/// Frame sets: one full turn each, and the axis it turns about (x right,
+/// y nose, z toward the viewer). Straight moves turn about the ship's own
+/// axes, the others about tilted ones; `_l` is the mirror, played backwards.
+const SETS: [(&str, Vec3); 8] = [
+    ("flip", Vec3::new(-1.0, 0.0, 0.0)),
+    ("roll", Vec3::new(0.0, 1.0, 0.0)),
+    ("tumble", Vec3::new(-1.0, 1.0, 0.0)),
+    ("tumble_l", Vec3::new(1.0, 1.0, 0.0)),
+    ("cork", Vec3::new(0.45, 0.8, 0.4)),
+    ("cork_l", Vec3::new(-0.45, 0.8, 0.4)),
+    ("wheel", Vec3::new(0.5, 0.35, 0.79)),
+    ("wheel_l", Vec3::new(-0.5, 0.35, 0.79)),
+];
 const FLIP: usize = 0;
 const ROLL: usize = 1;
 const TUMBLE: usize = 2;
+const TUMBLE_L: usize = 3;
+const CORK: usize = 4;
+const CORK_L: usize = 5;
+const WHEEL: usize = 6;
+const WHEEL_L: usize = 7;
+/// The combo's bounces, a different spin each.
+const BOUNCES: [usize; 7] = [TUMBLE, WHEEL_L, CORK, TUMBLE_L, FLIP, WHEEL, CORK_L];
 const SIZE: f32 = 72.0;
-/// Where the legs' flames start.
-const JETS: Vec2 = Vec2::new(9.0, -26.0);
+/// The two jets, and the way each one blows (about 34 degrees outwards).
+const JETS: [(Vec2, Vec2); 2] =
+    [(Vec2::new(-5.0, -14.0), Vec2::new(-0.56, -0.83)), (Vec2::new(8.0, -14.0), Vec2::new(0.56, -0.83))];
 
 const SOUNDS: [&str; 7] = [
     "ultimate/hadrv_gun.wav",
     "ultimate/hadrv_flip.wav",
     "ultimate/hadrv_roll.wav",
     "ultimate/hadrv_land.wav",
-    "ultimate/hadrv_kick.wav",
+    "ultimate/hadrv_slam.wav",
     "ultimate/hadrv_star.wav",
     "ultimate/hadrv_spray.wav",
 ];
@@ -704,12 +746,22 @@ fn pose(j: &Hadrv, frac: f32, wind: Option<f32>) -> Option<(usize, f32, f32)> {
         let done = if l.strike { 0.5 * k + 0.5 } else { 0.5 * k };
         let up = if l.strike { (FRAC_PI_2 * k).cos() } else { (FRAC_PI_2 * k).sin() };
         let dir = if l.n % 2 == 0 { 1.0 } else { -1.0 };
-        return Some(((l.n as usize) % 3, dir * done * 2.0, up));
+        return Some((BOUNCES[l.n as usize % BOUNCES.len()], dir * done * 2.0, up));
     }
     if let Some(m) = &j.act {
         let k = ((m.age + frac) / m.kind.len()).clamp(0.0, 1.0);
         // Chained moves turn twice as often.
         let more = if j.chain > 1 { 2.0 } else { 1.0 };
+        if m.over {
+            // Half a flip carries it over, upside down; half a roll rights it.
+            // (Half a roll the other way round is the same picture.)
+            let up = (PI * k).sin();
+            return Some(if m.age / m.kind.len() < TWIST {
+                (FLIP, (more - 0.5) * (k / TWIST).min(1.0), up)
+            } else {
+                (ROLL, 0.5 + 0.5 * ((k - TWIST) / (1.0 - TWIST)).clamp(0.0, 1.0), up)
+            });
+        }
         // Smooth start and stop.
         let s = k * k * (3.0 - 2.0 * k);
         let s = 0.5 * (s + k);
@@ -717,8 +769,11 @@ fn pose(j: &Hadrv, frac: f32, wind: Option<f32>) -> Option<(usize, f32, f32)> {
             Kind::Front => (FLIP, more),
             Kind::Back => (FLIP, -more),
             Kind::Barrel => (ROLL, -m.side * more),
-            Kind::Corkscrew => (ROLL, -m.side * 2.0),
-            Kind::Cartwheel => (TUMBLE, -m.side * more),
+            // Chained, the slanting moves tumble about the diagonal they fly along.
+            Kind::Corkscrew if j.chain > 1 => (if m.side > 0.0 { TUMBLE_L } else { TUMBLE }, -m.side * 2.0),
+            Kind::Cartwheel if j.chain > 1 => (if m.side > 0.0 { TUMBLE } else { TUMBLE_L }, -m.side * 2.0),
+            Kind::Corkscrew => (if m.side > 0.0 { CORK_L } else { CORK }, -m.side * 2.0),
+            Kind::Cartwheel => (if m.side > 0.0 { WHEEL_L } else { WHEEL }, m.side),
         };
         return Some((set, turns * s, (PI * k).sin()));
     }
@@ -777,7 +832,7 @@ fn draw(
             match k {
                 FLIP_SND | ROLL_SND => stage.burst(at, 16, 260.0, &SPARK, seed),
                 LAND_SND => stage.burst(at, 12, 190.0, &SPARK, seed),
-                KICK_SND => {
+                SLAM_SND => {
                     stage.burst(at, 34, 520.0, &HOT, seed);
                     stage.warp.shock(at, 170.0, 0.35, 18.0);
                     stage.light(at, HOT.mid, 420.0, 2.6, 0.2);
@@ -797,20 +852,16 @@ fn draw(
             }
             continue;
         };
-        // Flames out of both legs, turning with the ship.
+        // Flames out of both jets, turning with the ship.
         let size = 1.0 + 0.42 * up;
-        let c = (turns * TAU).cos();
-        let c = match set {
-            FLIP => Vec2::new(1.0, c),
-            ROLL => Vec2::new(c, 1.0),
-            _ => Vec2::splat(0.5 + 0.5 * c),
-        };
+        let spin = Quat::from_axis_angle(SETS[set].1.normalize(), turns * TAU);
+        let seen = |v: Vec2| (spin * v.extend(0.0)).truncate();
         let speed = vel.0.length();
-        for (i, x) in [-JETS.x, JETS.x].into_iter().enumerate() {
-            let from = at + turned(rot, Vec2::new(x, JETS.y) * c * size);
+        for (i, (jet, blow)) in JETS.into_iter().enumerate() {
+            let from = at + turned(rot, seen(jet) * size);
             let long = 26.0 + (speed * 0.07).min(60.0);
-            let out = turned(rot, Vec2::new(0.0, -c.y)) * long * 0.6 - vel.0.normalize_or_zero() * long * 0.6;
-            stage.quad(&mut fx.pool, base + 1 + i as u32, &JET, Quad::between(from, from + out, 0.24, 20.0, COMET, 0.7));
+            let out = turned(rot, seen(blow)) * long * 0.8 - vel.0.normalize_or_zero() * long * 0.4;
+            stage.quad(&mut fx.pool, base + 1 + i as u32, &JET, Quad::between(from, from + out, 0.24, 15.0, COMET, 0.55));
         }
         if on {
             stage.warp.grade(Vec3::new(1.12, 1.0, 0.86), 0.18, 0.28);
@@ -838,7 +889,7 @@ const GHOST_S: f32 = 0.26;
 
 #[derive(Default)]
 struct Wear {
-    art: Option<([Vec<Handle<Image>>; 3], Handle<Image>)>,
+    art: Option<([Vec<Handle<Image>>; SETS.len()], Handle<Image>)>,
     /// Seconds to the next ghost, by ship.
     ghost: HashMap<Entity, f32>,
     /// Ships drawn larger last frame.
@@ -879,7 +930,7 @@ fn dress(
     }
     let (sets, shade) = wear.art.get_or_insert_with(|| {
         let set = |dir: &str, n: usize| (0..n).map(|i| assets.load(format!("ships_hd/hadrv/{dir}/r{i:02}.png"))).collect::<Vec<_>>();
-        (SETS.map(|s| set(s, FRAMES)), assets.load("ultimate/hadrv_shadow.png"))
+        (SETS.map(|(s, _)| set(s, FRAMES)), assets.load("ultimate/hadrv_shadow.png"))
     });
     let frac = stage.frac();
     let mut shadows: Vec<(Vec2, f32, f32)> = Vec::new();
@@ -921,7 +972,7 @@ fn dress(
         if *due <= 0.0 && vel.0.length() > 60.0 {
             *due = 0.045;
             let mut ghost = sprite.clone();
-            ghost.color = Color::srgba(1.0, 0.72, 0.42, 0.4);
+            ghost.color = Color::srgba(1.0, 0.6, 0.64, 0.4);
             commands.spawn((Ghost { left: GHOST_S }, ghost, Transform { translation: at.extend(0.22), ..*xf }));
         }
     }
@@ -985,7 +1036,7 @@ mod tests {
     #[test]
     fn a_front_flip_lands_behind_the_enemy() {
         let foe = Body { e: Entity::PLACEHOLDER, at: Vec2::new(0.0, 300.0), vel: Vec2::ZERO, r: 30.0, slot: Some(1) };
-        let mut m = Move { kind: Kind::Front, side: 1.0, age: 0.0, line: Vec2::Y, far: 300.0, attack: false, hit: false, shots: 0 };
+        let mut m = Move { kind: Kind::Front, side: 1.0, age: 0.0, line: Vec2::Y, far: 300.0, over: true, attack: false, hit: false, shots: 0 };
         let mut at = Vec2::ZERO;
         while m.age < m.kind.len() {
             m.age += DT;
