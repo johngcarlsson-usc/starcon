@@ -14,7 +14,7 @@ from PIL import Image
 src = Path(sys.argv[1] if len(sys.argv) > 1 else "assets/ships_hd/mycpo")
 dst = Path(sys.argv[2] if len(sys.argv) > 2 else src)
 SS = 4
-FWD, HALF_W, HALF_D = 53.0, 35.0, 21.0  # mouth centre and half axes, HD pixels
+FWD, HALF_W, HALF_D = 62.0, 21.0, 9.5  # mouth centre and half axes, HD pixels
 
 
 def smooth(a, b, x):
