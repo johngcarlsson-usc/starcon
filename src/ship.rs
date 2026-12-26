@@ -13474,7 +13474,7 @@ fn tick_sub_entities(
                 let Ok((_, _, t_pos)) = ships.get(t) else {
                     continue;
                 };
-                let to_target = (t_pos.0 - sub_pos.0).normalize_or_zero();
+                let to_target = crate::physics::min_image(t_pos.0 - sub_pos.0).normalize_or_zero();
                 if to_target == Vec2::ZERO {
                     continue;
                 }
@@ -13591,9 +13591,9 @@ fn tick_sub_entities(
                     // pattern as the Chmmr satellite laser — a thin
                     // bright sprite stretched between the two points,
                     // fading over 0.10 s.
-                    let rel = t_pos.0 - sub_pos.0;
+                    let rel = to_target;
                     let len = rel.length().max(1.0);
-                    let mid = (sub_pos.0 + t_pos.0) * 0.5;
+                    let mid = sub_pos.0 + rel * 0.5;
                     let angle = rel.y.atan2(rel.x) - std::f32::consts::FRAC_PI_2;
                     commands.spawn((
                         ZapFlash { remaining_s: 0.10, total_s: 0.10 },
