@@ -1,5 +1,5 @@
 """mycpo with a real front: the hull's grey webbing draws in to a short blunt snout with a tilted opening.
-    .venv/bin/python scripts/mycpo_snout.py <variant> <out.glb>        variants: see V below
+    .venv/bin/python scripts/mycpo_snout.py <variant> <out.glb> [lite]        variants: see V below
 Body shape, patches and bounding box come from the round model (models/mycpo_round.glb, the pre-snout hull), so
 scale and centre stay the same in render_turntable.py. x right, y nose, z up; one texture, u = round the nose axis, v = nose to tail."""
 import sys
@@ -66,13 +66,16 @@ dk = ss(tip + 3, tip + 20, F["k"] * 1.)[..., None]; out = out * (1 - dk) + np.ar
 glow = ss(tip + 12, tip + 50, F["k"] * 1.)[..., None] * v["ember"] * np.array([200, 62, 14]) * (.8 + .2 * n[..., None])
 img, gl = (Image.fromarray(np.clip(i_, 0, 255).astype(np.uint8)) for i_ in (out, glow))
 
-i, j = np.meshgrid(np.arange(NV - 1), np.arange(NU - 1), indexing="ij"); I = lambda a, b: a * NU + b
-fc = np.concatenate([np.stack([I(i, j), I(i + 1, j), I(i, j + 1)], -1).reshape(-1, 3), np.stack([I(i, j + 1), I(i + 1, j), I(i + 1, j + 1)], -1).reshape(-1, 3)])
 du = np.gradient(Q, axis=1); du[:, [0, -1]] = (Q[:, [1]] - Q[:, [-2]]) / 2; nr = np.cross(du, np.gradient(Q, axis=0)); nr /= np.maximum(np.linalg.norm(nr, axis=-1, keepdims=True), 1e-12); nr[0] = (0, -1, 0); nr[-1] = nr[-3]
 c = Q[200:210].reshape(-1, 3); 
 if np.sum(nr[200:210].reshape(-1, 3) * c) < 0: nr = -nr; nr[0] = (0, -1, 0)
+U_, V_ = np.linspace(.5 / W, 1 - .5 / W, NU), 1 - np.linspace(.5 / Hh, 1 - .5 / Hh, NV)
+if "lite" in sys.argv:  # small copy for the repo
+    r_, c_ = np.unique(np.linspace(0, NV - 1, 240).astype(int)), np.unique(np.linspace(0, NU - 1, 160).astype(int)); Q, nr, U_, V_ = Q[r_][:, c_], nr[r_][:, c_], U_[c_], V_[r_]; NV, NU = len(r_), len(c_); img = img.resize((1024, 1024), Image.LANCZOS)
+i, j = np.meshgrid(np.arange(NV - 1), np.arange(NU - 1), indexing="ij"); I = lambda a, b: a * NU + b
+fc = np.concatenate([np.stack([I(i, j), I(i + 1, j), I(i, j + 1)], -1).reshape(-1, 3), np.stack([I(i, j + 1), I(i + 1, j), I(i + 1, j + 1)], -1).reshape(-1, 3)])
 if np.sum(np.cross(Q.reshape(-1, 3)[fc[:, 1]] - Q.reshape(-1, 3)[fc[:, 0]], Q.reshape(-1, 3)[fc[:, 2]] - Q.reshape(-1, 3)[fc[:, 0]]) * nr.reshape(-1, 3)[fc[:, 0]]) < 0: fc = fc[:, ::-1]
-uvg = np.stack(np.meshgrid(np.linspace(.5 / W, 1 - .5 / W, NU), 1 - np.linspace(.5 / Hh, 1 - .5 / Hh, NV)), -1).reshape(-1, 2); yup = lambda a: a.reshape(-1, 3)[:, [0, 2, 1]] * (1, 1, -1)
+uvg = np.stack(np.meshgrid(U_, V_), -1).reshape(-1, 2); yup = lambda a: a.reshape(-1, 3)[:, [0, 2, 1]] * (1, 1, -1)
 rough = float(old.visual.material.roughnessFactor if old.visual.material.roughnessFactor is not None else 1); met = float(old.visual.material.metallicFactor if old.visual.material.metallicFactor is not None else 1); print("material", rough, met)
 mat = trimesh.visual.material.PBRMaterial(name="mycpo", baseColorTexture=img, roughnessFactor=rough, metallicFactor=met, **(dict(emissiveTexture=gl, emissiveFactor=[1, 1, 1]) if v["ember"] else {}))
 trimesh.Trimesh(yup(Q), fc, vertex_normals=yup(nr), visual=trimesh.visual.TextureVisuals(uv=uvg, material=mat), process=False).export(sys.argv[2]); print(sys.argv[2], "size", np.ptp(Q.reshape(-1, 3), axis=0).round(3))

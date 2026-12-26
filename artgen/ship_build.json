@@ -31,7 +31,8 @@
   },
   "uv": "azimuthal",
   "cavity_dark": true,
-  "orient": "fixed"
+  "orient": "fixed",
+  "post": "scripts/mycpo_snout.py a models/mycpo.glb lite (adds the front snout to models/mycpo_round.glb)"
  },
  "clofl": {
   "keep_height": true
