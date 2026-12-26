@@ -281,6 +281,7 @@ fn optimal_range(class: ShipClass) -> f32 {
 struct TargetInfo {
     pos: Vec2,
     vel: Vec2,
+    nose: Vec2,
     weapon_range: f32,
     speed_max: f32,
 }
@@ -294,7 +295,7 @@ pub(crate) fn tick_ai_pilots(
     angular_override: Res<AngularControlOverride>,
     mut slot_inputs: ResMut<SlotInputs>,
     targets: Query<
-        (Entity, &Ship, &Position, &LinearVelocity),
+        (Entity, &Ship, &Position, &LinearVelocity, &Rotation),
         Without<crate::ultimate::HyperActive>,
     >,
     mut pilots: Query<
@@ -316,6 +317,7 @@ pub(crate) fn tick_ai_pilots(
         With<AiControlled>,
     >,
     projectiles: Query<(&Projectile, &Position, &LinearVelocity)>,
+    subs: Query<(&crate::ship::SubEntity, &Position)>,
     time: Res<Time<Physics>>,
 ) {
     // Every rollback peer runs the AI, so online matches must ignore any
@@ -695,7 +697,24 @@ pub(crate) fn tick_ai_pilots(
         if want_special {
             bits |= input::INPUT_SPECIAL;
         }
-        if let Some(keys) = tumbler.and_then(|j| j.ai_moves(distance, batt.current, incoming)) {
+        // Weaker pilots watch for shots only part of the time.
+        let alert = ((brain.jitter_phase % 100) as f32) < tuning.special_eagerness * 80.0;
+        let moves = |j: &crate::ultimate::hadrv::Hadrv| {
+            let vel = targets.get(entity).map_or(Vec2::ZERO, |s| s.3 .0);
+            // Fighters about to use their lasers count as shots.
+            let swarm = subs.iter().any(|(s, p)| {
+                targets.get(s.owner).is_ok_and(|o| crate::ship::hostile(o.1.player_slot, slot))
+                    && crate::physics::min_image(p.0 - pos.0).length() < 140.0
+            });
+            let hit_in = if swarm { Some(0.0) } else { first_hit(entity, slot, pos.0, vel, &projectiles, &targets) };
+            let line = crate::physics::min_image(pos.0 - target.pos).normalize_or_zero();
+            j.ai_moves(distance, batt.current, hit_in, target.nose.dot(line) > 0.9)
+        };
+        if tumbler.is_some() && batt.current < 7 {
+            // Two dodges are worth more than another shot.
+            bits &= !input::INPUT_FIRE;
+        }
+        if let Some(keys) = tumbler.filter(|_| alert).and_then(moves) {
             // The keys held with Special pick the move.
             const STEER: u8 = input::INPUT_LEFT | input::INPUT_RIGHT | input::INPUT_THRUST;
             bits = bits & !STEER | keys | input::INPUT_SPECIAL;
@@ -719,12 +738,12 @@ fn nearest_enemy(
     me_slot: usize,
     me_pos: Vec2,
     ships: &Query<
-        (Entity, &Ship, &Position, &LinearVelocity),
+        (Entity, &Ship, &Position, &LinearVelocity, &Rotation),
         Without<crate::ultimate::HyperActive>,
     >,
 ) -> Option<TargetInfo> {
     let mut best: Option<(TargetInfo, f32)> = None;
-    for (e, s, p, v) in ships {
+    for (e, s, p, v, r) in ships {
         if e == me || !crate::ship::hostile(s.player_slot, me_slot) {
             continue;
         }
@@ -733,6 +752,7 @@ fn nearest_enemy(
             let info = TargetInfo {
                 pos: p.0,
                 vel: v.0,
+                nose: Vec2::from_angle(r.as_radians()).perp(),
                 weapon_range: ai_weapon_range(s),
                 speed_max: s.stats.speed_max,
             };
@@ -740,6 +760,33 @@ fn nearest_enemy(
         }
     }
     best.map(|(t, _)| t)
+}
+
+/// Seconds until the first enemy shot hits a small ship that keeps its course.
+fn first_hit(
+    me: Entity,
+    me_slot: usize,
+    at: Vec2,
+    vel: Vec2,
+    projectiles: &Query<(&Projectile, &Position, &LinearVelocity)>,
+    ships: &Query<
+        (Entity, &Ship, &Position, &LinearVelocity, &Rotation),
+        Without<crate::ultimate::HyperActive>,
+    >,
+) -> Option<f32> {
+    let mut first: Option<f32> = None;
+    for (shot, p, v) in projectiles {
+        if shot.owner == me || ships.get(shot.owner).is_ok_and(|s| !crate::ship::hostile(s.1.player_slot, me_slot)) {
+            continue;
+        }
+        let d = crate::physics::min_image(at - p.0);
+        let rel = v.0 - vel;
+        let t = d.dot(rel) / rel.length_squared().max(1.0);
+        if t > 0.0 && t < 1.0 && (d - rel * t).length() < 46.0 {
+            first = Some(first.map_or(t, |f| f.min(t)));
+        }
+    }
+    first
 }
 
 fn incoming_projectile(

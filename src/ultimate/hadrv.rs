@@ -40,9 +40,9 @@ use crate::input::{SlotInputs, INPUT_ABSOLUTE, INPUT_BACKWARD, INPUT_FIRE, INPUT
 use crate::ship::{hostile, Asteroid, Battery, Crew, Planet, Projectile, ShieldActive, Ship, ShipClass, ShipFrames, ShotArmour};
 
 const HULL_R: f32 = 24.0;
-/// The two guns sit one above the other on the ship's right arm. Their bolts
-/// lean inwards to meet its line of flight at `GUN_AIM`.
-const GUNS: [Vec2; 2] = [Vec2::new(22.0, 24.0), Vec2::new(24.0, 24.0)];
+/// The guns fire in turn. Their bolts lean inwards to meet the ship's line of
+/// flight at `GUN_AIM`.
+const GUNS: [Vec2; 2] = [Vec2::new(10.0, 16.0), Vec2::new(-10.0, 16.0)];
 const GUN_AIM: f32 = 420.0;
 const GUN_REST: f32 = 0.2;
 const MOVE_COST: [i32; 3] = [3, 4, 5];
@@ -136,6 +136,8 @@ pub struct Hadrv {
     pub wobble: f32,
     /// Which way the next idle roll goes.
     pub other: bool,
+    /// Moves made so far.
+    pub tricks: u32,
     pub leap: Option<Leap>,
     /// This component put the ship's shield up.
     pub cover: bool,
@@ -166,20 +168,37 @@ impl Hadrv {
         self.chain += 1;
         self.heard[if matches!(kind, Kind::Front | Kind::Back) { FLIP_SND } else { ROLL_SND }] += 1;
     }
-    /// The AI's Special: the keys to press with it, or None. It rolls away
-    /// from shots, and now and then goes round or over an enemy in reach.
-    pub fn ai_moves(&self, distance: f32, batt: i32, incoming: bool) -> Option<u8> {
+    /// The AI's Special: the keys to press with it, or None. It waits for
+    /// a shot that is about to hit, then goes round, over or away from it,
+    /// another way each time; facing the enemy's guns it leaps behind them.
+    /// `hit_in`: seconds until the first shot hits; `faced`: the enemy's nose
+    /// is on this ship.
+    pub fn ai_moves(&self, distance: f32, batt: i32, hit_in: Option<f32>, faced: bool) -> Option<u8> {
+        use Kind::*;
         if self.special || self.wobble > 0.0 || self.leap.is_some() {
             return None;
         }
+        const T: u8 = INPUT_THRUST;
+        const B: u8 = INPUT_BACKWARD;
+        const L: u8 = INPUT_LEFT;
+        const R: u8 = INPUT_RIGHT;
+        const NEAR: [u8; 8] = [T, 0, T | L, 0, T | R, B | L, T, B | R];
+        const FAR: [u8; 6] = [0, T | R, 0, T | L, B | R, 0];
+        let ways: &[u8] = if distance < OVER { &NEAR } else { &FAR };
+        let keys = ways[self.tricks as usize % ways.len()];
         if let Some(m) = &self.act {
-            let go = self.next.is_none() && self.chain < CHAIN && m.age > 0.3 && batt >= 9 && (incoming || distance < 300.0);
-            return go.then_some(if self.other { INPUT_THRUST | INPUT_LEFT } else { INPUT_THRUST | INPUT_RIGHT });
+            // One more if a shot would meet it where it comes down.
+            let left = m.kind.len() - m.age;
+            let go = self.next.is_none() && self.chain < CHAIN && left < 0.25 && batt >= MOVE_COST[self.chain];
+            let met = hit_in.is_some_and(|t| t < left + WOBBLE_S);
+            // Not back over the enemy it has just gone behind.
+            let keys = if matches!(m.kind, Front | Corkscrew) && keys & T != 0 { 0 } else { keys };
+            return (go && met).then_some(keys);
         }
-        if incoming && batt >= MOVE_COST[0] {
-            return Some(0);
+        if hit_in.is_some_and(|t| t < 0.3) && batt >= MOVE_COST[0] {
+            return Some(keys);
         }
-        (distance < 420.0 && batt >= 13).then_some(if self.other { INPUT_THRUST } else { INPUT_THRUST | INPUT_LEFT })
+        (faced && distance < 420.0 && batt >= 10).then_some(T)
     }
 }
 
@@ -453,6 +472,7 @@ fn acrobatics(
             });
             batt.current -= MOVE_COST[j.chain];
             j.other = !j.other;
+            j.tricks = j.tricks.wrapping_add(1);
             if j.act.is_some() {
                 j.next = Some((kind, side));
             } else {
@@ -729,9 +749,9 @@ fn grow(j: &Hadrv) -> f32 {
         0.6
     }
 }
-/// The two jets, and the way each one blows (about 34 degrees outwards).
+/// The two jets, and the way each one blows.
 const JETS: [(Vec2, Vec2); 2] =
-    [(Vec2::new(-5.0, -14.0), Vec2::new(-0.56, -0.83)), (Vec2::new(8.0, -14.0), Vec2::new(0.56, -0.83))];
+    [(Vec2::new(-13.4, -28.0), Vec2::NEG_Y), (Vec2::new(13.4, -28.0), Vec2::NEG_Y)];
 
 const SOUNDS: [&str; 7] = [
     "ultimate/hadrv_gun.wav",
