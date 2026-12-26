@@ -155,6 +155,62 @@ pub struct Snapshot {
     /// Live (not dead) sim entities at snapshot time.
     alive: Vec<Entity>,
     data: Vec<Box<dyn Any + Send + Sync>>,
+    /// Bodies whose position, rotation or velocity the game changed after the
+    /// last physics step (see `moved_by_hand`).
+    moved: Vec<(Entity, [bool; 4])>,
+}
+
+/// Avian refreshes the bounding box of a body that "was changed since the last
+/// step", going by change ticks, which a restore doesn't bring back. Without
+/// this, a body the game had just moved (slowed time, portals, teleports)
+/// could meet another one a tick earlier or later in the re-simulation.
+fn moved_by_hand(world: &mut World) -> Vec<(Entity, [bool; 4])> {
+    use avian2d::prelude::*;
+    let Some(last) = world.get_resource::<avian2d::schedule::LastPhysicsTick>().map(|t| t.0) else {
+        return Vec::new();
+    };
+    let now = world.change_tick();
+    let mut q = world.query_filtered::<(Entity, Ref<Position>, Ref<Rotation>, Option<Ref<LinearVelocity>>, Option<Ref<AngularVelocity>>), With<SimEntity>>();
+    q.iter(world)
+        .map(|(e, p, r, v, w)| {
+            let new = |t: bevy::ecs::change_detection::Tick| t.is_newer_than(last, now);
+            let flags = [
+                new(p.last_changed()),
+                new(r.last_changed()),
+                v.is_some_and(|v| new(v.last_changed())),
+                w.is_some_and(|w| new(w.last_changed())),
+            ];
+            (e, flags)
+        })
+        .filter(|(_, f)| f.contains(&true))
+        .collect()
+}
+
+fn restore_moved(world: &mut World, moved: &[(Entity, [bool; 4])]) {
+    use avian2d::prelude::*;
+    world.increment_change_tick();
+    // Everything counts as unchanged from here on, except these.
+    let now = world.change_tick();
+    if let Some(mut last) = world.get_resource_mut::<avian2d::schedule::LastPhysicsTick>() {
+        last.0 = now;
+    }
+    world.increment_change_tick();
+    for &(e, f) in moved {
+        let Ok(mut em) = world.get_entity_mut(e) else { continue };
+        if let Some(mut p) = em.get_mut::<Position>().filter(|_| f[0]) {
+            p.set_changed();
+        }
+        if let Some(mut r) = em.get_mut::<Rotation>().filter(|_| f[1]) {
+            r.set_changed();
+        }
+        if let Some(mut v) = em.get_mut::<LinearVelocity>().filter(|_| f[2]) {
+            v.set_changed();
+        }
+        if let Some(mut w) = em.get_mut::<AngularVelocity>().filter(|_| f[3]) {
+            w.set_changed();
+        }
+    }
+    world.increment_change_tick();
 }
 
 pub fn save_snapshot(world: &mut World) -> Snapshot {
@@ -164,7 +220,8 @@ pub fn save_snapshot(world: &mut World) -> Snapshot {
     let data = world.resource_scope(|world, reg: Mut<RollbackRegistry>| {
         reg.types.iter().map(|(_, t)| t.save(world)).collect()
     });
-    Snapshot { tick, alive, data }
+    let moved = moved_by_hand(world);
+    Snapshot { tick, alive, data, moved }
 }
 
 pub fn load_snapshot(world: &mut World, snap: &Snapshot) {
@@ -206,6 +263,7 @@ pub fn load_snapshot(world: &mut World, snap: &Snapshot) {
         });
         world.flush();
     }
+    restore_moved(world, &snap.moved);
 }
 
 /// The simulation's resources as they were before any match.

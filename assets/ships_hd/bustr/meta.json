@@ -1,0 +1,14 @@
+{
+  "code": "bustr",
+  "frames": 64,
+  "scale": 2,
+  "orig_w": 72,
+  "orig_h": 72,
+  "hd_w": 144,
+  "hd_h": 144,
+  "source": "concept: Qwen-Image-Edit Rapid AIO v23, chosen by the owner; model: scripts/bustr_model.py (Blender); render: Blender 4.5 EEVEE",
+  "model": "artgen/models/bustr.glb",
+  "notes": "New design (no original sprite). mask/ and roll_mask/: red = main paint, green = secondary paint, coverage 0-255, black = neutral. roll/: 16 frames about the nose axis, frame 0 = r00, right side down first.",
+  "palette": 256,
+  "check": "pass"
+}

@@ -142,6 +142,9 @@ fn default_plan(class: ShipClass) -> Option<ShipPlan> {
         // across the arena and the point-defence laser eats shots. Stay
         // far away, keep launching, let the laser handle what comes in.
         C::Earcr => p(1100.0, Kite, S::Defend, 180.0, v(80.0)),
+        // Kitamura Variable: hold off and shoot; `Bustr::ai_switches` picks
+        // the weapon.
+        C::Bustr => p(380.0, Kite, S::Never, 0.0, 950.0),
         // Spathi: the dedicated run-and-B.U.T.T. loop in `ai.rs` flies it.
         C::Spael => p(320.0, Hold, S::Ini, 0.0, v(96.0)),
         // Yehat: twin forward cannons and a shield that blocks anything.

@@ -32,6 +32,8 @@
 //            far; see firewall().
 //   style 14 flower (Supox): params2.z = open 0..1, params2.w = petals still
 //            on 0..1.
+//   styles 20-26 Kitamura shots: saw blade, tornado, bubble, boomerang, leaf,
+//            bomb (params2.z = blink) and the slowed-space field.
 //   style 19 light spilling out of the front of a door (Sigma).
 //   style 18 round boiling fireball (Thraddash); params2.w = burnt out 0..1.
 //   style 17 rim of a door in space (Sigma); params2.z = open 0..1.4,
@@ -610,6 +612,96 @@ fn spill(along: f32, x: f32) -> vec3<f32> {
     return (b.edge.rgb * 0.5 + b.mid.rgb * (0.45 + 0.9 * wave)) * soft * fade;
 }
 
+fn spin(q: vec2<f32>, a: f32) -> vec2<f32> {
+    return vec2<f32>(q.x * cos(a) - q.y * sin(a), q.x * sin(a) + q.y * cos(a));
+}
+
+// The Kitamura Variable's shots, nose up.
+fn weapon(style: f32, q: vec2<f32>) -> vec3<f32> {
+    let t = b.params.x;
+    let seed = b.params2.x;
+    let core = b.core.rgb;
+    let mid = b.mid.rgb;
+    let edge = b.edge.rgb;
+    let r = length(q);
+    let halo = edge * exp(-r * r * 5.0) * 0.35 * smoothstep(1.0, 0.7, r);
+    if (style < 20.5) {
+        // Saw blade: eight swept teeth, a polished rim and a hub.
+        let p = spin(q, -t * 22.0 + seed);
+        let a = atan2(p.y, p.x) + r * 0.9;
+        let tooth = fract(a * 8.0 / 6.28318);
+        let rim = 0.50 + 0.24 * tooth * tooth;
+        let body = smoothstep(rim, rim - 0.06, r) * smoothstep(0.11, 0.16, r);
+        let line = exp(-pow((r - rim) / 0.05, 2.0));
+        let ring = exp(-pow((r - 0.33) / 0.035, 2.0));
+        let sheen = pow(0.5 + 0.5 * cos((atan2(q.y, q.x) - 0.8) * 2.0), 4.0);
+        return halo + mid * body * (0.42 + 0.7 * sheen) + core * line * 0.75 + edge * ring * 0.9;
+    }
+    if (style < 21.5) {
+        // Tornado from above: spiral arms wound tight round a dark eye.
+        let a = atan2(q.y, q.x);
+        let n = fbm(q * 3.0 + vec2<f32>(seed, -t * 1.4));
+        let w = a * 3.0 + log(max(r, 0.03)) * 6.5 + t * 19.0 + n * 2.2;
+        let arm = pow(0.5 + 0.5 * sin(w), 2.4);
+        let fine = pow(0.5 + 0.5 * sin(w * 2.0 + 1.3 + r * 9.0), 3.0);
+        let env = smoothstep(0.05, 0.24, r) * smoothstep(0.98, 0.35, r + (n - 0.5) * 0.25);
+        return halo + (mid * (arm * 0.95 + 0.16) + core * fine * arm * 0.7 + edge * 0.35) * env;
+    }
+    if (style < 22.5) {
+        // Bubble: a bright skin, thicker below, with two highlights.
+        let skin = exp(-pow((r - 0.72) / 0.055, 2.0));
+        let film = smoothstep(0.76, 0.2, abs(r - 0.6) + 0.16) * step(r, 0.76);
+        let hue = 0.5 + 0.5 * sin(atan2(q.y, q.x) * 2.0 + r * 9.0 + t * 2.2 + seed);
+        let hi = exp(-dot(q - vec2<f32>(-0.27, 0.33), q - vec2<f32>(-0.27, 0.33)) * 70.0);
+        let lo = exp(-dot(q - vec2<f32>(0.30, -0.34), q - vec2<f32>(0.30, -0.34)) * 130.0);
+        let fill = step(r, 0.76) * 0.10;
+        return halo * 0.8 + mix(mid, core, hue * 0.6) * (skin * (0.8 + 0.4 * hue) + film * 0.16 + fill)
+            + core * (hi * 1.1 + lo * 0.6);
+    }
+    if (style < 23.5) {
+        // Boomerang: a spinning crescent.
+        let p = spin(q, -t * 26.0 + seed);
+        let o = length(p - vec2<f32>(0.0, -0.10)) - 0.66;
+        let i = 0.60 - length(p - vec2<f32>(0.0, -0.36));
+        let d = max(o, i);
+        let body = smoothstep(0.02, -0.05, d);
+        let line = exp(-pow(d / 0.045, 2.0)) * smoothstep(0.95, 0.75, r);
+        let ghost = smoothstep(0.78, 0.6, r) * smoothstep(0.25, 0.55, r) * 0.16;
+        return halo + mid * body * 0.95 + core * line * 0.8 + edge * ghost;
+    }
+    if (style < 24.5) {
+        // Leaf: two arcs meeting in points, a midrib and side veins.
+        let half = 0.40 * (1.0 - q.y * q.y / 0.74) * (1.0 + 0.25 * -q.y);
+        let d = abs(q.x) - half;
+        let body = smoothstep(0.03, -0.04, d) * step(abs(q.y), 0.86);
+        let rim = exp(-pow(d / 0.045, 2.0)) * smoothstep(0.90, 0.78, abs(q.y));
+        let rib = exp(-pow(q.x / 0.03, 2.0)) * body;
+        let side = pow(0.5 + 0.5 * cos((q.y - abs(q.x) * 0.9) * 26.0), 10.0) * body;
+        return halo + mid * body * (0.45 + 0.35 * (q.x + 0.5)) + core * (rim * 0.5 + rib * 0.55 + side * 0.22);
+    }
+    if (style < 25.5) {
+        // Crash bomb: a drill-nosed capsule with a blinking lamp.
+        let blink = b.params2.z;
+        let y = clamp(q.y, -0.26, 0.22);
+        let nose = smoothstep(0.18, 0.75, q.y);
+        let d = length(vec2<f32>(q.x * (1.0 + 1.3 * nose), q.y - y)) - 0.34;
+        let body = smoothstep(0.03, -0.04, d);
+        let shade = 0.45 + 0.6 * pow(clamp(1.0 - abs(q.x + 0.10) * 2.4, 0.0, 1.0), 1.5);
+        let band = smoothstep(0.07, 0.04, abs(q.y + 0.18)) * body;
+        let groove = nose * (0.5 + 0.5 * sin(q.y * 38.0 + q.x * 9.0 - t * 20.0)) * body;
+        let lamp = exp(-dot(q - vec2<f32>(0.0, 0.03), q - vec2<f32>(0.0, 0.03)) * 60.0);
+        return halo * (0.5 + blink) + mid * body * shade * (1.0 - 0.45 * groove) + core * band * 0.55
+            + core * lamp * (0.25 + 1.6 * blink) + edge * exp(-pow(d / 0.05, 2.0)) * 0.5;
+    }
+    // Slowed space: a soft shell with rings sinking slowly inward.
+    let n = fbm(q * 3.2 + vec2<f32>(t * 0.12, -t * 0.09));
+    let rr = r + (n - 0.5) * 0.10;
+    let wave = pow(0.5 + 0.5 * sin(rr * 26.0 + t * 1.6), 6.0);
+    let shell = exp(-pow((rr - 0.86) / 0.07, 2.0));
+    let env = smoothstep(0.98, 0.80, r);
+    return (edge * (0.10 + 0.25 * r * r) + mid * wave * 0.16 * r + mid * shell * 0.45) * env;
+}
+
 fn portal(q: vec2<f32>) -> vec3<f32> {
     let t = b.params.x;
     let seed = b.params2.x;
@@ -694,6 +786,8 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         col = flare(in.uv);
     } else if (style < 3.5) {
         col = lockline(along, x);
+    } else if (style > 19.5) {
+        col = weapon(style, vec2<f32>(x, along * 2.0 - 1.0));
     } else if (style > 18.5) {
         col = spill(along, x);
     } else if (style > 17.5) {

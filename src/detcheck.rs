@@ -138,6 +138,11 @@ impl DetCheck {
 ///   pulse      pulse fire (10 ticks on / 10 off) instead of holding it
 ///   holdsp     hold special through the special phase instead of pulsing
 ///   nosp       never press special
+///   mode=N     the Kitamura Variable starts with weapon N (0-8)
+///   show       film script: the Kitamura Variable flies around the target,
+///              uses every weapon in turn, then its combo; nobody dies.
+///              The Sigma Gateway has its own script, with two asteroids
+///              Logs every sound (`snd:`) for the soundtrack
 ///   ult=N      pulse the hyper-combo (ultimate) button from tick N
 #[derive(Debug, Clone, Default)]
 pub struct ShipTestOpts {
@@ -171,6 +176,10 @@ pub struct ShipTestOpts {
     pub mash: bool,
     /// `mashd=N`: start mashing N ticks after the trigger.
     pub mash_delay: u64,
+    /// `show`: the Kitamura Variable shows off every weapon and its combo.
+    pub show: bool,
+    /// `mode=N`: the Kitamura Variable starts with weapon N.
+    pub mode: usize,
 }
 
 const PH_FIRE: u8 = 1;
@@ -215,6 +224,8 @@ impl ShipTestOpts {
                 "tthrust" => o.target_thrust = true,
                 "tlive" => o.target_live = true,
                 "mash" => o.mash = true,
+                "show" => o.show = true,
+                "mode" => o.mode = v.parse().unwrap_or(0),
                 "mashd" => o.mash_delay = v.parse().unwrap_or(0),
                 _ => {}
             }
@@ -258,6 +269,23 @@ impl Plugin for DetCheckPlugin {
                     .before(crate::twl::TwlSimSet)
                     .run_if(in_state(AppState::InMatch)),
             )
+            .add_systems(
+                FixedUpdate,
+                showcase
+                    .in_set(crate::input::SlotInputProducerSet)
+                    .after(scripted_inputs)
+                    .before(crate::twl::TwlSimSet)
+                    .run_if(in_state(AppState::InMatch)),
+            )
+            .add_systems(
+                FixedUpdate,
+                showcase_doors
+                    .in_set(crate::input::SlotInputProducerSet)
+                    .after(scripted_inputs)
+                    .before(crate::twl::TwlSimSet)
+                    .run_if(in_state(AppState::InMatch)),
+            )
+            .add_systems(Last, log_sounds.run_if(in_state(AppState::InMatch)))
             .add_systems(FixedLast, tick_end.run_if(in_state(AppState::InMatch)))
             .add_systems(FixedUpdate, shiptest_place.before(crate::input::SlotInputProducerSet).run_if(in_state(AppState::InMatch)))
             .add_systems(FixedLast, shiptest_report.before(tick_end).run_if(in_state(AppState::InMatch)))
@@ -469,6 +497,246 @@ fn shiptest_script(o: &ShipTestOpts, t: u64, slot: usize) -> PlayerInput {
     PlayerInput { buttons, turn: key(INPUT_LEFT) - key(INPUT_RIGHT), ..default() }
 }
 
+/// `show`: fly and fire for the camera. Not a test, so it may keep state.
+#[allow(clippy::type_complexity)]
+fn showcase(
+    det: Res<DetCheck>,
+    ult: Res<crate::ultimate::UltimateState>,
+    mut inputs: ResMut<SlotInputs>,
+    mut ships: Query<(&Ship, &Position, &mut LinearVelocity, &mut Crew, &mut Battery, Option<&crate::ultimate::bustr::Bustr>)>,
+    mut st: Local<(usize, u64, u64, bool, [PlayerInput; 2])>,
+) {
+    use crate::ultimate::UltimatePhase as P;
+    if !det.shiptest || !det.st.show {
+        return;
+    }
+    let (mode, since, tick, combo_done, prev) = &mut *st;
+    let mut at = [Vec2::ZERO; 2];
+    let mut leaves = false;
+    let mut now = *mode;
+    for (s, p, _, mut crew, mut batt, j) in &mut ships {
+        if s.player_slot > 1 {
+            return;
+        }
+        at[s.player_slot] = p.0;
+        crew.current = crew.max;
+        batt.current = batt.max;
+        if s.player_slot == 0 && j.is_none() {
+            return;
+        }
+        if let Some(j) = j {
+            leaves = j.leaves != 0;
+            now = j.mode;
+        }
+    }
+    *tick += 1;
+    *since += 1;
+    if now != *mode {
+        (*mode, *since) = (now, 0);
+    }
+    let (t, m, all) = (*since, *mode, *tick);
+    let to = crate::physics::min_image(at[1] - at[0]);
+    let (gap, dir) = (to.length(), to.normalize_or(Vec2::Y));
+    let aim = |d: Vec2, go: bool, buttons: u8| PlayerInput {
+        buttons: buttons | crate::input::INPUT_ABSOLUTE | if go { INPUT_THRUST } else { 0 },
+        aim_x: (d.x * 100.0) as i8,
+        aim_y: (d.y * 100.0) as i8,
+        flags: crate::input::FLAG_AIM_COAST,
+        ..default()
+    };
+    let fleet = ult.phase == P::BusFleet;
+    *combo_done |= fleet;
+    // For the camera the two are flown by hand: a slow circle, 340 apart.
+    for (s, p, mut v, ..) in &mut ships {
+        let want = if s.player_slot == 0 {
+            dir.perp() * if (all / 500) % 2 == 0 { 150.0 } else { -150.0 } + dir * (gap - 340.0) * 1.6
+        } else {
+            dir.perp() * -50.0 - dir * (gap - 340.0) * 0.4 + (Vec2::new(0.0, 300.0) - p.0) * 0.25
+        };
+        let now = v.0;
+        v.0 = now + (want - now) * 0.06;
+    }
+    let mut me = if fleet {
+        let turn = if ult.phase_ticks % 70 < 8 { INPUT_SPECIAL } else { 0 };
+        aim(dir, false, INPUT_FIRE | turn)
+    } else {
+        let (len, fire) = match m {
+            0 => (150, true),
+            1 => (230, t > 34),
+            5 => (260, t > 34 && t < 170),
+            6 => (240, t > 40 && t < 225),
+            7 => (270, (t > 34 && t < 48) || (t > 62 && t < 100) || (t > 116 && t < 200)),
+            8 => (330, (t > 34 && t < 40) || (t > 190 && t < 196) || (t > 230 && t < 236) || (t > 262 && t < 268)),
+            _ => (225, t > 34),
+        };
+        let last = m == 0 && all > 600;
+        let mut b = if fire && t > 26 { INPUT_FIRE } else { 0 };
+        if t >= len && t % 20 < 4 && !last {
+            b = INPUT_SPECIAL;
+        }
+        if last && !*combo_done && t > 70 && t % 2 == 0 {
+            b |= crate::input::INPUT_ULTIMATE;
+        }
+        if m == 1 && t > 60 && t < 200 {
+            // Blades all around.
+            let k = ((t - 60) / 13) as f32 * std::f32::consts::FRAC_PI_4;
+            aim(Vec2::from_angle(k).rotate(dir), false, INPUT_FIRE)
+        } else {
+            aim(dir, !leaves && (t < 24 || t % 100 < 30), b)
+        }
+    };
+    me.class = inputs.held[0].class;
+    let heavy = matches!(m, 6 | 8) || fleet;
+    let foe_fire = if (heavy && all % 90 < 34) || all % 330 < 20 { INPUT_FIRE } else { 0 };
+    let foe = aim(-dir, all % 200 < 50, foe_fire);
+    for (i, cur) in [me, foe].into_iter().enumerate() {
+        inputs.held[i] = cur;
+        inputs.just_pressed[i] = PlayerInput { buttons: cur.buttons & !prev[i].buttons, ..default() };
+        inputs.just_released[i] = PlayerInput { buttons: !cur.buttons & prev[i].buttons, ..default() };
+        prev[i] = cur;
+    }
+}
+
+/// `show` for the Sigma Gateway: doors on two asteroids, a trip through them
+/// to ambush the target and back, a door on the target's hull to shoot
+/// through, and the combo.
+#[allow(clippy::type_complexity)]
+fn showcase_doors(
+    det: Res<DetCheck>,
+    ult: Res<crate::ultimate::UltimateState>,
+    mut inputs: ResMut<SlotInputs>,
+    mut ships: Query<(&Ship, &Position, &mut LinearVelocity, &mut Crew, &mut Battery, Option<&crate::ultimate::sigga::Sigga>)>,
+    mut rocks: Query<(Entity, &mut Position, &mut Rotation, &mut LinearVelocity, &mut AngularVelocity), (With<crate::ship::Asteroid>, Without<Ship>)>,
+    // Step, ticks in it, all ticks, the ship's last place, last inputs, rocks.
+    mut st: Local<(usize, u32, u32, Vec2, [PlayerInput; 2], Vec<Entity>)>,
+) {
+    use crate::ultimate::UltimatePhase as P;
+    if !det.shiptest || !det.st.show {
+        return;
+    }
+    let mut at = [Vec2::ZERO; 2];
+    let mut doors = None;
+    for (s, p, _, mut crew, mut batt, j) in &mut ships {
+        if s.player_slot > 1 {
+            return;
+        }
+        at[s.player_slot] = p.0;
+        crew.current = crew.max;
+        batt.current = batt.max;
+        doors = doors.or(j.map(|j| j.doors));
+    }
+    let Some(doors) = doors else { return };
+    const HOME: Vec2 = Vec2::new(-300.0, -60.0);
+    const FOE: Vec2 = Vec2::new(380.0, 130.0);
+    const ROCKS: [Vec2; 2] = [Vec2::new(-400.0, 190.0), Vec2::new(330.0, -190.0)];
+    let (step, t, all, was, prev, mine) = &mut *st;
+    mine.retain(|e| rocks.contains(*e));
+    let mut free: Vec<Entity> = rocks.iter().map(|r| r.0).filter(|e| !mine.contains(e)).collect();
+    free.sort();
+    while mine.len() < 2 && !free.is_empty() {
+        mine.push(free.remove(0));
+    }
+    for (e, mut p, mut r, mut v, mut w) in &mut rocks {
+        if let Some(i) = mine.iter().position(|m| *m == e) {
+            // They don't turn, so neither do the doors on them.
+            p.0 = ROCKS[i];
+            *r = Rotation::IDENTITY;
+            v.0 = Vec2::ZERO;
+            w.0 = 0.0;
+        }
+    }
+    *t += 1;
+    *all += 1;
+    let went = at[0].distance(*was) > 150.0;
+    *was = at[0];
+    let over = match *step {
+        0 => *t > 175,
+        1 => *t > 115,
+        2 | 4 => went || *t > 260,
+        3 => *t > 190,
+        5 => *t > 115,
+        6 => *t > 100,
+        7 => *t > 270,
+        8 => ult.phase == P::SigSwarm,
+        9 => ult.phase != P::SigSwarm,
+        _ => false,
+    };
+    if over {
+        (*step, *t) = (*step + 1, 0);
+    }
+    let t = *t;
+    let near_a = ROCKS[0] + Vec2::new(70.0, -190.0);
+    let circle = FOE + Vec2::from_angle(*all as f32 * 0.018) * 235.0;
+    let press = |k: u32| if (k..k + 5).contains(&t) { INPUT_SPECIAL } else { 0 };
+    // In front of door `i`, then into it.
+    let enter = |i: usize| {
+        let (d, n) = doors[i].map_or((ROCKS[i], Vec2::Y), |d| (d.at, Vec2::from_angle(d.n)));
+        if t < 75 { (d + n * 190.0, d) } else { (d - n * 40.0, d) }
+    };
+    let (a, b) = (enter(0), enter(1));
+    // Where to be, how fast to go there, what to face, what to press.
+    let (goal, speed, face, buttons) = match *step {
+        0 => (HOME, 200.0, ROCKS[0], press(130)),
+        1 => (HOME, 200.0, ROCKS[1], press(70)),
+        2 => (a.0, 330.0, a.1, INPUT_THRUST),
+        3 => (FOE + Vec2::new(-60.0, -185.0), 260.0, FOE, if t > 25 { INPUT_FIRE } else { 0 }),
+        4 => (b.0, 330.0, b.1, INPUT_THRUST),
+        5 => (HOME, 260.0, FOE, press(75)),
+        6 => (near_a, 200.0, ROCKS[0], press(62)),
+        7 => (near_a, 200.0, ROCKS[0], INPUT_FIRE),
+        8 => (near_a, 200.0, ROCKS[0], if t > 20 && t % 2 == 0 { crate::input::INPUT_ULTIMATE } else { 0 }),
+        9 => (circle, 420.0, FOE, INPUT_FIRE | INPUT_THRUST),
+        _ => (circle, 300.0, FOE, if t < 40 { INPUT_FIRE } else { 0 }),
+    };
+    for (s, p, mut v, ..) in &mut ships {
+        let (goal, speed) = if s.player_slot == 0 { (goal, speed) } else { (FOE, 120.0) };
+        let through = s.player_slot == 0 && matches!(*step, 2 | 4) && t >= 75;
+        let d = goal - p.0;
+        let want = if through { d.normalize_or_zero() * speed } else { (d * 2.5).clamp_length_max(speed) };
+        let now = v.0;
+        v.0 = now + (want - now) * 0.1;
+    }
+    let aim = |d: Vec2, buttons: u8| {
+        let d = d.normalize_or(Vec2::Y) * 100.0;
+        PlayerInput {
+            buttons: buttons | crate::input::INPUT_ABSOLUTE,
+            aim_x: d.x as i8,
+            aim_y: d.y as i8,
+            flags: crate::input::FLAG_AIM_COAST,
+            ..default()
+        }
+    };
+    let foe = aim(at[0] - at[1], if *all % 160 < 24 && matches!(*step, 3 | 9 | 10) { INPUT_FIRE } else { 0 });
+    for (i, cur) in [aim(face - at[0], buttons), foe].into_iter().enumerate() {
+        inputs.held[i] = cur;
+        inputs.just_pressed[i] = PlayerInput { buttons: cur.buttons & !prev[i].buttons, ..default() };
+        inputs.just_released[i] = PlayerInput { buttons: !cur.buttons & prev[i].buttons, ..default() };
+        prev[i] = cur;
+    }
+}
+
+/// `show`: when each sound starts, to put a soundtrack under a film.
+fn log_sounds(
+    det: Res<DetCheck>,
+    time: Res<Time<bevy::time::Real>>,
+    sounds: Query<(&AudioPlayer<AudioSource>, Option<&PlaybackSettings>), Added<AudioPlayer<AudioSource>>>,
+    mut started: Local<bool>,
+) {
+    if !det.st.show {
+        return;
+    }
+    if !*started {
+        *started = true;
+        info!("snd: t={:.4} start", time.elapsed_secs());
+    }
+    for (a, s) in &sounds {
+        let vol = s.map_or(1.0, |s| s.volume.to_linear());
+        if let Some(p) = a.0.path() {
+            info!("snd: t={:.4} vol={:.3} {}", time.elapsed_secs(), vol, p);
+        }
+    }
+}
+
 /// Ship test: on the first ticks, put slot 0 at the origin facing +Y and
 /// the target `d` (default 320) units ahead facing it, both at rest, and
 /// park any requested asteroids between them. With `refill`, top the
@@ -478,6 +746,7 @@ fn shiptest_place(
     det: Res<DetCheck>,
     tick: Res<SimTick>,
     mut ships: Query<(&Ship, &mut avian2d::prelude::Position, &mut Rotation, &mut LinearVelocity, &mut AngularVelocity, &mut Crew, &mut Battery)>,
+    mut modes: Query<&mut crate::ultimate::bustr::Bustr>,
     mut rocks: Query<(&crate::ship::Asteroid, &mut avian2d::prelude::Position, &mut LinearVelocity), Without<Ship>>,
     mut planets: Query<(&mut avian2d::prelude::Position, &mut Transform), (With<crate::ship::Planet>, Without<Ship>, Without<crate::ship::Asteroid>)>,
 ) {
@@ -495,6 +764,9 @@ fn shiptest_place(
     }
     if tick.0 > 2 {
         return;
+    }
+    for mut j in &mut modes {
+        j.mode = o.mode.min(crate::ultimate::bustr::MODES - 1);
     }
     let d = o.dist.unwrap_or(320.0);
     // The canon arena puts the planet at the origin, exactly where the

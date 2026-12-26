@@ -310,6 +310,7 @@ pub(crate) fn tick_ai_pilots(
             &mut AiBrain,
             Option<&OrzTurret>,
             Option<&crate::ship::ShipModes>,
+            Option<&crate::ultimate::bustr::Bustr>,
         ),
         With<AiControlled>,
     >,
@@ -323,7 +324,7 @@ pub(crate) fn tick_ai_pilots(
     use std::f32::consts::FRAC_PI_2;
     let dt = time.delta_secs();
     let inertial_active = matches!(angular_override.0, Some(AngularControl::Inertial));
-    for (entity, ship, class, pos, rot, ang_vel, batt, crew, mut brain, turret, modes) in
+    for (entity, ship, class, pos, rot, ang_vel, batt, crew, mut brain, turret, modes, weapons) in
         &mut pilots
     {
         let slot = ship.player_slot.min(3);
@@ -668,6 +669,10 @@ pub(crate) fn tick_ai_pilots(
             if scaled > 1 && brain.special_tick_counter % scaled != 0 {
                 want_special = false;
             }
+        }
+
+        if let Some(w) = weapons {
+            want_special = w.ai_switches(distance, batt.current);
         }
 
         let mut bits = 0u8;

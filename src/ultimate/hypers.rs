@@ -1157,6 +1157,7 @@ fn phase_sound(variant: UltimateVariant, phase: UltimatePhase) -> Option<&'stati
         (V::ZoqFotPik, P::ZfpGulp) => Some("ultimate/zfp_gulp.wav"),
         (V::Ilwrath, P::IlwWeb) => Some("ultimate/ilwav_web.wav"),
         (V::Ilwrath, P::IlwTighten) => Some("ultimate/ilwav_snap.wav"),
+        (V::Kitamura, P::BusSplit) => Some("ultimate/bustr_split.wav"),
         (V::Sigma, P::SigOpen) => Some("ultimate/sigga_open.wav"),
         (V::Supox, P::SupBloom) => Some("ultimate/supbl_burst.wav"),
         (V::Supox, P::SupVolley) => Some("ultimate/supbl_vines.wav"),

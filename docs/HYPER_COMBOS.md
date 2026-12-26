@@ -87,6 +87,7 @@ aspect, seed, flash)`. Styles:
 | 14 | flower with three whorls of petals | Supox |
 | 15 | writhing thorned vine | Supox |
 | 16 | ragged flame with flying drops | Thraddash plume |
+| 20-26 | saw blade, tornado, bubble, boomerang, leaf, crash bomb, slowed-space field | Kitamura Variable |
 | 19 | light spilling out of a door's front | Sigma Gateway |
 | 18 | round boiling fireball | Thraddash fireballs |
 | 17 | rim of a door in space (the view through it is `Warp::gate`) | Sigma Gateway |
@@ -185,6 +186,7 @@ Other materials in `ultimate.rs`: `PortraitMaterial`, `GlowMaterial` (`lightspee
 | Mycon Podship (`mycpo`) | Volcanic World | A spore turns the planet volcanic; it erupts about 37 lava blobs at the enemy | `mycon.rs` | Dodge the blobs; use asteroids as cover |
 | Thraddash Torch (`thrto`) | Runaway Afterburner | The normal special writ large: for 3 s the pilot steers a ship hurtling on a long tail plume that throws big fireballs far back, where they hang and burn; up to 30 damage | `thraddash.rs` | Stay off its tail; don't fly through the trail |
 | Sigma Gateway (`sigga`) | Every Door at Once | Time stops while doors open on the planet and the asteroids near the enemy; then for 4.2 s ten echoes of the ship come out of them, circle the enemy and shoot (1 damage a shot, 24 shots at most). The pilot keeps flying | `sigga.rs` | Any shot destroys an echo; their shots are short-ranged; run from the ring |
+| Kitamura Variable (`bustr`) | All Eight | Time stops while the ship splits into its eight weapons; then for 4.5 s it and seven copies fly in formation. Fire fires them all (1 damage a shot, 24 shots at most), Special changes the formation, the flash copy also halves the speed of enemy shots near it | `bustr.rs` | A copy dies to 2 damage and its weapon is then offline for 5 s; the real ship is one of the eight |
 | Alary Battle Cruiser (`alabc`) | Double size | Permanently doubles its size and collider (once per ship) | `ultimate.rs` | A bigger target |
 | Tau Archon (`tauar`) | Ice Age | A sweeping beam traps a ship in ice before an eight-crew burst | `tauar.rs` | Dodge the beam or hold Fire for 40 ticks |
 | Tau Dagger (`tauda`) | Iaijutsu | Dagger stops and marks a fixed line through the closest visible enemy. After 72 ticks the arena image splits for 44 ticks. The cut deals 12 damage once to enemies within 26 units of the line. | `tauda.rs` | Thrust sideways beyond either red boundary before impact. |
