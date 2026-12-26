@@ -317,3 +317,10 @@ sefn2@ship_y; they need an owner-approved `iou_exempt` like strsc.
 - `scripts/hadrv_scout.py -- hadrv` builds the model from measured reference views (photos not in the repo); `scripts/acro_render.py -- hadrv <outdir>` adds `flip/`, `roll/` and `tumble/` (24 frames each).
 - See-through bubble with an opaque sprite: a 13% alpha glass sphere outside, and inside it a second sphere with flipped normals and backface culling, so only its far wall shows. Materials named `bubble*` cast no shadow (render_turntable.py), otherwise the pilot sits in the dark. Highlights are small meshes on the glass.
 - Neon paint: about half of the colour is emission, so shade never turns it brick red. The input colour is a little deeper than the target because the key light lifts it.
+
+## Candidate redesigns of hadrv (hadrv_a, hadrv_b, hadrv_c)
+
+- `scripts/trio_ships.py -- hadrv_a|hadrv_b|hadrv_c`: measured from the owner's reference photos (not in the repo). Left out of `index.json` until the owner picks one; `build_index.py` adds every complete folder, so remove the losers first.
+- A barrel roll reads when the belly is a clearly different colour from the back and the outline narrows edge-on. Test: shrink the roll strip to 60 px a frame.
+- Tall fins clip in tilted spins if the canvas is fitted to the top view only: fit to the 3D radius (hadrv_c).
+- `scripts/view_ship.py`: stills of a model from any angle.
