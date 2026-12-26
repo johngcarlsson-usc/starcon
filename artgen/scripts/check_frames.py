@@ -36,7 +36,10 @@ def check(code: str) -> bool:
     d = hd_dir(code)
     problems = []
     frames = rotation_frames(code)
-    if not frames:
+    # A new design (ship_build.json "new_design") has no original sprite: check
+    # the format only.
+    new = load_json(ARTGEN / "ship_build.json", {}).get(code, {}).get("new_design")
+    if not frames and not new:
         print(f"{code}: no original frames found")
         return False
     hw, hh = hd_canvas(code)
@@ -61,7 +64,9 @@ def check(code: str) -> bool:
         if max(a[0, 0], a[0, -1], a[-1, 0], a[-1, -1]) > 0:
             problems.append(f"{p.name}: corners not transparent")
         hd.append(mask(im.convert("RGBA").resize((ow, oh), Image.BOX)))
-    if len(hd) == 64:
+    if new:
+        print(f"{code}: new design, no original to compare with; format checked only")
+    elif len(hd) == 64:
         ious = [iou(hd[i], orig_mask(code, frames, i)) for i in range(64)]
         # Orientation: compare HD frame 0 with each original rotation.
         o0 = [iou(hd[0], orig_mask(code, frames, j)) for j in range(0, 64, 4)]
