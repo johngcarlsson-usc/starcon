@@ -304,3 +304,10 @@ sefn2@ship_y; they need an owner-approved `iou_exempt` like strsc.
 - `ship_build.json` `"new_design": true` makes `check_frames.py` check the format only.
 - The reference photos are not ours: never commit them.
 - `scripts/sigga_concept.py`: the captain portrait (Qwen text-to-image, 1088x1456). Its ship concepts were not used.
+
+## Two-paint ship with recolour masks and a barrel roll (bustr)
+
+- `scripts/bustr_layouts.py`: hand-drawn top-down layouts finished by Qwen. Text-to-image alone kept pointing the ships nose down and in perspective. The owner picked concept B.
+- `scripts/bustr_model.py -- bustr` builds the GLB; `scripts/two_tone_all.sh bustr <outdir>` renders hull, mask/, roll/ and roll_mask/ with render_turntable.py's camera.
+- Masks come from material names: main* = red, second* = green, the rest black. Keep every paint shade under one of those prefixes.
+- Paint roughness 0.42: at 0.28 the highlights were too hot to recolour well.

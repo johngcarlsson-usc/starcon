@@ -4,7 +4,7 @@ from pathlib import Path
 from PIL import Image
 sys.path.insert(0, str(Path(__file__).parent))
 from concept import graph, run, WORK
-D = WORK / "concepts" / "blueroll"; CK = "Qwen-Rapid-AIO-NSFW-v23.safetensors"
+D = WORK / "concepts" / "bustr"; CK = "Qwen-Rapid-AIO-NSFW-v23.safetensors"
 P = ("High-end 3D render of an original toy-like spaceship, a vehicle and not a character, seen from directly above in a strict top-down orthographic view, nose pointing straight up, "
  "left-right symmetrical apart from its gun, whole ship inside the frame, isolated on a plain pure white background, soft even studio lighting, no cast shadow. "
  "Rounded, chunky, simple bold shapes with clean smooth panels, inspired by 8-bit era Japanese robot video game box art. {v} "

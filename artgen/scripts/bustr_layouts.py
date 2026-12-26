@@ -4,7 +4,7 @@ from pathlib import Path
 from PIL import Image, ImageDraw
 sys.path.insert(0, str(Path(__file__).parent))
 from concept import graph, run, COMFY, WORK
-D = WORK / "concepts" / "blueroll"; CK = "Qwen-Rapid-AIO-NSFW-v23.safetensors"
+D = WORK / "concepts" / "bustr"; CK = "Qwen-Rapid-AIO-NSFW-v23.safetensors"
 B, C, G, K, W, R = (28, 40, 165), (70, 215, 240), (135, 140, 148), (30, 32, 38), (250, 250, 250), (225, 25, 30)
 
 class L:
@@ -57,9 +57,9 @@ V = {"A": (A, "The big round centre is a smooth helmet-like dome with a cyan rim
 if __name__ == "__main__":
     S = Image.new("RGB", (4 * 520, 4 * 520), "white")
     for i, (k, (f, v)) in enumerate(V.items()):
-        im = f().im.resize((1024, 1024), Image.LANCZOS); im.save(D / f"lay_{k}.png"); im.save(COMFY / "input" / f"blueroll_{k}.png")
+        im = f().im.resize((1024, 1024), Image.LANCZOS); im.save(D / f"lay_{k}.png"); im.save(COMFY / "input" / f"bustr_{k}.png")
         S.paste(im.resize((520, 520)), (i * 520, 0))
         for s in (1, 2, 3):
-            o = D / f"top_{k}_{s}.png"; shutil.copy(run(graph(f"blueroll_{k}.png", P.format(v=v), CK, s)), o)
+            o = D / f"top_{k}_{s}.png"; shutil.copy(run(graph(f"bustr_{k}.png", P.format(v=v), CK, s)), o)
             S.paste(Image.open(o).convert("RGB").resize((520, 520)), (i * 520, s * 520))
     S.save(D / "sheet2.png")
