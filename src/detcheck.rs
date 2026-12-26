@@ -36,6 +36,8 @@ pub struct DetCheck {
     pub ticks: u64,
     pub seed: u64,
     pub ships: Option<(ShipClass, ShipClass)>,
+    /// With `detai`: more ships (`ships=a,b,c`), on the second one's side.
+    pub gang: Vec<ShipClass>,
     /// Hash every N ticks (default 30).
     pub every: u64,
     /// Dump every body from this tick on (0 = never).
@@ -87,6 +89,7 @@ impl DetCheck {
                 let mut it = val.split(',').filter_map(class_from_code);
                 if let (Some(a), Some(b)) = (it.next(), it.next()) {
                     self.ships = Some((a, b));
+                    self.gang = it.take(2).collect();
                 }
             }
             "stopt" => self.st = ShipTestOpts::parse(val),
@@ -357,7 +360,9 @@ fn start_match(
     config.heist = det.heist;
     if let Some([da, db]) = det.ai {
         config.slots = vec![crate::ship::SlotConfig::ai(a), crate::ship::SlotConfig::ai(b)];
-        commands.insert_resource(crate::ai::AiSlotDifficulty([Some(da), Some(db), None, None]));
+        config.slots.extend(det.gang.iter().map(|c| crate::ship::SlotConfig::ai(*c)));
+        crate::ship::set_gang(!det.gang.is_empty());
+        commands.insert_resource(crate::ai::AiSlotDifficulty([Some(da), Some(db), Some(db), Some(db)]));
     }
     seed.0 = det.seed;
     commands.insert_resource(crate::netcode::NetRole::Solo);
@@ -1074,18 +1079,18 @@ fn tick_end(world: &mut World) {
     let ai_on = det.ai.is_some();
     if ai_on && tick % every == 0 {
         let held = world.resource::<SlotInputs>().held;
-        let mut crew = [0i32; 2];
+        let mut crew = [0i32; 4];
         let mut q = world.query::<(&Ship, &Crew)>();
         for (s, c) in q.iter(world) {
-            if s.player_slot < 2 {
+            if s.player_slot < 4 {
                 crew[s.player_slot] = c.current;
             }
         }
         let phase = *world.resource::<crate::hud::MatchPhase>();
         let winner = world.resource::<crate::hud::MatchOutcome>().winner;
         info!(
-            "detai: tick={} held=[{},{}] crew=[{},{}] phase={:?} winner={:?}",
-            tick, held[0].buttons, held[1].buttons, crew[0], crew[1], phase, winner
+            "detai: tick={} held=[{},{}] crew=[{},{}] others={} phase={:?} winner={:?}",
+            tick, held[0].buttons, held[1].buttons, crew[0], crew[1], crew[2] + crew[3], phase, winner
         );
     }
     let mut det = world.resource_mut::<DetCheck>();

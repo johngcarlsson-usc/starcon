@@ -15,8 +15,16 @@
 //! | away + side | cartwheel that leaves a spinning star | the star is thrown |
 //!
 //! The ship turns to the enemy during every move. Special again in the air
-//! chains into the next one, three at most, for 3, 4 and 5 battery. Every
-//! chain ends in a wobble (0.35 s) without a dodge.
+//! chains into the next one, three at most, for 3, 4 and 5 battery.
+//!
+//! A move bends the way the ship flies already and keeps its speed at the end:
+//! it glides on, nose on the enemy, down to its top speed. For the first 0.35 s
+//! of that it can't dodge again.
+//!
+//! Special held on after a move rolls the ship round the enemy, facing it and
+//! free to fire (`Ring`): left and right pick the way round, toward and away
+//! the distance. It eats a battery every 0.2 s, and the ship can be hit each
+//! time it comes upright.
 //!
 //! Hyper combo (4.6 s after a 0.5 s run-up): the ship bounces off the enemy
 //! seven times, 2 damage each. Enemies fly at 70 % and shots at 50 % speed.
@@ -37,7 +45,7 @@ use std::f32::consts::{FRAC_PI_2, PI, TAU};
 use super::stage::{Look, Pool, Quad, Stage, COMET, FLARE};
 use super::{UltimatePhase, UltimateState, UltimateVariant, DT};
 use crate::input::{SlotInputs, INPUT_ABSOLUTE, INPUT_BACKWARD, INPUT_FIRE, INPUT_LEFT, INPUT_RIGHT, INPUT_SPECIAL, INPUT_THRUST};
-use crate::ship::{hostile, Asteroid, Battery, Crew, Planet, Projectile, ShieldActive, Ship, ShipClass, ShipFrames, ShotArmour};
+use crate::ship::{hostile, Asteroid, Battery, Crew, Planet, Projectile, ShieldActive, Ship, ShipClass, ShipFrames, ShotArmour, ThrustForce};
 
 const HULL_R: f32 = 24.0;
 /// The guns fire in turn. Their bolts lean inwards to meet the ship's line of
@@ -48,8 +56,6 @@ const GUN_REST: f32 = 0.2;
 const MOVE_COST: [i32; 3] = [3, 4, 5];
 const ATTACK_COST: i32 = 2;
 const CHAIN: usize = 3;
-/// Where in a move the next one may start.
-const LINK_AT: f32 = 0.8;
 const WOBBLE_S: f32 = 0.35;
 /// A move that would end inside something goes on for this long at most.
 const CLEAR_S: f32 = 0.8;
@@ -60,9 +66,21 @@ const OVER: f32 = 600.0;
 /// Where in that flip the ship, upside down and pointing back at the enemy,
 /// starts the half roll that brings it upright.
 const TWIST: f32 = 0.62;
-/// Speed the ship keeps after a move: little, so it doesn't run into what
+/// Speed the ship keeps after the combo: little, so it doesn't run into what
 /// it lands next to.
 const EXIT_SPEED: f32 = 150.0;
+/// The ship's own top speed: a glide out of a move eases down to it.
+const CRUISE: f32 = 288.0;
+const GLIDE_S: f32 = 1.5;
+/// The circle: speed round the enemy, seconds per roll, seconds per battery.
+const RING_SPEED: f32 = 400.0;
+const RING_ROLL_S: f32 = 0.7;
+const RING_DRAIN_S: f32 = 0.2;
+
+/// Ease `v` toward `want`, most of the way in `tau` seconds.
+fn ease_to(v: Vec2, want: Vec2, tau: f32) -> Vec2 {
+    want + (v - want) * (-DT / tau).exp()
+}
 // ---- combo ----
 pub(super) const HAD_WIND_S: f32 = 0.5;
 pub(super) const HAD_BOUNCE_S: f32 = 4.62;
@@ -87,11 +105,11 @@ pub enum Kind {
 impl Kind {
     fn len(self) -> f32 {
         match self {
-            Kind::Front => 0.65,
-            Kind::Back => 0.6,
-            Kind::Barrel => 0.6,
-            Kind::Corkscrew => 0.8,
-            Kind::Cartwheel => 0.7,
+            Kind::Front => 0.75,
+            Kind::Back => 0.7,
+            Kind::Barrel => 0.7,
+            Kind::Corkscrew => 0.9,
+            Kind::Cartwheel => 0.8,
         }
     }
 }
@@ -102,6 +120,9 @@ pub struct Move {
     /// +1 = to the left of the line to the enemy, -1 = to the right.
     pub side: f32,
     pub age: f32,
+    pub len: f32,
+    /// Velocity when it began.
+    pub from: Vec2,
     /// Toward the enemy when it began, and how far that was.
     pub line: Vec2,
     pub far: f32,
@@ -110,6 +131,21 @@ pub struct Move {
     pub attack: bool,
     pub hit: bool,
     pub shots: u32,
+}
+
+/// Rolling round the enemy for as long as Special is held.
+#[derive(Clone, Copy, Debug)]
+pub struct Ring {
+    pub age: f32,
+    pub side: f32,
+    /// Which way it rolls: the same for as long as it goes on, without a gap.
+    pub spin: f32,
+    /// Rolls made (signed), and the distance to keep.
+    pub turns: f32,
+    pub r: f32,
+    pub drain: f32,
+    /// Let go: finish this roll, then stop.
+    pub out: bool,
 }
 
 /// The combo's current leap.
@@ -139,6 +175,9 @@ pub struct Hadrv {
     /// Moves made so far.
     pub tricks: u32,
     pub leap: Option<Leap>,
+    pub ring: Option<Ring>,
+    /// Seconds left of the glide out of a move.
+    pub glide: f32,
     /// This component put the ship's shield up.
     pub cover: bool,
     pub shots: u32,
@@ -160,10 +199,29 @@ impl Hadrv {
         self.act.is_some_and(|m| m.age > 3.0 * DT) || self.leap.is_some_and(|l| l.n > 0)
     }
     fn dodging(&self) -> bool {
-        self.act.is_some() || self.leap.is_some()
+        // On the ring it can be hit each time it comes upright.
+        self.act.is_some() || self.leap.is_some() || self.ring.is_some_and(|r| (r.turns - r.turns.round()).abs() > 0.14)
     }
-    fn start(&mut self, kind: Kind, side: f32, line: Vec2, far: f32) {
-        self.act = Some(Move { kind, side, age: 0.0, line, far, over: false, attack: false, hit: false, shots: 0 });
+    fn tumbling(&self) -> bool {
+        self.act.is_some() || self.leap.is_some() || self.ring.is_some()
+    }
+    /// The AI keeps Special down: the keys to hold with it.
+    pub fn ai_hold(&self, distance: f32, batt: i32) -> Option<u8> {
+        if !self.special || distance > 700.0 {
+            return None;
+        }
+        match &self.ring {
+            Some(r) if !r.out && batt >= 4 => Some(if (r.age / 3.0) as u32 % 2 == self.tricks % 2 { INPUT_LEFT } else { INPUT_RIGHT }),
+            None if self.act.is_some() && batt >= 8 => Some(0),
+            _ => None,
+        }
+    }
+    fn start(&mut self, kind: Kind, side: f32, line: Vec2, far: f32, from: Vec2) {
+        let len = match kind {
+            Kind::Front if far < OVER => ((far + 130.0) / 750.0).clamp(0.7, 0.95),
+            _ => kind.len(),
+        };
+        self.act = Some(Move { kind, side, age: 0.0, len, from, line, far, over: false, attack: false, hit: false, shots: 0 });
         self.next = None;
         self.chain += 1;
         self.heard[if matches!(kind, Kind::Front | Kind::Back) { FLIP_SND } else { ROLL_SND }] += 1;
@@ -175,7 +233,7 @@ impl Hadrv {
     /// is on this ship.
     pub fn ai_moves(&self, distance: f32, batt: i32, hit_in: Option<f32>, faced: bool) -> Option<u8> {
         use Kind::*;
-        if self.special || self.wobble > 0.0 || self.leap.is_some() {
+        if self.special || self.wobble > 0.0 || self.leap.is_some() || self.ring.is_some() {
             return None;
         }
         const T: u8 = INPUT_THRUST;
@@ -188,7 +246,7 @@ impl Hadrv {
         let keys = ways[self.tricks as usize % ways.len()];
         if let Some(m) = &self.act {
             // One more if a shot would meet it where it comes down.
-            let left = m.kind.len() - m.age;
+            let left = m.len - m.age;
             let go = self.next.is_none() && self.chain < CHAIN && left < 0.25 && batt >= MOVE_COST[self.chain];
             let met = hit_in.is_some_and(|t| t < left + WOBBLE_S);
             // Not back over the enemy it has just gone behind.
@@ -197,6 +255,10 @@ impl Hadrv {
         }
         if hit_in.is_some_and(|t| t < 0.3) && batt >= MOVE_COST[0] {
             return Some(keys);
+        }
+        if distance < 520.0 && batt >= 15 {
+            // Plenty of battery: roll round the enemy (`ai_hold`).
+            return Some(if self.tricks % 2 == 0 { L } else { R });
         }
         (faced && distance < 420.0 && batt >= 10).then_some(T)
     }
@@ -360,6 +422,7 @@ type Me<'w, 's> = Query<
         &'static mut AngularVelocity,
         &'static mut Battery,
         &'static mut Hadrv,
+        &'static mut ThrustForce,
         Has<super::HyperActive>,
     ),
 >;
@@ -382,34 +445,36 @@ fn gather(things: &Things, mine: &Me, planets: &Query<(Entity, &Position, &Plane
     out
 }
 
-/// Where the current move takes the ship: its velocity this tick.
-fn path(m: &Move, k: f32, at: Vec2, foe: Option<Body>) -> Vec2 {
+/// The ship's velocity this tick: the move bends the way it flies already, and
+/// lets go of it at speed.
+fn path(m: &Move, k: f32, at: Vec2, vel: Vec2, foe: Option<Body>) -> Vec2 {
     let left = m.line.perp() * m.side;
-    let rest = (m.kind.len() - m.age).max(DT);
-    // Quick off the ground, soft on landing.
-    let ease = 1.45 - 0.9 * k;
-    match m.kind {
-        Kind::Front => match foe.filter(|_| m.over) {
-            Some(f) => {
-                let goal = to(at, f.at + m.line * (f.r + 95.0));
-                (goal / rest).clamp_length_max(1300.0)
-            }
-            None => m.line * 560.0 * ease,
-        },
-        Kind::Back => (-m.line * 520.0 + left * 60.0) * ease,
-        Kind::Barrel => (left * 400.0 + m.line * 30.0) * ease,
-        Kind::Corkscrew => match foe.filter(|_| m.far < 620.0) {
-            // Round the enemy, closing in or backing off to a good range.
-            Some(f) => {
-                let sweep = 2.3 * (240.0 / m.far.max(240.0));
-                let r = m.far + (185.0 - m.far) * k;
-                let spot = f.at - Vec2::from_angle(-m.side * sweep * k).rotate(m.line) * r;
-                (to(at, spot) / DT).clamp_length_max(1100.0)
-            }
-            None => Vec2::from_angle(m.side * (0.9 - 1.8 * k)).rotate(m.line) * 560.0,
-        },
-        Kind::Cartwheel => Vec2::from_angle(m.side * (PI * 0.62 + 0.55 * k)).rotate(m.line) * 560.0 * ease,
+    if let Some(f) = foe.filter(|_| m.over) {
+        // A smooth curve to a spot behind the enemy, still flying away there.
+        // In the last ticks it aims past that spot, so as not to brake there.
+        let rest = m.len - m.age;
+        let t = rest.max(6.0 * DT);
+        let out = m.line * 420.0 + f.vel * 0.5;
+        let d = to(at, f.at + m.line * (f.r + 110.0)) + f.vel * rest + out * (t - rest);
+        let a = d * 6.0 / (t * t) - (vel * 4.0 + out * 2.0) / t;
+        return (vel + a * DT).clamp_length_max(1500.0);
     }
+    let carry = m.from.clamp_length_max(CRUISE) * 0.4;
+    let want = match m.kind {
+        Kind::Front => m.line * 460.0 + carry,
+        Kind::Back => -m.line * 440.0 + left * 50.0 + carry,
+        Kind::Barrel => left * 420.0 + carry,
+        Kind::Corkscrew => match foe.filter(|_| m.far < 620.0) {
+            Some(f) => {
+                let off = to(at, f.at);
+                let line = off.normalize_or(m.line);
+                line.perp() * m.side * 470.0 + line * ((off.length() - 200.0) * 2.5).clamp(-300.0, 300.0) + f.vel * 0.6
+            }
+            None => Vec2::from_angle(m.side * (0.9 - 1.8 * k)).rotate(m.line) * 480.0 + carry,
+        },
+        Kind::Cartwheel => Vec2::from_angle(m.side * (PI * 0.62 + 0.55 * k)).rotate(m.line) * 450.0 + carry,
+    };
+    ease_to(vel, want, 0.11)
 }
 
 /// The guns and the moves.
@@ -433,7 +498,7 @@ fn acrobatics(
     order.sort();
     let bodies = gather(&things, &ships, &planets);
     for (slot, me) in order {
-        let Ok((_, _, pos, mut rot, mut vel, mut spin, mut batt, mut j, locked)) = ships.get_mut(me) else { continue };
+        let Ok((_, _, pos, mut rot, mut vel, mut spin, mut batt, mut j, mut thrust, locked)) = ships.get_mut(me) else { continue };
         let j = &mut *j;
         let at = pos.0;
         let (fire, special) = (inputs.pressed(slot, INPUT_FIRE), inputs.pressed(slot, INPUT_SPECIAL));
@@ -445,6 +510,7 @@ fn acrobatics(
             j.act = None;
             j.next = None;
             j.chain = 0;
+            (j.ring, j.glide) = (None, 0.0);
             continue;
         }
         if j.leap.take().is_some() {
@@ -453,7 +519,7 @@ fn acrobatics(
             vel.0 = vel.0.clamp_length_max(EXIT_SPEED);
         }
         if locked {
-            j.act = None;
+            (j.act, j.ring) = (None, None);
             j.chain = 0;
             continue;
         }
@@ -461,7 +527,57 @@ fn acrobatics(
         let foe = nearest(&bodies, slot, at);
         let line = foe.map_or(nose, |f| to(at, f.at).normalize_or(nose));
         let far = foe.map_or(9999.0, |f| to(at, f.at).length());
-        if tap && j.wobble <= 0.0 && j.chain < CHAIN && j.next.is_none() && batt.current >= MOVE_COST[j.chain] {
+        if j.wobble > 0.0 || j.tumbling() {
+            // The keys that picked the move don't stop its glide.
+            thrust.0 = Vec2::ZERO;
+        }
+        if j.glide > 0.0 && !j.tumbling() {
+            j.glide -= DT;
+            let speed = vel.0.length();
+            if speed > CRUISE {
+                vel.0 *= (CRUISE + (speed - CRUISE) * (-DT / 0.35).exp()) / speed;
+            }
+            let held = &inputs.held[slot.min(3)];
+            let steers = held.turn_f32().abs() > 0.1 || held.pressed(INPUT_LEFT) || held.pressed(INPUT_RIGHT) || held.pressed(INPUT_ABSOLUTE);
+            if j.wobble > 0.0 || !steers {
+                spin.0 = 0.0;
+                face(&mut rot, line, TURN * 0.6);
+            }
+        }
+        if let Some(mut r) = j.ring {
+            let (toward, left) = push(&inputs.held[slot.min(3)], line);
+            r.age += DT;
+            if left.abs() > 0.25 && !r.out {
+                r.side = left.signum();
+            }
+            r.r = (r.r - toward * 260.0 * DT).clamp(150.0, 480.0);
+            r.drain += DT;
+            if r.drain >= RING_DRAIN_S && !r.out {
+                r.drain -= RING_DRAIN_S;
+                batt.current -= 1;
+            }
+            r.out |= !special || batt.current <= 0 || foe.is_none();
+            batt.current = batt.current.max(0);
+            let drift = foe.map_or(Vec2::ZERO, |f| f.vel * 0.6);
+            let want = line.perp() * r.side * RING_SPEED + line * ((far - r.r) * 3.0).clamp(-300.0, 300.0) + drift;
+            vel.0 = ease_to(vel.0, want, 0.18);
+            spin.0 = 0.0;
+            face(&mut rot, line, TURN);
+            let was = r.turns;
+            r.turns += r.spin * DT / RING_ROLL_S;
+            // Rolled upright again: whole turns lie at the integers.
+            if r.out && was.floor() != r.turns.floor() {
+                j.ring = None;
+                j.wobble = WOBBLE_S;
+                j.glide = GLIDE_S;
+            } else {
+                if was.floor() != r.turns.floor() {
+                    j.heard[ROLL_SND] += 1;
+                }
+                j.ring = Some(r);
+            }
+        }
+        if tap && j.ring.is_none() && j.wobble <= 0.0 && j.chain < CHAIN && j.next.is_none() && batt.current >= MOVE_COST[j.chain] {
             let (toward, left) = push(&inputs.held[slot.min(3)], line);
             let (kind, side) = pick(toward, left).unwrap_or_else(|| {
                 let incoming = shots
@@ -476,7 +592,7 @@ fn acrobatics(
             if j.act.is_some() {
                 j.next = Some((kind, side));
             } else {
-                j.start(kind, side, line, far);
+                j.start(kind, side, line, far, vel.0);
             }
         }
         let Some(mut m) = j.act else {
@@ -497,14 +613,14 @@ fn acrobatics(
             m.over = m.kind == Kind::Front && m.far < OVER && foe.is_some();
         }
         m.age += DT;
-        let k = (m.age / m.kind.len()).min(1.0);
+        let k = (m.age / m.len).min(1.0);
         if fire && !m.attack && k < 0.75 && batt.current >= ATTACK_COST {
             m.attack = true;
             batt.current -= ATTACK_COST;
         }
         spin.0 = 0.0;
-        if m.age <= m.kind.len() {
-            vel.0 = path(&m, k, at, foe);
+        if m.age <= m.len {
+            vel.0 = path(&m, k, at, vel.0, foe);
         }
         if !m.over {
             face(&mut rot, line, TURN);
@@ -552,11 +668,11 @@ fn acrobatics(
             }
         }
 
-        if let Some((kind, side)) = j.next.filter(|_| k >= LINK_AT) {
-            j.start(kind, side, line, far);
+        if let Some((kind, side)) = j.next.filter(|_| k >= 1.0) {
+            j.start(kind, side, line, far, vel.0);
             continue;
         }
-        if m.age >= m.kind.len() {
+        if m.age >= m.len {
             // Not on top of something: slide off it first.
             let under = bodies
                 .iter()
@@ -564,15 +680,21 @@ fn acrobatics(
                 .map(|b| (to(b.at, at), b.r + HULL_R + 6.0, b.vel))
                 .filter(|(d, r, _)| d.length() < *r)
                 .min_by(|a, b| (a.0.length() - a.1).total_cmp(&(b.0.length() - b.1)));
-            if let Some((d, _, v)) = under.filter(|_| m.age < m.kind.len() + CLEAR_S) {
-                vel.0 = v + d.normalize_or(line) * 480.0;
+            if let Some((d, _, v)) = under.filter(|_| m.age < m.len + CLEAR_S) {
+                let off = v + d.normalize_or(line) * 480.0;
+                vel.0 = ease_to(vel.0, off, 0.08);
+            } else if special && batt.current >= 2 && foe.is_some() && far < 900.0 {
+                // Special is still down: on round the enemy.
+                let side = if vel.0.dot(line.perp()) >= 0.0 { 1.0 } else { -1.0 };
+                j.ring = Some(Ring { age: 0.0, side, spin: -side, turns: 0.0, r: far.clamp(180.0, 340.0), drain: 0.0, out: false });
+                (j.act, j.next, j.chain) = (None, None, 0);
+                continue;
             } else {
-                vel.0 = vel.0.clamp_length_max(EXIT_SPEED);
+                j.glide = GLIDE_S;
                 j.act = None;
                 j.next = None;
                 j.chain = 0;
                 j.wobble = WOBBLE_S;
-                j.heard[LAND_SND] += 1;
                 continue;
             }
         }
@@ -606,7 +728,7 @@ fn bounce(
     }
     let Some(p1) = state.player_entity else { return };
     let bodies = gather(&things, &ships, &planets);
-    let Ok((_, ship, pos, mut rot, mut vel, mut spin, _, mut j, _)) = ships.get_mut(p1) else { return };
+    let Ok((_, ship, pos, mut rot, mut vel, mut spin, _, mut j, _, _)) = ships.get_mut(p1) else { return };
     let at = pos.0;
     let nose = turned(&rot, Vec2::Y);
     // With nobody left it bounces on the spot.
@@ -743,7 +865,7 @@ const SIZE: f32 = 72.0;
 /// How much larger the ship looks at the top of a move: less in a roll,
 /// where the hull growing narrow and wide again is what shows the turn.
 fn grow(j: &Hadrv) -> f32 {
-    if j.act.is_some_and(|m| m.kind == Kind::Barrel) {
+    if j.act.is_some_and(|m| m.kind == Kind::Barrel) || j.ring.is_some() {
         0.25
     } else {
         0.6
@@ -783,13 +905,13 @@ fn pose(j: &Hadrv, frac: f32, wind: Option<f32>) -> Option<(usize, f32, f32)> {
         return Some((BOUNCES[l.n as usize % BOUNCES.len()], dir * done, up));
     }
     if let Some(m) = &j.act {
-        let k = ((m.age + frac) / m.kind.len()).clamp(0.0, 1.0);
+        let k = ((m.age + frac) / m.len).clamp(0.0, 1.0);
         // One turn a move, chained or not: a second one is too fast to read.
         if m.over {
             // Half a flip carries it over, upside down; half a roll rights it.
             // (Half a roll the other way round is the same picture.)
             let up = (PI * k).sin();
-            return Some(if m.age / m.kind.len() < TWIST {
+            return Some(if m.age / m.len < TWIST {
                 (FLIP, 0.5 * (k / TWIST).min(1.0), up)
             } else {
                 (ROLL, 0.5 + 0.5 * ((k - TWIST) / (1.0 - TWIST)).clamp(0.0, 1.0), up)
@@ -805,13 +927,13 @@ fn pose(j: &Hadrv, frac: f32, wind: Option<f32>) -> Option<(usize, f32, f32)> {
             Kind::Corkscrew => (if m.side > 0.0 { CORK_L } else { CORK }, -m.side),
             Kind::Cartwheel => (if m.side > 0.0 { WHEEL_L } else { WHEEL }, m.side),
         };
-        // At a steady speed, like the Kitamura Variable's roll.
+        // At a steady speed, so that one roll runs on into the next.
         return Some((set, turns * k, (PI * k).sin()));
     }
-    (j.wobble > 0.0).then(|| {
-        let k = (j.wobble - frac).max(0.0) / WOBBLE_S;
-        (ROLL, 0.06 * k * (k * 16.0).sin(), 0.0)
-    })
+    if let Some(r) = &j.ring {
+        return Some((ROLL, r.turns, 0.45 * (r.age / 0.4).min(1.0) * if r.out { (2.0 * (r.turns - r.turns.round()).abs()).min(1.0) } else { 1.0 }));
+    }
+    None
 }
 
 #[derive(Default)]
@@ -872,7 +994,7 @@ fn draw(
             }
         }
         let on = in_combo(&stage.state, e);
-        let Some((set, turns, up)) = pose(j, frac, None).filter(|_| j.dodging()) else {
+        let Some((set, turns, up)) = pose(j, frac, None).filter(|_| j.tumbling()) else {
             if on && wind {
                 // Revving: fire out of the back, sparks all round.
                 let back = turned(rot, -Vec2::Y);
@@ -972,7 +1094,7 @@ fn dress(
         sprite.custom_size = Some(Vec2::splat(SIZE * (1.0 + grow(j) * up)));
         xf.rotation = Quat::from_rotation_z(rot.as_radians());
         xf.translation.z = 0.3 + 0.1 * up;
-        if !j.dodging() {
+        if !j.tumbling() {
             continue;
         }
         let at = xf.translation.truncate();
@@ -1043,12 +1165,16 @@ mod tests {
     #[test]
     fn a_front_flip_lands_behind_the_enemy() {
         let foe = Body { e: Entity::PLACEHOLDER, at: Vec2::new(0.0, 300.0), vel: Vec2::ZERO, r: 30.0, slot: Some(1) };
-        let mut m = Move { kind: Kind::Front, side: 1.0, age: 0.0, line: Vec2::Y, far: 300.0, over: true, attack: false, hit: false, shots: 0 };
-        let mut at = Vec2::ZERO;
-        while m.age < m.kind.len() {
+        let mut m = Move { kind: Kind::Front, side: 1.0, age: 0.0, len: Kind::Front.len(), from: Vec2::ZERO, line: Vec2::Y, far: 300.0, over: true, attack: false, hit: false, shots: 0 };
+        // Flying sideways as it begins.
+        let (mut at, mut vel) = (Vec2::ZERO, Vec2::X * 250.0);
+        while m.age < m.len {
             m.age += DT;
-            at += path(&m, m.age / m.kind.len(), at, Some(foe)) * DT;
+            vel = path(&m, m.age / m.len, at, vel, Some(foe));
+            at += vel * DT;
         }
-        assert!(at.y > 380.0, "{at}");
+        assert!(at.y > 380.0 && at.x.abs() < 40.0, "{at}");
+        // And it flies on, away from the enemy.
+        assert!(vel.y > 300.0, "{vel}");
     }
 }

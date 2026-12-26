@@ -714,6 +714,12 @@ pub(crate) fn tick_ai_pilots(
             // Two dodges are worth more than another shot.
             bits &= !input::INPUT_FIRE;
         }
+        if tumbler.is_some_and(|j| j.glide > 0.0) {
+            bits &= !input::INPUT_THRUST;
+        }
+        if let Some(keys) = tumbler.and_then(|j| j.ai_hold(distance, batt.current)) {
+            bits = bits & !(input::INPUT_LEFT | input::INPUT_RIGHT | input::INPUT_THRUST) | keys | input::INPUT_SPECIAL;
+        }
         if let Some(keys) = tumbler.filter(|_| alert).and_then(moves) {
             // The keys held with Special pick the move.
             const STEER: u8 = input::INPUT_LEFT | input::INPUT_RIGHT | input::INPUT_THRUST;

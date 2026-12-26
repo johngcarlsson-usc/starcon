@@ -1738,7 +1738,7 @@ pub struct AndroBubble {
 pub(crate) fn ship_layers(slot: usize) -> CollisionLayers {
     let slot = slot.min(3) as u32;
     let memberships = 1u32 << (1 + slot);
-    let proj_bits = if coop_match() { 0b1111u32 << 5 } else { 1u32 << (5 + slot) };
+    let proj_bits = friendly_shots(slot);
     CollisionLayers::from_bits(memberships, 0xffff_ffffu32 & !proj_bits)
 }
 
@@ -1759,14 +1759,37 @@ pub(crate) fn set_coop_match(coop: bool) {
 /// co-op match no two player slots are (no friendly fire). Every weapon's
 /// target pick, area damage and hit check goes through this.
 pub(crate) fn hostile(a_slot: usize, b_slot: usize) -> bool {
-    a_slot != b_slot && !coop_match()
+    a_slot != b_slot && !coop_match() && !(ganged() && a_slot > 0 && b_slot > 0)
+}
+
+/// Test harness only (`?detai=` with three or four `ships`): every other ship
+/// is on one side against slot 0.
+static GANG: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+fn ganged() -> bool {
+    GANG.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+pub(crate) fn set_gang(on: bool) {
+    GANG.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// The projectile bits of the slots on this one's side, its own included.
+fn friendly_shots(slot: u32) -> u32 {
+    if coop_match() {
+        0b1111 << 5
+    } else if ganged() && slot > 0 {
+        0b1110 << 5
+    } else {
+        1 << (5 + slot)
+    }
 }
 
 /// In a co-op match a player projectile also ignores teammates' shots.
 pub(crate) fn projectile_layers(slot: usize) -> CollisionLayers {
     let slot = slot.min(3) as u32;
     let memberships = 1u32 << (5 + slot);
-    let ignored = if coop_match() { (0b1111u32 << 5) & !memberships } else { 0 };
+    let ignored = friendly_shots(slot) & !memberships;
     CollisionLayers::from_bits(memberships, 0xffff_ffffu32 & !ignored)
 }
 
