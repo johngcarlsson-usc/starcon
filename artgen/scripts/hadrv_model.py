@@ -8,10 +8,12 @@ SRC = (Path(__file__).resolve().parent / "bustr_model.py").read_text()
 i0, i1, i2 = SRC.index("# ---- helmet dome"), SRC.index("# ---- ear discs"), SRC.index("dg = bpy.context")
 exec(SRC[:i0])
 VAR = CODE[-1] if CODE[-1].isdigit() else "1"
-PAINT = {"1": ((244, 104, 16), (255, 226, 170)), "2": ((112, 44, 200), (255, 190, 40))}
+CREAM, HOT = (250, 234, 204), (232, 10, 18)  # Japanese sports car: championship cream and bright red
+PAINT = {"1": (CREAM, HOT), "2": (HOT, CREAM)}
 def paint(m, c, k=1.):
     b = m.node_tree.nodes["Principled BSDF"]; b.inputs["Base Color"].default_value = [min(1, ((v / 255 + .055) / 1.055) ** 2.4 * k) for v in c] + [1]
-p, q = PAINT[VAR]; paint(MAIN, p); paint(RIDGE, p, 1.35); paint(LINE, p, .25); paint(SEC, q); paint(SLINE, q, .35)
+p, q = PAINT[VAR]; paint(MAIN, p); paint(RIDGE, q if VAR == "1" else p, 1. if VAR == "1" else 1.3); paint(LINE, p, .3); paint(SEC, q); paint(SLINE, q, .35); paint(RED, (255, 176, 20))
+for m in (MAIN, RIDGE, SEC): m.node_tree.nodes["Principled BSDF"].inputs["Roughness"].default_value = .3; m.node_tree.nodes["Principled BSDF"].inputs["Coat Weight"].default_value = .5
 exec(SRC[i0:i1].replace("X, Y = 490, 452", "X, Y = 512, 450"))
 def move(obs, M):
     dg = bpy.context.evaluated_depsgraph_get()
@@ -41,14 +43,18 @@ def limb(fn, s, x, y, z, L, deg):
     old = set(bpy.data.objects); fn(X + s * x, y, z, L); bpy.context.view_layer.update()
     move([o for o in bpy.data.objects if o not in old], about(X + s * x, y, z, Matrix.Rotation(math.radians(deg * s), 3, "Z")))
 # pose: (shoulder x, y, arm length, outward angle), (hip x, y, leg length, outward angle)
-(ax, ay, al, aa), (lx, ly, ll, la) = {"1": ((204, 392, 290, 9), (84, 640, 310, 13)), "2": ((196, 372, 290, 47), (92, 632, 320, 31))}[VAR]
+(ax, ay, al, aa), (lx, ly, ll, la) = {"1": ((204, 392, 290, 9), (84, 640, 310, 13))}["1"]
 for s in (-1, 1):
     limb(arm, s, ax, ay, 4, al, -aa); limb(leg, s, lx, ly, -10, ll, la); joint(X + s * ax, ay, 4, 56); ball(X + s * lx, ly, -10, 48, 48, 48, SEC)
 box(X, 700, -6, 84, 70, 62, SEC, 20); box(X, 704, 26, 46, 38, 12, DARK, 5); box(X, 704, -38, 46, 38, 12, DARK, 5)
 GX = X + ax
-exec(SRC[i2:])
+exec(SRC[i2:].replace("math.hypot(p[0] - c[0], p[1] - c[1])", "math.dist(p, c)"))  # must fit at every angle in 3D
 f = int(os.environ.get("PREVIEW", 1))
 if f > 1:
     p = A / f"work/inputs/{CODE}/info.json"; j = json.loads(p.read_text())
     for q in ("orig_w", "orig_h", "hd_w", "hd_h"): j[q] *= f
     j["orig_bbox"] = [v * f for v in j["orig_bbox"]]; p.write_text(json.dumps(j))
+def tip(px, py, L, deg, s, d):  # end of a limb in original px from the canvas centre, y down
+    a = math.radians(deg); x, y = px + L * math.sin(a), py + d * L * math.cos(a); v = V(X + s * x, y, 0)
+    return round((v.x - c[0]) * k, 2), round(-(v.y - c[1]) * k, 2)
+print("MUZZLES", [tip(ax, ay, al, aa, s, -1) for s in (-1, 1)], "NOZZLES", [tip(lx, ly, ll, la, s, 1) for s in (-1, 1)])
