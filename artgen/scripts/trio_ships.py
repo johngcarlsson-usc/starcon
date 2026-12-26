@@ -1,5 +1,5 @@
 """Three ship studies measured from the owner's reference photos (photos not in the repo).
-    blender -b -P scripts/trio_ships.py -- hadrv_a|hadrv_b|hadrv_c   (or ship1|ship2|ship3)
+    blender -b -P scripts/trio_ships.py -- hadrv|hadrv_a|hadrv_b|hadrv_c   (hadrv = hadrv_c, the owner's pick; or ship1|ship2|ship3)
 ship1: long-nosed red and tan fighter. ship2: white and orange twin-pod gunship. ship3: white patrol craft.
 Units: l = to starboard, p = along the hull (nose small), z = up."""
 import os, sys
@@ -218,11 +218,11 @@ def ship3():
             for k in range(4): q = b + d * (5.5 + k * 9.2); rod(q + n * 1, q + n * 5.5, 3.6, GRY, bev=1.2); rod(q + n * 5, q + n * 5.7, 2.2, HOLE, bev=0)
     return [(31, 42), (-31, 42)], [(41, 170), (-41, 170)]
 
-GUNS, JETS = {"hadrv_a": ship1, "hadrv_b": ship2, "hadrv_c": ship3}.get(CODE, globals().get(CODE))()
+GUNS, JETS = {"hadrv_a": ship1, "hadrv_b": ship2, "hadrv_c": ship3, "hadrv": ship3}.get(CODE, globals().get(CODE))()
 (A / f"work/inputs/{CODE}").mkdir(parents=True, exist_ok=True)
 T = SRC[SRC.index("dg = bpy.context"):]; exec(T[:T.index("lo = [min")])
 ax = lambda i: (min(q[i] for q in P), max(q[i] for q in P)); (x0, x1), (y0, y1), (z0, z1) = ax(0), ax(1), ax(2); c = Vector(((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2))
-R = max(math.dist(q, c) if CODE in ("hadrv_c", "ship3") else math.dist(q[:2], c[:2]) for q in P); C = 72; k = (C / 2 - .7) / R; B = [C / 2 + (x0 - c.x) * k, C / 2 - (y1 - c.y) * k, C / 2 + (x1 - c.x) * k, C / 2 - (y0 - c.y) * k]
+R = max(math.dist(q, c) if CODE in ("hadrv", "hadrv_c", "ship3") else math.dist(q[:2], c[:2]) for q in P); C = 72; k = (C / 2 - .7) / R; B = [C / 2 + (x0 - c.x) * k, C / 2 - (y1 - c.y) * k, C / 2 + (x1 - c.x) * k, C / 2 - (y0 - c.y) * k]
 (A / f"work/inputs/{CODE}/info.json").write_text(json.dumps({"code": CODE, "name": CODE, "scale": 2, "orig_w": C, "orig_h": C, "hd_w": 2 * C, "hd_h": 2 * C, "single_sprite": False, "orig_bbox": B}, indent=2))
 bpy.ops.export_scene.gltf(filepath=str(A / f"work/models/{CODE}.glb"), export_format="GLB")
 at = lambda l, p: [round((v - q) * k * e, 2) for v, q, e in zip(V(l, p, 0)[:2], c, (1, -1))]

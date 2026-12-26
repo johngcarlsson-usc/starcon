@@ -197,7 +197,7 @@
   "new_design": true
  },
  "hadrv": {
-  "route": "scripts/hadrv_scout.py + render_turntable.py + scripts/acro_render.py",
+  "route": "scripts/trio_ships.py + render_turntable.py + scripts/acro_render.py",
   "new_design": true
  }
 }

@@ -320,7 +320,7 @@ sefn2@ship_y; they need an owner-approved `iou_exempt` like strsc.
 
 ## Candidate redesigns of hadrv (hadrv_a, hadrv_b, hadrv_c)
 
-- `scripts/trio_ships.py -- hadrv_a|hadrv_b|hadrv_c`: measured from the owner's reference photos (not in the repo). Left out of `index.json` until the owner picks one; `build_index.py` adds every complete folder, so remove the losers first.
+- `scripts/trio_ships.py -- hadrv_a|hadrv_b|hadrv_c`: measured from the owner's reference photos (not in the repo). The owner picked hadrv_c, now shipped as `hadrv` (replacing the bubble scout). a, b and c stay out of `index.json` because their meta.json has no "check": "pass".
 - A barrel roll reads when the belly is a clearly different colour from the back and the outline narrows edge-on. Test: shrink the roll strip to 60 px a frame.
 - Tall fins clip in tilted spins if the canvas is fitted to the top view only: fit to the 3D radius (hadrv_c).
 - `scripts/view_ship.py`: stills of a model from any angle.

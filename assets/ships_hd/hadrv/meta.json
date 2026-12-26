@@ -6,9 +6,9 @@
   "orig_h": 72,
   "hd_w": 144,
   "hd_h": 144,
-  "source": "reference views supplied by the owner; model: scripts/hadrv_scout.py (Blender, measured); render: Blender 4.5 EEVEE",
+  "source": "reference views supplied by the owner; model: scripts/trio_ships.py (Blender, measured); render: Blender 4.5 EEVEE",
   "model": "artgen/models/hadrv.glb",
-  "notes": "New design (no original sprite); asymmetric on purpose. flip/, roll/, tumble/: 24 frames each, 15 degrees apart, r00 = normal pose (forward somersault; barrel roll, right side down first; axis front-left to back-right, front-right down first). Tilted-axis sets (x right, y nose, z to camera): tumble_l/ (1,1,0), cork/ (.45,.8,.4), cork_l/ (-.45,.8,.4), wheel/ (.5,.35,.79), wheel_l/ (-.5,.35,.79). All turn about the ship's centre.",
+  "notes": "New design (no original sprite), the owner's pick of three candidates. Spin sets, 24 frames each, 15 degrees apart, r00 = normal pose: flip, roll, tumble, and tilted axes (x right, y nose, z to camera) tumble_l (1,1,0), cork (.45,.8,.4), cork_l (-.45,.8,.4), wheel (.5,.35,.79), wheel_l (-.5,.35,.79). All turn about the ship's centre.",
   "palette": 256,
   "check": "pass"
 }
