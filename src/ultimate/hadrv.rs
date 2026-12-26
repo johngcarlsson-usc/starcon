@@ -89,7 +89,7 @@ impl Kind {
         match self {
             Kind::Front => 0.65,
             Kind::Back => 0.6,
-            Kind::Barrel => 0.46,
+            Kind::Barrel => 0.6,
             Kind::Corkscrew => 0.8,
             Kind::Cartwheel => 0.7,
         }
@@ -378,7 +378,7 @@ fn path(m: &Move, k: f32, at: Vec2, foe: Option<Body>) -> Vec2 {
             None => m.line * 560.0 * ease,
         },
         Kind::Back => (-m.line * 520.0 + left * 60.0) * ease,
-        Kind::Barrel => (left * 520.0 + m.line * 40.0) * ease,
+        Kind::Barrel => (left * 400.0 + m.line * 30.0) * ease,
         Kind::Corkscrew => match foe.filter(|_| m.far < 620.0) {
             // Round the enemy, closing in or backing off to a good range.
             Some(f) => {
@@ -720,6 +720,15 @@ const WHEEL_L: usize = 7;
 /// The combo's bounces, a different spin each.
 const BOUNCES: [usize; 7] = [TUMBLE, WHEEL_L, CORK, TUMBLE_L, FLIP, WHEEL, CORK_L];
 const SIZE: f32 = 72.0;
+/// How much larger the ship looks at the top of a move: less in a roll,
+/// where the hull growing narrow and wide again is what shows the turn.
+fn grow(j: &Hadrv) -> f32 {
+    if j.act.is_some_and(|m| m.kind == Kind::Barrel) {
+        0.25
+    } else {
+        0.6
+    }
+}
 /// The two jets, and the way each one blows (about 34 degrees outwards).
 const JETS: [(Vec2, Vec2); 2] =
     [(Vec2::new(-5.0, -14.0), Vec2::new(-0.56, -0.83)), (Vec2::new(8.0, -14.0), Vec2::new(0.56, -0.83))];
@@ -743,39 +752,41 @@ fn pose(j: &Hadrv, frac: f32, wind: Option<f32>) -> Option<(usize, f32, f32)> {
     if let Some(l) = &j.leap {
         let len = if l.strike { STRIKE_S } else { REBOUND_S };
         let k = ((l.age + frac) / len).clamp(0.0, 1.0);
-        let done = if l.strike { 0.5 * k + 0.5 } else { 0.5 * k };
+        // One turn from hit to hit; the first leap makes a whole one.
+        let done = match (l.strike, l.n) {
+            (true, 0) => k,
+            (true, _) => 0.5 * k + 0.5,
+            _ => 0.5 * k,
+        };
         let up = if l.strike { (FRAC_PI_2 * k).cos() } else { (FRAC_PI_2 * k).sin() };
         let dir = if l.n % 2 == 0 { 1.0 } else { -1.0 };
-        return Some((BOUNCES[l.n as usize % BOUNCES.len()], dir * done * 2.0, up));
+        return Some((BOUNCES[l.n as usize % BOUNCES.len()], dir * done, up));
     }
     if let Some(m) = &j.act {
         let k = ((m.age + frac) / m.kind.len()).clamp(0.0, 1.0);
-        // Chained moves turn twice as often.
-        let more = if j.chain > 1 { 2.0 } else { 1.0 };
+        // One turn a move, chained or not: a second one is too fast to read.
         if m.over {
             // Half a flip carries it over, upside down; half a roll rights it.
             // (Half a roll the other way round is the same picture.)
             let up = (PI * k).sin();
             return Some(if m.age / m.kind.len() < TWIST {
-                (FLIP, (more - 0.5) * (k / TWIST).min(1.0), up)
+                (FLIP, 0.5 * (k / TWIST).min(1.0), up)
             } else {
                 (ROLL, 0.5 + 0.5 * ((k - TWIST) / (1.0 - TWIST)).clamp(0.0, 1.0), up)
             });
         }
-        // Smooth start and stop.
-        let s = k * k * (3.0 - 2.0 * k);
-        let s = 0.5 * (s + k);
         let (set, turns) = match m.kind {
-            Kind::Front => (FLIP, more),
-            Kind::Back => (FLIP, -more),
-            Kind::Barrel => (ROLL, -m.side * more),
+            Kind::Front => (FLIP, 1.0),
+            Kind::Back => (FLIP, -1.0),
+            Kind::Barrel => (ROLL, -m.side),
             // Chained, the slanting moves tumble about the diagonal they fly along.
-            Kind::Corkscrew if j.chain > 1 => (if m.side > 0.0 { TUMBLE_L } else { TUMBLE }, -m.side * 2.0),
-            Kind::Cartwheel if j.chain > 1 => (if m.side > 0.0 { TUMBLE } else { TUMBLE_L }, -m.side * 2.0),
-            Kind::Corkscrew => (if m.side > 0.0 { CORK_L } else { CORK }, -m.side * 2.0),
+            Kind::Corkscrew if j.chain > 1 => (if m.side > 0.0 { TUMBLE_L } else { TUMBLE }, -m.side),
+            Kind::Cartwheel if j.chain > 1 => (if m.side > 0.0 { TUMBLE } else { TUMBLE_L }, -m.side),
+            Kind::Corkscrew => (if m.side > 0.0 { CORK_L } else { CORK }, -m.side),
             Kind::Cartwheel => (if m.side > 0.0 { WHEEL_L } else { WHEEL }, m.side),
         };
-        return Some((set, turns * s, (PI * k).sin()));
+        // At a steady speed, like the Kitamura Variable's roll.
+        return Some((set, turns * k, (PI * k).sin()));
     }
     (j.wobble > 0.0).then(|| {
         let k = (j.wobble - frac).max(0.0) / WOBBLE_S;
@@ -830,8 +841,7 @@ fn draw(
             stage.commands.spawn((AudioPlayer::<AudioSource>(assets.load(SOUNDS[k])), PlaybackSettings::DESPAWN));
             let seed = j.heard[k] * 17 + k as u32;
             match k {
-                FLIP_SND | ROLL_SND => stage.burst(at, 16, 260.0, &SPARK, seed),
-                LAND_SND => stage.burst(at, 12, 190.0, &SPARK, seed),
+                LAND_SND => stage.burst(at, 5, 190.0, &SPARK, seed),
                 SLAM_SND => {
                     stage.burst(at, 34, 520.0, &HOT, seed);
                     stage.warp.shock(at, 170.0, 0.35, 18.0);
@@ -852,16 +862,21 @@ fn draw(
             }
             continue;
         };
-        // Flames out of both jets, turning with the ship.
-        let size = 1.0 + 0.42 * up;
+        // Short flames out of both jets, turning with the ship.
+        let size = 1.0 + grow(j) * up;
         let spin = Quat::from_axis_angle(SETS[set].1.normalize(), turns * TAU);
         let seen = |v: Vec2| (spin * v.extend(0.0)).truncate();
         let speed = vel.0.length();
         for (i, (jet, blow)) in JETS.into_iter().enumerate() {
             let from = at + turned(rot, seen(jet) * size);
-            let long = 26.0 + (speed * 0.07).min(60.0);
+            let long = 16.0 + (speed * 0.03).min(18.0);
             let out = turned(rot, seen(blow)) * long * 0.8 - vel.0.normalize_or_zero() * long * 0.4;
-            stage.quad(&mut fx.pool, base + 1 + i as u32, &JET, Quad::between(from, from + out, 0.24, 15.0, COMET, 0.55));
+            stage.quad(&mut fx.pool, base + 1 + i as u32, &JET, Quad::between(from, from + out, 0.24, 10.0, COMET, 0.3));
+        }
+        // One soft streak along the way it came, under the ship.
+        if speed > 60.0 {
+            let back = vel.0 / speed;
+            stage.quad(&mut fx.pool, base + 3, &JET, Quad::between(at - back * 8.0, at - back * (30.0 + speed * 0.16), 0.2, 20.0, COMET, 0.07 * up));
         }
         if on {
             stage.warp.grade(Vec3::new(1.12, 1.0, 0.86), 0.18, 0.28);
@@ -870,61 +885,41 @@ fn draw(
     stage.sweep(&mut fx.pool);
 }
 
-/// A fading copy of the ship behind it, or its shadow.
-#[derive(Component)]
-struct Ghost {
-    left: f32,
-}
+/// The ship's shadow.
 #[derive(Component)]
 struct Shade;
 
 #[allow(clippy::type_complexity)]
-fn clear(mut commands: Commands, q: Query<Entity, Or<(With<Ghost>, With<Shade>)>>) {
+fn clear(mut commands: Commands, q: Query<Entity, With<Shade>>) {
     for e in &q {
         commands.entity(e).try_despawn();
     }
 }
 
-const GHOST_S: f32 = 0.26;
-
 #[derive(Default)]
 struct Wear {
     art: Option<([Vec<Handle<Image>>; SETS.len()], Handle<Image>)>,
-    /// Seconds to the next ghost, by ship.
-    ghost: HashMap<Entity, f32>,
     /// Ships drawn larger last frame.
     big: HashMap<Entity, f32>,
     shades: Vec<Entity>,
 }
 
-/// Put the tumbling frames on the ship, with ghosts and shadow.
+/// Put the tumbling frames on the ship, with its shadow.
 #[allow(clippy::type_complexity)]
 fn dress(
     stage: Stage,
     mut commands: Commands,
-    time: Res<Time>,
     assets: Res<AssetServer>,
     images: Res<Assets<Image>>,
     mut wear: Local<Wear>,
-    mut ships: Query<(Entity, &Hadrv, &ShipFrames, &Rotation, &LinearVelocity, &mut Sprite, &mut Transform), (With<Ship>, Without<Ghost>, Without<Shade>, Without<crate::starfield::PrimaryCamera>)>,
-    mut ghosts: Query<(Entity, &mut Ghost, &mut Sprite), (Without<Ship>, Without<Shade>)>,
-    mut shades: Query<(&mut Sprite, &mut Transform, &mut Visibility), (With<Shade>, Without<Ship>, Without<Ghost>, Without<crate::starfield::PrimaryCamera>)>,
+    mut ships: Query<(Entity, &Hadrv, &ShipFrames, &Rotation, &mut Sprite, &mut Transform), (With<Ship>, Without<Shade>, Without<crate::starfield::PrimaryCamera>)>,
+    mut shades: Query<(&mut Sprite, &mut Transform, &mut Visibility), (With<Shade>, Without<Ship>, Without<crate::starfield::PrimaryCamera>)>,
 ) {
-    let dt = time.delta_secs();
-    for (e, mut g, mut s) in &mut ghosts {
-        g.left -= dt;
-        if g.left <= 0.0 {
-            commands.entity(e).try_despawn();
-        } else {
-            s.color.set_alpha(0.4 * (g.left / GHOST_S).powi(2));
-        }
-    }
     let wear = &mut *wear;
     if ships.is_empty() {
         for e in wear.shades.drain(..) {
             commands.entity(e).try_despawn();
         }
-        wear.ghost.clear();
         wear.big.clear();
         return;
     }
@@ -934,15 +929,15 @@ fn dress(
     });
     let frac = stage.frac();
     let mut shadows: Vec<(Vec2, f32, f32)> = Vec::new();
-    for (e, j, frames, rot, vel, mut sprite, mut xf) in &mut ships {
+    for (e, j, frames, rot, mut sprite, mut xf) in &mut ships {
         let on = in_combo(&stage.state, e);
         let wind = (on && stage.state.phase == UltimatePhase::HadWind).then(|| (stage.t() / HAD_WIND_S).min(1.0));
         let posed = pose(j, frac, wind).and_then(|(set, turns, up)| {
             let i = (turns * FRAMES as f32).round().rem_euclid(FRAMES as f32) as usize % FRAMES;
             let image = &sets[set][i];
-            images.contains(image).then(|| (image.clone(), turns, up))
+            images.contains(image).then(|| (image.clone(), up))
         });
-        let Some((image, _, up)) = posed else {
+        let Some((image, up)) = posed else {
             if let Some(z) = wear.big.remove(&e) {
                 xf.translation.z = z;
                 if frames.scale == 1.0 {
@@ -954,7 +949,7 @@ fn dress(
         wear.big.entry(e).or_insert(xf.translation.z);
         // Toward the camera: larger, and above everything it leaps over.
         sprite.image = image;
-        sprite.custom_size = Some(Vec2::splat(SIZE * (1.0 + 0.42 * up)));
+        sprite.custom_size = Some(Vec2::splat(SIZE * (1.0 + grow(j) * up)));
         xf.rotation = Quat::from_rotation_z(rot.as_radians());
         xf.translation.z = 0.3 + 0.1 * up;
         if !j.dodging() {
@@ -966,14 +961,6 @@ fn dress(
             // Where it will come down.
             let k = (l.age / STRIKE_S).min(1.0);
             shadows.push((stage.place(l.to), SIZE * (2.1 - 0.9 * k), 0.75 * k.sqrt()));
-        }
-        let due = wear.ghost.entry(e).or_insert(0.0);
-        *due -= dt;
-        if *due <= 0.0 && vel.0.length() > 60.0 {
-            *due = 0.045;
-            let mut ghost = sprite.clone();
-            ghost.color = Color::srgba(1.0, 0.6, 0.64, 0.4);
-            commands.spawn((Ghost { left: GHOST_S }, ghost, Transform { translation: at.extend(0.22), ..*xf }));
         }
     }
     while wear.shades.len() < shadows.len() {
