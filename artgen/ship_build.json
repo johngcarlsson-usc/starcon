@@ -127,7 +127,7 @@
   "route": "primitives"
  },
  "lyrwa": {
-  "route": "primitives"
+  "route": "scripts/tw_rebuilds.py + render_turntable.py --px"
  },
  "rogsq@shot_a01": {
   "route": "primitives"
@@ -200,5 +200,17 @@
  "hadrv": {
   "route": "scripts/trio_ships.py + render_turntable.py + scripts/acro_render.py",
   "new_design": true
+ },
+ "koapa": {
+  "route": "scripts/tw_rebuilds.py + render_turntable.py --px"
+ },
+ "arkpi": {
+  "route": "scripts/tw_rebuilds.py + render_turntable.py --px"
+ },
+ "arkpi@shot_a01": {
+  "route": "scripts/tw_rebuilds.py + render_turntable.py --px"
+ },
+ "arkpi@shot_a02": {
+  "route": "scripts/tw_rebuilds.py + render_turntable.py --px"
  }
 }

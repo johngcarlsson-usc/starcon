@@ -325,3 +325,9 @@ sefn2@ship_y; they need an owner-approved `iou_exempt` like strsc.
 - A barrel roll reads when the belly is a clearly different colour from the back and the outline narrows edge-on. Test: shrink the roll strip to 60 px a frame.
 - Tall fins clip in tilted spins if the canvas is fitted to the top view only: fit to the 3D radius (hadrv_c).
 - `scripts/view_ship.py`: stills of a model from any angle.
+
+## Hand-built replacements for primitive TimeWarp ships (lyrwa, koapa, arkpi)
+
+- `scripts/tw_rebuilds.py -- lyrwa|koapa|arkpi|arkpi@shot_a01|arkpi@shot_a02` builds each model in original sprite pixels; render with `render_turntable.py --px`. Owner approved 2026-12-26.
+- The Arkanoid's grabbers (`arkpi/shot_a01` left, `shot_a02` right) are separate sprites that the game rotates and moves itself. They had no HD version before.
+- The old sprites have a dark 1 px outline that counts towards the silhouette. On thin blades it decides the IoU: moving the outer edge 1.5 px out took the grabbers from 0.66 to 0.81, while widening the blades made it worse.

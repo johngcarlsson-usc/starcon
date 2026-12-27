@@ -88,6 +88,10 @@ PARTS = {
     # SHOT_A01, which is the sprite staged here as ship_base.png (one image,
     # rotated at runtime). The fighter is what shows in play.
     "rogsq@shot_a01": ("ship_base.png", None, "squadron fighter (11 per ship), single sprite"),
+    # Arkanoid Pincer: two grabbers, one image each, rotated at runtime by the
+    # game (src/twl/b9.rs). Originals are in artgen/sources/ (SOURCE_OVERRIDE).
+    "arkpi@shot_a01": ("arkpi_shot_a01.png", None, "left grabber, single sprite"),
+    "arkpi@shot_a02": ("arkpi_shot_a02.png", None, "right grabber, single sprite"),
 }
 
 
@@ -157,20 +161,21 @@ ARTGEN_DIR = Path(__file__).resolve().parent.parent
 # lyrwa/vezba/rogsq/kolfl: ship_base.png is a weapon shot (SHOT_C00, SHOT_E01,
 # SHOT_A01, SHOT_A0x); the hull is SHIP_S01 in the same dat (audit 2026-12-13).
 SOURCE_OVERRIDE = {c: f"sources/{c}/ship_base.png" for c in ("iceco", "lyrwa", "vezba", "rogsq", "kolfl")}
+SOURCE_OVERRIDE.update({f"arkpi@{s}": f"sources/arkpi/arkpi_{s}.png" for s in ("shot_a01", "shot_a02")})
 
 
 def rotation_frames(code: str) -> list[Path]:
     """Original frames, index 0 = north, then clockwise on screen (as the game indexes them). A single-sprite
     ship returns one frame."""
     sprites = SHIPS / base_code(code) / "sprites"
+    if code in SOURCE_OVERRIDE:
+        return [ARTGEN_DIR / SOURCE_OVERRIDE[code]]
     if code in PARTS:
         pat, first = PARTS[code][0], PARTS[code][1]
         step = PARTS[code][3] if len(PARTS[code]) > 3 else 1
         if first is None:
             return [sprites / pat]
         return [sprites / pat.format(first + i * step) for i in range(64)]
-    if code in SOURCE_OVERRIDE:
-        return [ARTGEN_DIR / SOURCE_OVERRIDE[code]]
     if code in SINGLE_SPRITE:
         return [sprites / "ship_base.png"]
     if code in SINGLE_SPRITE_FILE:
