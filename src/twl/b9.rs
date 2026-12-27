@@ -667,6 +667,17 @@ fn pincer_dist(c: Vec2, dir: f32, left: bool, p: Vec2) -> f32 {
     pincer_points(c, dir, left).map(|q| md(q, p).length()).fold(f32::MAX, f32::min) - ARKPI_CELL_R
 }
 
+/// HD pincer: 64 pre-rotated frames (`ships_hd/arkpi/shot_a01`, `shot_a02`),
+/// 208 px at 2x, centred like the 96 px classic sprite. Render-only: the hit
+/// cells stay those of the classic sprite.
+fn hd_pincer(assets: &AssetServer, left: bool) -> (Sprite, crate::ship::ShotRotFrames) {
+    let part = if left { "shot_a01" } else { "shot_a02" };
+    let frames: Vec<Handle<Image>> =
+        (0..64).map(|i| assets.load(format!("ships_hd/arkpi/{part}/r{i:02}.png"))).collect();
+    let sprite = Sprite { image: frames[0].clone(), custom_size: Some(Vec2::splat(104.0)), ..default() };
+    (sprite, crate::ship::ShotRotFrames(frames))
+}
+
 fn pincer_hittable(slot: usize, armour: i32) -> TwlHittable {
     TwlHittable {
         slot,
@@ -756,6 +767,9 @@ fn tick_arkpi(
                         vel.0,
                         0.45,
                     );
+                    if crate::hdart::use_hd(ShipClass::Arkpi) {
+                        commands.entity(pe).insert(hd_pincer(&assets, left));
+                    }
                     commands.entity(pe).insert((
                         B9Pincer {
                             owner: e,

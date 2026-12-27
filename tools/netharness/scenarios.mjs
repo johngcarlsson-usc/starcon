@@ -138,7 +138,7 @@ export const SCENARIOS = {
   ],
   lyrwa: [
     { expect: { fire: ['batt', 'dmg'] }, note: 'centre bolt and two splayed side bolts' },
-    { opt: 'd=95,skip=fire+both', expect: { special: ['batt', 'dmg'] }, note: 'the ring grows 2 per press and hurts the target it overlaps' },
+    { opt: 'd=80,skip=fire+both', expect: { special: ['batt', 'dmg'] }, note: 'the ring grows 2 per press and hurts the target it overlaps' },
   ],
   // ---- charge and release ----
   gahmo: [

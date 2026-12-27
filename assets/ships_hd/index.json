@@ -16,7 +16,6 @@
     "bogce",
     "bubex",
     "bustr",
-    "hadrv",
     "chebr",
     "chmav",
     "chmba",
@@ -50,6 +49,7 @@
     "geror",
     "glacr",
     "glads",
+    "hadrv",
     "harra",
     "herex",
     "hubde",
@@ -163,6 +163,10 @@
     ],
     "andgu": [
       "shot_c"
+    ],
+    "arkpi": [
+      "shot_a01",
+      "shot_a02"
     ],
     "bipka": [
       "shot_b"
