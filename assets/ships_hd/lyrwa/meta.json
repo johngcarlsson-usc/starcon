@@ -1,0 +1,14 @@
+{
+  "code": "lyrwa",
+  "frames": 64,
+  "scale": 2,
+  "orig_w": 84,
+  "orig_h": 84,
+  "hd_w": 196,
+  "hd_h": 196,
+  "source": "model: scripts/tw_rebuilds.py (Blender, hand-built from the original sprite); render: Blender 4.5 EEVEE",
+  "model": "artgen/models/lyrwa.glb",
+  "notes": "Hand-built from the original sprite (scripts/tw_rebuilds.py); approved by the owner",
+  "palette": 128,
+  "check": "pass"
+}

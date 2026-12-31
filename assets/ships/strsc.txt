@@ -1,0 +1,8 @@
+Strivanar Scrutinizer (TW-Light)
+
+fire = one homing missile at every tagged ship (1 damage each, range
+1200); with no tags, a single missile straight ahead.
+
+special = fan out seven markers in a 60-degree arc. Any enemy ship a
+marker touches is tagged (red ring) for 15 seconds. Up to three ships
+can be tagged; a fourth replaces the oldest tag.

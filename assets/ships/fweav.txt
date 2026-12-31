@@ -1,0 +1,7 @@
+Fweiks Avian (TW-Light)
+
+fire = a crystal shard that lives for 2 seconds, bouncing off enemy
+ships (1 damage per bounce), asteroids (which shatter) and planets.
+
+special = shed a pair of drifting feathers behind the ship. Each
+sways like a falling leaf and does 1 damage to anything it touches.

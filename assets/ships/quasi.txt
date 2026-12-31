@@ -1,0 +1,13 @@
+Quai Silentrunner (TW-Light)
+
+fire = place a shot 30 px ahead of the nose. It hangs there, invisible
+and motionless, for 0.6 seconds (and already hits anything that runs
+into it), then flies off in the direction the ship faced when firing
+(2 damage, range about 1000).
+
+special = drop the engine. The engine coasts on at the ship's old
+velocity as a decoy: enemy homing missiles chasing the ship switch to
+it, and an enemy ship that touches it takes 5 damage (the engine is
+destroyed; shots wear it down too). The hull gets a small push forward
+and glides on invisible, but it can't thrust until the engine is
+reattached. Special again refits the engine (each use costs 6 battery).

@@ -1,0 +1,10 @@
+Arch Tempest (TW-Light)
+
+fire = a wave shot (1 damage, range 400) that grows as it travels.
+A new wave can only be fired once the last one is halfway out (or
+gone), so the gun pulses.
+
+special = hold for strafing mode (free): the nose locks onto the
+enemy, the turn keys become sideways jets, thrust plus a turn key
+jets diagonally forward, and left+right without thrust stops the
+ship dead.

@@ -1,0 +1,11 @@
+Nissk Harasser (TW-Light)
+
+fire = one missile per shot (1 damage, range 600), alternating between
+the left and right guns. Each gun is angled 3 degrees inward, so the
+streams cross ahead of the ship.
+
+special = tap to switch between the normal drive and the inertialess
+form (costs 1 battery). In the inertialess form the Harasser always
+flies at full speed along its nose (60, nearly twice its normal top
+speed) and changes direction instantly as it turns. It turns more
+slowly and its battery recharges more slowly. Tap again to switch back.

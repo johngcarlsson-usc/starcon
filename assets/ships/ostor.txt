@@ -1,0 +1,14 @@
+Ostok Orion (TW-Light)
+
+fire = drop six rockets, three to each side. After 0.2 s they ignite,
+turn onto the heading the ship had when it fired, and burn for 0.6 s
+(wiggling as they go), then coast for another second. 1 damage each.
+
+special = drop a nuclear warhead astern (one at a time). It detonates
+once it is 80 away and the special key is released, or on touching an
+enemy ship, or when shot down (armour 3). The blast reaches 160. It
+deals up to 4 damage (more when closer, part of it ignoring shields),
+destroys asteroids and shots, and kicks every ship away from it. The
+Orion's own ship takes no damage while facing away from the blast, so
+dropping a bomb and letting go drives it forward like the Orion pusher
+plate.

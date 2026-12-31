@@ -1,0 +1,12 @@
+Arilou Trapper (TW-Light)
+
+fire = a fast pellet (2 damage, range 800). While cloaked, fire drops
+the cloak and launches a quasi-space trap instead: a slow-starting,
+accelerating missile that homes almost perfectly. A ship it hits is
+frozen in place, controls dead, until its battery has drained away.
+
+special = toggle the quasi-space cloak (9 battery to cloak, free to
+drop). Cloaked, the Trapper fades out, can't be targeted, takes only
+half damage and can fly faster. Turning also fires side thrusters,
+and left+right together reverses. Crew slowly regenerates while the
+battery is full.

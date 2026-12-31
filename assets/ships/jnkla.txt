@@ -1,0 +1,12 @@
+Jnkdwo Lazel (TW-Light)
+
+fire = two fast, long-range missiles (2 damage each). Every hit tags the
+victim.
+
+special = hold to let the eight broadside crystals (four per side, each
+covering a 75° arc to its side) fire. Each crystal picks the best target
+in reach (400 units), preferring tagged ships and also going for enemy
+shots and asteroids, and fires a tracking laser that swings toward it and
+hits up to four times over about a second (1 damage per hit, 2 battery
+per laser, each crystal recharges for 2 s). Nothing directly ahead or
+behind can be hit; turn your side to the enemy.

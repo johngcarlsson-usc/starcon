@@ -1,0 +1,8 @@
+Zekfahan Shocker (TW-Light)
+
+fire = twin bolts from the wingtips, 2 damage each, range 800.
+
+special = all 24 battery: charge for 2.55 seconds (battery recharge
+stops meanwhile), then a shockwave rolls out ahead (range 1200). It
+passes through everything, dealing 4 damage every 25 ms it overlaps an
+enemy ship and wrecking shots and asteroids in its path.

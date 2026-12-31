@@ -1,0 +1,14 @@
+{
+  "code": "glads",
+  "frames": 64,
+  "scale": 2,
+  "orig_w": 84,
+  "orig_h": 84,
+  "hd_w": 168,
+  "hd_h": 168,
+  "source": "concept: Qwen-Image-Edit Rapid AIO v23 (s2c); mesh: Hunyuan3D-2.1 shape; texture: top-down projection of the concept; render: Blender 4.5 EEVEE",
+  "model": "artgen/models/glads.glb",
+  "notes": "Mode A (faithful reconstruction of the original art)",
+  "palette": 96,
+  "check": "pass"
+}

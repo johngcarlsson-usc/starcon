@@ -1,0 +1,8 @@
+Clairconctlar Pinnacle (Star Control 3)
+
+fire = five-way burst: one shot forward and two broadsides to each
+side (5 damage each).
+
+special = press to drop a warp beacon astern; release to jump onto
+it, taking its position, velocity and heading. Jumping into a planet
+destroys the ship; jumping onto the target pushes the ship clear.

@@ -1,3 +1,9 @@
+> **Historical.** This early audit predates the full parity audit in
+> `docs/PARITY_AUDIT.md`, which is the current reference. Items in "Remaining canonical work"
+> below have since been implemented (Supox strafe and Orz turret aim, Kohr-Ah blade persistence,
+> Slylandro segmented lightning, and others); check the code and `PARITY_AUDIT.md` before acting
+> on anything here.
+
 # Canonical-fidelity audit
 
 Per-ship audit of primary + special weapons against `tw-light` legacy

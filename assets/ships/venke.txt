@@ -1,0 +1,11 @@
+Ven-Kek Vectora (TW-Light)
+
+fire = alternating twin guns, 1 damage each, range 580. The engine is a
+weapon too: whenever you thrust or turn, the flame burns anything behind
+you (10 damage per second) and sheds sparks astern (two every 125 ms,
+1 damage each). Thrusting straight ahead gives 1.5x acceleration and
+top speed; turning without thrust is 1.5x faster.
+
+special = a 2-second afterburner: full thrust whether or not you hold
+it, double acceleration, 1.5x more top speed, and a long flame that
+burns at 30 damage per second while the sparks fly faster and wider.

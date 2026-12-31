@@ -1,0 +1,8 @@
+Ostok Displacer (TW-Light)
+
+fire = a fast, short-range missile (1 damage, range 360).
+
+special = swap places with the target instantly, keeping both ships'
+velocities. It works on a target up to 4000 away. If there is no
+target at all, the battery is spent for nothing. Arriving inside a
+planet or asteroid destroys the Displacer.

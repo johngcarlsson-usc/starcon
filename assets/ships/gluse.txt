@@ -1,0 +1,8 @@
+Gluta Sensor (TW-Light)
+
+fire = one homing missile (1 damage) at every ship currently tagged,
+or a single straight missile when nothing is tagged.
+
+special = fan out seven marker beacons (no damage). A beacon that
+hits an enemy ship tags it for 15 seconds; up to three tags at once,
+a new tag replacing the oldest.

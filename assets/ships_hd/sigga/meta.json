@@ -1,0 +1,14 @@
+{
+  "code": "sigga",
+  "frames": 64,
+  "scale": 2,
+  "orig_w": 72,
+  "orig_h": 72,
+  "hd_w": 144,
+  "hd_h": 144,
+  "source": "reference views; model: scripts/janth_model.py (Blender, measured); render: Blender 4.5 EEVEE",
+  "model": "artgen/models/janth.glb",
+  "notes": "New design (no original sprite); asymmetric on purpose. Pivot = centre of the whole ship's bounding box.",
+  "palette": 256,
+  "check": "pass"
+}

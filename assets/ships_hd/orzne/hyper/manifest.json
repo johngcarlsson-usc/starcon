@@ -1,0 +1,60 @@
+{
+ "ship": "orzne",
+ "effect": "hyper combo: half barrel roll to a silver underside; the underside turret auto-aims and fires as a machine gun",
+ "units": "ship-local sprite units: 1 unit = 1 px of the original sprite = 2 px in these HD frames; +x right, +y forward (north)",
+ "frame_size_px": [
+  120,
+  120
+ ],
+ "px_per_unit": 2,
+ "roll": {
+  "path": "roll/fNN.png",
+  "frames": 19,
+  "fps": 60,
+  "duration_s": 0.3,
+  "orientation": "ship-local: drawn nose-up (heading 0); rotate the sprite to the ship's heading",
+  "angles_deg": [
+   0.0,
+   1.6,
+   6.17,
+   13.33,
+   22.72,
+   33.95,
+   46.67,
+   60.49,
+   75.06,
+   90.0,
+   104.94,
+   119.51,
+   133.33,
+   146.05,
+   157.28,
+   166.67,
+   173.83,
+   178.4,
+   180.0
+  ],
+  "easing": "smoothstep (baked into the frames)",
+  "direction": "right wing down (clockwise seen from behind)",
+  "turrets": "both turrets are drawn in these frames, aimed straight ahead: hide the turret overlay while the roll plays",
+  "roll_back": "play the frames in reverse"
+ },
+ "under": {
+  "path": "under/rNN.png",
+  "frames": 64,
+  "convention": "same as the HD hull sets: frame 0 = north, clockwise in 5.625 degree steps, 2 px per unit",
+  "contents": "the silver underside, no turret"
+ },
+ "turret": {
+  "path": "turret/rNN.png",
+  "frames": 64,
+  "convention": "frame NN = barrel pointing at heading NN (same as orzne/shot_d)",
+  "pivot_ship_local": [
+   0.0,
+   0.0
+  ],
+  "pivot_note": "the turret turns about the centre of its 120x120 canvas, which sits on the ship centre (same as the normal shot_d overlay)",
+  "draw_order": "above under/"
+ },
+ "silhouette": "the Orz is left-right symmetric, so the flipped outline (and hitbox) matches the normal one"
+}

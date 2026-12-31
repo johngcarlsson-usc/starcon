@@ -1,0 +1,11 @@
+Ga'rath Tyrant (TW-Light)
+
+fire = hold to charge a plasma ball on the bow. It must charge for at
+least 7.6 seconds or it fizzles on release; every further 7.5 seconds
+adds 3 damage and range (8 damage to start, plus more the farther it
+travels before impact). Release fire to launch it; it bursts through
+small ships and keeps going.
+
+special = shockwave. Every enemy within 360 units takes 4 damage, is
+flung away and has its helm, thrusters and special locked for 2
+seconds; enemy shots and asteroids in reach are destroyed.

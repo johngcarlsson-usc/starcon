@@ -1,0 +1,215 @@
+{
+  "sounds": [
+    "wave_a01",
+    "wave_a02",
+    "wave_b01",
+    "wave_b02"
+  ],
+  "sprites": {
+    "ship_p00": {
+      "file": "ship_p00.png",
+      "h": 100,
+      "w": 64
+    },
+    "ship_p01": {
+      "file": "ship_p01.png",
+      "h": 30,
+      "w": 55
+    },
+    "ship_p02": {
+      "file": "ship_p02.png",
+      "h": 30,
+      "w": 55
+    },
+    "ship_p03": {
+      "file": "ship_p03.png",
+      "h": 30,
+      "w": 55
+    },
+    "ship_p04": {
+      "file": "ship_p04.png",
+      "h": 30,
+      "w": 55
+    },
+    "ship_p05": {
+      "file": "ship_p05.png",
+      "h": 30,
+      "w": 55
+    },
+    "ship_p06": {
+      "file": "ship_p06.png",
+      "h": 30,
+      "w": 55
+    },
+    "ship_s0_00_bmp": {
+      "file": "ship_s0_00_bmp.png",
+      "h": 80,
+      "w": 80
+    },
+    "shot_a0_00_bmp": {
+      "file": "shot_a0_00_bmp.png",
+      "h": 44,
+      "w": 44
+    },
+    "shot_a1_00_bmp": {
+      "file": "shot_a1_00_bmp.png",
+      "h": 44,
+      "w": 44
+    },
+    "shot_b01_bmp": {
+      "file": "shot_b01_bmp.png",
+      "h": 80,
+      "w": 80
+    },
+    "shot_b02_bmp": {
+      "file": "shot_b02_bmp.png",
+      "h": 80,
+      "w": 80
+    },
+    "shot_b03_bmp": {
+      "file": "shot_b03_bmp.png",
+      "h": 80,
+      "w": 80
+    },
+    "shot_b04_bmp": {
+      "file": "shot_b04_bmp.png",
+      "h": 80,
+      "w": 80
+    },
+    "shot_b05_bmp": {
+      "file": "shot_b05_bmp.png",
+      "h": 80,
+      "w": 80
+    },
+    "shot_b06_bmp": {
+      "file": "shot_b06_bmp.png",
+      "h": 80,
+      "w": 80
+    },
+    "shot_b07_bmp": {
+      "file": "shot_b07_bmp.png",
+      "h": 80,
+      "w": 80
+    },
+    "shot_b08_bmp": {
+      "file": "shot_b08_bmp.png",
+      "h": 80,
+      "w": 80
+    },
+    "shot_b09_bmp": {
+      "file": "shot_b09_bmp.png",
+      "h": 80,
+      "w": 80
+    },
+    "shot_b10_bmp": {
+      "file": "shot_b10_bmp.png",
+      "h": 80,
+      "w": 80
+    },
+    "shot_c0_00_bmp": {
+      "file": "shot_c0_00_bmp.png",
+      "h": 32,
+      "w": 32
+    },
+    "shot_d_00_tga": {
+      "file": "shot_d_00_tga.png",
+      "h": 60,
+      "w": 60
+    },
+    "shot_d_01_tga": {
+      "file": "shot_d_01_tga.png",
+      "h": 60,
+      "w": 60
+    },
+    "shot_d_02_tga": {
+      "file": "shot_d_02_tga.png",
+      "h": 60,
+      "w": 60
+    },
+    "shot_d_03_tga": {
+      "file": "shot_d_03_tga.png",
+      "h": 60,
+      "w": 60
+    },
+    "shot_d_04_tga": {
+      "file": "shot_d_04_tga.png",
+      "h": 60,
+      "w": 60
+    },
+    "shot_d_05_tga": {
+      "file": "shot_d_05_tga.png",
+      "h": 60,
+      "w": 60
+    },
+    "shot_d_06_tga": {
+      "file": "shot_d_06_tga.png",
+      "h": 60,
+      "w": 60
+    },
+    "shot_d_07_tga": {
+      "file": "shot_d_07_tga.png",
+      "h": 60,
+      "w": 60
+    },
+    "shot_d_08_tga": {
+      "file": "shot_d_08_tga.png",
+      "h": 60,
+      "w": 60
+    },
+    "shot_d_09_tga": {
+      "file": "shot_d_09_tga.png",
+      "h": 60,
+      "w": 60
+    },
+    "shot_e0000_bmp": {
+      "file": "shot_e0000_bmp.png",
+      "h": 14,
+      "w": 14
+    },
+    "shot_e0001_bmp": {
+      "file": "shot_e0001_bmp.png",
+      "h": 14,
+      "w": 14
+    },
+    "shot_e0002_bmp": {
+      "file": "shot_e0002_bmp.png",
+      "h": 14,
+      "w": 14
+    },
+    "shot_e0003_bmp": {
+      "file": "shot_e0003_bmp.png",
+      "h": 14,
+      "w": 14
+    },
+    "shot_e0004_bmp": {
+      "file": "shot_e0004_bmp.png",
+      "h": 14,
+      "w": 14
+    },
+    "shot_e0005_bmp": {
+      "file": "shot_e0005_bmp.png",
+      "h": 14,
+      "w": 14
+    },
+    "shot_e0006_bmp": {
+      "file": "shot_e0006_bmp.png",
+      "h": 14,
+      "w": 14
+    },
+    "shot_e0007_bmp": {
+      "file": "shot_e0007_bmp.png",
+      "h": 14,
+      "w": 14
+    },
+    "shot_e0008_bmp": {
+      "file": "shot_e0008_bmp.png",
+      "h": 14,
+      "w": 14
+    },
+    "shot_e0009_bmp": {
+      "file": "shot_e0009_bmp.png",
+      "h": 14,
+      "w": 14
+    }
+  }
+}

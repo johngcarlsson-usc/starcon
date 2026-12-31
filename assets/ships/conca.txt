@@ -1,0 +1,11 @@
+Confed Cargotran (TW-Light)
+
+fire = short blue laser off the nose (1 damage, range 100). Also
+blows up loose crates it hits.
+
+special = tows a train of 14 cargo crates. Hold special to brake the
+last crate (swings the train). Special + fire cuts the whole train
+loose. Shots that hit an attached crate damage the Cargotran; a loose
+crate that is shot explodes (up to 4 damage to every ship within 400,
+setting off other loose crates). Fly into your own loose crates to
+hook them back on.

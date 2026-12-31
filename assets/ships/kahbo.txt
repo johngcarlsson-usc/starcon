@@ -1,0 +1,12 @@
+Kahr Boomerang (TW-Light)
+
+fire = throw a boomerang that flies out, curves back and is caught by
+the ship. A boomerang that hits an enemy deals damage and bounces back
+toward you instead of breaking. The type depends on the special:
+small (2 battery, rapid, 1 damage, short range, alternates curving left
+and right), medium (6 battery, 3 damage, long range, up to four out at
+once) or large (10 battery, 6 damage, one at a time). The large one
+keeps flying as long as you hold fire and turns back when you release;
+hold left or right as you release to choose which way it swings.
+
+special = cycle the boomerang type: small, medium, large (1 battery).

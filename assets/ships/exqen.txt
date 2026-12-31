@@ -1,0 +1,9 @@
+Exquivan Enigma (Star Control 3)
+
+fire = launch a barrier (up to 16). Barriers chase enemy shots that
+threaten the ship and otherwise form a screen between the Enigma and
+its target, or orbit the ship when there is no target. Each soaks
+enemy fire (armour 2) and hits ships for 1.
+
+special = repulsor: every enemy ship within range is thrown away, by
+1 to 2.9 times its distance.

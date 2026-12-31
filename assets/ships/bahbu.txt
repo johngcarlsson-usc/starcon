@@ -1,0 +1,10 @@
+Bahoid Buzzsaw (TW-Light)
+
+fire = hold to spin the ship like a saw blade (free): six short
+lasers (80 units, 1 damage each, every 50 ms) fan out from its
+hexagonal hull. You can't steer while it spins.
+
+special = drop a baby buzzsaw (4 battery, at most two). It stays put
+and, whenever an enemy ship, shot or asteroid is within 800 units,
+spins up the same six lasers. It absorbs 10 damage. Fly back over it
+to pick it up again.

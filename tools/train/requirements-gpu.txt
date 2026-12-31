@@ -1,0 +1,6 @@
+# For ppo_torch.py on the GPU machine. Install torch from the PyTorch index
+# matching your CUDA driver first, e.g.
+#   pip install torch --index-url https://download.pytorch.org/whl/cu128
+# (CPU only: --index-url https://download.pytorch.org/whl/cpu), then:
+-r requirements.txt
+torch>=2.5

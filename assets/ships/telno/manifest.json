@@ -1,0 +1,88 @@
+{
+  "sounds": [
+    "wave_a01",
+    "wave_b01"
+  ],
+  "sprites": {
+    "ship_p00": {
+      "file": "ship_p00.png",
+      "h": 100,
+      "w": 64
+    },
+    "ship_p01": {
+      "file": "ship_p01.png",
+      "h": 30,
+      "w": 55
+    },
+    "ship_p02": {
+      "file": "ship_p02.png",
+      "h": 30,
+      "w": 55
+    },
+    "ship_p03": {
+      "file": "ship_p03.png",
+      "h": 30,
+      "w": 55
+    },
+    "ship_p04": {
+      "file": "ship_p04.png",
+      "h": 30,
+      "w": 55
+    },
+    "ship_p05": {
+      "file": "ship_p05.png",
+      "h": 30,
+      "w": 55
+    },
+    "ship_p06": {
+      "file": "ship_p06.png",
+      "h": 30,
+      "w": 55
+    },
+    "ship_p07": {
+      "file": "ship_p07.png",
+      "h": 30,
+      "w": 55
+    },
+    "ship_s01": {
+      "file": "ship_s01.png",
+      "h": 50,
+      "w": 50
+    },
+    "shot_a01": {
+      "file": "shot_a01.png",
+      "h": 40,
+      "w": 40
+    },
+    "spec_00": {
+      "file": "spec_00.png",
+      "h": 10,
+      "w": 10
+    },
+    "spec_01": {
+      "file": "spec_01.png",
+      "h": 60,
+      "w": 60
+    },
+    "spec_02": {
+      "file": "spec_02.png",
+      "h": 75,
+      "w": 75
+    },
+    "spec_03": {
+      "file": "spec_03.png",
+      "h": 90,
+      "w": 90
+    },
+    "spec_04": {
+      "file": "spec_04.png",
+      "h": 105,
+      "w": 105
+    },
+    "spec_05": {
+      "file": "spec_05.png",
+      "h": 120,
+      "w": 120
+    }
+  }
+}

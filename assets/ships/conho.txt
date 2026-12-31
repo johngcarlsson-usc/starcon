@@ -1,0 +1,7 @@
+Confederation Hornet (TW-Light)
+
+fire = two fast missiles side by side (1 damage each, short range).
+
+special = a homing torpedo (2 damage). The Hornet's crew bar is 1
+pilot plus an 8-point shield that regenerates one point every 4
+seconds.

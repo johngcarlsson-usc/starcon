@@ -1,0 +1,11 @@
+Aktun Gunner (TW-Light)
+
+fire = rapid twin lasers, 1 damage each, every 50 ms. The port gun
+is short (80 units) and costs 1 battery; the starboard gun reaches
+400 units and fires as well while 3 more battery is spare. The guns
+stay silent while special is held.
+
+special = drop a ComSat (21 battery). The satellite stays where it
+was placed and zaps the nearest enemy ship or shot within 280 units
+with a 1-damage point laser every 0.4 s (a zapped shot is destroyed).
+It absorbs 10 damage. At most five; a sixth removes the oldest.

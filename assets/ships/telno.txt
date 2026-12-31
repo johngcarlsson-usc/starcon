@@ -1,0 +1,9 @@
+Telluri Nova (TW-Light)
+
+fire = spend one shield level to launch an indestructible missile,
+aimed to lead the target, that deals 10 damage to the first thing it
+touches. Needs at least one shield level and a target.
+
+special = charge the shield bubble by one level (up to five). The bubble
+grows with each level, swallows enemy shots (losing a level per point
+of damage) and scorches enemy ships inside it for 2 damage a second.

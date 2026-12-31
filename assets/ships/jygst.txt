@@ -1,0 +1,10 @@
+Jyglar Starfarer (TW-Light)
+
+fire = a rapid stream of musical notes. Each note does a random 0-2
+damage and flies a random distance (up to 1000 units); about a third of
+them wander erratically. A note that hits a ship tugs it toward a point
+a third of max range ahead of where you fired from.
+
+special = add a bubble that orbits close to the ship (up to 12). Each
+bubble stops one enemy shot and pops. If the ship dies the bubbles
+linger for a moment and pop.

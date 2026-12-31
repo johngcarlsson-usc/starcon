@@ -1,0 +1,224 @@
+{
+ "sentry_base": {
+  "file": "props/sentry_base.png",
+  "px": [
+   172,
+   172
+  ],
+  "world": [
+   86,
+   86
+  ],
+  "anchor": "image centre = prop centre",
+  "faces": "north",
+  "use": "sentry turret base, ring radius ~26"
+ },
+ "sentry_head": {
+  "file": "props/sentry_head.png",
+  "px": [
+   128,
+   128
+  ],
+  "world": [
+   64,
+   64
+  ],
+  "anchor": "image centre = prop centre",
+  "faces": "north",
+  "use": "sentry head, rotates; pivot = image centre, barrels north",
+  "shadow": "none (it rotates or flies)"
+ },
+ "drone": {
+  "file": "props/drone.png",
+  "px": [
+   80,
+   80
+  ],
+  "world": [
+   40,
+   40
+  ],
+  "anchor": "image centre = prop centre",
+  "faces": "north",
+  "use": "drone, radius ~14, faces north",
+  "shadow": "none (it rotates or flies)"
+ },
+ "warden": {
+  "file": "props/warden.png",
+  "px": [
+   404,
+   404
+  ],
+  "world": [
+   202,
+   202
+  ],
+  "anchor": "image centre = prop centre",
+  "faces": "north",
+  "use": "warden heavy turret, radius ~60; reactor (weak point) at world offset (0,-26)"
+ },
+ "junction_core_idle": {
+  "file": "props/junction_core_idle.png",
+  "px": [
+   592,
+   592
+  ],
+  "world": [
+   296,
+   296
+  ],
+  "anchor": "image centre = prop centre",
+  "faces": "north",
+  "use": "junction core, idle"
+ },
+ "junction_core_powered": {
+  "file": "props/junction_core_powered.png",
+  "px": [
+   592,
+   592
+  ],
+  "world": [
+   296,
+   296
+  ],
+  "anchor": "image centre = prop centre",
+  "faces": "north",
+  "use": "junction core, powered"
+ },
+ "payload_locked": {
+  "file": "props/payload_locked.png",
+  "px": [
+   272,
+   272
+  ],
+  "world": [
+   136,
+   136
+  ],
+  "anchor": "image centre = prop centre",
+  "faces": "north",
+  "use": "payload, locked (red strips, clamps shut)"
+ },
+ "payload_free": {
+  "file": "props/payload_free.png",
+  "px": [
+   272,
+   272
+  ],
+  "world": [
+   136,
+   136
+  ],
+  "anchor": "image centre = prop centre",
+  "faces": "north",
+  "use": "payload, free (green strips, clamps open)"
+ },
+ "gate_closed": {
+  "file": "props/gate_closed.png",
+  "px": [
+   620,
+   620
+  ],
+  "world": [
+   310,
+   310
+  ],
+  "anchor": "image centre = prop centre",
+  "faces": "north",
+  "use": "exit jump gate, closed (iris shut), radius ~95"
+ },
+ "gate_open": {
+  "file": "props/gate_open.png",
+  "px": [
+   620,
+   620
+  ],
+  "world": [
+   310,
+   310
+  ],
+  "anchor": "image centre = prop centre",
+  "faces": "north",
+  "use": "exit jump gate, open (blue field)"
+ },
+ "door_leaf_180": {
+  "file": "props/door_leaf_180.png",
+  "px": [
+   264,
+   264
+  ],
+  "world": [
+   132,
+   132
+  ],
+  "anchor": "image centre = prop centre",
+  "faces": "north",
+  "use": "one leaf of the 180-wide door (90 x 44); meeting edge east; mirror for the west leaf"
+ },
+ "door_leaf_200": {
+  "file": "props/door_leaf_200.png",
+  "px": [
+   292,
+   292
+  ],
+  "world": [
+   146,
+   146
+  ],
+  "anchor": "image centre = prop centre",
+  "faces": "north",
+  "use": "one leaf of the 200-wide door (100 x 44); meeting edge east"
+ },
+ "pillar_30": {
+  "file": "props/pillar_30.png",
+  "px": [
+   204,
+   204
+  ],
+  "world": [
+   102,
+   102
+  ],
+  "anchor": "image centre = prop centre",
+  "faces": "north",
+  "use": "cover pillar, half size 30"
+ },
+ "pillar_34": {
+  "file": "props/pillar_34.png",
+  "px": [
+   228,
+   228
+  ],
+  "world": [
+   114,
+   114
+  ],
+  "anchor": "image centre = prop centre",
+  "faces": "north",
+  "use": "cover pillar, half size 34"
+ },
+ "pillar_40": {
+  "file": "props/pillar_40.png",
+  "px": [
+   260,
+   260
+  ],
+  "world": [
+   130,
+   130
+  ],
+  "anchor": "image centre = prop centre",
+  "faces": "north",
+  "use": "cover pillar, half size 40"
+ },
+ "vision_cone": {
+  "file": "props/vision_cone.png",
+  "px": [
+   512,
+   512
+  ],
+  "world": "scale to the sentry's view range: apex = bottom-centre pixel, cone points north, 60 deg wide, alpha fades with range",
+  "anchor": "bottom centre = sentry centre",
+  "use": "soft red vision-cone tint; rotate with the head"
+ }
+}

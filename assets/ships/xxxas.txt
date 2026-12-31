@@ -1,0 +1,11 @@
+Space Monster Assimilator (TW-Light)
+
+fire = a pellet straight ahead, range 720, starting at 1 damage.
+
+The monster learns: when it is hit by something that does more damage
+than its pellet, the pellet takes on that damage (and costs that much
+battery per shot). Ramming a ship that is faster or accelerates harder
+takes that ship's top speed or acceleration.
+
+special = costs the full battery (34): forget everything learned and go
+back to the original stats.

@@ -1,0 +1,9 @@
+Ploxis Plunderer (Star Control 3)
+
+fire = long-range homing missile (2 damage).
+
+special = one-second shield. While it is up the Plunderer takes no
+damage and does not recharge, and enemy shots that reach the shield
+are bounced back and turned against their owner.
+
+Only 4 crew: use the shield well.

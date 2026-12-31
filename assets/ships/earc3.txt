@@ -1,0 +1,10 @@
+Earthling Cruiser Mk III (TW-Light)
+
+fire = a turret gun that swivels up to 16 degrees either side of the
+nose to lead the nearest enemy, firing fast slightly scattered shells
+(4 damage each, about 1300 units of range).
+
+special = point-defence laser. Locks onto the closest enemy ship,
+enemy shot or asteroid within 280 units and burns it for 0.7 seconds:
+shots and rocks are destroyed, ships take 6 damage. Costs no energy
+when there is nothing in reach.

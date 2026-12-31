@@ -1,0 +1,11 @@
+Ducly Lanternjaws (TW-Light)
+
+fire = hold to swing the arms open (over 10 seconds, while there's
+battery; needs 4 to start). A red laser arc forms between them in
+front of the ship and burns anything it crosses, more the longer the
+arc segment touching it. The jaws bite (1 damage) whatever they
+touch.
+
+special = hold to light the lantern, brighter the longer it's held.
+It sparks short pulse lasers astern; about one in ten is real
+(1 damage) and gives the ship a small forward push.

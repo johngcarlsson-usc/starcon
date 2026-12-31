@@ -1,0 +1,1085 @@
+{
+ "_legend": {
+  "score": "1=placeholder blob .. 5=excellent original art",
+  "mode": "A=faithful reconstruction, B=reinterpret, skip=no usable sprite"
+ },
+ "pilot": {
+  "mode_b": "venke",
+  "average": "kahbo",
+  "mode_a": "earcr"
+ },
+ "ships": {
+  "aktgu": {
+   "name": "Aktun Gunner",
+   "score": 3,
+   "mode": "A",
+   "single_sprite": true
+  },
+  "alabc": {
+   "name": "Alary BattleCruiser",
+   "score": 3,
+   "mode": "A",
+   "single_sprite": false
+  },
+  "alckr": {
+   "name": "Alchero Kronos",
+   "score": 3,
+   "mode": "A",
+   "single_sprite": false
+  },
+  "alhdr": {
+   "name": "Alhordian Corona",
+   "score": 3,
+   "mode": "A",
+   "single_sprite": true
+  },
+  "andgu": {
+   "name": "Androsynth Guardian",
+   "score": 3,
+   "mode": "A",
+   "single_sprite": false
+  },
+  "arisk": {
+   "name": "Arilou Skiff",
+   "score": 3,
+   "mode": "A",
+   "single_sprite": false
+  },
+  "aritr": {
+   "name": "Arilou Trapper",
+   "score": 3,
+   "mode": "A",
+   "single_sprite": false
+  },
+  "arkpi": {
+   "name": "Arkanoid Pincer",
+   "score": 2,
+   "mode": "B",
+   "single_sprite": true
+  },
+  "artem": {
+   "name": "Arch Tempest",
+   "score": 3,
+   "mode": "A",
+   "single_sprite": true
+  },
+  "ayrbs": {
+   "name": "Ayron Battleship",
+   "score": 0,
+   "mode": "skip",
+   "note": "no sprite in assets (1x1 canvas)"
+  },
+  "bahbu": {
+   "name": "Bahoid Buzzsaw",
+   "score": 3,
+   "mode": "A",
+   "single_sprite": false
+  },
+  "batde": {
+   "name": "Batha Deviant",
+   "score": 2,
+   "mode": "B",
+   "single_sprite": true
+  },
+  "bipka": {
+   "name": "Bipole Katamaran",
+   "score": 3,
+   "mode": "A",
+   "single_sprite": false
+  },
+  "bogce": {
+   "name": "Bogg Centurion",
+   "score": 3,
+   "mode": "A",
+   "single_sprite": false
+  },
+  "bubex": {
+   "name": "Bubalos Executioner",
+   "score": 3,
+   "mode": "A",
+   "single_sprite": false
+  },
+  "chebr": {
+   "name": "Chenjesu Broodhome",
+   "score": 3,
+   "mode": "A",
+   "single_sprite": false
+  },
+  "chmav": {
+   "name": "Chmmr Avatar",
+   "score": 4,
+   "mode": "A",
+   "single_sprite": false
+  },
+  "chmba": {
+   "name": "Chmmr Battleship",
+   "score": 4,
+   "mode": "A",
+   "single_sprite": false
+  },
+  "choex": {
+   "name": "Chorali Extractor",
+   "score": 1,
+   "mode": "B",
+   "single_sprite": false
+  },
+  "clapi": {
+   "name": "Clairconctlar Pinnacle",
+   "score": 3,
+   "mode": "A",
+   "single_sprite": false
+  },
+  "clofl": {
+   "name": "Clowan Flurry",
+   "score": 2,
+   "mode": "B",
+   "single_sprite": true
+  },
+  "conca": {
+   "name": "Confed Cargotran",
+   "score": 2,
+   "mode": "B",
+   "single_sprite": false
+  },
+  "conho": {
+   "name": "Confed. Hornet",
+   "score": 3,
+   "mode": "A",
+   "single_sprite": false
+  },
+  "crapl": {
+   "name": "Crash Planetoid",
+   "score": 3,
+   "mode": "A",
+   "single_sprite": true
+  },
+  "crore": {
+   "name": "Crome Revenant",
+   "score": 3,
+   "mode": "A",
+   "single_sprite": false
+  },
+  "dajem": {
+   "name": "Dajielka Emissary",
+   "score": 3,
+   "mode": "A",
+   "single_sprite": false
+  },
+  "dakvi": {
+   "name": "Daktaklakpak Vivisector",
+   "score": 4,
+   "mode": "A",
+   "single_sprite": false
+  },
+  "deees": {
+   "name": "Deep Space Essence",
+   "score": 3,
+   "mode": "A",
+   "single_sprite": true
+  },
+  "djila": {
+   "name": "Djinni Lancer",
+   "score": 3,
+   "mode": "A",
+   "single_sprite": true
+  },
+  "dooco": {
+   "name": "Doog Constructor",
+   "score": 4,
+   "mode": "A",
+   "single_sprite": false
+  },
+  "dragr": {
+   "name": "Drax Griffon",
+   "score": 2,
+   "mode": "B",
+   "single_sprite": false
+  },
+  "druma": {
+   "name": "Druuge Mauler",
+   "score": 2,
+   "mode": "B",
+   "single_sprite": false
+  },
+  "ducla": {
+   "name": "Ducly Lanternjaws",
+   "score": 1,
+   "mode": "B",
+   "single_sprite": true
+  },
+  "earc2": {
+   "name": "Earthling Crusader",
+   "score": 4,
+   "mode": "A",
+   "single_sprite": false
+  },
+  "earc3": {
+   "name": "Earthling Cruiser Mk III",
+   "score": 4,
+   "mode": "A",
+   "single_sprite": false
+  },
+  "earcr": {
+   "name": "Earthling Cruiser",
+   "score": 4,
+   "mode": "A",
+   "single_sprite": false
+  },
+  "estgu": {
+   "name": "Estion Gunner",
+   "score": 3,
+   "mode": "A",
+   "single_sprite": false
+  },
+  "exqen": {
+   "name": "Exquivan Enigma",
+   "score": 4,
+   "mode": "A",
+   "single_sprite": false
+  },
+  "fiear": {
+   "name": "Fieras Arbiter",
+   "score": 3,
+   "mode": "A",
+   "single_sprite": false
+  },
+  "fopsl": {
+   "name": "FopVob Sling",
+   "score": 3,
+   "mode": "A",
+   "single_sprite": true
+  },
+  "forsh": {
+   "name": "Forevian-Zekfahan Shocker",
+   "score": 3,
+   "mode": "A",
+   "single_sprite": false
+  },
+  "fweav": {
+   "name": "Fweiks Avian",
+   "score": 2,
+   "mode": "B",
+   "single_sprite": true
+  },
+  "gahmo": {
+   "name": "Gahmur Monitor",
+   "score": 3,
+   "mode": "A",
+   "single_sprite": true
+  },
+  "garty": {
+   "name": "Ga'rath Tyrant",
+   "score": 4,
+   "mode": "A",
+   "single_sprite": true
+  },
+  "gerhe": {
+   "name": "Gerl Hero",
+   "score": 2,
+   "mode": "B",
+   "single_sprite": true
+  },
+  "geror": {
+   "name": "Gerbillian Orion",
+   "score": 4,
+   "mode": "A",
+   "single_sprite": true
+  },
+  "glacr": {
+   "name": "Gla'vria Cruiser",
+   "score": 2,
+   "mode": "B",
+   "single_sprite": true
+  },
+  "glads": {
+   "name": "Glathriel Destroyer",
+   "score": 3,
+   "mode": "A",
+   "single_sprite": false
+  },
+  "gluse": {
+   "name": "Gluta Sensor",
+   "score": 3,
+   "mode": "A",
+   "single_sprite": false
+  },
+  "harra": {
+   "name": "Harika & Yorn Ravager",
+   "score": 3,
+   "mode": "A",
+   "single_sprite": false
+  },
+  "herex": {
+   "name": "Herald Eradicator",
+   "score": 3,
+   "mode": "A",
+   "single_sprite": false
+  },
+  "hubde": {
+   "name": "Hellenian Uberrace Devastator",
+   "score": 2,
+   "mode": "B",
+   "single_sprite": true
+  },
+  "hydcr": {
+   "name": "Hydrovar Cruiser",
+   "score": 2,
+   "mode": "B",
+   "single_sprite": false
+  },
+  "iceco": {
+   "name": "Iceci Confusion",
+   "score": 2,
+   "mode": "B",
+   "single_sprite": true
+  },
+  "ilwav": {
+   "name": "Ilwrath Avenger",
+   "score": 4,
+   "mode": "A",
+   "single_sprite": false
+  },
+  "ilwsp": {
+   "name": "Ilwrath Spider",
+   "score": 4,
+   "mode": "A",
+   "single_sprite": false
+  },
+  "impka": {
+   "name": "Imperial Katana",
+   "score": 2,
+   "mode": "B",
+   "single_sprite": false
+  },
+  "jnkla": {
+   "name": "Jnkdwo Lazel",
+   "score": 4,
+   "mode": "A",
+   "single_sprite": false
+  },
+  "jurcu": {
+   "name": "Jurgatha Cutter",
+   "score": 2,
+   "mode": "B",
+   "single_sprite": false
+  },
+  "jygst": {
+   "name": "Jyglar Starfarer",
+   "score": 3,
+   "mode": "A",
+   "single_sprite": false
+  },
+  "kahbo": {
+   "name": "Kahr Boomerang",
+   "score": 3,
+   "mode": "A",
+   "single_sprite": false
+  },
+  "klidr": {
+   "name": "Klisru Dragon",
+   "score": 1,
+   "mode": "B",
+   "single_sprite": true
+  },
+  "koaja": {
+   "name": "Koanua Javelin",
+   "score": 1,
+   "mode": "B",
+   "single_sprite": true
+  },
+  "koapa": {
+   "name": "Koanua Patrol Ship",
+   "score": 2,
+   "mode": "B",
+   "single_sprite": true
+  },
+  "kohma": {
+   "name": "Kohr-Ah Marauder",
+   "score": 3,
+   "mode": "A",
+   "single_sprite": false
+  },
+  "kolfl": {
+   "name": "Kolory Flamer",
+   "score": 2,
+   "mode": "B",
+   "single_sprite": true
+  },
+  "korsn": {
+   "name": "Korvian Sniper",
+   "score": 2,
+   "mode": "B",
+   "single_sprite": true
+  },
+  "ktacr": {
+   "name": "K'tang Crippler",
+   "score": 4,
+   "mode": "A",
+   "single_sprite": false
+  },
+  "ktesa": {
+   "name": "Kterbi Saber",
+   "score": 3,
+   "mode": "A",
+   "single_sprite": false
+  },
+  "kzedr": {
+   "name": "Kzer-Za Dreadnought",
+   "score": 3,
+   "mode": "A",
+   "single_sprite": false
+  },
+  "leimu": {
+   "name": "Lei Mule",
+   "score": 2,
+   "mode": "B",
+   "single_sprite": true
+  },
+  "lk_sa": {
+   "name": "Lk Sanctorum",
+   "score": 3,
+   "mode": "A",
+   "single_sprite": false
+  },
+  "lyrwa": {
+   "name": "Lyrmristu War Monger",
+   "score": 1,
+   "mode": "B",
+   "single_sprite": true
+  },
+  "mekpi": {
+   "name": "Meknik Pincer",
+   "score": 1,
+   "mode": "B",
+   "single_sprite": true
+  },
+  "meltr": {
+   "name": "Melnorme Trader",
+   "score": 3,
+   "mode": "A",
+   "single_sprite": false
+  },
+  "mmrxf": {
+   "name": "Mmrnmhrm X-Form",
+   "score": 4,
+   "mode": "A",
+   "single_sprite": false
+  },
+  "moisp": {
+   "name": "Moian Speeder",
+   "score": 2,
+   "mode": "B",
+   "single_sprite": true
+  },
+  "mycpo": {
+   "name": "Mycon Podship",
+   "score": 4,
+   "mode": "A",
+   "single_sprite": false
+  },
+  "narlu": {
+   "name": "Narool Lurker",
+   "score": 3,
+   "mode": "A",
+   "single_sprite": false
+  },
+  "neccr": {
+   "name": "Nechanzi Purifier",
+   "score": 2,
+   "mode": "B",
+   "single_sprite": true
+  },
+  "neodr": {
+   "name": "Neo Drain",
+   "score": 1,
+   "mode": "B",
+   "single_sprite": true
+  },
+  "nisha": {
+   "name": "Nissk Harasser",
+   "score": 3,
+   "mode": "A",
+   "single_sprite": true
+  },
+  "oliha": {
+   "name": "Olidandee Habitat",
+   "score": 1,
+   "mode": "B",
+   "single_sprite": true
+  },
+  "orzne": {
+   "name": "Orz Nemesis",
+   "score": 4,
+   "mode": "A",
+   "single_sprite": false
+  },
+  "ostdi": {
+   "name": "Ostok Displacer",
+   "score": 2,
+   "mode": "B",
+   "single_sprite": false
+  },
+  "ostor": {
+   "name": "Ostok Orion",
+   "score": 4,
+   "mode": "A",
+   "single_sprite": true
+  },
+  "owavo": {
+   "name": "Owa Voyager",
+   "score": 4,
+   "mode": "A",
+   "single_sprite": false
+  },
+  "panav": {
+   "name": "PanCoh Avian",
+   "score": 2,
+   "mode": "B",
+   "single_sprite": true
+  },
+  "phepa": {
+   "name": "Phedar Patrol Ship",
+   "score": 3,
+   "mode": "A",
+   "single_sprite": true
+  },
+  "pkufu": {
+   "name": "Pkunk Fury",
+   "score": 1,
+   "mode": "B",
+   "single_sprite": false
+  },
+  "plala": {
+   "name": "Planet Lander",
+   "score": 2,
+   "mode": "B",
+   "single_sprite": true
+  },
+  "plopl": {
+   "name": "Ploxis Plunderer",
+   "score": 3,
+   "mode": "A",
+   "single_sprite": false
+  },
+  "qlore": {
+   "name": "Qlon Redeemer",
+   "score": 2,
+   "mode": "B",
+   "single_sprite": true
+  },
+  "quasi": {
+   "name": "Quai-Unionists Silentrunner",
+   "score": 3,
+   "mode": "A",
+   "single_sprite": true
+  },
+  "quawr": {
+   "name": "Quar-Kath Wraith",
+   "score": 3,
+   "mode": "A",
+   "single_sprite": true
+  },
+  "raame": {
+   "name": "Raalrith Menacer",
+   "score": 3,
+   "mode": "A",
+   "single_sprite": false
+  },
+  "radfi": {
+   "name": "Radean Firestorm",
+   "score": 1,
+   "mode": "B",
+   "single_sprite": true
+  },
+  "rekas": {
+   "name": "Re-Koj Assassin",
+   "score": 3,
+   "mode": "A",
+   "single_sprite": true
+  },
+  "rogsq": {
+   "name": "Rogue Squadron",
+   "score": 2,
+   "mode": "B",
+   "single_sprite": true
+  },
+  "samat": {
+   "name": "Sa-Matra Battle Platform",
+   "score": 3,
+   "mode": "A",
+   "single_sprite": true
+  },
+  "sclfr": {
+   "name": "Sclore Frigate",
+   "score": 1,
+   "mode": "B",
+   "single_sprite": true
+  },
+  "sefn2": {
+   "name": "Sefy Nautilus 2.0",
+   "score": 3,
+   "mode": "A",
+   "single_sprite": false
+  },
+  "sefna": {
+   "name": "Sefy Nautilus",
+   "score": 3,
+   "mode": "A",
+   "single_sprite": true
+  },
+  "shosc": {
+   "name": "Shofixti Scout",
+   "score": 3,
+   "mode": "A",
+   "single_sprite": false
+  },
+  "slypr": {
+   "name": "Slylandro Probe",
+   "score": 2,
+   "mode": "B",
+   "single_sprite": false
+  },
+  "spael": {
+   "name": "Spathi Eluder",
+   "score": 1,
+   "mode": "B",
+   "single_sprite": false
+  },
+  "staba": {
+   "name": "Starbase",
+   "score": 3,
+   "mode": "A",
+   "single_sprite": true
+  },
+  "strsc": {
+   "name": "Strivanar Scrutinizer",
+   "score": 3,
+   "mode": "A",
+   "single_sprite": false
+  },
+  "supbl": {
+   "name": "Supox Blade",
+   "score": 3,
+   "mode": "A",
+   "single_sprite": false
+  },
+  "syrpe": {
+   "name": "Syreen Penetrator",
+   "score": 4,
+   "mode": "A",
+   "single_sprite": false
+  },
+  "tauar": {
+   "name": "Tau Archon",
+   "score": 4,
+   "mode": "A",
+   "single_sprite": false
+  },
+  "taubo": {
+   "name": "Tau Bomber",
+   "score": 3,
+   "mode": "A",
+   "single_sprite": false
+  },
+  "tauda": {
+   "name": "Tau Dagger",
+   "score": 3,
+   "mode": "A",
+   "single_sprite": false
+  },
+  "tauem": {
+   "name": "Tau EMP",
+   "score": 3,
+   "mode": "A",
+   "single_sprite": false
+  },
+  "taufi": {
+   "name": "Tau Fiend",
+   "score": 3,
+   "mode": "A",
+   "single_sprite": false
+  },
+  "taugl": {
+   "name": "Tau Gladius",
+   "score": 3,
+   "mode": "A",
+   "single_sprite": false
+  },
+  "tauhu": {
+   "name": "Tau Hunter",
+   "score": 4,
+   "mode": "A",
+   "single_sprite": false
+  },
+  "taule": {
+   "name": "Tau Leviathan",
+   "score": 3,
+   "mode": "A",
+   "single_sprite": false
+  },
+  "taumc": {
+   "name": "Tau Missile_Cruiser",
+   "score": 3,
+   "mode": "A",
+   "single_sprite": false
+  },
+  "taume": {
+   "name": "Tau Mercury",
+   "score": 3,
+   "mode": "A",
+   "single_sprite": false
+  },
+  "tausl": {
+   "name": "Tau Slider",
+   "score": 3,
+   "mode": "A",
+   "single_sprite": false
+  },
+  "taust": {
+   "name": "Tau Storm",
+   "score": 3,
+   "mode": "A",
+   "single_sprite": false
+  },
+  "tauto": {
+   "name": "Tau Torrent",
+   "score": 3,
+   "mode": "A",
+   "single_sprite": false
+  },
+  "tautu": {
+   "name": "Tau Turbo",
+   "score": 3,
+   "mode": "A",
+   "single_sprite": false
+  },
+  "telno": {
+   "name": "Telluri Nova",
+   "score": 2,
+   "mode": "B",
+   "single_sprite": true
+  },
+  "thrto": {
+   "name": "Thraddash Torch",
+   "score": 4,
+   "mode": "A",
+   "single_sprite": false
+  },
+  "tougr": {
+   "name": "To'Ul Rockblaster",
+   "score": 2,
+   "mode": "B",
+   "single_sprite": true
+  },
+  "trige": {
+   "name": "Tridemin Gemini",
+   "score": 3,
+   "mode": "A",
+   "single_sprite": false
+  },
+  "tulra": {
+   "name": "Tulkon Ram",
+   "score": 2,
+   "mode": "B",
+   "single_sprite": false
+  },
+  "ulzin": {
+   "name": "Ulzrak Interceptor",
+   "score": 3,
+   "mode": "A",
+   "single_sprite": true
+  },
+  "umgdr": {
+   "name": "Umgah Drone",
+   "score": 4,
+   "mode": "A",
+   "single_sprite": false
+  },
+  "uosli": {
+   "name": "Uoi Slicer",
+   "score": 3,
+   "mode": "A",
+   "single_sprite": true
+  },
+  "utwde": {
+   "name": "Utwig Defender",
+   "score": 4,
+   "mode": "A",
+   "single_sprite": false
+  },
+  "utwju": {
+   "name": "Utwig Jugger",
+   "score": 4,
+   "mode": "A",
+   "single_sprite": false
+  },
+  "uxjba": {
+   "name": "Uxjoz Battleplatform",
+   "score": 3,
+   "mode": "A",
+   "single_sprite": true
+  },
+  "velcr": {
+   "name": "Velron Cruiser",
+   "score": 3,
+   "mode": "A",
+   "single_sprite": false
+  },
+  "venke": {
+   "name": "Ven-Kek Vectora",
+   "score": 1,
+   "mode": "B",
+   "single_sprite": true
+  },
+  "vezba": {
+   "name": "Vezlagari Battle Barge",
+   "score": 1,
+   "mode": "B",
+   "single_sprite": true
+  },
+  "vioge": {
+   "name": "Viogen Genesis",
+   "score": 2,
+   "mode": "B",
+   "single_sprite": true
+  },
+  "virli": {
+   "name": "Virtao Limb",
+   "score": 3,
+   "mode": "A",
+   "single_sprite": false
+  },
+  "vuvji": {
+   "name": "Vuv Jinx",
+   "score": 3,
+   "mode": "A",
+   "single_sprite": false
+  },
+  "vuxin": {
+   "name": "VUX Intruder",
+   "score": 4,
+   "mode": "A",
+   "single_sprite": false
+  },
+  "vyrin": {
+   "name": "Vyro-Ingo Invader",
+   "score": 3,
+   "mode": "A",
+   "single_sprite": false
+  },
+  "xchex": {
+   "name": "Xchagger Exclave",
+   "score": 3,
+   "mode": "A",
+   "single_sprite": false
+  },
+  "xilcr": {
+   "name": "Xillz Crescent",
+   "score": 2,
+   "mode": "B",
+   "single_sprite": true
+  },
+  "xxxas": {
+   "name": "Space Monster Assimilator",
+   "score": 2,
+   "mode": "B",
+   "single_sprite": true
+  },
+  "xxxma": {
+   "name": "Space Monster Mangler",
+   "score": 3,
+   "mode": "A",
+   "single_sprite": true
+  },
+  "yehte": {
+   "name": "Yehat Terminator",
+   "score": 4,
+   "mode": "A",
+   "single_sprite": false
+  },
+  "yevme": {
+   "name": "Yev Mech",
+   "score": 1,
+   "mode": "B",
+   "single_sprite": true
+  },
+  "yurpa": {
+   "name": "Yuryul Patriot",
+   "score": 2,
+   "mode": "B",
+   "single_sprite": true
+  },
+  "yusra": {
+   "name": "Yush Ranger",
+   "score": 4,
+   "mode": "A",
+   "single_sprite": false
+  },
+  "zeksh": {
+   "name": "Zekfahan Shocker",
+   "score": 3,
+   "mode": "A",
+   "single_sprite": true
+  },
+  "zfpst": {
+   "name": "Zoq-Fot-Pik Stinger",
+   "score": 4,
+   "mode": "A",
+   "single_sprite": false
+  }
+ },
+ "work_order": [
+  "choex",
+  "ducla",
+  "klidr",
+  "koaja",
+  "lyrwa",
+  "mekpi",
+  "neodr",
+  "oliha",
+  "pkufu",
+  "radfi",
+  "sclfr",
+  "spael",
+  "venke",
+  "vezba",
+  "yevme",
+  "arkpi",
+  "batde",
+  "clofl",
+  "conca",
+  "dragr",
+  "druma",
+  "fweav",
+  "gerhe",
+  "glacr",
+  "hubde",
+  "hydcr",
+  "iceco",
+  "impka",
+  "jurcu",
+  "koapa",
+  "kolfl",
+  "korsn",
+  "leimu",
+  "moisp",
+  "neccr",
+  "ostdi",
+  "panav",
+  "plala",
+  "qlore",
+  "rogsq",
+  "slypr",
+  "telno",
+  "tougr",
+  "tulra",
+  "vioge",
+  "xilcr",
+  "xxxas",
+  "yurpa",
+  "aktgu",
+  "alabc",
+  "alckr",
+  "alhdr",
+  "andgu",
+  "arisk",
+  "aritr",
+  "artem",
+  "bahbu",
+  "bipka",
+  "bogce",
+  "bubex",
+  "chebr",
+  "clapi",
+  "conho",
+  "crapl",
+  "crore",
+  "dajem",
+  "deees",
+  "djila",
+  "estgu",
+  "fiear",
+  "fopsl",
+  "forsh",
+  "gahmo",
+  "glads",
+  "gluse",
+  "harra",
+  "herex",
+  "jygst",
+  "kahbo",
+  "kohma",
+  "ktesa",
+  "kzedr",
+  "lk_sa",
+  "meltr",
+  "narlu",
+  "nisha",
+  "phepa",
+  "plopl",
+  "quasi",
+  "quawr",
+  "raame",
+  "rekas",
+  "samat",
+  "sefn2",
+  "sefna",
+  "shosc",
+  "staba",
+  "strsc",
+  "supbl",
+  "taubo",
+  "tauda",
+  "tauem",
+  "taufi",
+  "taugl",
+  "taule",
+  "taumc",
+  "taume",
+  "tausl",
+  "taust",
+  "tauto",
+  "tautu",
+  "trige",
+  "ulzin",
+  "uosli",
+  "uxjba",
+  "velcr",
+  "virli",
+  "vuvji",
+  "vyrin",
+  "xchex",
+  "xxxma",
+  "zeksh",
+  "chmav",
+  "chmba",
+  "dakvi",
+  "dooco",
+  "earc2",
+  "earc3",
+  "earcr",
+  "exqen",
+  "garty",
+  "geror",
+  "ilwav",
+  "ilwsp",
+  "jnkla",
+  "ktacr",
+  "mmrxf",
+  "mycpo",
+  "orzne",
+  "ostor",
+  "owavo",
+  "syrpe",
+  "tauar",
+  "tauhu",
+  "thrto",
+  "umgdr",
+  "utwde",
+  "utwju",
+  "vuxin",
+  "yehte",
+  "yusra",
+  "zfpst"
+ ]
+}

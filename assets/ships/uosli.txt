@@ -1,0 +1,11 @@
+Uoi Slicer (TW-Light)
+
+fire = a missile (4 damage, range 1600) from the rotating turret.
+Left and right swing the turret, not the ship, so you can shoot in any
+direction while flying straight. Hold special to steer the hull instead.
+
+special = hold fire and special together: a laser springs out from the
+nose and sweeps clockwise around the hull for 14 seconds, shrinking as
+it goes (160 long at first). Each laser is spent on the first ship, shot
+or asteroid it touches (1 damage), so keep both held to fill the space
+around you with spinning blades, 2 battery apiece.

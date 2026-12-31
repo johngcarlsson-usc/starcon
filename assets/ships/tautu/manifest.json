@@ -1,0 +1,1624 @@
+{
+  "sounds": [
+    "wave_a01",
+    "wave_a02",
+    "wave_b01"
+  ],
+  "sprites": {
+    "ship_p00": {
+      "file": "ship_p00.png",
+      "h": 100,
+      "w": 64
+    },
+    "ship_p01": {
+      "file": "ship_p01.png",
+      "h": 30,
+      "w": 55
+    },
+    "ship_p02": {
+      "file": "ship_p02.png",
+      "h": 30,
+      "w": 55
+    },
+    "ship_p03": {
+      "file": "ship_p03.png",
+      "h": 30,
+      "w": 55
+    },
+    "ship_p04": {
+      "file": "ship_p04.png",
+      "h": 30,
+      "w": 55
+    },
+    "ship_p05": {
+      "file": "ship_p05.png",
+      "h": 30,
+      "w": 55
+    },
+    "ship_p06": {
+      "file": "ship_p06.png",
+      "h": 30,
+      "w": 55
+    },
+    "ship_s0_0000_bmp": {
+      "file": "ship_s0_0000_bmp.png",
+      "h": 52,
+      "w": 52
+    },
+    "ship_s0_0001_bmp": {
+      "file": "ship_s0_0001_bmp.png",
+      "h": 52,
+      "w": 52
+    },
+    "ship_s0_0002_bmp": {
+      "file": "ship_s0_0002_bmp.png",
+      "h": 52,
+      "w": 52
+    },
+    "ship_s0_0003_bmp": {
+      "file": "ship_s0_0003_bmp.png",
+      "h": 52,
+      "w": 52
+    },
+    "ship_s0_0004_bmp": {
+      "file": "ship_s0_0004_bmp.png",
+      "h": 52,
+      "w": 52
+    },
+    "ship_s0_0005_bmp": {
+      "file": "ship_s0_0005_bmp.png",
+      "h": 52,
+      "w": 52
+    },
+    "ship_s0_0006_bmp": {
+      "file": "ship_s0_0006_bmp.png",
+      "h": 52,
+      "w": 52
+    },
+    "ship_s0_0007_bmp": {
+      "file": "ship_s0_0007_bmp.png",
+      "h": 52,
+      "w": 52
+    },
+    "ship_s0_0008_bmp": {
+      "file": "ship_s0_0008_bmp.png",
+      "h": 52,
+      "w": 52
+    },
+    "ship_s0_0009_bmp": {
+      "file": "ship_s0_0009_bmp.png",
+      "h": 52,
+      "w": 52
+    },
+    "ship_s0_0010_bmp": {
+      "file": "ship_s0_0010_bmp.png",
+      "h": 52,
+      "w": 52
+    },
+    "ship_s0_0011_bmp": {
+      "file": "ship_s0_0011_bmp.png",
+      "h": 52,
+      "w": 52
+    },
+    "ship_s0_0012_bmp": {
+      "file": "ship_s0_0012_bmp.png",
+      "h": 52,
+      "w": 52
+    },
+    "ship_s0_0013_bmp": {
+      "file": "ship_s0_0013_bmp.png",
+      "h": 52,
+      "w": 52
+    },
+    "ship_s0_0014_bmp": {
+      "file": "ship_s0_0014_bmp.png",
+      "h": 52,
+      "w": 52
+    },
+    "ship_s0_0015_bmp": {
+      "file": "ship_s0_0015_bmp.png",
+      "h": 52,
+      "w": 52
+    },
+    "ship_s0_0016_bmp": {
+      "file": "ship_s0_0016_bmp.png",
+      "h": 52,
+      "w": 52
+    },
+    "ship_s0_0017_bmp": {
+      "file": "ship_s0_0017_bmp.png",
+      "h": 52,
+      "w": 52
+    },
+    "ship_s0_0018_bmp": {
+      "file": "ship_s0_0018_bmp.png",
+      "h": 52,
+      "w": 52
+    },
+    "ship_s0_0019_bmp": {
+      "file": "ship_s0_0019_bmp.png",
+      "h": 52,
+      "w": 52
+    },
+    "ship_s0_0020_bmp": {
+      "file": "ship_s0_0020_bmp.png",
+      "h": 52,
+      "w": 52
+    },
+    "ship_s0_0021_bmp": {
+      "file": "ship_s0_0021_bmp.png",
+      "h": 52,
+      "w": 52
+    },
+    "ship_s0_0022_bmp": {
+      "file": "ship_s0_0022_bmp.png",
+      "h": 52,
+      "w": 52
+    },
+    "ship_s0_0023_bmp": {
+      "file": "ship_s0_0023_bmp.png",
+      "h": 52,
+      "w": 52
+    },
+    "ship_s0_0024_bmp": {
+      "file": "ship_s0_0024_bmp.png",
+      "h": 52,
+      "w": 52
+    },
+    "ship_s0_0025_bmp": {
+      "file": "ship_s0_0025_bmp.png",
+      "h": 52,
+      "w": 52
+    },
+    "ship_s0_0026_bmp": {
+      "file": "ship_s0_0026_bmp.png",
+      "h": 52,
+      "w": 52
+    },
+    "ship_s0_0027_bmp": {
+      "file": "ship_s0_0027_bmp.png",
+      "h": 52,
+      "w": 52
+    },
+    "ship_s0_0028_bmp": {
+      "file": "ship_s0_0028_bmp.png",
+      "h": 52,
+      "w": 52
+    },
+    "ship_s0_0029_bmp": {
+      "file": "ship_s0_0029_bmp.png",
+      "h": 52,
+      "w": 52
+    },
+    "ship_s0_0030_bmp": {
+      "file": "ship_s0_0030_bmp.png",
+      "h": 52,
+      "w": 52
+    },
+    "ship_s0_0031_bmp": {
+      "file": "ship_s0_0031_bmp.png",
+      "h": 52,
+      "w": 52
+    },
+    "ship_s0_0032_bmp": {
+      "file": "ship_s0_0032_bmp.png",
+      "h": 52,
+      "w": 52
+    },
+    "ship_s0_0033_bmp": {
+      "file": "ship_s0_0033_bmp.png",
+      "h": 52,
+      "w": 52
+    },
+    "ship_s0_0034_bmp": {
+      "file": "ship_s0_0034_bmp.png",
+      "h": 52,
+      "w": 52
+    },
+    "ship_s0_0035_bmp": {
+      "file": "ship_s0_0035_bmp.png",
+      "h": 52,
+      "w": 52
+    },
+    "ship_s0_0036_bmp": {
+      "file": "ship_s0_0036_bmp.png",
+      "h": 52,
+      "w": 52
+    },
+    "ship_s0_0037_bmp": {
+      "file": "ship_s0_0037_bmp.png",
+      "h": 52,
+      "w": 52
+    },
+    "ship_s0_0038_bmp": {
+      "file": "ship_s0_0038_bmp.png",
+      "h": 52,
+      "w": 52
+    },
+    "ship_s0_0039_bmp": {
+      "file": "ship_s0_0039_bmp.png",
+      "h": 52,
+      "w": 52
+    },
+    "ship_s0_0040_bmp": {
+      "file": "ship_s0_0040_bmp.png",
+      "h": 52,
+      "w": 52
+    },
+    "ship_s0_0041_bmp": {
+      "file": "ship_s0_0041_bmp.png",
+      "h": 52,
+      "w": 52
+    },
+    "ship_s0_0042_bmp": {
+      "file": "ship_s0_0042_bmp.png",
+      "h": 52,
+      "w": 52
+    },
+    "ship_s0_0043_bmp": {
+      "file": "ship_s0_0043_bmp.png",
+      "h": 52,
+      "w": 52
+    },
+    "ship_s0_0044_bmp": {
+      "file": "ship_s0_0044_bmp.png",
+      "h": 52,
+      "w": 52
+    },
+    "ship_s0_0045_bmp": {
+      "file": "ship_s0_0045_bmp.png",
+      "h": 52,
+      "w": 52
+    },
+    "ship_s0_0046_bmp": {
+      "file": "ship_s0_0046_bmp.png",
+      "h": 52,
+      "w": 52
+    },
+    "ship_s0_0047_bmp": {
+      "file": "ship_s0_0047_bmp.png",
+      "h": 52,
+      "w": 52
+    },
+    "ship_s0_0048_bmp": {
+      "file": "ship_s0_0048_bmp.png",
+      "h": 52,
+      "w": 52
+    },
+    "ship_s0_0049_bmp": {
+      "file": "ship_s0_0049_bmp.png",
+      "h": 52,
+      "w": 52
+    },
+    "ship_s0_0050_bmp": {
+      "file": "ship_s0_0050_bmp.png",
+      "h": 52,
+      "w": 52
+    },
+    "ship_s0_0051_bmp": {
+      "file": "ship_s0_0051_bmp.png",
+      "h": 52,
+      "w": 52
+    },
+    "ship_s0_0052_bmp": {
+      "file": "ship_s0_0052_bmp.png",
+      "h": 52,
+      "w": 52
+    },
+    "ship_s0_0053_bmp": {
+      "file": "ship_s0_0053_bmp.png",
+      "h": 52,
+      "w": 52
+    },
+    "ship_s0_0054_bmp": {
+      "file": "ship_s0_0054_bmp.png",
+      "h": 52,
+      "w": 52
+    },
+    "ship_s0_0055_bmp": {
+      "file": "ship_s0_0055_bmp.png",
+      "h": 52,
+      "w": 52
+    },
+    "ship_s0_0056_bmp": {
+      "file": "ship_s0_0056_bmp.png",
+      "h": 52,
+      "w": 52
+    },
+    "ship_s0_0057_bmp": {
+      "file": "ship_s0_0057_bmp.png",
+      "h": 52,
+      "w": 52
+    },
+    "ship_s0_0058_bmp": {
+      "file": "ship_s0_0058_bmp.png",
+      "h": 52,
+      "w": 52
+    },
+    "ship_s0_0059_bmp": {
+      "file": "ship_s0_0059_bmp.png",
+      "h": 52,
+      "w": 52
+    },
+    "ship_s0_0060_bmp": {
+      "file": "ship_s0_0060_bmp.png",
+      "h": 52,
+      "w": 52
+    },
+    "ship_s0_0061_bmp": {
+      "file": "ship_s0_0061_bmp.png",
+      "h": 52,
+      "w": 52
+    },
+    "ship_s0_0062_bmp": {
+      "file": "ship_s0_0062_bmp.png",
+      "h": 52,
+      "w": 52
+    },
+    "ship_s0_0063_bmp": {
+      "file": "ship_s0_0063_bmp.png",
+      "h": 52,
+      "w": 52
+    },
+    "ship_s1_0000_bmp": {
+      "file": "ship_s1_0000_bmp.png",
+      "h": 52,
+      "w": 52
+    },
+    "ship_s1_0001_bmp": {
+      "file": "ship_s1_0001_bmp.png",
+      "h": 52,
+      "w": 52
+    },
+    "ship_s1_0002_bmp": {
+      "file": "ship_s1_0002_bmp.png",
+      "h": 52,
+      "w": 52
+    },
+    "ship_s1_0003_bmp": {
+      "file": "ship_s1_0003_bmp.png",
+      "h": 52,
+      "w": 52
+    },
+    "ship_s1_0004_bmp": {
+      "file": "ship_s1_0004_bmp.png",
+      "h": 52,
+      "w": 52
+    },
+    "ship_s1_0005_bmp": {
+      "file": "ship_s1_0005_bmp.png",
+      "h": 52,
+      "w": 52
+    },
+    "ship_s1_0006_bmp": {
+      "file": "ship_s1_0006_bmp.png",
+      "h": 52,
+      "w": 52
+    },
+    "ship_s1_0007_bmp": {
+      "file": "ship_s1_0007_bmp.png",
+      "h": 52,
+      "w": 52
+    },
+    "ship_s1_0008_bmp": {
+      "file": "ship_s1_0008_bmp.png",
+      "h": 52,
+      "w": 52
+    },
+    "ship_s1_0009_bmp": {
+      "file": "ship_s1_0009_bmp.png",
+      "h": 52,
+      "w": 52
+    },
+    "ship_s1_0010_bmp": {
+      "file": "ship_s1_0010_bmp.png",
+      "h": 52,
+      "w": 52
+    },
+    "ship_s1_0011_bmp": {
+      "file": "ship_s1_0011_bmp.png",
+      "h": 52,
+      "w": 52
+    },
+    "ship_s1_0012_bmp": {
+      "file": "ship_s1_0012_bmp.png",
+      "h": 52,
+      "w": 52
+    },
+    "ship_s1_0013_bmp": {
+      "file": "ship_s1_0013_bmp.png",
+      "h": 52,
+      "w": 52
+    },
+    "ship_s1_0014_bmp": {
+      "file": "ship_s1_0014_bmp.png",
+      "h": 52,
+      "w": 52
+    },
+    "ship_s1_0015_bmp": {
+      "file": "ship_s1_0015_bmp.png",
+      "h": 52,
+      "w": 52
+    },
+    "ship_s1_0016_bmp": {
+      "file": "ship_s1_0016_bmp.png",
+      "h": 52,
+      "w": 52
+    },
+    "ship_s1_0017_bmp": {
+      "file": "ship_s1_0017_bmp.png",
+      "h": 52,
+      "w": 52
+    },
+    "ship_s1_0018_bmp": {
+      "file": "ship_s1_0018_bmp.png",
+      "h": 52,
+      "w": 52
+    },
+    "ship_s1_0019_bmp": {
+      "file": "ship_s1_0019_bmp.png",
+      "h": 52,
+      "w": 52
+    },
+    "ship_s1_0020_bmp": {
+      "file": "ship_s1_0020_bmp.png",
+      "h": 52,
+      "w": 52
+    },
+    "ship_s1_0021_bmp": {
+      "file": "ship_s1_0021_bmp.png",
+      "h": 52,
+      "w": 52
+    },
+    "ship_s1_0022_bmp": {
+      "file": "ship_s1_0022_bmp.png",
+      "h": 52,
+      "w": 52
+    },
+    "ship_s1_0023_bmp": {
+      "file": "ship_s1_0023_bmp.png",
+      "h": 52,
+      "w": 52
+    },
+    "ship_s1_0024_bmp": {
+      "file": "ship_s1_0024_bmp.png",
+      "h": 52,
+      "w": 52
+    },
+    "ship_s1_0025_bmp": {
+      "file": "ship_s1_0025_bmp.png",
+      "h": 52,
+      "w": 52
+    },
+    "ship_s1_0026_bmp": {
+      "file": "ship_s1_0026_bmp.png",
+      "h": 52,
+      "w": 52
+    },
+    "ship_s1_0027_bmp": {
+      "file": "ship_s1_0027_bmp.png",
+      "h": 52,
+      "w": 52
+    },
+    "ship_s1_0028_bmp": {
+      "file": "ship_s1_0028_bmp.png",
+      "h": 52,
+      "w": 52
+    },
+    "ship_s1_0029_bmp": {
+      "file": "ship_s1_0029_bmp.png",
+      "h": 52,
+      "w": 52
+    },
+    "ship_s1_0030_bmp": {
+      "file": "ship_s1_0030_bmp.png",
+      "h": 52,
+      "w": 52
+    },
+    "ship_s1_0031_bmp": {
+      "file": "ship_s1_0031_bmp.png",
+      "h": 52,
+      "w": 52
+    },
+    "ship_s1_0032_bmp": {
+      "file": "ship_s1_0032_bmp.png",
+      "h": 52,
+      "w": 52
+    },
+    "ship_s1_0033_bmp": {
+      "file": "ship_s1_0033_bmp.png",
+      "h": 52,
+      "w": 52
+    },
+    "ship_s1_0034_bmp": {
+      "file": "ship_s1_0034_bmp.png",
+      "h": 52,
+      "w": 52
+    },
+    "ship_s1_0035_bmp": {
+      "file": "ship_s1_0035_bmp.png",
+      "h": 52,
+      "w": 52
+    },
+    "ship_s1_0036_bmp": {
+      "file": "ship_s1_0036_bmp.png",
+      "h": 52,
+      "w": 52
+    },
+    "ship_s1_0037_bmp": {
+      "file": "ship_s1_0037_bmp.png",
+      "h": 52,
+      "w": 52
+    },
+    "ship_s1_0038_bmp": {
+      "file": "ship_s1_0038_bmp.png",
+      "h": 52,
+      "w": 52
+    },
+    "ship_s1_0039_bmp": {
+      "file": "ship_s1_0039_bmp.png",
+      "h": 52,
+      "w": 52
+    },
+    "ship_s1_0040_bmp": {
+      "file": "ship_s1_0040_bmp.png",
+      "h": 52,
+      "w": 52
+    },
+    "ship_s1_0041_bmp": {
+      "file": "ship_s1_0041_bmp.png",
+      "h": 52,
+      "w": 52
+    },
+    "ship_s1_0042_bmp": {
+      "file": "ship_s1_0042_bmp.png",
+      "h": 52,
+      "w": 52
+    },
+    "ship_s1_0043_bmp": {
+      "file": "ship_s1_0043_bmp.png",
+      "h": 52,
+      "w": 52
+    },
+    "ship_s1_0044_bmp": {
+      "file": "ship_s1_0044_bmp.png",
+      "h": 52,
+      "w": 52
+    },
+    "ship_s1_0045_bmp": {
+      "file": "ship_s1_0045_bmp.png",
+      "h": 52,
+      "w": 52
+    },
+    "ship_s1_0046_bmp": {
+      "file": "ship_s1_0046_bmp.png",
+      "h": 52,
+      "w": 52
+    },
+    "ship_s1_0047_bmp": {
+      "file": "ship_s1_0047_bmp.png",
+      "h": 52,
+      "w": 52
+    },
+    "ship_s1_0048_bmp": {
+      "file": "ship_s1_0048_bmp.png",
+      "h": 52,
+      "w": 52
+    },
+    "ship_s1_0049_bmp": {
+      "file": "ship_s1_0049_bmp.png",
+      "h": 52,
+      "w": 52
+    },
+    "ship_s1_0050_bmp": {
+      "file": "ship_s1_0050_bmp.png",
+      "h": 52,
+      "w": 52
+    },
+    "ship_s1_0051_bmp": {
+      "file": "ship_s1_0051_bmp.png",
+      "h": 52,
+      "w": 52
+    },
+    "ship_s1_0052_bmp": {
+      "file": "ship_s1_0052_bmp.png",
+      "h": 52,
+      "w": 52
+    },
+    "ship_s1_0053_bmp": {
+      "file": "ship_s1_0053_bmp.png",
+      "h": 52,
+      "w": 52
+    },
+    "ship_s1_0054_bmp": {
+      "file": "ship_s1_0054_bmp.png",
+      "h": 52,
+      "w": 52
+    },
+    "ship_s1_0055_bmp": {
+      "file": "ship_s1_0055_bmp.png",
+      "h": 52,
+      "w": 52
+    },
+    "ship_s1_0056_bmp": {
+      "file": "ship_s1_0056_bmp.png",
+      "h": 52,
+      "w": 52
+    },
+    "ship_s1_0057_bmp": {
+      "file": "ship_s1_0057_bmp.png",
+      "h": 52,
+      "w": 52
+    },
+    "ship_s1_0058_bmp": {
+      "file": "ship_s1_0058_bmp.png",
+      "h": 52,
+      "w": 52
+    },
+    "ship_s1_0059_bmp": {
+      "file": "ship_s1_0059_bmp.png",
+      "h": 52,
+      "w": 52
+    },
+    "ship_s1_0060_bmp": {
+      "file": "ship_s1_0060_bmp.png",
+      "h": 52,
+      "w": 52
+    },
+    "ship_s1_0061_bmp": {
+      "file": "ship_s1_0061_bmp.png",
+      "h": 52,
+      "w": 52
+    },
+    "ship_s1_0062_bmp": {
+      "file": "ship_s1_0062_bmp.png",
+      "h": 52,
+      "w": 52
+    },
+    "ship_s1_0063_bmp": {
+      "file": "ship_s1_0063_bmp.png",
+      "h": 52,
+      "w": 52
+    },
+    "shot_a0000_bmp": {
+      "file": "shot_a0000_bmp.png",
+      "h": 14,
+      "w": 14
+    },
+    "shot_a0001_bmp": {
+      "file": "shot_a0001_bmp.png",
+      "h": 14,
+      "w": 14
+    },
+    "shot_a0002_bmp": {
+      "file": "shot_a0002_bmp.png",
+      "h": 14,
+      "w": 14
+    },
+    "shot_a0003_bmp": {
+      "file": "shot_a0003_bmp.png",
+      "h": 14,
+      "w": 14
+    },
+    "shot_a0004_bmp": {
+      "file": "shot_a0004_bmp.png",
+      "h": 14,
+      "w": 14
+    },
+    "shot_a0005_bmp": {
+      "file": "shot_a0005_bmp.png",
+      "h": 14,
+      "w": 14
+    },
+    "shot_a0006_bmp": {
+      "file": "shot_a0006_bmp.png",
+      "h": 14,
+      "w": 14
+    },
+    "shot_a0007_bmp": {
+      "file": "shot_a0007_bmp.png",
+      "h": 14,
+      "w": 14
+    },
+    "shot_a0008_bmp": {
+      "file": "shot_a0008_bmp.png",
+      "h": 14,
+      "w": 14
+    },
+    "shot_a0009_bmp": {
+      "file": "shot_a0009_bmp.png",
+      "h": 14,
+      "w": 14
+    },
+    "shot_a0010_bmp": {
+      "file": "shot_a0010_bmp.png",
+      "h": 14,
+      "w": 14
+    },
+    "shot_a0011_bmp": {
+      "file": "shot_a0011_bmp.png",
+      "h": 14,
+      "w": 14
+    },
+    "shot_a0012_bmp": {
+      "file": "shot_a0012_bmp.png",
+      "h": 14,
+      "w": 14
+    },
+    "shot_a0013_bmp": {
+      "file": "shot_a0013_bmp.png",
+      "h": 14,
+      "w": 14
+    },
+    "shot_a0014_bmp": {
+      "file": "shot_a0014_bmp.png",
+      "h": 14,
+      "w": 14
+    },
+    "shot_a0015_bmp": {
+      "file": "shot_a0015_bmp.png",
+      "h": 14,
+      "w": 14
+    },
+    "shot_a0016_bmp": {
+      "file": "shot_a0016_bmp.png",
+      "h": 14,
+      "w": 14
+    },
+    "shot_a0017_bmp": {
+      "file": "shot_a0017_bmp.png",
+      "h": 14,
+      "w": 14
+    },
+    "shot_a0018_bmp": {
+      "file": "shot_a0018_bmp.png",
+      "h": 14,
+      "w": 14
+    },
+    "shot_a0019_bmp": {
+      "file": "shot_a0019_bmp.png",
+      "h": 14,
+      "w": 14
+    },
+    "shot_a0020_bmp": {
+      "file": "shot_a0020_bmp.png",
+      "h": 14,
+      "w": 14
+    },
+    "shot_a0021_bmp": {
+      "file": "shot_a0021_bmp.png",
+      "h": 14,
+      "w": 14
+    },
+    "shot_a0022_bmp": {
+      "file": "shot_a0022_bmp.png",
+      "h": 14,
+      "w": 14
+    },
+    "shot_a0023_bmp": {
+      "file": "shot_a0023_bmp.png",
+      "h": 14,
+      "w": 14
+    },
+    "shot_a0024_bmp": {
+      "file": "shot_a0024_bmp.png",
+      "h": 14,
+      "w": 14
+    },
+    "shot_a0025_bmp": {
+      "file": "shot_a0025_bmp.png",
+      "h": 14,
+      "w": 14
+    },
+    "shot_a0026_bmp": {
+      "file": "shot_a0026_bmp.png",
+      "h": 14,
+      "w": 14
+    },
+    "shot_a0027_bmp": {
+      "file": "shot_a0027_bmp.png",
+      "h": 14,
+      "w": 14
+    },
+    "shot_a0028_bmp": {
+      "file": "shot_a0028_bmp.png",
+      "h": 14,
+      "w": 14
+    },
+    "shot_a0029_bmp": {
+      "file": "shot_a0029_bmp.png",
+      "h": 14,
+      "w": 14
+    },
+    "shot_a0030_bmp": {
+      "file": "shot_a0030_bmp.png",
+      "h": 14,
+      "w": 14
+    },
+    "shot_a0031_bmp": {
+      "file": "shot_a0031_bmp.png",
+      "h": 14,
+      "w": 14
+    },
+    "shot_a0032_bmp": {
+      "file": "shot_a0032_bmp.png",
+      "h": 14,
+      "w": 14
+    },
+    "shot_a0033_bmp": {
+      "file": "shot_a0033_bmp.png",
+      "h": 14,
+      "w": 14
+    },
+    "shot_a0034_bmp": {
+      "file": "shot_a0034_bmp.png",
+      "h": 14,
+      "w": 14
+    },
+    "shot_a0035_bmp": {
+      "file": "shot_a0035_bmp.png",
+      "h": 14,
+      "w": 14
+    },
+    "shot_a0036_bmp": {
+      "file": "shot_a0036_bmp.png",
+      "h": 14,
+      "w": 14
+    },
+    "shot_a0037_bmp": {
+      "file": "shot_a0037_bmp.png",
+      "h": 14,
+      "w": 14
+    },
+    "shot_a0038_bmp": {
+      "file": "shot_a0038_bmp.png",
+      "h": 14,
+      "w": 14
+    },
+    "shot_a0039_bmp": {
+      "file": "shot_a0039_bmp.png",
+      "h": 14,
+      "w": 14
+    },
+    "shot_a0040_bmp": {
+      "file": "shot_a0040_bmp.png",
+      "h": 14,
+      "w": 14
+    },
+    "shot_a0041_bmp": {
+      "file": "shot_a0041_bmp.png",
+      "h": 14,
+      "w": 14
+    },
+    "shot_a0042_bmp": {
+      "file": "shot_a0042_bmp.png",
+      "h": 14,
+      "w": 14
+    },
+    "shot_a0043_bmp": {
+      "file": "shot_a0043_bmp.png",
+      "h": 14,
+      "w": 14
+    },
+    "shot_a0044_bmp": {
+      "file": "shot_a0044_bmp.png",
+      "h": 14,
+      "w": 14
+    },
+    "shot_a0045_bmp": {
+      "file": "shot_a0045_bmp.png",
+      "h": 14,
+      "w": 14
+    },
+    "shot_a0046_bmp": {
+      "file": "shot_a0046_bmp.png",
+      "h": 14,
+      "w": 14
+    },
+    "shot_a0047_bmp": {
+      "file": "shot_a0047_bmp.png",
+      "h": 14,
+      "w": 14
+    },
+    "shot_a0048_bmp": {
+      "file": "shot_a0048_bmp.png",
+      "h": 14,
+      "w": 14
+    },
+    "shot_a0049_bmp": {
+      "file": "shot_a0049_bmp.png",
+      "h": 14,
+      "w": 14
+    },
+    "shot_a0050_bmp": {
+      "file": "shot_a0050_bmp.png",
+      "h": 14,
+      "w": 14
+    },
+    "shot_a0051_bmp": {
+      "file": "shot_a0051_bmp.png",
+      "h": 14,
+      "w": 14
+    },
+    "shot_a0052_bmp": {
+      "file": "shot_a0052_bmp.png",
+      "h": 14,
+      "w": 14
+    },
+    "shot_a0053_bmp": {
+      "file": "shot_a0053_bmp.png",
+      "h": 14,
+      "w": 14
+    },
+    "shot_a0054_bmp": {
+      "file": "shot_a0054_bmp.png",
+      "h": 14,
+      "w": 14
+    },
+    "shot_a0055_bmp": {
+      "file": "shot_a0055_bmp.png",
+      "h": 14,
+      "w": 14
+    },
+    "shot_a0056_bmp": {
+      "file": "shot_a0056_bmp.png",
+      "h": 14,
+      "w": 14
+    },
+    "shot_a0057_bmp": {
+      "file": "shot_a0057_bmp.png",
+      "h": 14,
+      "w": 14
+    },
+    "shot_a0058_bmp": {
+      "file": "shot_a0058_bmp.png",
+      "h": 14,
+      "w": 14
+    },
+    "shot_a0059_bmp": {
+      "file": "shot_a0059_bmp.png",
+      "h": 14,
+      "w": 14
+    },
+    "shot_a0060_bmp": {
+      "file": "shot_a0060_bmp.png",
+      "h": 14,
+      "w": 14
+    },
+    "shot_a0061_bmp": {
+      "file": "shot_a0061_bmp.png",
+      "h": 14,
+      "w": 14
+    },
+    "shot_a0062_bmp": {
+      "file": "shot_a0062_bmp.png",
+      "h": 14,
+      "w": 14
+    },
+    "shot_a0063_bmp": {
+      "file": "shot_a0063_bmp.png",
+      "h": 14,
+      "w": 14
+    },
+    "shot_b0000_bmp": {
+      "file": "shot_b0000_bmp.png",
+      "h": 40,
+      "w": 40
+    },
+    "shot_b0001_bmp": {
+      "file": "shot_b0001_bmp.png",
+      "h": 40,
+      "w": 40
+    },
+    "shot_b0002_bmp": {
+      "file": "shot_b0002_bmp.png",
+      "h": 40,
+      "w": 40
+    },
+    "shot_b0003_bmp": {
+      "file": "shot_b0003_bmp.png",
+      "h": 40,
+      "w": 40
+    },
+    "shot_b0004_bmp": {
+      "file": "shot_b0004_bmp.png",
+      "h": 40,
+      "w": 40
+    },
+    "shot_b0005_bmp": {
+      "file": "shot_b0005_bmp.png",
+      "h": 40,
+      "w": 40
+    },
+    "shot_b0006_bmp": {
+      "file": "shot_b0006_bmp.png",
+      "h": 40,
+      "w": 40
+    },
+    "shot_b0007_bmp": {
+      "file": "shot_b0007_bmp.png",
+      "h": 40,
+      "w": 40
+    },
+    "shot_b0008_bmp": {
+      "file": "shot_b0008_bmp.png",
+      "h": 40,
+      "w": 40
+    },
+    "shot_b0009_bmp": {
+      "file": "shot_b0009_bmp.png",
+      "h": 40,
+      "w": 40
+    },
+    "shot_c2_0000_bmp": {
+      "file": "shot_c2_0000_bmp.png",
+      "h": 52,
+      "w": 52
+    },
+    "shot_c2_0001_bmp": {
+      "file": "shot_c2_0001_bmp.png",
+      "h": 52,
+      "w": 52
+    },
+    "shot_c2_0002_bmp": {
+      "file": "shot_c2_0002_bmp.png",
+      "h": 52,
+      "w": 52
+    },
+    "shot_c2_0003_bmp": {
+      "file": "shot_c2_0003_bmp.png",
+      "h": 52,
+      "w": 52
+    },
+    "shot_c2_0004_bmp": {
+      "file": "shot_c2_0004_bmp.png",
+      "h": 52,
+      "w": 52
+    },
+    "shot_c2_0005_bmp": {
+      "file": "shot_c2_0005_bmp.png",
+      "h": 52,
+      "w": 52
+    },
+    "shot_c2_0006_bmp": {
+      "file": "shot_c2_0006_bmp.png",
+      "h": 52,
+      "w": 52
+    },
+    "shot_c2_0007_bmp": {
+      "file": "shot_c2_0007_bmp.png",
+      "h": 52,
+      "w": 52
+    },
+    "shot_c2_0008_bmp": {
+      "file": "shot_c2_0008_bmp.png",
+      "h": 52,
+      "w": 52
+    },
+    "shot_c2_0009_bmp": {
+      "file": "shot_c2_0009_bmp.png",
+      "h": 52,
+      "w": 52
+    },
+    "shot_c2_0010_bmp": {
+      "file": "shot_c2_0010_bmp.png",
+      "h": 52,
+      "w": 52
+    },
+    "shot_c2_0011_bmp": {
+      "file": "shot_c2_0011_bmp.png",
+      "h": 52,
+      "w": 52
+    },
+    "shot_c2_0012_bmp": {
+      "file": "shot_c2_0012_bmp.png",
+      "h": 52,
+      "w": 52
+    },
+    "shot_c2_0013_bmp": {
+      "file": "shot_c2_0013_bmp.png",
+      "h": 52,
+      "w": 52
+    },
+    "shot_c2_0014_bmp": {
+      "file": "shot_c2_0014_bmp.png",
+      "h": 52,
+      "w": 52
+    },
+    "shot_c2_0015_bmp": {
+      "file": "shot_c2_0015_bmp.png",
+      "h": 52,
+      "w": 52
+    },
+    "shot_c2_0016_bmp": {
+      "file": "shot_c2_0016_bmp.png",
+      "h": 52,
+      "w": 52
+    },
+    "shot_c2_0017_bmp": {
+      "file": "shot_c2_0017_bmp.png",
+      "h": 52,
+      "w": 52
+    },
+    "shot_c2_0018_bmp": {
+      "file": "shot_c2_0018_bmp.png",
+      "h": 52,
+      "w": 52
+    },
+    "shot_c2_0019_bmp": {
+      "file": "shot_c2_0019_bmp.png",
+      "h": 52,
+      "w": 52
+    },
+    "shot_c2_0020_bmp": {
+      "file": "shot_c2_0020_bmp.png",
+      "h": 52,
+      "w": 52
+    },
+    "shot_c2_0021_bmp": {
+      "file": "shot_c2_0021_bmp.png",
+      "h": 52,
+      "w": 52
+    },
+    "shot_c2_0022_bmp": {
+      "file": "shot_c2_0022_bmp.png",
+      "h": 52,
+      "w": 52
+    },
+    "shot_c2_0023_bmp": {
+      "file": "shot_c2_0023_bmp.png",
+      "h": 52,
+      "w": 52
+    },
+    "shot_c2_0024_bmp": {
+      "file": "shot_c2_0024_bmp.png",
+      "h": 52,
+      "w": 52
+    },
+    "shot_c2_0025_bmp": {
+      "file": "shot_c2_0025_bmp.png",
+      "h": 52,
+      "w": 52
+    },
+    "shot_c2_0026_bmp": {
+      "file": "shot_c2_0026_bmp.png",
+      "h": 52,
+      "w": 52
+    },
+    "shot_c2_0027_bmp": {
+      "file": "shot_c2_0027_bmp.png",
+      "h": 52,
+      "w": 52
+    },
+    "shot_c2_0028_bmp": {
+      "file": "shot_c2_0028_bmp.png",
+      "h": 52,
+      "w": 52
+    },
+    "shot_c2_0029_bmp": {
+      "file": "shot_c2_0029_bmp.png",
+      "h": 52,
+      "w": 52
+    },
+    "shot_c2_0030_bmp": {
+      "file": "shot_c2_0030_bmp.png",
+      "h": 52,
+      "w": 52
+    },
+    "shot_c2_0031_bmp": {
+      "file": "shot_c2_0031_bmp.png",
+      "h": 52,
+      "w": 52
+    },
+    "shot_c2_0032_bmp": {
+      "file": "shot_c2_0032_bmp.png",
+      "h": 52,
+      "w": 52
+    },
+    "shot_c2_0033_bmp": {
+      "file": "shot_c2_0033_bmp.png",
+      "h": 52,
+      "w": 52
+    },
+    "shot_c2_0034_bmp": {
+      "file": "shot_c2_0034_bmp.png",
+      "h": 52,
+      "w": 52
+    },
+    "shot_c2_0035_bmp": {
+      "file": "shot_c2_0035_bmp.png",
+      "h": 52,
+      "w": 52
+    },
+    "shot_c2_0036_bmp": {
+      "file": "shot_c2_0036_bmp.png",
+      "h": 52,
+      "w": 52
+    },
+    "shot_c2_0037_bmp": {
+      "file": "shot_c2_0037_bmp.png",
+      "h": 52,
+      "w": 52
+    },
+    "shot_c2_0038_bmp": {
+      "file": "shot_c2_0038_bmp.png",
+      "h": 52,
+      "w": 52
+    },
+    "shot_c2_0039_bmp": {
+      "file": "shot_c2_0039_bmp.png",
+      "h": 52,
+      "w": 52
+    },
+    "shot_c2_0040_bmp": {
+      "file": "shot_c2_0040_bmp.png",
+      "h": 52,
+      "w": 52
+    },
+    "shot_c2_0041_bmp": {
+      "file": "shot_c2_0041_bmp.png",
+      "h": 52,
+      "w": 52
+    },
+    "shot_c2_0042_bmp": {
+      "file": "shot_c2_0042_bmp.png",
+      "h": 52,
+      "w": 52
+    },
+    "shot_c2_0043_bmp": {
+      "file": "shot_c2_0043_bmp.png",
+      "h": 52,
+      "w": 52
+    },
+    "shot_c2_0044_bmp": {
+      "file": "shot_c2_0044_bmp.png",
+      "h": 52,
+      "w": 52
+    },
+    "shot_c2_0045_bmp": {
+      "file": "shot_c2_0045_bmp.png",
+      "h": 52,
+      "w": 52
+    },
+    "shot_c2_0046_bmp": {
+      "file": "shot_c2_0046_bmp.png",
+      "h": 52,
+      "w": 52
+    },
+    "shot_c2_0047_bmp": {
+      "file": "shot_c2_0047_bmp.png",
+      "h": 52,
+      "w": 52
+    },
+    "shot_c2_0048_bmp": {
+      "file": "shot_c2_0048_bmp.png",
+      "h": 52,
+      "w": 52
+    },
+    "shot_c2_0049_bmp": {
+      "file": "shot_c2_0049_bmp.png",
+      "h": 52,
+      "w": 52
+    },
+    "shot_c2_0050_bmp": {
+      "file": "shot_c2_0050_bmp.png",
+      "h": 52,
+      "w": 52
+    },
+    "shot_c2_0051_bmp": {
+      "file": "shot_c2_0051_bmp.png",
+      "h": 52,
+      "w": 52
+    },
+    "shot_c2_0052_bmp": {
+      "file": "shot_c2_0052_bmp.png",
+      "h": 52,
+      "w": 52
+    },
+    "shot_c2_0053_bmp": {
+      "file": "shot_c2_0053_bmp.png",
+      "h": 52,
+      "w": 52
+    },
+    "shot_c2_0054_bmp": {
+      "file": "shot_c2_0054_bmp.png",
+      "h": 52,
+      "w": 52
+    },
+    "shot_c2_0055_bmp": {
+      "file": "shot_c2_0055_bmp.png",
+      "h": 52,
+      "w": 52
+    },
+    "shot_c2_0056_bmp": {
+      "file": "shot_c2_0056_bmp.png",
+      "h": 52,
+      "w": 52
+    },
+    "shot_c2_0057_bmp": {
+      "file": "shot_c2_0057_bmp.png",
+      "h": 52,
+      "w": 52
+    },
+    "shot_c2_0058_bmp": {
+      "file": "shot_c2_0058_bmp.png",
+      "h": 52,
+      "w": 52
+    },
+    "shot_c2_0059_bmp": {
+      "file": "shot_c2_0059_bmp.png",
+      "h": 52,
+      "w": 52
+    },
+    "shot_c2_0060_bmp": {
+      "file": "shot_c2_0060_bmp.png",
+      "h": 52,
+      "w": 52
+    },
+    "shot_c2_0061_bmp": {
+      "file": "shot_c2_0061_bmp.png",
+      "h": 52,
+      "w": 52
+    },
+    "shot_c2_0062_bmp": {
+      "file": "shot_c2_0062_bmp.png",
+      "h": 52,
+      "w": 52
+    },
+    "shot_c2_0063_bmp": {
+      "file": "shot_c2_0063_bmp.png",
+      "h": 52,
+      "w": 52
+    },
+    "shot_dx0000_bmp": {
+      "file": "shot_dx0000_bmp.png",
+      "h": 20,
+      "w": 20
+    },
+    "shot_dx0001_bmp": {
+      "file": "shot_dx0001_bmp.png",
+      "h": 20,
+      "w": 20
+    },
+    "shot_dx0002_bmp": {
+      "file": "shot_dx0002_bmp.png",
+      "h": 20,
+      "w": 20
+    },
+    "shot_dx0003_bmp": {
+      "file": "shot_dx0003_bmp.png",
+      "h": 20,
+      "w": 20
+    },
+    "shot_dx0004_bmp": {
+      "file": "shot_dx0004_bmp.png",
+      "h": 20,
+      "w": 20
+    },
+    "shot_dx0005_bmp": {
+      "file": "shot_dx0005_bmp.png",
+      "h": 20,
+      "w": 20
+    },
+    "shot_dx0006_bmp": {
+      "file": "shot_dx0006_bmp.png",
+      "h": 20,
+      "w": 20
+    },
+    "shot_dx0007_bmp": {
+      "file": "shot_dx0007_bmp.png",
+      "h": 20,
+      "w": 20
+    },
+    "shot_dx0008_bmp": {
+      "file": "shot_dx0008_bmp.png",
+      "h": 20,
+      "w": 20
+    },
+    "shot_dx0009_bmp": {
+      "file": "shot_dx0009_bmp.png",
+      "h": 20,
+      "w": 20
+    },
+    "shot_dx0010_bmp": {
+      "file": "shot_dx0010_bmp.png",
+      "h": 20,
+      "w": 20
+    },
+    "shot_dx0011_bmp": {
+      "file": "shot_dx0011_bmp.png",
+      "h": 20,
+      "w": 20
+    },
+    "shot_dx0012_bmp": {
+      "file": "shot_dx0012_bmp.png",
+      "h": 20,
+      "w": 20
+    },
+    "shot_dx0013_bmp": {
+      "file": "shot_dx0013_bmp.png",
+      "h": 20,
+      "w": 20
+    },
+    "shot_dx0014_bmp": {
+      "file": "shot_dx0014_bmp.png",
+      "h": 20,
+      "w": 20
+    },
+    "shot_dx0015_bmp": {
+      "file": "shot_dx0015_bmp.png",
+      "h": 20,
+      "w": 20
+    },
+    "shot_dx0016_bmp": {
+      "file": "shot_dx0016_bmp.png",
+      "h": 20,
+      "w": 20
+    },
+    "shot_dx0017_bmp": {
+      "file": "shot_dx0017_bmp.png",
+      "h": 20,
+      "w": 20
+    },
+    "shot_dx0018_bmp": {
+      "file": "shot_dx0018_bmp.png",
+      "h": 20,
+      "w": 20
+    },
+    "shot_dx0019_bmp": {
+      "file": "shot_dx0019_bmp.png",
+      "h": 20,
+      "w": 20
+    },
+    "shot_e0000_bmp": {
+      "file": "shot_e0000_bmp.png",
+      "h": 14,
+      "w": 14
+    },
+    "shot_e0001_bmp": {
+      "file": "shot_e0001_bmp.png",
+      "h": 14,
+      "w": 14
+    },
+    "shot_e0002_bmp": {
+      "file": "shot_e0002_bmp.png",
+      "h": 14,
+      "w": 14
+    },
+    "shot_e0003_bmp": {
+      "file": "shot_e0003_bmp.png",
+      "h": 14,
+      "w": 14
+    },
+    "shot_e0004_bmp": {
+      "file": "shot_e0004_bmp.png",
+      "h": 14,
+      "w": 14
+    },
+    "shot_e0005_bmp": {
+      "file": "shot_e0005_bmp.png",
+      "h": 14,
+      "w": 14
+    },
+    "shot_e0006_bmp": {
+      "file": "shot_e0006_bmp.png",
+      "h": 14,
+      "w": 14
+    },
+    "shot_e0007_bmp": {
+      "file": "shot_e0007_bmp.png",
+      "h": 14,
+      "w": 14
+    },
+    "shot_e0008_bmp": {
+      "file": "shot_e0008_bmp.png",
+      "h": 14,
+      "w": 14
+    },
+    "shot_e0009_bmp": {
+      "file": "shot_e0009_bmp.png",
+      "h": 14,
+      "w": 14
+    },
+    "shot_f0000_bmp": {
+      "file": "shot_f0000_bmp.png",
+      "h": 6,
+      "w": 6
+    },
+    "shot_f0001_bmp": {
+      "file": "shot_f0001_bmp.png",
+      "h": 6,
+      "w": 6
+    },
+    "shot_f0002_bmp": {
+      "file": "shot_f0002_bmp.png",
+      "h": 6,
+      "w": 6
+    },
+    "shot_f0003_bmp": {
+      "file": "shot_f0003_bmp.png",
+      "h": 6,
+      "w": 6
+    },
+    "shot_f0004_bmp": {
+      "file": "shot_f0004_bmp.png",
+      "h": 6,
+      "w": 6
+    },
+    "shot_f0005_bmp": {
+      "file": "shot_f0005_bmp.png",
+      "h": 6,
+      "w": 6
+    },
+    "shot_f0006_bmp": {
+      "file": "shot_f0006_bmp.png",
+      "h": 6,
+      "w": 6
+    },
+    "shot_f0007_bmp": {
+      "file": "shot_f0007_bmp.png",
+      "h": 6,
+      "w": 6
+    },
+    "shot_f0008_bmp": {
+      "file": "shot_f0008_bmp.png",
+      "h": 6,
+      "w": 6
+    },
+    "shot_f0009_bmp": {
+      "file": "shot_f0009_bmp.png",
+      "h": 6,
+      "w": 6
+    },
+    "shot_f0010_bmp": {
+      "file": "shot_f0010_bmp.png",
+      "h": 6,
+      "w": 6
+    },
+    "shot_f0011_bmp": {
+      "file": "shot_f0011_bmp.png",
+      "h": 6,
+      "w": 6
+    },
+    "shot_f0012_bmp": {
+      "file": "shot_f0012_bmp.png",
+      "h": 6,
+      "w": 6
+    },
+    "shot_f0013_bmp": {
+      "file": "shot_f0013_bmp.png",
+      "h": 6,
+      "w": 6
+    },
+    "shot_f0014_bmp": {
+      "file": "shot_f0014_bmp.png",
+      "h": 6,
+      "w": 6
+    },
+    "shot_f0015_bmp": {
+      "file": "shot_f0015_bmp.png",
+      "h": 6,
+      "w": 6
+    },
+    "shot_f0016_bmp": {
+      "file": "shot_f0016_bmp.png",
+      "h": 6,
+      "w": 6
+    },
+    "shot_f0017_bmp": {
+      "file": "shot_f0017_bmp.png",
+      "h": 6,
+      "w": 6
+    },
+    "shot_f0018_bmp": {
+      "file": "shot_f0018_bmp.png",
+      "h": 6,
+      "w": 6
+    },
+    "shot_f0019_bmp": {
+      "file": "shot_f0019_bmp.png",
+      "h": 6,
+      "w": 6
+    }
+  }
+}

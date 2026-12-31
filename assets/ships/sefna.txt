@@ -1,0 +1,12 @@
+Sefy Nautilus (TW-Light)
+
+fire = two short lasers from the jaws, angled slightly outward (1
+damage each, range 80). Doesn't fire while special is held.
+
+special = shoot a harpoon on an elastic rope. It hits the first thing it
+touches for 1 damage (smashing an asteroid) and snags the first ship,
+which then turns 20% slower for good, and tows it on the springy rope.
+Keep holding special to reel in a segment every 0.25 s. Pressing special
+before the harpoon has caught anything, or fire and special together,
+cuts it loose. The rope breaks after 30 seconds or if it runs out
+without a catch.

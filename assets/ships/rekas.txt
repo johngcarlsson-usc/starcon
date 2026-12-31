@@ -1,0 +1,12 @@
+Re-Koj Assassin (TW-Light)
+
+fire = a short-range dart (1 damage, range 480) shot at the ship's own
+speed plus 720, so it always outruns the ship.
+
+special = toggle speed matching: the Assassin copies its target's
+velocity (it can still turn but not thrust, and the battery doesn't
+recharge). It switches off when the target is out of dart range or the
+battery runs dry.
+
+When the target is cloaked, a harmless blue laser pings toward it every
+1.25 seconds, giving its position away.

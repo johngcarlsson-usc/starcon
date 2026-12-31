@@ -1,0 +1,12 @@
+Clowan Flurry (TW-Light)
+
+fire = needs a target. Launches five mass shots fanned around the
+nose (1 damage each). They home and accelerate, get faster and turn
+harder inside planet gravity or a gravity well, dodge planets, and
+fade after 4 seconds of normal flight. With special held, fire
+instead sprays a cheap fan of five straight, short-range shots.
+
+special = hold to launch a gravity shot (1 damage); release it to
+turn the shot into a gravity well that pulls every ship, shot and
+asteroid within 800 for 20 seconds. Ships can be flung past top
+speed, and the Flurry thrusting inside its own well gets extra push.

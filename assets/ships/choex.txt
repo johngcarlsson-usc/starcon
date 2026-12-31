@@ -1,0 +1,13 @@
+Chorali Extractor (TW-Light)
+
+fire = switch the tractor drill on for 6 seconds (fire again to stop
+it). The drill sweeps one to three tractor beams through a 60-degree
+cone ahead: they reel enemy ships and asteroids in, twist ships to
+face away, push enemy shots back, and chip asteroids out of planets.
+Touch a ship or asteroid while drilling and it is grabbed and carried
+in front of the nose (a grabbed ship can't steer). Fire while holding
+an asteroid to throw it as a homing missile (2 damage). The drill
+itself does no damage, as in the original.
+
+special = thrust hard toward the nearest planet, past normal top
+speed, dragging anything grabbed along. Useless with no planet nearby.

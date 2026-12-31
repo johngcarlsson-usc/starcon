@@ -1,0 +1,11 @@
+Yev Mech (TW-Light)
+
+fire = the first press draws the saber; after that each press slashes
+(300 ms). A slash that connects pours the whole battery into the victim
+as damage, then 1 per 25 ms of contact once it is empty. The drawn
+saber also stops enemy shots on the mech's right side.
+
+special = raise the shield instead (it starts at the front left). Hold
+special and use left and right to swing it around the hull (the mech
+doesn't turn while you do); it destroys any shot it touches. Firing
+again puts the shield away and draws the saber.

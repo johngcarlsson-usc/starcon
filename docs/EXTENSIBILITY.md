@@ -1,64 +1,73 @@
 # Extensibility recipes
 
-Where each kind of new content / mechanic plugs in. Cross-link from this doc
-when you find yourself wondering "if I want to add X, where does it go?"
+Where each kind of new content or mechanic plugs in. Read `CLAUDE.md` first: every recipe here
+must follow its determinism and rollback rules (keyed sim randomness, sorted iteration,
+`sim_despawn`, rollback registration, `hostile()` for targets).
 
-> **Direction-of-travel note.** The two big architectural shifts in
-> flight — composable abilities (no more `match ShipClass` arms) and
-> composite ships (one ship ≠ one entity) — are written up at the
-> *bottom* of this file. The "one match arm at a time" recipe below
-> still describes the codebase as it stands today; expect that recipe
-> to evaporate once the data-driven ability layer lands.
+## Add a ship
 
-## Add a new ship class (vanilla SC2 behaviour)
+Ships are ported from TW-Light: `reference/tw-light/src/ships/shp<code>.cpp` (behaviour) and the
+`.ini` (numbers). Gameplay must match canon; cite the C++ in comments.
 
-Say you want to add the Slylandro Probe (`slypr`). It picks up a new
-`ShipClass` variant; everything else is one match arm at a time.
+1. **Assets.** `assets/ships/<code>.ini` and `<code>.txt` (stat sheet and lore, unedited),
+   `assets/ships/<code>/{sprites,sounds,manifest.json}` from the legacy `.dat`
+   (`cargo run --bin extract_dat --features tools`, see `tools/extract_dat.rs`). Optional HD
+   art: `assets/ships_hd/<code>/r00.png`-`r63.png` + `meta.json`, listed in
+   `assets/ships_hd/index.json` (format in `artgen/SPEC.md`).
+2. **Class.** In `src/ship.rs`: add the `ShipClass` variant, its arm in `ShipClass::code()`,
+   and the entry in `ALL_CLASSES` (bump the array length). Then let the compiler guide you:
+   the exhaustive matches that need an arm include `ultimate::variant_for_class` (map it to
+   `UltimateVariant::Arilou` unless it gets a combo). Grep a similar existing ship (for a fan
+   ship, e.g. `Kolfl`) to find every other touchpoint: `abilities_for`,
+   `rotation_frame_filename` / `single_sprite_ship`, `physics_spec` / collider radius.
+3. **Behaviour.** New fan ships go in a TW-Light batch module (`src/twl/bN.rs`; start a new
+   batch rather than growing a big one, and add it to the dispatch in `src/twl/mod.rs`). A
+   batch module exposes `CLASSES`, `collider_radius`, `abilities_for`,
+   `rotation_frame_filename`, `insert_ship_components` and `register_rollback`, plus its own
+   systems. Its header lists its ships and the unit conversions (velocity x9.6, range x40,
+   per-frame effects scaled to 50 ms SC2 frames or 25 ms TW frames). `src/sc3.rs` is the
+   reference style.
+   - Simple weapons can be pure data: return an `AbilitySpec` from `abilities_for`
+     (see "Add an ability" below).
+   - Bespoke weapons return `twl::managed()` (`AbilityKind::ManagedExternally`) and run their
+     own `FixedUpdate` systems that read `SlotInputs`, spend `Battery`, and spawn projectiles.
+   - Process ships in slot order and sort any list of other objects before acting on it.
+4. **Selector.** `ship_select::origin_of` groups the ship by its ini `Origin` tag and
+   `Coders` line automatically; Star Control races are listed by code there.
+5. **AI.** The scripted pilot reads the ini `[AI3_Default]` block; nothing to add unless the
+   ship needs special handling in `src/ai.rs`.
+6. **Test.** `node tools/netharness/shiptest.mjs --ships=<code> --rollback=8` (must PASS with
+   `sync=0`); add a scenario to `tools/netharness/scenarios.mjs` if the default setup doesn't
+   exercise the weapons (melee range, rear guns, asteroids...). Compare against canon by
+   reading the C++.
 
-1. **Drop the assets in place.** Run the extractor once with the legacy
-   `.dat` copied next to the other ones:
+## Add an ability primitive
 
-   ```sh
-   cp /path/to/shpslypr.dat assets/legacy-dat/slypr.dat
-   cp /path/to/shpslypr.ini assets/ships/slypr.ini
-   cp /path/to/shpslypr.txt assets/ships/slypr.txt
-   cargo run --bin extract_dat --features tools
-   ```
+`src/ability.rs` holds the data-driven layer: a ship's primary and special are `AbilitySpec`s
+(`kind` + `cooldown_s`), and `dispatch_primary` / `dispatch_special` turn them into spawns.
+Current kinds include `SpawnProjectiles` (barrels, spread, homing, limpets, recoil),
+`GrantPointDefense`, `GrantShield`, `ModifyCrew`, `AddBattery`, `BurnCrewForBattery` and
+`ManagedExternally` (the ship's module handles it). A new generic primitive is one new
+`AbilityKind` variant plus its arm in the dispatcher; it must not mention a specific
+`ShipClass`. Register any new component it adds in `ability::register_rollback`.
 
-   That produces `assets/ships/slypr/{sprites,sounds,manifest.json}`.
+## Add a hyper combo
 
-2. **Add the enum variant.** `src/ship.rs`:
+See `docs/HYPER_COMBOS.md` ("Adding a combo, step by step").
 
-   ```rust
-   pub enum ShipClass { ..., Slypr }
-   impl ShipClass {
-       pub fn code(self) -> &'static str {
-           match self { ..., ShipClass::Slypr => "slypr" }
-       }
-   }
-   pub const ALL_CLASSES: [ShipClass; 7] = [..., ShipClass::Slypr];
-   ```
+## Add a wild new mechanic (not in canon)
 
-3. **Add the per-class tuning arms.** Three places, each a single arm:
-   - `physics_spec` — collider radius, mass multiplier, damping
-   - `primary_weapon` — direction, speed, lifetime, sprite color
-   - `trigger_specials` — special ability behaviour
+Anything that doesn't fit an `AbilitySpec` gets its own component and system:
 
-4. **Done.** No new system, no plugin registration. The class is now
-   pickable via the F-key plus 7 (you'll want to bump the hotkey table
-   if you go past 6).
-
-## Add a wild new mechanic (not in SC2)
-
-Anything that doesn't fit the per-class match arms gets its own system.
-The pattern:
-
-1. Define the state as a Component (or Resource, for global mechanics)
-2. The triggering ship's `trigger_specials` arm spawns the entity / sets
-   the resource
-3. A new system in `ShipPlugin::build` ticks the mechanic each frame
+1. State as a component (or resource, for global mechanics), registered for rollback.
+2. The triggering ship's system spawns the entity or sets the resource.
+3. A `FixedUpdate` system ticks the mechanic each sim tick (fixed `dt`, never wall-clock),
+   with a matching `Update` system for the visuals.
 
 ### Example: time bubble (per-region slow zone)
+
+The examples below are design sketches, not working code: real versions need rollback
+registration, `sim_despawn` for expiry and deterministic ordering.
 
 ```rust
 #[derive(Component)]
@@ -68,7 +77,7 @@ pub struct TimeBubble {
     pub lifetime: f32,
 }
 
-// In trigger_specials for the relevant class:
+// In the ship's special-ability system:
 commands.spawn((
     TimeBubble { radius: 200.0, scale: 0.3, lifetime: 4.0 },
     Transform::from_translation(pos.0.extend(0.1)),
@@ -100,7 +109,7 @@ that you spawn between the firing ship and the target, then despawn
 when the special expires or the target is out of range.
 
 ```rust
-// In trigger_specials:
+// In the ship's special-ability system:
 let joint = commands.spawn(DistanceJoint::new(this_ship, target)
     .with_rest_length(100.0)
     .with_compliance(0.05)
@@ -115,56 +124,47 @@ emergent from the physics solver.
 ### Example: time rewind (the most ambitious one)
 
 Don't try to run the physics solver with negative dt — it diverges.
-Instead exploit the rollback netcode (M4) state-snapshot ring buffer:
-every frame the snapshot system records world state for the last N
-seconds anyway. The rewind ability becomes a UI on top of that:
+Instead exploit the rollback snapshot ring (`src/rollback.rs`), which
+already records the sim state of recent ticks during netplay. The rewind ability becomes a UI on top of that:
 suspend the live solver, pop snapshots backwards out of the buffer,
 apply them. See `src/timeflow.rs` for the longer note.
 
 ## Add a new input action
 
-`src/input.rs`. One new `INPUT_FOO` flag bit (next power of two), one
-new keymap entry per slot in `read_local_input`. Existing systems that
-care about it call `input.pressed(INPUT_FOO)`. Stays as a single byte
-on the wire so GGRS doesn't notice the change.
+`src/input.rs`. `PlayerInput.buttons` is one byte and all eight bits are taken (left, right,
+thrust, fire, special, ultimate, absolute-aim, backward), so a new action needs a new field or
+a flag in `PlayerInput.flags`; it travels over the network and is rolled back with the rest.
+Default keys live in `DEFAULT_KEYMAP`; rebindable actions in `keyconfig.rs`.
 
-## Add a new HUD element
+## Add a HUD element
 
-`src/hud.rs`. Define a marker component, spawn the node in `setup_hud`
-with that marker, write a system that updates the text/colour by
-querying ships / resources.
+`src/hud.rs`. Define a marker component, spawn the node when the match starts, and update it
+from an `Update` system that reads ships and resources. Shared fonts and colours are in
+`src/ui_theme.rs`.
 
-## Add a per-ship persistent stat (e.g. battery)
+## Add a per-ship stat
 
-Two pieces:
-
-1. Component on the ship: `#[derive(Component)] pub struct Battery { ... }`
-2. Add to the `spawn_ship` `gameplay` bundle. Reset on rematch happens
-   automatically — `teardown_match` despawns and `spawn_ship` rebuilds.
+A component on the ship, inserted at spawn (`spawn_class` / the batch module's
+`insert_ship_components`), registered for rollback. Numbers come from the ini via `ShipCatalog`
+where canon has them.
 
 ## Where things live
 
-| File | Owns |
-| ---- | ---- |
-| `src/main.rs` | Bevy app, AppState machine, top-level wiring |
-| `src/ship.rs` | All ship-related ECS — class enum, dispatch tables, gameplay systems |
-| `src/physics.rs` | Avian config: zero gravity, fixed tick, arena wrap |
-| `src/input.rs` | Input flag bits + `read_local_input` keymap |
-| `src/hud.rs` | UI nodes, crew readouts, match-phase banner, score |
-| `src/timeflow.rs` | Time scaling — current global control + extensibility hooks |
-| `src/netplay.rs` | GGRS / matchbox scaffolding (M4) |
-| `tools/extract_dat.rs` | Offline asset extractor (Allegro 4 → PNG/WAV) |
-| `assets/ships/*.ini` | Static stat sheets (legacy TW format) |
-| `assets/ships/<code>/` | Extracted sprites + sounds + manifest |
+See the module map in `CLAUDE.md`.
 
 ---
 
 # Architectural directions
 
-The two sections below describe shifts that aren't in code yet but
-will shape every PR going forward. Read them before adding anything
-non-trivial — they exist precisely so we stop entrenching the patterns
-they replace.
+> **Status (December 2026):** direction 1 has landed: every ship goes through `AbilitySpec`
+> and the dispatcher in `src/ability.rs`, with bespoke weapons as `ManagedExternally` systems
+> in their port modules rather than `match ShipClass` arms. The `.ron` manifests described below
+> were never added; specs are built in Rust. Direction 2 (composite ships) is still a
+> direction: sub-entities such as satellites, fighters and turrets exist as separate
+> components, but there is no `Hull`/`Part` model. The text below is the original proposal.
+
+The two sections below were written as proposals; see the status note above for what
+landed.
 
 > Both shifts are about *how the engine expresses behaviour*. Neither
 > changes the prime directive: ship gameplay still comes from the

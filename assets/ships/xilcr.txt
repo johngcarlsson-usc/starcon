@@ -1,0 +1,10 @@
+Xillz Crescent (TW-Light)
+
+fire = one missile out of each flank (2 damage, range 1200).
+
+special = drop an orbiter astern (up to 4). It locks onto the nearest
+enemy ship or asteroid within 1200 and the two pull on each other, so
+the victim is dragged about while the orbiter swings around it. Each
+orbiter also bends every shot within 1200 toward itself. An enemy ship
+that touches an orbiter takes 4 damage and destroys it; two damage
+from shots also destroys it.

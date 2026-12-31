@@ -1,0 +1,14 @@
+{
+  "code": "hadrv",
+  "frames": 64,
+  "scale": 2,
+  "orig_w": 72,
+  "orig_h": 72,
+  "hd_w": 144,
+  "hd_h": 144,
+  "source": "reference views supplied by the owner; model: scripts/trio_ships.py (Blender, measured); render: Blender 4.5 EEVEE",
+  "model": "artgen/models/hadrv.glb",
+  "notes": "New design (no original sprite), the owner's pick of three candidates. Spin sets, 24 frames each, 15 degrees apart, r00 = normal pose: flip, roll, tumble, and tilted axes (x right, y nose, z to camera) tumble_l (1,1,0), cork (.45,.8,.4), cork_l (-.45,.8,.4), wheel (.5,.35,.79), wheel_l (-.5,.35,.79). All turn about the ship's centre.",
+  "palette": 256,
+  "check": "pass"
+}

@@ -1,0 +1,7 @@
+To'Ul Rockblaster (TW-Light)
+
+fire = a slow V of seven rock missiles (1 damage each).
+
+special = port and starboard lasers (1 damage). Their length swells and
+shrinks over a two-second cycle; at the bottom of the cycle they flip
+and reach back across the hull.

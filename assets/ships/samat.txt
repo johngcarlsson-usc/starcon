@@ -1,0 +1,13 @@
+Sa-Matra (TW-Light)
+
+fire = release a boxer (at most four): a spinning ball that heads off in
+a random direction, then homes in on the target, ramming for 1 damage
+and bouncing ships away hard. Costs 15 battery.
+
+special = release a flame (at most three): a fiery comet that steers
+slowly toward the target and burns for 2 damage every 25 ms while it
+overlaps an enemy ship. Costs 15 battery.
+
+The Sa-Matra is an immobile battle platform: it cannot move or turn, it
+smashes any asteroid that touches it, and its hull holds 900 points
+(30 crew, each worth 30 points of armour).

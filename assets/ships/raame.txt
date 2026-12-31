@@ -1,0 +1,15 @@
+Raalrith Menacer (TW-Light)
+
+fire = spin the drill for 0.5 seconds. Ram an enemy while it spins and
+the Menacer latches on: it rides the victim (helm locked), steals crew
+(about one every few frames, more often the more crew the victim has)
+and poisons it (random 1-point hits for 3 seconds after letting go).
+Fire again once latched for 0.4 s to kick free for 3 damage, shoving
+both ships apart.
+
+special = freeze the hull's phase for 1 second.
+
+The hull phases in and out by itself (fully solid to fully faded and
+back over 25 seconds). Damage taken is multiplied by phase/50: double
+when solid, nothing when faded. Nearly faded (phase 10 or less), it
+passes through everything.

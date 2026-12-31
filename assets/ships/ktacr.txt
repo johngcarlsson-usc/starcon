@@ -1,0 +1,7 @@
+K'tang Crippler (Star Control 3)
+
+fire = four forward cannons (2 damage each).
+
+special = launch a mine astern. It arms after 150 ms, stops, and when
+an enemy ship comes close fires a fan of eight missiles (1 damage
+each) at it. At most eight mines; the oldest is removed.

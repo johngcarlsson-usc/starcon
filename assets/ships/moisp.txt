@@ -1,0 +1,11 @@
+Moian Speeder (TW-Light)
+
+fire = rapid pellets (1 damage) that fly straight ahead without
+inheriting the Speeder's velocity. Short range (240).
+
+special = launch a slow-turning homing "speed missile" that costs the
+whole battery and does no damage. Whatever it hits (a ship or an
+asteroid) leaves ten speed blobs in its wake over 5 seconds. Each blob
+lasts 6 s. While the Speeder is within 120 of a blob, the blob pushes
+it along at half the victim's velocity per second, past normal top
+speed, so you can ride an enemy's slipstream.

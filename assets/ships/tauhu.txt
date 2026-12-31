@@ -1,0 +1,8 @@
+Tau Hunter (TW-Light)
+
+fire = a volley of three laser darts from a rotating drum of barrels.
+
+special = drop into jumpspace: invisible and untouchable, the Hunter
+slides along its line of travel for up to a second (or until the key is
+released), then re-enters at 60% of top speed. The battery does not
+recharge in jumpspace, and re-entering on top of a planet is fatal.

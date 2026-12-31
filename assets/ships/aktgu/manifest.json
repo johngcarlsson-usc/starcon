@@ -1,0 +1,255 @@
+{
+  "sounds": [
+    "wave_a01",
+    "wave_a02",
+    "wave_b01",
+    "wave_c01"
+  ],
+  "sprites": {
+    "ship_p00": {
+      "file": "ship_p00.png",
+      "h": 100,
+      "w": 64
+    },
+    "ship_p01": {
+      "file": "ship_p01.png",
+      "h": 30,
+      "w": 55
+    },
+    "ship_p02": {
+      "file": "ship_p02.png",
+      "h": 30,
+      "w": 55
+    },
+    "ship_p03": {
+      "file": "ship_p03.png",
+      "h": 30,
+      "w": 55
+    },
+    "ship_p04": {
+      "file": "ship_p04.png",
+      "h": 30,
+      "w": 55
+    },
+    "ship_p05": {
+      "file": "ship_p05.png",
+      "h": 30,
+      "w": 55
+    },
+    "ship_p06": {
+      "file": "ship_p06.png",
+      "h": 30,
+      "w": 55
+    },
+    "ship_s01": {
+      "file": "ship_s01.png",
+      "h": 80,
+      "w": 80
+    },
+    "shot_b01": {
+      "file": "shot_b01.png",
+      "h": 25,
+      "w": 25
+    },
+    "shot_c01": {
+      "file": "shot_c01.png",
+      "h": 40,
+      "w": 40
+    },
+    "shot_c02": {
+      "file": "shot_c02.png",
+      "h": 40,
+      "w": 40
+    },
+    "shot_c03": {
+      "file": "shot_c03.png",
+      "h": 40,
+      "w": 40
+    },
+    "shot_c04": {
+      "file": "shot_c04.png",
+      "h": 40,
+      "w": 40
+    },
+    "shot_c05": {
+      "file": "shot_c05.png",
+      "h": 40,
+      "w": 40
+    },
+    "shot_c06": {
+      "file": "shot_c06.png",
+      "h": 40,
+      "w": 40
+    },
+    "shot_c07": {
+      "file": "shot_c07.png",
+      "h": 40,
+      "w": 40
+    },
+    "shot_c08": {
+      "file": "shot_c08.png",
+      "h": 40,
+      "w": 40
+    },
+    "shot_c09": {
+      "file": "shot_c09.png",
+      "h": 40,
+      "w": 40
+    },
+    "shot_c10": {
+      "file": "shot_c10.png",
+      "h": 40,
+      "w": 40
+    },
+    "shot_c11": {
+      "file": "shot_c11.png",
+      "h": 40,
+      "w": 40
+    },
+    "shot_c12": {
+      "file": "shot_c12.png",
+      "h": 40,
+      "w": 40
+    },
+    "shot_c13": {
+      "file": "shot_c13.png",
+      "h": 40,
+      "w": 40
+    },
+    "shot_c14": {
+      "file": "shot_c14.png",
+      "h": 40,
+      "w": 40
+    },
+    "shot_c15": {
+      "file": "shot_c15.png",
+      "h": 40,
+      "w": 40
+    },
+    "shot_c16": {
+      "file": "shot_c16.png",
+      "h": 40,
+      "w": 40
+    },
+    "shot_c17": {
+      "file": "shot_c17.png",
+      "h": 40,
+      "w": 40
+    },
+    "shot_c18": {
+      "file": "shot_c18.png",
+      "h": 40,
+      "w": 40
+    },
+    "shot_c19": {
+      "file": "shot_c19.png",
+      "h": 40,
+      "w": 40
+    },
+    "shot_c20": {
+      "file": "shot_c20.png",
+      "h": 40,
+      "w": 40
+    },
+    "shot_c21": {
+      "file": "shot_c21.png",
+      "h": 40,
+      "w": 40
+    },
+    "shot_c22": {
+      "file": "shot_c22.png",
+      "h": 40,
+      "w": 40
+    },
+    "shot_c23": {
+      "file": "shot_c23.png",
+      "h": 40,
+      "w": 40
+    },
+    "shot_c24": {
+      "file": "shot_c24.png",
+      "h": 40,
+      "w": 40
+    },
+    "shot_c25": {
+      "file": "shot_c25.png",
+      "h": 40,
+      "w": 40
+    },
+    "shot_c26": {
+      "file": "shot_c26.png",
+      "h": 40,
+      "w": 40
+    },
+    "shot_c27": {
+      "file": "shot_c27.png",
+      "h": 40,
+      "w": 40
+    },
+    "shot_c28": {
+      "file": "shot_c28.png",
+      "h": 40,
+      "w": 40
+    },
+    "shot_c29": {
+      "file": "shot_c29.png",
+      "h": 40,
+      "w": 40
+    },
+    "shot_c30": {
+      "file": "shot_c30.png",
+      "h": 40,
+      "w": 40
+    },
+    "shot_c31": {
+      "file": "shot_c31.png",
+      "h": 40,
+      "w": 40
+    },
+    "shot_c32": {
+      "file": "shot_c32.png",
+      "h": 40,
+      "w": 40
+    },
+    "shot_c33": {
+      "file": "shot_c33.png",
+      "h": 40,
+      "w": 40
+    },
+    "shot_c34": {
+      "file": "shot_c34.png",
+      "h": 40,
+      "w": 40
+    },
+    "shot_c35": {
+      "file": "shot_c35.png",
+      "h": 40,
+      "w": 40
+    },
+    "shot_c36": {
+      "file": "shot_c36.png",
+      "h": 40,
+      "w": 40
+    },
+    "shot_c37": {
+      "file": "shot_c37.png",
+      "h": 40,
+      "w": 40
+    },
+    "shot_c38": {
+      "file": "shot_c38.png",
+      "h": 40,
+      "w": 40
+    },
+    "shot_c39": {
+      "file": "shot_c39.png",
+      "h": 40,
+      "w": 40
+    },
+    "shot_c40": {
+      "file": "shot_c40.png",
+      "h": 40,
+      "w": 40
+    }
+  }
+}

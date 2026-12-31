@@ -1,0 +1,5 @@
+Weapon
+A spread of six energy lances fired forward.
+
+Special
+Absorption shield: while it is up, incoming hits recharge the battery instead of killing crew.

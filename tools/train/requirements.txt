@@ -1,0 +1,4 @@
+# Core (numpy PPO, env wrapper, eval). Tested with Python 3.13.
+gymnasium==1.4.0
+numpy==2.5.5
+cloudpickle==3.1.3

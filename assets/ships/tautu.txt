@@ -1,0 +1,10 @@
+Tau Turbo (TW-Light)
+
+fire = twin homing missiles that turn harder the further they fly.
+Thrusting brakes sideways drift, and near top speed the engine boosts
+to up to eight times the thrust and twice the top speed.
+
+special = drop the shield. The shield raises itself when the Turbo is
+hit and has more than 6 battery (costs 6). It absorbs all damage but
+burns 1 battery every 0.45 seconds, stops recharging and firing, and
+falls when the battery runs out.

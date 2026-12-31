@@ -1,0 +1,14 @@
+{
+  "code": "plopl@shot_b",
+  "frames": 64,
+  "scale": 2,
+  "orig_w": 70,
+  "orig_h": 70,
+  "hd_w": 140,
+  "hd_h": 140,
+  "source": "reflecting shield: the plopl HD frames inside a translucent energy oval traced from the original set (scripts/shield_overlay.py)",
+  "model": "artgen/models/plopl@shot_b.glb",
+  "notes": "Mode A (faithful reconstruction of the original art)",
+  "palette": 256,
+  "check": "pass"
+}

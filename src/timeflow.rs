@@ -85,7 +85,7 @@ impl Plugin for TimeflowPlugin {
 fn debug_controls(
     keys: Res<ButtonInput<KeyCode>>,
     mut scale: ResMut<TimeScale>,
-    session: Option<Res<crate::netcode::NetSocket>>,
+    session: Option<Res<crate::rollnet::OnlineMatch>>,
 ) {
     // Bail in netplay: this reads local `KeyCode` and writes into
     // `TimeScale`, which `apply_time_scale` then bakes into
@@ -117,4 +117,14 @@ fn apply_time_scale(scale: Res<TimeScale>, mut physics_time: ResMut<Time<Physics
     if (physics_time.relative_speed() - s).abs() > f32::EPSILON {
         physics_time.set_relative_speed(s);
     }
+}
+
+
+/// Rollback registration for this module's simulation state (see
+/// `crate::rollback`). Generated from every `Component`/`Resource` here;
+/// new sim types must be added or SyncTest will flag them.
+pub(crate) fn register_rollback(app: &mut App) {
+    use crate::rollback::RollbackAppExt;
+    app
+        .rollback_resource::<TimeScale>();
 }

@@ -1,0 +1,9 @@
+Djinni Lancer (TW-Light)
+
+fire = two converging lasers, 1 damage each, range 480. They also
+stop shots and asteroids.
+
+special = point-laser defence: 1 damage to every enemy ship, shot and
+asteroid within 200 (only costs battery if something is there). The
+crew bar is 6 crew plus a 6-point shield that recharges one point
+every 5 seconds once the Lancer has held fire for 5 seconds.

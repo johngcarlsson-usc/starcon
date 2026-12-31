@@ -1,0 +1,14 @@
+{
+  "code": "arkpi@shot_a02",
+  "frames": 64,
+  "scale": 2,
+  "orig_w": 96,
+  "orig_h": 96,
+  "hd_w": 208,
+  "hd_h": 208,
+  "source": "model: scripts/tw_rebuilds.py (Blender, hand-built from the original sprite); render: Blender 4.5 EEVEE",
+  "model": "artgen/models/arkpi@shot_a02.glb",
+  "notes": "Hand-built from the original sprite (scripts/tw_rebuilds.py); approved by the owner",
+  "palette": 256,
+  "check": "pass"
+}

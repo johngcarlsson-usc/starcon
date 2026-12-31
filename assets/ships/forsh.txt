@@ -1,0 +1,9 @@
+Forevian-Zekfahan Shocker (TW-Light)
+
+fire = twin forward blasters (2 damage each, about 800 units of
+range).
+
+special = charge a ball lightning for one second (battery recharge
+stops while charging), then fire it. The bolt arcs from target to
+target - ships, asteroids and planets in its path - hurting each
+enemy ship it touches and losing power with every hop.

@@ -1,0 +1,8 @@
+Tau Slider (TW-Light)
+
+fire = four laser darts that cross in front of the ship.
+
+special = hold to charge (3 battery every quarter second, up to 20
+steps). On release, at full charge or when the battery runs out, a
+charge of 3 or more makes the Slider slide forward through space,
+untouchable. The longer the charge, the faster and further the slide.

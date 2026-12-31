@@ -1,0 +1,1013 @@
+{
+  "sounds": [
+    "wave_a00",
+    "wave_a01",
+    "wave_b01",
+    "wave_b02",
+    "wave_c01",
+    "wave_c02",
+    "wave_c03"
+  ],
+  "sprites": {
+    "ship_p00": {
+      "file": "ship_p00.png",
+      "h": 100,
+      "w": 64
+    },
+    "ship_p01": {
+      "file": "ship_p01.png",
+      "h": 30,
+      "w": 55
+    },
+    "ship_p02": {
+      "file": "ship_p02.png",
+      "h": 30,
+      "w": 55
+    },
+    "ship_p03": {
+      "file": "ship_p03.png",
+      "h": 30,
+      "w": 55
+    },
+    "ship_p04": {
+      "file": "ship_p04.png",
+      "h": 30,
+      "w": 55
+    },
+    "ship_p05": {
+      "file": "ship_p05.png",
+      "h": 30,
+      "w": 55
+    },
+    "ship_p06": {
+      "file": "ship_p06.png",
+      "h": 30,
+      "w": 55
+    },
+    "ship_s01": {
+      "file": "ship_s01.png",
+      "h": 96,
+      "w": 96
+    },
+    "ship_s02": {
+      "file": "ship_s02.png",
+      "h": 96,
+      "w": 96
+    },
+    "ship_s03": {
+      "file": "ship_s03.png",
+      "h": 96,
+      "w": 96
+    },
+    "ship_s04": {
+      "file": "ship_s04.png",
+      "h": 96,
+      "w": 96
+    },
+    "ship_s05": {
+      "file": "ship_s05.png",
+      "h": 96,
+      "w": 96
+    },
+    "ship_s06": {
+      "file": "ship_s06.png",
+      "h": 96,
+      "w": 96
+    },
+    "ship_s07": {
+      "file": "ship_s07.png",
+      "h": 96,
+      "w": 96
+    },
+    "ship_s08": {
+      "file": "ship_s08.png",
+      "h": 96,
+      "w": 96
+    },
+    "ship_s09": {
+      "file": "ship_s09.png",
+      "h": 96,
+      "w": 96
+    },
+    "ship_s10": {
+      "file": "ship_s10.png",
+      "h": 96,
+      "w": 96
+    },
+    "ship_s11": {
+      "file": "ship_s11.png",
+      "h": 96,
+      "w": 96
+    },
+    "ship_s12": {
+      "file": "ship_s12.png",
+      "h": 96,
+      "w": 96
+    },
+    "ship_s13": {
+      "file": "ship_s13.png",
+      "h": 96,
+      "w": 96
+    },
+    "ship_s14": {
+      "file": "ship_s14.png",
+      "h": 96,
+      "w": 96
+    },
+    "ship_s15": {
+      "file": "ship_s15.png",
+      "h": 96,
+      "w": 96
+    },
+    "ship_s16": {
+      "file": "ship_s16.png",
+      "h": 96,
+      "w": 96
+    },
+    "ship_s17": {
+      "file": "ship_s17.png",
+      "h": 96,
+      "w": 96
+    },
+    "ship_s18": {
+      "file": "ship_s18.png",
+      "h": 96,
+      "w": 96
+    },
+    "ship_s19": {
+      "file": "ship_s19.png",
+      "h": 96,
+      "w": 96
+    },
+    "ship_s20": {
+      "file": "ship_s20.png",
+      "h": 96,
+      "w": 96
+    },
+    "ship_s21": {
+      "file": "ship_s21.png",
+      "h": 96,
+      "w": 96
+    },
+    "ship_s22": {
+      "file": "ship_s22.png",
+      "h": 96,
+      "w": 96
+    },
+    "ship_s23": {
+      "file": "ship_s23.png",
+      "h": 96,
+      "w": 96
+    },
+    "ship_s24": {
+      "file": "ship_s24.png",
+      "h": 96,
+      "w": 96
+    },
+    "ship_s25": {
+      "file": "ship_s25.png",
+      "h": 96,
+      "w": 96
+    },
+    "ship_s26": {
+      "file": "ship_s26.png",
+      "h": 96,
+      "w": 96
+    },
+    "ship_s27": {
+      "file": "ship_s27.png",
+      "h": 96,
+      "w": 96
+    },
+    "ship_s28": {
+      "file": "ship_s28.png",
+      "h": 96,
+      "w": 96
+    },
+    "ship_s29": {
+      "file": "ship_s29.png",
+      "h": 96,
+      "w": 96
+    },
+    "ship_s30": {
+      "file": "ship_s30.png",
+      "h": 96,
+      "w": 96
+    },
+    "ship_s31": {
+      "file": "ship_s31.png",
+      "h": 96,
+      "w": 96
+    },
+    "ship_s32": {
+      "file": "ship_s32.png",
+      "h": 96,
+      "w": 96
+    },
+    "ship_s33": {
+      "file": "ship_s33.png",
+      "h": 96,
+      "w": 96
+    },
+    "ship_s34": {
+      "file": "ship_s34.png",
+      "h": 96,
+      "w": 96
+    },
+    "ship_s35": {
+      "file": "ship_s35.png",
+      "h": 96,
+      "w": 96
+    },
+    "ship_s36": {
+      "file": "ship_s36.png",
+      "h": 96,
+      "w": 96
+    },
+    "ship_s37": {
+      "file": "ship_s37.png",
+      "h": 96,
+      "w": 96
+    },
+    "ship_s38": {
+      "file": "ship_s38.png",
+      "h": 96,
+      "w": 96
+    },
+    "ship_s39": {
+      "file": "ship_s39.png",
+      "h": 96,
+      "w": 96
+    },
+    "ship_s40": {
+      "file": "ship_s40.png",
+      "h": 96,
+      "w": 96
+    },
+    "ship_s41": {
+      "file": "ship_s41.png",
+      "h": 96,
+      "w": 96
+    },
+    "ship_s42": {
+      "file": "ship_s42.png",
+      "h": 96,
+      "w": 96
+    },
+    "ship_s43": {
+      "file": "ship_s43.png",
+      "h": 96,
+      "w": 96
+    },
+    "ship_s44": {
+      "file": "ship_s44.png",
+      "h": 96,
+      "w": 96
+    },
+    "ship_s45": {
+      "file": "ship_s45.png",
+      "h": 96,
+      "w": 96
+    },
+    "ship_s46": {
+      "file": "ship_s46.png",
+      "h": 96,
+      "w": 96
+    },
+    "ship_s47": {
+      "file": "ship_s47.png",
+      "h": 96,
+      "w": 96
+    },
+    "ship_s48": {
+      "file": "ship_s48.png",
+      "h": 96,
+      "w": 96
+    },
+    "ship_s49": {
+      "file": "ship_s49.png",
+      "h": 96,
+      "w": 96
+    },
+    "ship_s50": {
+      "file": "ship_s50.png",
+      "h": 96,
+      "w": 96
+    },
+    "ship_s51": {
+      "file": "ship_s51.png",
+      "h": 96,
+      "w": 96
+    },
+    "ship_s52": {
+      "file": "ship_s52.png",
+      "h": 96,
+      "w": 96
+    },
+    "ship_s53": {
+      "file": "ship_s53.png",
+      "h": 96,
+      "w": 96
+    },
+    "ship_s54": {
+      "file": "ship_s54.png",
+      "h": 96,
+      "w": 96
+    },
+    "ship_s55": {
+      "file": "ship_s55.png",
+      "h": 96,
+      "w": 96
+    },
+    "ship_s56": {
+      "file": "ship_s56.png",
+      "h": 96,
+      "w": 96
+    },
+    "ship_s57": {
+      "file": "ship_s57.png",
+      "h": 96,
+      "w": 96
+    },
+    "ship_s58": {
+      "file": "ship_s58.png",
+      "h": 96,
+      "w": 96
+    },
+    "ship_s59": {
+      "file": "ship_s59.png",
+      "h": 96,
+      "w": 96
+    },
+    "ship_s60": {
+      "file": "ship_s60.png",
+      "h": 96,
+      "w": 96
+    },
+    "ship_s61": {
+      "file": "ship_s61.png",
+      "h": 96,
+      "w": 96
+    },
+    "ship_s62": {
+      "file": "ship_s62.png",
+      "h": 96,
+      "w": 96
+    },
+    "ship_s63": {
+      "file": "ship_s63.png",
+      "h": 96,
+      "w": 96
+    },
+    "ship_s64": {
+      "file": "ship_s64.png",
+      "h": 96,
+      "w": 96
+    },
+    "ship_t01": {
+      "file": "ship_t01.png",
+      "h": 24,
+      "w": 24
+    },
+    "ship_x01": {
+      "file": "ship_x01.png",
+      "h": 96,
+      "w": 96
+    },
+    "ship_x02": {
+      "file": "ship_x02.png",
+      "h": 96,
+      "w": 96
+    },
+    "ship_x03": {
+      "file": "ship_x03.png",
+      "h": 96,
+      "w": 96
+    },
+    "ship_x04": {
+      "file": "ship_x04.png",
+      "h": 96,
+      "w": 96
+    },
+    "ship_x05": {
+      "file": "ship_x05.png",
+      "h": 96,
+      "w": 96
+    },
+    "ship_x06": {
+      "file": "ship_x06.png",
+      "h": 96,
+      "w": 96
+    },
+    "ship_x07": {
+      "file": "ship_x07.png",
+      "h": 96,
+      "w": 96
+    },
+    "ship_x08": {
+      "file": "ship_x08.png",
+      "h": 96,
+      "w": 96
+    },
+    "ship_x09": {
+      "file": "ship_x09.png",
+      "h": 96,
+      "w": 96
+    },
+    "ship_x10": {
+      "file": "ship_x10.png",
+      "h": 96,
+      "w": 96
+    },
+    "ship_x11": {
+      "file": "ship_x11.png",
+      "h": 96,
+      "w": 96
+    },
+    "ship_x12": {
+      "file": "ship_x12.png",
+      "h": 96,
+      "w": 96
+    },
+    "ship_x13": {
+      "file": "ship_x13.png",
+      "h": 96,
+      "w": 96
+    },
+    "ship_x14": {
+      "file": "ship_x14.png",
+      "h": 96,
+      "w": 96
+    },
+    "ship_x15": {
+      "file": "ship_x15.png",
+      "h": 96,
+      "w": 96
+    },
+    "ship_x16": {
+      "file": "ship_x16.png",
+      "h": 96,
+      "w": 96
+    },
+    "ship_x17": {
+      "file": "ship_x17.png",
+      "h": 96,
+      "w": 96
+    },
+    "ship_x18": {
+      "file": "ship_x18.png",
+      "h": 96,
+      "w": 96
+    },
+    "ship_x19": {
+      "file": "ship_x19.png",
+      "h": 96,
+      "w": 96
+    },
+    "ship_x20": {
+      "file": "ship_x20.png",
+      "h": 96,
+      "w": 96
+    },
+    "ship_x21": {
+      "file": "ship_x21.png",
+      "h": 96,
+      "w": 96
+    },
+    "ship_x22": {
+      "file": "ship_x22.png",
+      "h": 96,
+      "w": 96
+    },
+    "ship_x23": {
+      "file": "ship_x23.png",
+      "h": 96,
+      "w": 96
+    },
+    "ship_x24": {
+      "file": "ship_x24.png",
+      "h": 96,
+      "w": 96
+    },
+    "ship_x25": {
+      "file": "ship_x25.png",
+      "h": 96,
+      "w": 96
+    },
+    "ship_x26": {
+      "file": "ship_x26.png",
+      "h": 96,
+      "w": 96
+    },
+    "ship_x27": {
+      "file": "ship_x27.png",
+      "h": 96,
+      "w": 96
+    },
+    "ship_x28": {
+      "file": "ship_x28.png",
+      "h": 96,
+      "w": 96
+    },
+    "ship_x29": {
+      "file": "ship_x29.png",
+      "h": 96,
+      "w": 96
+    },
+    "ship_x30": {
+      "file": "ship_x30.png",
+      "h": 96,
+      "w": 96
+    },
+    "ship_x31": {
+      "file": "ship_x31.png",
+      "h": 96,
+      "w": 96
+    },
+    "ship_x32": {
+      "file": "ship_x32.png",
+      "h": 96,
+      "w": 96
+    },
+    "ship_x33": {
+      "file": "ship_x33.png",
+      "h": 96,
+      "w": 96
+    },
+    "ship_x34": {
+      "file": "ship_x34.png",
+      "h": 96,
+      "w": 96
+    },
+    "ship_x35": {
+      "file": "ship_x35.png",
+      "h": 96,
+      "w": 96
+    },
+    "ship_x36": {
+      "file": "ship_x36.png",
+      "h": 96,
+      "w": 96
+    },
+    "ship_x37": {
+      "file": "ship_x37.png",
+      "h": 96,
+      "w": 96
+    },
+    "ship_x38": {
+      "file": "ship_x38.png",
+      "h": 96,
+      "w": 96
+    },
+    "ship_x39": {
+      "file": "ship_x39.png",
+      "h": 96,
+      "w": 96
+    },
+    "ship_x40": {
+      "file": "ship_x40.png",
+      "h": 96,
+      "w": 96
+    },
+    "ship_x41": {
+      "file": "ship_x41.png",
+      "h": 96,
+      "w": 96
+    },
+    "ship_x42": {
+      "file": "ship_x42.png",
+      "h": 96,
+      "w": 96
+    },
+    "ship_x43": {
+      "file": "ship_x43.png",
+      "h": 96,
+      "w": 96
+    },
+    "ship_x44": {
+      "file": "ship_x44.png",
+      "h": 96,
+      "w": 96
+    },
+    "ship_x45": {
+      "file": "ship_x45.png",
+      "h": 96,
+      "w": 96
+    },
+    "ship_x46": {
+      "file": "ship_x46.png",
+      "h": 96,
+      "w": 96
+    },
+    "ship_x47": {
+      "file": "ship_x47.png",
+      "h": 96,
+      "w": 96
+    },
+    "ship_x48": {
+      "file": "ship_x48.png",
+      "h": 96,
+      "w": 96
+    },
+    "ship_x49": {
+      "file": "ship_x49.png",
+      "h": 96,
+      "w": 96
+    },
+    "ship_x50": {
+      "file": "ship_x50.png",
+      "h": 96,
+      "w": 96
+    },
+    "ship_x51": {
+      "file": "ship_x51.png",
+      "h": 96,
+      "w": 96
+    },
+    "ship_x52": {
+      "file": "ship_x52.png",
+      "h": 96,
+      "w": 96
+    },
+    "ship_x53": {
+      "file": "ship_x53.png",
+      "h": 96,
+      "w": 96
+    },
+    "ship_x54": {
+      "file": "ship_x54.png",
+      "h": 96,
+      "w": 96
+    },
+    "ship_x55": {
+      "file": "ship_x55.png",
+      "h": 96,
+      "w": 96
+    },
+    "ship_x56": {
+      "file": "ship_x56.png",
+      "h": 96,
+      "w": 96
+    },
+    "ship_x57": {
+      "file": "ship_x57.png",
+      "h": 96,
+      "w": 96
+    },
+    "ship_x58": {
+      "file": "ship_x58.png",
+      "h": 96,
+      "w": 96
+    },
+    "ship_x59": {
+      "file": "ship_x59.png",
+      "h": 96,
+      "w": 96
+    },
+    "ship_x60": {
+      "file": "ship_x60.png",
+      "h": 96,
+      "w": 96
+    },
+    "ship_x61": {
+      "file": "ship_x61.png",
+      "h": 96,
+      "w": 96
+    },
+    "ship_x62": {
+      "file": "ship_x62.png",
+      "h": 96,
+      "w": 96
+    },
+    "ship_x63": {
+      "file": "ship_x63.png",
+      "h": 96,
+      "w": 96
+    },
+    "ship_x64": {
+      "file": "ship_x64.png",
+      "h": 96,
+      "w": 96
+    },
+    "ship_y01": {
+      "file": "ship_y01.png",
+      "h": 96,
+      "w": 96
+    },
+    "ship_y02": {
+      "file": "ship_y02.png",
+      "h": 96,
+      "w": 96
+    },
+    "ship_y03": {
+      "file": "ship_y03.png",
+      "h": 96,
+      "w": 96
+    },
+    "ship_y04": {
+      "file": "ship_y04.png",
+      "h": 96,
+      "w": 96
+    },
+    "ship_y05": {
+      "file": "ship_y05.png",
+      "h": 96,
+      "w": 96
+    },
+    "ship_y06": {
+      "file": "ship_y06.png",
+      "h": 96,
+      "w": 96
+    },
+    "ship_y07": {
+      "file": "ship_y07.png",
+      "h": 96,
+      "w": 96
+    },
+    "ship_y08": {
+      "file": "ship_y08.png",
+      "h": 96,
+      "w": 96
+    },
+    "ship_y09": {
+      "file": "ship_y09.png",
+      "h": 96,
+      "w": 96
+    },
+    "ship_y10": {
+      "file": "ship_y10.png",
+      "h": 96,
+      "w": 96
+    },
+    "ship_y11": {
+      "file": "ship_y11.png",
+      "h": 96,
+      "w": 96
+    },
+    "ship_y12": {
+      "file": "ship_y12.png",
+      "h": 96,
+      "w": 96
+    },
+    "ship_y13": {
+      "file": "ship_y13.png",
+      "h": 96,
+      "w": 96
+    },
+    "ship_y14": {
+      "file": "ship_y14.png",
+      "h": 96,
+      "w": 96
+    },
+    "ship_y15": {
+      "file": "ship_y15.png",
+      "h": 96,
+      "w": 96
+    },
+    "ship_y16": {
+      "file": "ship_y16.png",
+      "h": 96,
+      "w": 96
+    },
+    "ship_y17": {
+      "file": "ship_y17.png",
+      "h": 96,
+      "w": 96
+    },
+    "ship_y18": {
+      "file": "ship_y18.png",
+      "h": 96,
+      "w": 96
+    },
+    "ship_y19": {
+      "file": "ship_y19.png",
+      "h": 96,
+      "w": 96
+    },
+    "ship_y20": {
+      "file": "ship_y20.png",
+      "h": 96,
+      "w": 96
+    },
+    "ship_y21": {
+      "file": "ship_y21.png",
+      "h": 96,
+      "w": 96
+    },
+    "ship_y22": {
+      "file": "ship_y22.png",
+      "h": 96,
+      "w": 96
+    },
+    "ship_y23": {
+      "file": "ship_y23.png",
+      "h": 96,
+      "w": 96
+    },
+    "ship_y24": {
+      "file": "ship_y24.png",
+      "h": 96,
+      "w": 96
+    },
+    "ship_y25": {
+      "file": "ship_y25.png",
+      "h": 96,
+      "w": 96
+    },
+    "ship_y26": {
+      "file": "ship_y26.png",
+      "h": 96,
+      "w": 96
+    },
+    "ship_y27": {
+      "file": "ship_y27.png",
+      "h": 96,
+      "w": 96
+    },
+    "ship_y28": {
+      "file": "ship_y28.png",
+      "h": 96,
+      "w": 96
+    },
+    "ship_y29": {
+      "file": "ship_y29.png",
+      "h": 96,
+      "w": 96
+    },
+    "ship_y30": {
+      "file": "ship_y30.png",
+      "h": 96,
+      "w": 96
+    },
+    "ship_y31": {
+      "file": "ship_y31.png",
+      "h": 96,
+      "w": 96
+    },
+    "ship_y32": {
+      "file": "ship_y32.png",
+      "h": 96,
+      "w": 96
+    },
+    "ship_y33": {
+      "file": "ship_y33.png",
+      "h": 96,
+      "w": 96
+    },
+    "ship_y34": {
+      "file": "ship_y34.png",
+      "h": 96,
+      "w": 96
+    },
+    "ship_y35": {
+      "file": "ship_y35.png",
+      "h": 96,
+      "w": 96
+    },
+    "ship_y36": {
+      "file": "ship_y36.png",
+      "h": 96,
+      "w": 96
+    },
+    "ship_y37": {
+      "file": "ship_y37.png",
+      "h": 96,
+      "w": 96
+    },
+    "ship_y38": {
+      "file": "ship_y38.png",
+      "h": 96,
+      "w": 96
+    },
+    "ship_y39": {
+      "file": "ship_y39.png",
+      "h": 96,
+      "w": 96
+    },
+    "ship_y40": {
+      "file": "ship_y40.png",
+      "h": 96,
+      "w": 96
+    },
+    "ship_y41": {
+      "file": "ship_y41.png",
+      "h": 96,
+      "w": 96
+    },
+    "ship_y42": {
+      "file": "ship_y42.png",
+      "h": 96,
+      "w": 96
+    },
+    "ship_y43": {
+      "file": "ship_y43.png",
+      "h": 96,
+      "w": 96
+    },
+    "ship_y44": {
+      "file": "ship_y44.png",
+      "h": 96,
+      "w": 96
+    },
+    "ship_y45": {
+      "file": "ship_y45.png",
+      "h": 96,
+      "w": 96
+    },
+    "ship_y46": {
+      "file": "ship_y46.png",
+      "h": 96,
+      "w": 96
+    },
+    "ship_y47": {
+      "file": "ship_y47.png",
+      "h": 96,
+      "w": 96
+    },
+    "ship_y48": {
+      "file": "ship_y48.png",
+      "h": 96,
+      "w": 96
+    },
+    "ship_y49": {
+      "file": "ship_y49.png",
+      "h": 96,
+      "w": 96
+    },
+    "ship_y50": {
+      "file": "ship_y50.png",
+      "h": 96,
+      "w": 96
+    },
+    "ship_y51": {
+      "file": "ship_y51.png",
+      "h": 96,
+      "w": 96
+    },
+    "ship_y52": {
+      "file": "ship_y52.png",
+      "h": 96,
+      "w": 96
+    },
+    "ship_y53": {
+      "file": "ship_y53.png",
+      "h": 96,
+      "w": 96
+    },
+    "ship_y54": {
+      "file": "ship_y54.png",
+      "h": 96,
+      "w": 96
+    },
+    "ship_y55": {
+      "file": "ship_y55.png",
+      "h": 96,
+      "w": 96
+    },
+    "ship_y56": {
+      "file": "ship_y56.png",
+      "h": 96,
+      "w": 96
+    },
+    "ship_y57": {
+      "file": "ship_y57.png",
+      "h": 96,
+      "w": 96
+    },
+    "ship_y58": {
+      "file": "ship_y58.png",
+      "h": 96,
+      "w": 96
+    },
+    "ship_y59": {
+      "file": "ship_y59.png",
+      "h": 96,
+      "w": 96
+    },
+    "ship_y60": {
+      "file": "ship_y60.png",
+      "h": 96,
+      "w": 96
+    },
+    "ship_y61": {
+      "file": "ship_y61.png",
+      "h": 96,
+      "w": 96
+    },
+    "ship_y62": {
+      "file": "ship_y62.png",
+      "h": 96,
+      "w": 96
+    },
+    "ship_y63": {
+      "file": "ship_y63.png",
+      "h": 96,
+      "w": 96
+    },
+    "ship_y64": {
+      "file": "ship_y64.png",
+      "h": 96,
+      "w": 96
+    }
+  }
+}

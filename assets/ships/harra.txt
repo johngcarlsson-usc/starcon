@@ -1,0 +1,9 @@
+Harika/Yorn Ravager (Star Control 3)
+
+fire = lasso: two missiles (2 damage each) joined by a laser. When the
+laser touches an enemy ship, or one missile is lost, they snap inward
+to close the loop.
+
+special = burn one crew for a burst of speed past the normal limit
+(needs more than one crew). The Ravager regrows one crew every four
+seconds while below maximum.

@@ -1,0 +1,95 @@
+{
+  "sounds": [
+    "wave_a01",
+    "wave_b01",
+    "wave_c01_wave",
+    "wave_c02_wave"
+  ],
+  "sprites": {
+    "ship_p00": {
+      "file": "ship_p00.png",
+      "h": 100,
+      "w": 64
+    },
+    "ship_p01": {
+      "file": "ship_p01.png",
+      "h": 30,
+      "w": 55
+    },
+    "ship_p02": {
+      "file": "ship_p02.png",
+      "h": 30,
+      "w": 55
+    },
+    "ship_p03": {
+      "file": "ship_p03.png",
+      "h": 30,
+      "w": 55
+    },
+    "ship_p04": {
+      "file": "ship_p04.png",
+      "h": 30,
+      "w": 55
+    },
+    "ship_p05": {
+      "file": "ship_p05.png",
+      "h": 30,
+      "w": 55
+    },
+    "ship_p06": {
+      "file": "ship_p06.png",
+      "h": 30,
+      "w": 55
+    },
+    "ship_p07": {
+      "file": "ship_p07.png",
+      "h": 30,
+      "w": 55
+    },
+    "ship_s01": {
+      "file": "ship_s01.png",
+      "h": 80,
+      "w": 80
+    },
+    "shot_a02": {
+      "file": "shot_a02.png",
+      "h": 8,
+      "w": 8
+    },
+    "shot_b00": {
+      "file": "shot_b00.png",
+      "h": 100,
+      "w": 100
+    },
+    "shot_b01": {
+      "file": "shot_b01.png",
+      "h": 100,
+      "w": 100
+    },
+    "shot_b02": {
+      "file": "shot_b02.png",
+      "h": 100,
+      "w": 100
+    },
+    "shot_b03": {
+      "file": "shot_b03.png",
+      "h": 100,
+      "w": 100
+    },
+    "shot_b04": {
+      "file": "shot_b04.png",
+      "h": 100,
+      "w": 100
+    },
+    "shot_b05_pcs": {
+      "file": "shot_b05_pcs.png",
+      "h": 100,
+      "w": 100
+    },
+    "spec_a01": {
+      "file": "spec_a01.png",
+      "h": 24,
+      "w": 24
+    }
+  }
+}

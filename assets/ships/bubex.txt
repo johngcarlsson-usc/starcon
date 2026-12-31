@@ -1,0 +1,9 @@
+Bubalos Executioner (TW-Light)
+
+fire = fast missiles (2 damage, range 1400, 2 battery) from three
+barrels in turn.
+
+special = arm the flip (6 battery): after a 0.8 s countdown (shown as
+dots) the ship spins round 180 degrees in an instant, keeping its
+velocity, so it can shoot at a chaser while flying away. Pressing
+again restarts the countdown.

@@ -42,6 +42,73 @@ pub const FLAG_REMATCH: u8 = 1 << 0;
 /// toggle is on KeyR (same key as the legacy rematch — netplay shows
 /// "Ready" semantics, hotseat keeps the instant rematch).
 pub const FLAG_READY: u8 = 1 << 1;
+/// Player tapped "cycle homing target" — advance their ship's manual
+/// missile lock to the next candidate (enemy ship or boss part). Lives
+/// on `flags` (not `buttons`, which is full) because it's a per-slot
+/// edge event that needs to ride the GGRS channel and edge-detect like
+/// the other votes. Consumed by `cycle_homing_targets`.
+pub const FLAG_TARGET_NEXT: u8 = 1 << 2;
+
+/// Fleet melee: the player clicked a ship in the "choose your next
+/// ship" picker. `PlayerInput.aim_x` carries the fleet index (aim is
+/// unused while a player has no ship). Rides the input channel so the
+/// pick is deterministic online; consumed by `melee_pick_input`.
+pub const FLAG_PICK: u8 = 1 << 3;
+
+/// Only with `INPUT_ABSOLUTE`: face the aim vector but thrust only while
+/// `INPUT_THRUST` is held (touch schemes that aim without flying; plain
+/// absolute aim turns *and* goes). A held level, not an edge.
+pub const FLAG_AIM_COAST: u8 = 1 << 4;
+
+/// A mouse pick waiting to be folded into a slot's input:
+/// (slot, fleet index, ticks left to send it).
+static PENDING_PICK: std::sync::Mutex<Option<(usize, u8, u8)>> = std::sync::Mutex::new(None);
+
+/// Queue a picker click for `slot` (sent until the ship is out, at most
+/// about a second: see `pick_done`).
+pub fn request_pick(slot: usize, index: usize) {
+    if let Ok(mut p) = PENDING_PICK.lock() {
+        *p = Some((slot, index.min(100) as u8, 64));
+    }
+}
+
+/// This slot has its ship: stop sending the click.
+pub fn pick_done(slot: usize) {
+    if let Ok(mut p) = PENDING_PICK.lock() {
+        if p.is_some_and(|(s, ..)| s == slot) {
+            *p = None;
+        }
+    }
+}
+
+/// Drop a queued click (the slots are about to change).
+pub fn clear_pick() {
+    if let Ok(mut p) = PENDING_PICK.lock() {
+        *p = None;
+    }
+}
+
+/// Fold a queued picker click into this slot's outgoing input.
+pub fn apply_pending_pick(input: &mut PlayerInput, slot: usize) {
+    let Ok(mut p) = PENDING_PICK.lock() else { return };
+    if let Some((s, idx, left)) = *p {
+        if s == slot {
+            input.flags |= FLAG_PICK;
+            input.aim_x = idx as i8;
+            *p = if left > 1 { Some((s, idx, left - 1)) } else { None };
+        }
+    }
+}
+
+/// Per-slot "cycle homing target" key. Hardcoded (not remappable in v1,
+/// like the inert BACKWARD chord key) and chosen to sit near each slot's
+/// movement cluster without clashing: P1 `,`, P2 `E`, P3 `O`, P4 Numpad5.
+const TARGET_NEXT_KEYS: [KeyCode; 4] = [
+    KeyCode::Comma,
+    KeyCode::KeyE,
+    KeyCode::KeyO,
+    KeyCode::Numpad5,
+];
 
 /// Holding turn-left + turn-right + backward together fires the
 /// ultimate. Deliberately NOT fire/special — pressing those would
@@ -181,9 +248,9 @@ pub struct NetInputs {
 /// there's no Space bar to press.
 #[derive(Resource, Default, Debug, Clone, Copy)]
 pub struct VirtualInput {
+    /// Buttons down. Press and release edges are taken from this, tick to
+    /// tick, in `gather_slot_inputs`.
     pub held: PlayerInput,
-    pub just_pressed: PlayerInput,
-    pub just_released: PlayerInput,
     /// Edge-triggered: true the tick the on-screen ULT button is hit.
     pub ultimate_just_pressed: bool,
     /// Edge-triggered: true the tick the on-screen "next class" /
@@ -192,6 +259,11 @@ pub struct VirtualInput {
     /// edges each frame.
     pub cycle_next_just_pressed: bool,
     pub cycle_prev_just_pressed: bool,
+    /// Edge-triggered: true the tick the on-screen REMATCH button is
+    /// hit. Stands in for the `R` key on touch devices — in solo it
+    /// rides `FLAG_REMATCH` to `request_rematch`; in netplay the lobby
+    /// ready-toggle reads it to vote for a rematch.
+    pub rematch_just_pressed: bool,
     /// Analog turn from the on-screen stick, in `[-1.0, 1.0]` (+1 =
     /// full left, −1 = full right). OR'd into player 1's input as the
     /// analog turn axis. `0.0` when the stick is centred or absent.
@@ -200,55 +272,126 @@ pub struct VirtualInput {
     /// Absolute-aim mode active (tilt+stick scheme). When true the
     /// `aim` vector drives steering for player 1 instead of `turn`.
     pub absolute: bool,
+    /// Absolute aim without automatic thrust (`FLAG_AIM_COAST`).
+    pub coast: bool,
     /// Stick vector for absolute-aim mode, world frame (+y up).
     pub aim: Vec2,
 }
 
-fn keymap(slot: usize) -> &'static [(KeyCode, u8)] {
-    // Local hotseat keymaps. Online play uses network inputs for
-    // slots that aren't the local player — these tables only
-    // matter when more than one human is at the same keyboard.
-    match slot {
-        // P1 lives entirely on the RIGHT of the keyboard: arrow
-        // cluster to steer, and the `/` (fire) / `.` (special) keys
-        // just left of the arrows. Down-arrow is the inert "backward"
-        // key used only for the ultimate chord.
-        0 => &[
-            (KeyCode::ArrowLeft, INPUT_LEFT),
-            (KeyCode::ArrowRight, INPUT_RIGHT),
-            (KeyCode::ArrowUp, INPUT_THRUST),
-            (KeyCode::ArrowDown, INPUT_BACKWARD),
-            (KeyCode::Slash, INPUT_FIRE),
-            (KeyCode::Period, INPUT_SPECIAL),
-        ],
-        // P2 lives entirely on the LEFT: WAD to steer, Z + L-Shift
-        // (both bottom-left) to fire, S as the inert "backward" key for
-        // the ultimate chord. We avoid Left-Ctrl for fire: with W as
-        // thrust, Ctrl+W would close the browser tab.
-        1 => &[
-            (KeyCode::KeyA, INPUT_LEFT),
-            (KeyCode::KeyD, INPUT_RIGHT),
-            (KeyCode::KeyW, INPUT_THRUST),
-            (KeyCode::KeyS, INPUT_BACKWARD),
-            (KeyCode::KeyZ, INPUT_FIRE),
-            (KeyCode::ShiftLeft, INPUT_SPECIAL),
-        ],
-        2 => &[
-            (KeyCode::KeyJ, INPUT_LEFT),
-            (KeyCode::KeyL, INPUT_RIGHT),
-            (KeyCode::KeyI, INPUT_THRUST),
-            (KeyCode::KeyK, INPUT_BACKWARD),
-            (KeyCode::KeyN, INPUT_FIRE),
-            (KeyCode::KeyM, INPUT_SPECIAL),
-        ],
-        _ => &[
-            (KeyCode::Numpad4, INPUT_LEFT),
-            (KeyCode::Numpad6, INPUT_RIGHT),
-            (KeyCode::Numpad8, INPUT_THRUST),
-            (KeyCode::Numpad2, INPUT_BACKWARD),
-            (KeyCode::Numpad0, INPUT_FIRE),
-            (KeyCode::NumpadEnter, INPUT_SPECIAL),
-        ],
+/// The five remappable gameplay actions, in the order the
+/// `KeyBindings` resource and the rebind UI store them.
+pub const BINDABLE_ACTIONS: [(u8, &str); 5] = [
+    (INPUT_LEFT, "Turn left"),
+    (INPUT_RIGHT, "Turn right"),
+    (INPUT_THRUST, "Thrust"),
+    (INPUT_FIRE, "Fire"),
+    (INPUT_SPECIAL, "Special"),
+];
+
+/// Factory-default keymap per slot. Six entries: the five bindable
+/// actions plus the inert `BACKWARD` key (used only for the ultimate
+/// chord, not remappable). `KeyBindings`/`LIVE_KEYMAP` start from this.
+pub(crate) const DEFAULT_KEYMAP: [[(KeyCode, u8); 6]; 4] = [
+    // P1: right-of-keyboard — arrows + `/`(fire) `.`(special).
+    [
+        (KeyCode::ArrowLeft, INPUT_LEFT),
+        (KeyCode::ArrowRight, INPUT_RIGHT),
+        (KeyCode::ArrowUp, INPUT_THRUST),
+        (KeyCode::ArrowDown, INPUT_BACKWARD),
+        (KeyCode::Slash, INPUT_FIRE),
+        (KeyCode::Period, INPUT_SPECIAL),
+    ],
+    // P2: left-of-keyboard — WAD + Z(fire) L-Shift(special).
+    [
+        (KeyCode::KeyA, INPUT_LEFT),
+        (KeyCode::KeyD, INPUT_RIGHT),
+        (KeyCode::KeyW, INPUT_THRUST),
+        (KeyCode::KeyS, INPUT_BACKWARD),
+        (KeyCode::KeyZ, INPUT_FIRE),
+        (KeyCode::ShiftLeft, INPUT_SPECIAL),
+    ],
+    [
+        (KeyCode::KeyJ, INPUT_LEFT),
+        (KeyCode::KeyL, INPUT_RIGHT),
+        (KeyCode::KeyI, INPUT_THRUST),
+        (KeyCode::KeyK, INPUT_BACKWARD),
+        (KeyCode::KeyN, INPUT_FIRE),
+        (KeyCode::KeyM, INPUT_SPECIAL),
+    ],
+    [
+        (KeyCode::Numpad4, INPUT_LEFT),
+        (KeyCode::Numpad6, INPUT_RIGHT),
+        (KeyCode::Numpad8, INPUT_THRUST),
+        (KeyCode::Numpad2, INPUT_BACKWARD),
+        (KeyCode::Numpad0, INPUT_FIRE),
+        (KeyCode::NumpadEnter, INPUT_SPECIAL),
+    ],
+];
+
+/// Live keymap the input readers consult each tick. Mirrors the
+/// `KeyBindings` resource (synced by `sync_key_bindings`) via a global
+/// `RwLock` so the pure `read_local_*` helpers don't have to thread the
+/// resource through every call site. Read-mostly; written only when a
+/// binding changes.
+static LIVE_KEYMAP: std::sync::RwLock<[[(KeyCode, u8); 6]; 4]> =
+    std::sync::RwLock::new(DEFAULT_KEYMAP);
+
+/// Player-editable key bindings (the five `BINDABLE_ACTIONS` per slot).
+/// The rebind UI mutates this; `sync_key_bindings` pushes it into
+/// `LIVE_KEYMAP`. The inert BACKWARD chord key stays at its default.
+#[derive(Resource, Clone, Debug)]
+pub struct KeyBindings {
+    /// `[slot][action]` where action indexes into `BINDABLE_ACTIONS`.
+    pub slots: [[KeyCode; 5]; 4],
+}
+
+impl Default for KeyBindings {
+    fn default() -> Self {
+        let mut slots = [[KeyCode::Space; 5]; 4];
+        for s in 0..4 {
+            let row = &DEFAULT_KEYMAP[s];
+            // indices 0,1,2 = left,right,thrust; 4,5 = fire,special
+            // (index 3 is the non-remappable BACKWARD key).
+            slots[s] = [row[0].0, row[1].0, row[2].0, row[4].0, row[5].0];
+        }
+        Self { slots }
+    }
+}
+
+/// Push the `KeyBindings` resource into the `LIVE_KEYMAP` the readers
+/// use. Runs whenever the resource changes (rebind, reset to defaults).
+pub fn sync_key_bindings(bindings: Res<KeyBindings>) {
+    if !bindings.is_changed() {
+        return;
+    }
+    // BACKWARD stays per-slot default — not remappable.
+    let backward = [
+        DEFAULT_KEYMAP[0][3],
+        DEFAULT_KEYMAP[1][3],
+        DEFAULT_KEYMAP[2][3],
+        DEFAULT_KEYMAP[3][3],
+    ];
+    if let Ok(mut map) = LIVE_KEYMAP.write() {
+        for s in 0..4 {
+            let b = &bindings.slots[s];
+            map[s] = [
+                (b[0], INPUT_LEFT),
+                (b[1], INPUT_RIGHT),
+                (b[2], INPUT_THRUST),
+                backward[s],
+                (b[3], INPUT_FIRE),
+                (b[4], INPUT_SPECIAL),
+            ];
+        }
+    }
+}
+
+/// Run `f` for each (key, mask) in the live keymap for `slot`.
+pub fn for_each_binding(slot: usize, mut f: impl FnMut(KeyCode, u8)) {
+    if let Ok(map) = LIVE_KEYMAP.read() {
+        for (key, mask) in map[slot.min(3)].iter() {
+            f(*key, *mask);
+        }
     }
 }
 
@@ -262,11 +405,11 @@ fn keymap(slot: usize) -> &'static [(KeyCode, u8)] {
 /// because there's only one set of touch buttons on screen.
 pub fn read_local_input(keys: &ButtonInput<KeyCode>, slot: usize) -> PlayerInput {
     let mut buttons = 0u8;
-    for (key, mask) in keymap(slot) {
-        if keys.pressed(*key) {
+    for_each_binding(slot, |key, mask| {
+        if keys.pressed(key) {
             buttons |= mask;
         }
-    }
+    });
     // Keyboard steering is bang-bang: a held turn key is full deflection
     // (sign matches the `dir` convention — LEFT = +1, RIGHT = −1).
     let turn = if buttons & INPUT_LEFT != 0 {
@@ -280,7 +423,14 @@ pub fn read_local_input(keys: &ButtonInput<KeyCode>, slot: usize) -> PlayerInput
     // space) so it survives the GGRS network round-trip and triggers
     // `AppState::Resetting` on BOTH peers simultaneously. R is global
     // — pressing it on any slot's keyboard counts.
-    let flags = if keys.pressed(KeyCode::KeyR) { FLAG_REMATCH } else { 0 };
+    // Rematch is global (any slot's R); target-cycle is per-slot. Both
+    // ride `flags` as HELD state so online edge-detection (cur & !prev)
+    // works — the consumer reads the rising edge, so holding the key
+    // won't re-fire the cycle.
+    let mut flags = if keys.pressed(KeyCode::KeyR) { FLAG_REMATCH } else { 0 };
+    if keys.pressed(TARGET_NEXT_KEYS[slot.min(3)]) {
+        flags |= FLAG_TARGET_NEXT;
+    }
     PlayerInput { buttons, turn, aim_x: 0, aim_y: 0, flags, class: 0 }
 }
 
@@ -295,13 +445,21 @@ pub fn read_local_input_with_virtual(
     let mut input = read_local_input(keys, slot);
     if slot == 0 {
         if let Some(v) = virt {
+            // Someone steering with the keys has the wheel, whether or not
+            // the on-screen controls are up.
+            let keyed = input.pressed(INPUT_LEFT | INPUT_RIGHT | INPUT_THRUST);
             input.buttons |= v.held.buttons;
-            if v.absolute {
+            input.flags |= v.held.flags;
+            if keyed {
+            } else if v.absolute {
                 // Tilt + absolute-aim scheme: the stick vector aims the
                 // ship and `turn` carries the tilt rotation (used when
                 // the stick is centred). `apply_player_input` reads the
                 // INPUT_ABSOLUTE branch.
                 input.buttons |= INPUT_ABSOLUTE;
+                if v.coast {
+                    input.flags |= FLAG_AIM_COAST;
+                }
                 input.aim_x = (v.aim.x.clamp(-1.0, 1.0) * 100.0) as i8;
                 input.aim_y = (v.aim.y.clamp(-1.0, 1.0) * 100.0) as i8;
                 input.turn = (v.turn.clamp(-1.0, 1.0) * 100.0) as i8;
@@ -325,12 +483,15 @@ pub fn read_local_input_with_virtual(
 /// flip the mode 3 times in the cooldown window.
 pub fn read_local_just_pressed(keys: &ButtonInput<KeyCode>, slot: usize) -> PlayerInput {
     let mut buttons = 0u8;
-    for (key, mask) in keymap(slot) {
-        if keys.just_pressed(*key) {
+    for_each_binding(slot, |key, mask| {
+        if keys.just_pressed(key) {
             buttons |= mask;
         }
+    });
+    let mut flags = if keys.just_pressed(KeyCode::KeyR) { FLAG_REMATCH } else { 0 };
+    if keys.just_pressed(TARGET_NEXT_KEYS[slot.min(3)]) {
+        flags |= FLAG_TARGET_NEXT;
     }
-    let flags = if keys.just_pressed(KeyCode::KeyR) { FLAG_REMATCH } else { 0 };
     PlayerInput { buttons, turn: 0, aim_x: 0, aim_y: 0, flags, class: 0 }
 }
 
@@ -339,10 +500,17 @@ pub fn read_local_just_pressed_with_virtual(
     virt: Option<&VirtualInput>,
     slot: usize,
 ) -> PlayerInput {
+    // The touch buttons' own edges are added by `gather_slot_inputs`.
     let mut input = read_local_just_pressed(keys, slot);
     if slot == 0 {
         if let Some(v) = virt {
-            input.buttons |= v.just_pressed.buttons;
+            // The on-screen REMATCH button stands in for the `R` key:
+            // raise the FLAG_REMATCH edge so `request_rematch` fires in
+            // solo / hotseat (in netplay the lobby reads the same
+            // virtual edge to drive the Ready vote instead).
+            if v.rematch_just_pressed {
+                input.flags |= FLAG_REMATCH;
+            }
         }
     }
     input
@@ -355,11 +523,11 @@ pub fn read_local_just_pressed_with_virtual(
 /// collision-induced spin that arrived while the key was held.
 pub fn read_local_just_released(keys: &ButtonInput<KeyCode>, slot: usize) -> PlayerInput {
     let mut buttons = 0u8;
-    for (key, mask) in keymap(slot) {
-        if keys.just_released(*key) {
+    for_each_binding(slot, |key, mask| {
+        if keys.just_released(key) {
             buttons |= mask;
         }
-    }
+    });
     let flags = if keys.just_released(KeyCode::KeyR) { FLAG_REMATCH } else { 0 };
     PlayerInput { buttons, turn: 0, aim_x: 0, aim_y: 0, flags, class: 0 }
 }
@@ -371,6 +539,10 @@ impl Plugin for InputPlugin {
         app.init_resource::<VirtualInput>()
             .init_resource::<SlotInputs>()
             .init_resource::<NetInputs>()
+            .init_resource::<KeyBindings>()
+            // Mirror the editable `KeyBindings` into the live keymap the
+            // readers consult. Runs every frame but no-ops unless changed.
+            .add_systems(Update, sync_key_bindings)
             // Refresh per-slot inputs once per FixedUpdate
             // BEFORE any gameplay system runs. We put it in
             // FixedUpdate (not Update) so the input snapshot
@@ -381,10 +553,16 @@ impl Plugin for InputPlugin {
             // for that frame.
             .add_systems(
                 FixedUpdate,
-                gather_slot_inputs.in_set(SlotInputProducerSet),
+                gather_slot_inputs
+                    .in_set(SlotInputProducerSet)
+                    .run_if(crate::detcheck::not_scripted),
             );
     }
 }
+
+/// Touch buttons held at the last local tick.
+#[derive(Default)]
+pub struct TouchPrev(u8);
 
 /// SystemSet marker for the producer (`gather_slot_inputs`).
 /// Gameplay systems that read `SlotInputs` add
@@ -415,9 +593,18 @@ pub fn gather_slot_inputs(
     session: Option<Res<crate::netcode::NetSocket>>,
     config: Res<crate::ship::MatchConfig>,
     mut slot_inputs: ResMut<SlotInputs>,
+    (rb_inputs, rb_active): (
+        Option<Res<crate::rollnet::RollbackInputs>>,
+        Option<Res<crate::rollback::RollbackActive>>,
+    ),
+    mut touch_prev: Local<TouchPrev>,
 ) {
     let online = session.is_some();
     let local_handle = local_players.as_ref().map(|lh| lh.0);
+    // Rollback netplay: the session driver supplies every slot's input
+    // for this exact tick (confirmed or predicted), with the previous
+    // tick's for edge detection. Rolled back with the simulation.
+    let rollback_inputs = rb_inputs.filter(|_| rb_active.is_some());
 
     let n = config.slot_count().min(4);
     for slot in 0..n {
@@ -425,7 +612,23 @@ pub fn gather_slot_inputs(
         // overwrite it — used to find the rising edge of the
         // ultimate chord below.
         let prev_held = slot_inputs.held[slot];
-        let (mut held, mut pressed_edge, released_edge) = if online {
+        let (mut held, mut pressed_edge, released_edge) = if let Some(rb) = rollback_inputs.as_ref() {
+            let cur = rb.cur[slot];
+            let prev = rb.prev[slot];
+            (
+                cur,
+                PlayerInput {
+                    buttons: cur.buttons & !prev.buttons,
+                    flags: cur.flags & !prev.flags,
+                    ..default()
+                },
+                PlayerInput {
+                    buttons: !cur.buttons & prev.buttons,
+                    flags: !cur.flags & prev.flags,
+                    ..default()
+                },
+            )
+        } else if online {
             // Online: EVERY slot — including the local handle — reads
             // from `NetInputs`, which `net_inputs_bridge` populates
             // from `PlayerInputs<Config>`. That's the canonical
@@ -477,9 +680,19 @@ pub fn gather_slot_inputs(
             )
         } else {
             // Local hotseat: each slot uses its own keymap.
-            let held = read_local_input_with_virtual(&keys, Some(&virt), slot);
-            let pressed = read_local_just_pressed_with_virtual(&keys, Some(&virt), slot);
-            let released = read_local_just_released_with_virtual(&keys, Some(&virt), slot);
+            let mut held = read_local_input_with_virtual(&keys, Some(&virt), slot);
+            apply_pending_pick(&mut held, slot);
+            let mut pressed = read_local_just_pressed_with_virtual(&keys, Some(&virt), slot);
+            let mut released = read_local_just_released(&keys, slot);
+            if slot == 0 {
+                // Touch edges are taken tick to tick, not frame to frame:
+                // a frame can run no tick at all (then its edge was lost
+                // and the tap did nothing) or several.
+                pressed.buttons |= virt.held.buttons & !prev_held.buttons;
+                pressed.flags |= virt.held.flags & !prev_held.flags;
+                released.buttons |= prev_held.buttons & !held.buttons & touch_prev.0;
+                touch_prev.0 = virt.held.buttons;
+            }
             (held, pressed, released)
         };
 
@@ -513,21 +726,4 @@ pub fn gather_slot_inputs(
         slot_inputs.just_pressed[slot] = PlayerInput::default();
         slot_inputs.just_released[slot] = PlayerInput::default();
     }
-}
-
-/// Edge-triggered just-released helper, mirror of
-/// `read_local_just_pressed_with_virtual`. Lets
-/// `gather_slot_inputs` compute the falling edge per slot.
-pub fn read_local_just_released_with_virtual(
-    keys: &ButtonInput<KeyCode>,
-    virt: Option<&VirtualInput>,
-    slot: usize,
-) -> PlayerInput {
-    let mut input = read_local_just_released(keys, slot);
-    if slot == 0 {
-        if let Some(v) = virt {
-            input.buttons |= v.just_released.buttons;
-        }
-    }
-    input
 }

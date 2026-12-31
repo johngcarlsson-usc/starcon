@@ -1,0 +1,12 @@
+Crome Revenant (TW-Light)
+
+fire = hold to charge (up to 2 seconds; the battery stops recharging
+meanwhile), release to fire a shell whose range grows with the
+charge. It hits for 6 and explodes at the end of its flight or on
+impact: up to 4 damage to ships within 400 (the Revenant itself takes
+less), and it wipes out shots and asteroids in the blast. Firing
+kicks the ship backwards.
+
+special = repulsor field for half a second: ships, asteroids and
+shots within 360 are hurled away, and the Revenant is pushed off them
+(and off planets) too.

@@ -1,0 +1,7 @@
+Virtao Limb (TW-Light)
+
+fire = a homing missile, 1 damage, very long range (2000).
+
+special = a shove: every enemy ship, enemy shot and asteroid within 320
+is pushed 200 straight away from the Limb in an instant. No battery is
+spent if nothing is in range.

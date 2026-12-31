@@ -1,0 +1,14 @@
+{
+  "code": "dakvi@shot_a",
+  "frames": 64,
+  "scale": 2,
+  "orig_w": 80,
+  "orig_h": 80,
+  "hd_w": 160,
+  "hd_h": 160,
+  "source": "body: exact primitives (primitives.json dakvi_body, render_turntable --px); arms: this set's animated limbs scaled to HD (scripts/arms_overlay.py)",
+  "model": "artgen/models/dakvi.glb",
+  "notes": "Mode A (faithful reconstruction of the original art)",
+  "palette": 256,
+  "check": "pass"
+}

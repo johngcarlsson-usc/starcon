@@ -1,0 +1,5 @@
+Weapon
+A long-range laser beam.
+
+Special
+Limpets: sticky pods that cling to the enemy and slow it down. The Intruder also warps in right next to its opponent.

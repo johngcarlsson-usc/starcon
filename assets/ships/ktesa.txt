@@ -1,0 +1,12 @@
+Kterbi Saber (TW-Light)
+
+fire = two ion blasts from the wingtips (1 damage each, 2 for the far
+half of their 400-unit range). Crew and battery are one pool: when the
+battery fills it turns into a crewman, and when it runs dry a crewman
+is burnt for a full battery.
+
+special = hold for an afterburner: up to 2.5x speed and acceleration,
+double turning and double rate of fire. While it burns the battery
+drains fast (burning crew when empty), and every second there is about
+a 30% chance the strain permanently costs 2 maximum crew. Release to
+return to normal.

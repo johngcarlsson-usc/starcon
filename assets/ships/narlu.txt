@@ -1,0 +1,12 @@
+Narool Lurker (TW-Light)
+
+fire = a poison gas cloud aimed to intercept the target (2 damage,
+range 520, 10 battery). A ship it hits is poisoned for 10 seconds and
+loses about 0.3 crew a second, at random moments, ignoring shields.
+Another hit restarts the 10 seconds.
+
+special = toggle the cloak (free). While cloaked, the battery does not
+recharge. After a 0.3 s fade the Lurker becomes invisible: enemies
+can't target it and homing weapons lose it. Bumping into anything, or
+being hit, makes it spark visibly for 2 seconds. It can fire while
+cloaked.

@@ -1,0 +1,12 @@
+Gerbillian Orion (TW-Light)
+
+fire = six small missiles eased out to the sides. After 0.2 seconds
+they swing forward and burn for 0.6 seconds, weaving, then coast and
+burn out (1 damage each).
+
+special = drop a nuclear charge astern; hold special to keep it
+armed. Once it is 80 units away, releasing special (or any contact)
+detonates it: up to 5 damage to everything within 240 units, a
+violent shove, and enemy shots and asteroids wiped out. The Orion's
+pusher plate shrugs off the blast when it is directly behind it and
+rides the shockwave forward.

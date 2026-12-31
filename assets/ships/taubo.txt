@@ -1,0 +1,14 @@
+Tau Bomber (TW-Light)
+
+fire = drop a spinning proximity bomb (one per press, 10 battery). It
+drifts on at the ship's velocity and arms when fire is released. Once
+armed it tracks the nearest visible enemy within 200 and explodes the
+moment that ship starts pulling away, when something touches it, or
+after 5 seconds if it had a target (otherwise it fizzles). The blast
+deals up to 12 damage and a hard kick to every ship within 240, the
+Bomber included, and destroys shots and asteroids in range.
+
+special = throw a decoy flare backwards, alternating sides. Enemy homing
+missiles chasing the Bomber have a 50% chance to chase the flare
+instead. The flare slows down, burns for 1 damage during the first half
+of its 2 second life, then fades.

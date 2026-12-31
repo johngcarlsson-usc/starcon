@@ -1,0 +1,10 @@
+Chmmr Battleship (TW-Light)
+
+fire = two missiles (2 damage each, range 1000, 5 battery). Every
+hit marks the target.
+
+special = hold to fire the crystal lasers: four crystals on each
+side, each with its own 2 s recharge (2 battery a shot), lock onto
+the best target in their 150-degree side arc within 400 units,
+preferring marked ships, and burn it for 1 damage four times over a
+second (an enemy shot in the way is destroyed).

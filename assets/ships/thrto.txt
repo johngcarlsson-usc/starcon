@@ -1,0 +1,5 @@
+Weapon
+Forward-firing plasma bolts.
+
+Special
+Afterburner: a burst of speed that leaves a trail of flame behind, burning anything that touches it.
