@@ -55,7 +55,8 @@ pub enum AiDifficulty {
 }
 
 /// Per-slot difficulty overrides (test harness: e.g. a trained pilot
-/// against a Hard scripted one). `None` = use the global `AiDifficulty`.
+/// against a Hard scripted one; online matches: the host's level, since
+/// every peer flies the AI ships). `None` = use the global `AiDifficulty`.
 #[derive(Resource, Default, Clone, Copy, Debug)]
 pub struct AiSlotDifficulty(pub [Option<AiDifficulty>; 4]);
 
@@ -102,6 +103,24 @@ struct AiTuning {
 }
 
 impl AiDifficulty {
+    /// As a number, for the network (`netlobby::Plan`).
+    pub fn key(self) -> u8 {
+        match self {
+            AiDifficulty::Easy => 0,
+            AiDifficulty::Medium => 1,
+            AiDifficulty::Hard => 2,
+            AiDifficulty::Trained => 3,
+        }
+    }
+    pub fn from_key(k: u8) -> Self {
+        match k {
+            0 => AiDifficulty::Easy,
+            2 => AiDifficulty::Hard,
+            3 => AiDifficulty::Trained,
+            _ => AiDifficulty::Medium,
+        }
+    }
+
     fn tuning(self) -> AiTuning {
         match self {
             AiDifficulty::Easy => AiTuning {

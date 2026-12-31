@@ -1,12 +1,14 @@
 // Open battle test: people drop in and out of a running fight by link.
 //
 //   node tools/netharness/dropin.mjs [--netsim=80,15,2] [--leave=host|guest|none]
-//                                    [--mobile=1] [--out=DIR] [--dist=DIR]
+//                                    [--ai=1] [--mobile=1] [--out=DIR] [--dist=DIR]
 //
 // Ann opens `?battle=CODE` alone and must be flying by herself. Bob joins
 // late, then Cat. One of them closes the tab; the rest must fight on.
 // Checks after every step that all
 // peers list the same members, that nobody panicked and that no session
+// --ai=1: Ann presses "Add AI ship" while alone and tries her combo on it; the
+// AI ship must stay, in step, as people come and go.
 // desynced for good. Exit 0 = all good.
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
@@ -67,8 +69,9 @@ async function join(name) {
     if (/DESYNC/.test(t)) p.desyncs.push(p.epoch);
     const u = t.match(/ULTIMATE: (P\d+)/);
     if (u) (p.ults ??= new Set()).add(u[1]);
-    const d = t.match(/melee: P\d deployed (\w+)/);
-    if (d) p.deployed = d[1];
+    if (/With an AI ship/.test(t)) p.ai = p.epoch;
+    const d = t.match(/melee: P(\d) deployed (\w+)/);
+    if (d) { p.deployed = d[2]; (p.flew ??= new Set()).add(`P${d[1]}`); }
   });
   page.on('pageerror', (e) => { p.panics++; out.write(`PAGEERROR ${e.message}\n`); });
   if (args.sizes === '1') page.on('response', async (r) => { const n = (await r.body().catch(() => '')).length; fetched[new URL(r.url()).pathname] = n; });
@@ -125,6 +128,16 @@ await pick(ann, 3);
 await until('Ann has a ship', () => ann.deployed);
 await sleep(1500);
 await shot(ann, '1-alone');
+if (args.ai) {
+  await ann.page.mouse.click(60, 129);
+  await until('an AI ship joins', () => ann.ai && ann.flew.has('P2'));
+  await sleep(1500);
+  await shot(ann, '1b-ai');
+  await chord(ann);
+  await until('Ann\'s combo on the AI ship', () => ann.ults?.has('P1'), 15);
+  await sleep(2500);
+  await shot(ann, '1c-ai-combo');
+}
 const loops = [fly(ann, 0)];
 
 const bob = await join('Bob');
@@ -137,6 +150,7 @@ await sleep(3000);
 await shot(ann, '3-two');
 
 // Ann came with a full hyper meter, Bob hasn't earned his.
+if (!args.ai) {
 paused = true;
 await sleep(700);
 await chord(bob);
@@ -147,6 +161,7 @@ await until('Ann\'s combo on both screens', () => ann.ults?.has('P1') && bob.ult
 await sleep(2500);
 await shot(bob, '3b-combo');
 paused = false;
+}
 
 const cat = await join('Cat');
 await until('Cat in the battle', together(['Ann', 'Bob', 'Cat']));
@@ -172,6 +187,7 @@ for (const p of here()) {
   const last = p.desyncs.filter((e) => e === p.epoch).length;
   if (last) failures.push(`${p.name}: ${last} desyncs in the last session`);
 }
+if (args.ai) for (const p of here()) if (p.ai !== p.epoch) failures.push(`${p.name} has no AI ship in the last session`);
 for (const p of peers) {
   if (p.panics) failures.push(`${p.name} panicked`);
   log(p.name, `first flying ${p.first?.toFixed(1)}s after opening; sessions ${p.sessions}, desync reports ${p.desyncs.length} (epochs ${[...new Set(p.desyncs)]}), members ${p.members}`);

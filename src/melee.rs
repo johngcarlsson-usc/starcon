@@ -964,7 +964,8 @@ fn melee_pick_input(
     let is_ai = matches!(config.kind(slot), Some(PlayerKind::Ai));
     let mut deploy: Option<usize> = None;
     if is_ai {
-        deploy = Some(0);
+        // In an open battle: a surprise from the whole fleet.
+        deploy = Some(if fleet.endless { rng.usize_range(0..len) } else { 0 });
     } else {
         // Edge-detect from the HELD button state (reliable for both the
         // local and remote slots) rather than `just_pressed`, which is

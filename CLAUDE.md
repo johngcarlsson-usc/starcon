@@ -101,7 +101,7 @@ that touches gameplay state.
 9. Sim systems follow the existing pattern: `FixedUpdate`,
    `.run_if(in_state(AppState::InMatch))`, usually `.run_if(netcode::role_is_authoritative)`,
    and explicit `.after(...)` ordering where order matters.
-10. Settings that change the sim (Arena, Steering) come from the host: they travel in
+10. Settings that change the sim (Arena, Steering, AI difficulty) come from the host: they travel in
     `netlobby::Plan` and `netplay::Handoff::begin` applies them for that match only. A new
     sim-affecting setting must be added there too. Different builds never start together
     (`netlobby::BUILD`).
@@ -211,7 +211,7 @@ itself; pass `--dist=DIR` if it isn't the default `target/netharness-dist`.
 | `?aidemo=a+b+c,d+e+f` | AI-vs-AI fleet melee for captures; `demohp=N`, `demotgt=N`, `demozoom=W`, `nohud` |
 | `?arena=canon\|classic`, `?steer=classic\|default\|inertial` | override the saved settings |
 | `?room=CODE&join=1`, `?name=NAME`, `?melee=1`, `?mission=heist` | online invite links; `humans=N&ai=M` starts by itself once N humans are ready |
-| `?battle=CODE` | open battle: straight into a running fight with everyone else on that link (Star Control 1+2 ships, at most 4 players); `meter=100` enters with a full hyper meter |
+| `?battle=CODE` | open battle: straight into a running fight with everyone else on that link (Star Control 1+2 ships, at most 4 players); `meter=100` enters with a full hyper meter, `ai=1` with an AI ship (also a button for the host) |
 | `?net=host` | legacy host-authoritative online mode (no hyper combos) |
 | `?netsim=LAT,JIT,LOSS`, `?god=1`, `?killat=TICK`, `?ships=a,b\|all` | online test helpers |
 | `?touch=fly\|aim\|twostage\|go\|twin\|follow\|tilt\|turn`, `?aimhelp=0` | touch steering scheme and aim help, over the saved ones |

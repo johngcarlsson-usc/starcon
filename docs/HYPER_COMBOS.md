@@ -98,7 +98,8 @@ aspect, seed, flash)`. Styles:
 In an open battle a combo has to be earned (`hypermeter.rs`); elsewhere it is still free. Destroying a
 ship is worth 10 % of the meter, losing one 2.3 %, a shot asteroid 0.4 %, so trading ship for ship fills
 it in about eight ships. Damage dealt during a combo doesn't count. The meter belongs to the player and
-survives ship losses and regroups. Test with `?battle=CODE&meter=100`.
+survives ship losses and regroups. Test with `?battle=CODE&meter=100`, alone
+with "Add AI ship" in the panel (or `&ai=1`).
 
 ### Screen warp and staging
 

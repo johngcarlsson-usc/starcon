@@ -95,6 +95,8 @@ pub struct Plan {
     pub mode: u8,
     pub ai: u8,
     pub canon_arena: bool,
+    /// Difficulty of the AI ships (`AiDifficulty::key`).
+    pub ai_level: u8,
     /// `ship::steering_key`.
     pub steering: u8,
 }
@@ -653,8 +655,8 @@ fn propose(lobby: &mut Lobby, socket: &mut MatchboxSocket, log: &mut NetLog, now
         return;
     }
     members.sort();
-    let (canon_arena, steering) = handoff.my_rules();
-    let plan = Plan { id: fastrand::u32(..), members, mode: lobby.mode, ai: ai as u8, canon_arena, steering };
+    let (canon_arena, steering, ai_level) = handoff.my_rules();
+    let plan = Plan { id: fastrand::u32(..), members, mode: lobby.mode, ai: ai as u8, ai_level, canon_arena, steering };
     log.add(now, format!("Starting with {} player(s)", plan.members.len()));
     let me = lobby.my_id;
     send(socket, plan.members.iter().copied().filter(|m| Some(*m) != me), &Msg::Start(plan.clone()));
@@ -1214,7 +1216,7 @@ mod tests {
 
     #[test]
     fn messages_round_trip_and_old_versions_are_noticed() {
-        let plan = Plan { id: 7, members: vec![id(1), id(2)], mode: 1, ai: 2, canon_arena: true, steering: 2 };
+        let plan = Plan { id: 7, members: vec![id(1), id(2)], mode: 1, ai: 2, ai_level: 2, canon_arena: true, steering: 2 };
         match decode(&encode(&Msg::Start(plan.clone()))) {
             Some(Msg::Start(p)) => assert_eq!(p, plan),
             other => panic!("{other:?}"),

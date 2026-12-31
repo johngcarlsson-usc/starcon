@@ -553,6 +553,7 @@ fn drop_socket(
     own: Option<Res<OwnRules>>,
     mut arena: ResMut<crate::physics::ArenaSetting>,
     mut steering: ResMut<crate::ship::AngularControlOverride>,
+    mut ai_level: ResMut<crate::ai::AiSlotDifficulty>,
 ) {
     commands.remove_resource::<crate::netcode::NetSocket>();
     commands.remove_resource::<crate::melee::RosterSync>();
@@ -565,6 +566,7 @@ fn drop_socket(
     commands.remove_resource::<MatchboxSocket>();
     if let Some(own) = own {
         arena.bypass_change_detection().canon = own.0;
+        *ai_level = default();
         steering.0 = own.1;
         commands.remove_resource::<OwnRules>();
     }
@@ -583,6 +585,8 @@ fn plan_seed(plan: &crate::netlobby::Plan) -> u64 {
 /// into a match.
 #[derive(bevy::ecs::system::SystemParam)]
 pub struct Handoff<'w> {
+    difficulty: Res<'w, crate::ai::AiDifficulty>,
+    ai_level: ResMut<'w, crate::ai::AiSlotDifficulty>,
     config: ResMut<'w, crate::ship::MatchConfig>,
     seed: ResMut<'w, crate::rng::MatchSeed>,
     pub next: ResMut<'w, NextState<AppState>>,
@@ -593,14 +597,16 @@ pub struct Handoff<'w> {
 }
 
 impl Handoff<'_> {
-    /// Our arena (canon?) and steering, for a match we host.
-    pub fn my_rules(&self) -> (bool, u8) {
-        (self.arena.canon, crate::ship::steering_key())
+    /// Our arena (canon?), steering and AI difficulty, for a match we host.
+    pub fn my_rules(&self) -> (bool, u8, u8) {
+        (self.arena.canon, crate::ship::steering_key(), self.difficulty.key())
     }
 
     fn use_rules(&mut self, plan: &crate::netlobby::Plan) {
         use crate::ship::AngularControl;
         self.arena.bypass_change_detection().canon = plan.canon_arena;
+        // Every peer flies the AI ships, so they must agree on the level.
+        self.ai_level.0 = [Some(crate::ai::AiDifficulty::from_key(plan.ai_level)); 4];
         self.steering.0 = match plan.steering {
             0 => None,
             1 => Some(AngularControl::Classic),
@@ -643,10 +649,18 @@ impl Handoff<'_> {
         commands.insert_resource(crate::netcode::LocalHandle(local_handle));
         let config = &mut *self.config;
         (config.boss, config.heist, config.invuln, config.melee) = (false, false, false, true);
-        config.slots = (0..plan.members.len())
+        // Humans take the lowest slots, the AI ship comes after them.
+        let humans = plan.members.len();
+        config.slots = (0..(humans + plan.ai as usize).min(MAX_PLAYERS))
             .map(|i| SlotConfig {
                 fleet: fleet.clone(),
-                kind: if i == local_handle { PlayerKind::Human } else { PlayerKind::Remote },
+                kind: if i == local_handle {
+                    PlayerKind::Human
+                } else if i < humans {
+                    PlayerKind::Remote
+                } else {
+                    PlayerKind::Ai
+                },
             })
             .collect();
         self.seed.0 = plan_seed(plan);

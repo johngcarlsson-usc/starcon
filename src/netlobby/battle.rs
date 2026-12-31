@@ -21,6 +21,10 @@
 //! (closed tab, phone locked) is dropped from the battle, carries on alone,
 //! and is taken back in when they return. If the host goes, the next member
 //! takes over.
+//!
+//! The host can add an AI ship (a button in the panel, or `&ai=1`), to try
+//! things alone or to have one more in the fight. It takes the slot after the
+//! players and makes room when a fourth player comes.
 
 use std::sync::{Arc, Mutex};
 
@@ -91,11 +95,21 @@ pub struct Battle {
     snubbed: BTreeMap<PeerId, f64>,
     /// Since when a hyper combo has been holding up a regroup.
     held: Option<f64>,
+    /// AI ships in this battle (0 or 1), and their difficulty.
+    ai: u8,
+    ai_level: u8,
+    /// The host wants an AI ship.
+    want_ai: bool,
 }
 
 impl Battle {
     pub fn active(&self) -> bool {
         self.code.is_some()
+    }
+
+    /// AI ships to go with this many players.
+    fn ai_for(&self, humans: usize) -> u8 {
+        (self.want_ai && humans < MAX_PLAYERS) as u8
     }
 }
 
@@ -249,8 +263,10 @@ fn tick(
                 open: true,
             });
         } else {
-            let (canon_arena, steering) = handoff.my_rules();
-            let plan = Plan { id: fastrand::u32(..), members: vec![me], mode: MODE_BATTLE, ai: 0, canon_arena, steering };
+            let (canon_arena, steering, ai_level) = handoff.my_rules();
+            battle.want_ai = handoff.launch.ai.unwrap_or(0) > 0;
+            (battle.ai, battle.ai_level) = (battle.ai_for(1), ai_level);
+            let plan = Plan { id: fastrand::u32(..), members: vec![me], mode: MODE_BATTLE, ai: battle.ai, ai_level, canon_arena, steering };
             battle.epoch = 1;
             battle.since = now;
             battle.seats = vec![Seat { meter: handoff.launch.meter * (crate::hypermeter::FULL / 100), ..default() }];
@@ -325,6 +341,7 @@ fn tick(
                     Some(slot) => field.seat(slot),
                     None => newcomer(lobby, *m),
                 })
+                .chain((0..p.plan.ai).map(|k| if k < battle.ai { field.seat(battle.members.len() + k as usize) } else { Seat::default() }))
                 .collect();
             let epoch = next_epoch(lobby, battle, &p.plan.members);
             send(&mut socket, others, &Msg::Enter { id: p.plan.id, epoch, seats: seats.clone() });
@@ -351,17 +368,30 @@ fn tick(
         };
         let (came, went) = (who(&plan.members, &battle.members), who(&battle.members, &plan.members));
         let same = came.is_empty() && went.is_empty();
-        battle.repairs = if same { battle.repairs + 1 } else { 0 };
+        let (ai_moved, ai_tuned) = (plan.ai != battle.ai, plan.ai_level != battle.ai_level);
+        battle.repairs = if same && !ai_moved && !ai_tuned { battle.repairs + 1 } else { 0 };
         let news = if !came.is_empty() {
             format!("{} in the battle", came.join(", "))
         } else if !went.is_empty() {
             format!("{} left", went.join(", "))
+        } else if ai_moved {
+            if plan.ai > 0 { "An AI ship joins the battle" } else { "The AI ship left" }.into()
+        } else if ai_tuned && plan.ai > 0 {
+            "AI difficulty changed".into()
         } else {
             "Back in sync".into()
         };
         commands.insert_resource(NetNotice::new(&news, now + 3.0));
         let names: Vec<String> = plan.members.iter().map(|m| lobby.name_of(*m)).collect();
         log.add(now, format!("Battle now: {} (epoch {epoch})", names.join(", ")));
+        if plan.ai > 0 {
+            log.add(now, format!("With an AI ship, difficulty {}", plan.ai_level));
+        }
+        (battle.ai, battle.ai_level) = (plan.ai, plan.ai_level);
+        // Should the host go, whoever takes over keeps the AI ship.
+        if plan.members.first() != Some(&me) {
+            battle.want_ai = plan.ai > 0;
+        }
         battle.members = plan.members.clone();
         battle.epoch = epoch;
         battle.since = now;
@@ -439,7 +469,10 @@ fn tick(
         .collect();
     came.sort_by_key(|id| (std::cmp::Reverse(age(*id)), *id));
     came.truncate(MAX_PLAYERS - stays.len());
-    if !left && !repair && came.is_empty() {
+    let (canon_arena, steering, ai_level) = handoff.my_rules();
+    let ai = battle.ai_for(stays.len() + came.len());
+    let ai_changed = ai != battle.ai || (ai > 0 && ai_level != battle.ai_level);
+    if !left && !repair && !ai_changed && came.is_empty() {
         battle.held = None;
         // Alone, with a link that won't come up: rejoin the room.
         if battle.members.len() == 1 {
@@ -454,10 +487,9 @@ fn tick(
             return;
         }
     }
-    let (canon_arena, steering) = handoff.my_rules();
     let mut members = stays;
     members.extend(came);
-    let plan = Plan { id: fastrand::u32(..), members, mode: MODE_BATTLE, ai: 0, canon_arena, steering };
+    let plan = Plan { id: fastrand::u32(..), members, mode: MODE_BATTLE, ai, ai_level, canon_arena, steering };
     // They may not have heard from us yet: introduce ourselves first.
     let hello = greeting(lobby, battle);
     send(&mut socket, plan.members.iter().copied().filter(|m| *m != me), &hello);
@@ -521,6 +553,9 @@ fn take_seats(
         let Some(e) = crate::ship::spawn_class(&mut commands, &catalog, &assets, class, pos, rot, slot, &colliders) else {
             continue;
         };
+        if slot >= battle.members.len() {
+            commands.entity(e).try_insert((crate::ai::AiControlled, crate::ai::AiBrain::default()));
+        }
         commands.entity(e).queue(move |mut ship: EntityWorldMut| {
             if let Some(mut c) = ship.get_mut::<Crew>() {
                 c.current = crew.clamp(1, c.max.max(1));
@@ -588,6 +623,8 @@ enum PanelText {
 enum PanelButton {
     Invite,
     Rename,
+    /// Host only: an AI ship comes or goes.
+    Ai,
 }
 
 /// Top left, under the settings button: who is here, and the invite.
@@ -614,6 +651,7 @@ fn spawn_panel(mut commands: Commands, fonts: Res<th::UiFonts>) {
                 th::spawn_text_button(r, &fonts, PanelButton::Invite, "Invite", th::AMBER, Val::Auto, 32.0, 15.0);
                 th::spawn_text_button(r, &fonts, PanelButton::Rename, "My name", th::ACCENT, Val::Auto, 32.0, 13.0);
             });
+            th::spawn_text_button(p, &fonts, PanelButton::Ai, "Add AI ship", th::ACCENT, Val::Auto, 32.0, 13.0);
             p.spawn((PanelText::Status, Text::new(""), fonts.body(13.0), TextColor(th::TEXT_DIM)));
         });
 }
@@ -626,7 +664,7 @@ fn drop_panel(mut commands: Commands, q: Query<Entity, With<Panel>>) {
 
 fn panel_buttons(
     q: Query<(&Interaction, &PanelButton), Changed<Interaction>>,
-    battle: Res<Battle>,
+    mut battle: ResMut<Battle>,
     mut lobby: ResMut<Lobby>,
     mut log: ResMut<NetLog>,
     mut commands: Commands,
@@ -635,6 +673,7 @@ fn panel_buttons(
     let now = time.elapsed_secs_f64();
     for (_, b) in q.iter().filter(|(i, _)| **i == Interaction::Pressed) {
         match b {
+            PanelButton::Ai => battle.want_ai = !battle.want_ai,
             PanelButton::Invite => {
                 if let Some(link) = battle_link(battle.code.as_deref()) {
                     if !share(&link) {
@@ -662,13 +701,34 @@ fn update_panel(
     settings: Res<crate::settings_menu::SettingsMenuOpen>,
     mut panel: Query<&mut Visibility, With<Panel>>,
     mut texts: Query<(&PanelText, &mut Text, &mut Node)>,
+    mut buttons: Query<(&PanelButton, &Children, &mut Node), Without<PanelText>>,
+    mut labels: Query<&mut Text, Without<PanelText>>,
 ) {
     let now = time.elapsed_secs_f64();
+    for (_, children, mut node) in buttons.iter_mut().filter(|b| matches!(b.0, PanelButton::Ai)) {
+        let host = lobby.my_id.is_some() && battle.members.first() == lobby.my_id.as_ref();
+        let show = if host && battle.members.len() < MAX_PLAYERS { Display::Flex } else { Display::None };
+        if node.display != show {
+            node.display = show;
+        }
+        let label = if battle.want_ai { "Remove AI ship" } else { "Add AI ship" };
+        for c in children.iter() {
+            if let Ok(mut t) = labels.get_mut(c) {
+                if t.0 != label {
+                    t.0 = label.into();
+                }
+            }
+        }
+    }
     for mut v in &mut panel {
         v.set_if_neq(if settings.0 { Visibility::Hidden } else { Visibility::Inherited });
     }
     for (kind, mut text, mut node) in &mut texts {
         let t = match *kind {
+            PanelText::Player(i) if i >= battle.members.len() && i < battle.members.len() + battle.ai as usize => {
+                let lost = fleet.lost[i.min(3)];
+                format!("AI: {lost} {} lost", if lost == 1 { "ship" } else { "ships" })
+            }
             PanelText::Player(i) => battle.members.get(i).map_or(String::new(), |m| {
                 let you = if Some(*m) == lobby.my_id { " (you)" } else { "" };
                 let lost = fleet.lost[i.min(3)];
