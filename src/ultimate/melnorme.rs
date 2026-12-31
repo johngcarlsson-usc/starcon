@@ -1,11 +1,15 @@
 //! Melnorme hyper combo: Cosmic Billiards.
 //!
 //! The Trader charges an enormous multicoloured energy ball at its nose
-//! (0.8 s, time stopped), then lets it go at 1400 wu/s. For 5 s it
-//! ricochets round the battle: off the planet, asteroids, the edges of a
-//! 1300-wide table centred where it was fired (standing in for the screen
-//! edges, which the sim can't see), and the opponent itself — 3 damage a
-//! hit, at most once every 0.25 s. Every bounce changes its colour.
+//! (0.8 s, time stopped), then lets it go at 1250 wu/s. For 4.5 s the
+//! nearest enemy is in the middle of an invisible billiard table that moves
+//! along with it: whenever the ball reaches a cushion it comes straight back,
+//! aimed where the enemy is heading. It glances off the enemy (3 damage, at
+//! most once every 0.25 s) and off the planet, and smashes asteroids in its
+//! way. Every bounce changes its colour.
+//!
+//! Counterplay: the ball flies straight, so change course after each bounce,
+//! or keep the planet in between.
 //!
 //! Sim (rolled back): the ball is pure state in `UltimateState` (`mel_*`):
 //! position, velocity, table centre, bounce count and hit cool-down. Each
@@ -19,13 +23,14 @@ use bevy::prelude::*;
 use super::hypers::{beam_uniform, h01, BeamSpec, HyperBeamMaterial, HyperBeamQuad, HyperBeamUniform, KZER};
 use super::{render_phase_t, render_pos, UltRenderClock, UltimateMeshes, UltimatePhase, UltimateState, UltimateVariant, DT};
 use crate::fxlab::{spawn_ember, Ember, FxKit};
+use crate::rollback::SimDespawnExt;
 use crate::ship::{Planet, Ship};
 
 pub(super) const MEL_CHARGE_S: f32 = 0.8;
-pub(super) const MEL_BALL_S: f32 = 5.0;
-const SPEED: f32 = 1400.0;
+pub(super) const MEL_BALL_S: f32 = 4.5;
+const SPEED: f32 = 1250.0;
 const BALL_R: f32 = 24.0;
-const TABLE_HALF: f32 = 650.0;
+const TABLE_HALF: f32 = 430.0;
 const NOSE: f32 = 40.0;
 const HULL_R: f32 = 26.0;
 const HIT_DAMAGE: i32 = 3;
@@ -58,9 +63,11 @@ fn wrap_pos(p: Vec2) -> Vec2 {
 #[allow(clippy::type_complexity)]
 fn tick_ball(
     mut state: ResMut<UltimateState>,
-    ships: Query<(Entity, &Ship, &Position, &Rotation)>,
+    mut commands: Commands,
+    assets: Res<AssetServer>,
+    ships: Query<(Entity, &Ship, &Position, &Rotation, &LinearVelocity, Has<crate::ship::Invisible>)>,
     planets: Query<(&Position, &Planet), Without<Ship>>,
-    asteroids: Query<(&Position, &crate::ship::Asteroid), Without<Ship>>,
+    asteroids: Query<(Entity, &Position, &crate::ship::Asteroid), Without<Ship>>,
     shields: Query<&crate::ship::ShieldActive>,
     mut crews: Query<&mut crate::ship::Crew>,
 ) {
@@ -68,28 +75,48 @@ fn tick_ball(
         return;
     }
     let Some(p1) = state.player_entity else { return };
-    let Ok((_, me, mpos, mrot)) = ships.get(p1) else { return };
+    let Ok((_, me, mpos, mrot, ..)) = ships.get(p1) else { return };
     let slot = me.player_slot;
+    // The enemy nearest to a place (ties by slot, key): offset and velocity.
+    let foe = |from: Vec2| {
+        ships
+            .iter()
+            .filter(|(e, s, .., hidden)| *e != p1 && !hidden && crate::ship::hostile(s.player_slot, slot))
+            .map(|(_, s, p, _, v, _)| (crate::physics::min_image(p.0 - from), s.player_slot, crate::rng::ship_key(s.player_slot, p.0), v.0))
+            .min_by(|a, b| a.0.length_squared().total_cmp(&b.0.length_squared()).then(a.1.cmp(&b.1)).then(a.2.cmp(&b.2)))
+            .map(|t| (t.0, t.3))
+    };
+    // Straight at where that enemy will be when the ball gets there.
+    let aim = |from: Vec2| {
+        let (d, v) = foe(from)?;
+        let mut hit = d;
+        for _ in 0..3 {
+            hit = d + v * (hit.length() / SPEED);
+        }
+        hit.try_normalize()
+    };
     if state.phase_ticks == 0 {
-        // Fire at the nearest enemy (ties by slot, key), else ahead.
+        // Fire at the nearest enemy, else ahead.
         let fwd = Vec2::new(-mrot.sin, mrot.cos);
         let from = mpos.0 + fwd * NOSE;
-        let aim = ships
-            .iter()
-            .filter(|(e, s, ..)| *e != p1 && crate::ship::hostile(s.player_slot, slot))
-            .map(|(_, s, p, _)| (crate::physics::min_image(p.0 - from), s.player_slot, crate::rng::ship_key(s.player_slot, p.0)))
-            .min_by(|a, b| a.0.length_squared().total_cmp(&b.0.length_squared()).then(a.1.cmp(&b.1)).then(a.2.cmp(&b.2)))
-            .and_then(|t| t.0.try_normalize())
-            .unwrap_or(fwd);
         state.mel_pos = from;
         state.mel_box = from;
-        state.mel_vel = aim * SPEED;
+        state.mel_vel = aim(from).unwrap_or(fwd) * SPEED;
         state.mel_bounces = 0;
         state.mel_cd = 0;
     }
     state.mel_cd = state.mel_cd.saturating_sub(1);
     let p = wrap_pos(state.mel_pos + state.mel_vel * DT);
     state.mel_pos = p;
+    if let Some((d, _)) = foe(p) {
+        state.mel_box = wrap_pos(p + d);
+    }
+    for (e, ap, a) in &asteroids {
+        if crate::physics::min_image(p - ap.0).length() < a.radius + BALL_R {
+            crate::ship::spawn_asteroid_explosion(&mut commands, &assets, ap.0, a.radius);
+            commands.entity(e).sim_despawn();
+        }
+    }
     // Candidate collisions: (penetration depth, outward normal, kind,
     // tiebreak); resolve only the deepest one this tick.
     let mut best: Option<(f32, Vec2, Option<Entity>, f32)> = None;
@@ -98,28 +125,19 @@ fn tick_ball(
             best = Some((depth, n, ship, tie));
         }
     };
-    // Table edges.
+    // The cushions: back at the enemy.
     let rel = crate::physics::min_image(p - state.mel_box);
-    if rel.x > TABLE_HALF {
-        consider(rel.x - TABLE_HALF, Vec2::NEG_X, None, 0.0);
-    } else if rel.x < -TABLE_HALF {
-        consider(-TABLE_HALF - rel.x, Vec2::X, None, 0.0);
-    }
-    if rel.y > TABLE_HALF {
-        consider(rel.y - TABLE_HALF, Vec2::NEG_Y, None, 0.1);
-    } else if rel.y < -TABLE_HALF {
-        consider(-TABLE_HALF - rel.y, Vec2::Y, None, 0.1);
+    if rel.abs().max_element() > TABLE_HALF && rel.dot(state.mel_vel) > 0.0 {
+        state.mel_vel = aim(p).map_or(-state.mel_vel, |d| d * SPEED);
+        state.mel_bounces += 1;
+        return;
     }
     for (pp, pl) in &planets {
         let d = crate::physics::min_image(p - pp.0);
         consider(pl.radius + BALL_R - d.length(), d.normalize_or(Vec2::Y), None, pp.0.x);
     }
-    for (ap, a) in &asteroids {
-        let d = crate::physics::min_image(p - ap.0);
-        consider(a.radius + BALL_R - d.length(), d.normalize_or(Vec2::Y), None, ap.0.x * 7.0 + ap.0.y);
-    }
     if state.mel_cd == 0 {
-        for (e, s, sp, _) in &ships {
+        for (e, s, sp, ..) in &ships {
             if e == p1 || !crate::ship::hostile(s.player_slot, slot) {
                 continue;
             }

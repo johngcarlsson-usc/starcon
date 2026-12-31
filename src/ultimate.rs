@@ -249,7 +249,7 @@ pub struct UltimateState {
     pub syr_target: Option<Entity>,
     /// VUX infestation: the ship the giant limpet latched onto.
     pub vux_victim: Option<Entity>,
-    /// Melnorme billiard ball: position, velocity, table centre, bounces,
+    /// Melnorme billiard ball: position, velocity, table centre (the enemy), bounces,
     /// enemy hits and the hit cool-down (ticks).
     pub mel_pos: Vec2,
     pub mel_vel: Vec2,
@@ -257,12 +257,6 @@ pub struct UltimateState {
     pub mel_bounces: u32,
     pub mel_hits: u32,
     pub mel_cd: u32,
-    /// Androsynth chain: bubble positions, which are still alive, the
-    /// ram cool-down (ticks) and bubbles popped.
-    pub and_bubbles: Vec<Vec2>,
-    pub and_alive: u32,
-    pub and_cd: u32,
-    pub and_pops: u32,
     /// Mycon volcano: where the spore was fired from, the vent (the
     /// planet's centre, or the Podship) and the planet's radius.
     pub myc_from: Vec2,
@@ -600,8 +594,8 @@ pub enum UltimateVariant {
     /// Syreen: Mass Hysteria — the enemy crew are lured out, swirl round
     /// the Syreen and are hurled back as kamikazes (see `syreen`).
     Syreen,
-    /// Androsynth: Chain Reaction — a bubble cloud, then a comet pinball
-    /// through it (see `androsynth`).
+    /// Androsynth: Acid Flood — a spray of bubbles that closes in on the
+    /// enemy (see `androsynth`).
     Androsynth,
     /// Sigma: Every Door at Once — doors on every rock, and echoes of the
     /// ship out of them (see `sigga`).
@@ -810,11 +804,11 @@ pub enum UltimatePhase {
     MelCharge,
     /// Unpaused. The ball ricochets round the battle.
     MelBall,
-    // ---- Androsynth chain reaction ----
-    /// Unpaused. The bubble cloud spreads out.
-    AndCloud,
-    /// Unpaused. The comet pinballs through the bubbles.
-    AndPinball,
+    // ---- Androsynth acid flood ----
+    /// Paused. Foam boils up at the nose.
+    AndFroth,
+    /// Unpaused. The Guardian sprays bubbles.
+    AndSpray,
     // ---- Mycon volcanic world ----
     /// Unpaused. The spore flies into the planet.
     MycSpore,
@@ -882,7 +876,7 @@ pub enum UltimatePhase {
     /// again. The 2× scale is permanent (not restored on exit).
     AlaryGrowing,
     /// Unpaused. Cinematic-only finale shared by the placeholder
-    /// variants (`Androsynth`). No spawns, no damage — the portrait has
+    /// variants. No spawns, no damage — the portrait has
     /// already faded out at the end of zoom-out, so this is just
     /// a short tail where time has resumed and the cinematic
     /// settles back into normal play before exiting.
@@ -1662,6 +1656,7 @@ pub fn phase_freezes(phase: UltimatePhase) -> bool {
             | MmrxfTransform
             | DruugeCharging
             | MelCharge
+            | AndFroth
             | KohrAhSharpening
             | KzerZaCharging
             | UmgahCharging
@@ -1760,8 +1755,8 @@ fn phase_total_s(phase: UltimatePhase) -> f32 {
         VuxInfest => vux::VUX_INFEST_S,
         MelCharge => melnorme::MEL_CHARGE_S,
         MelBall => melnorme::MEL_BALL_S,
-        AndCloud => androsynth::AND_CLOUD_S,
-        AndPinball => androsynth::AND_PINBALL_S,
+        AndFroth => androsynth::FROTH_S,
+        AndSpray => androsynth::SPRAY_S,
         MycSpore => mycon::MYC_SPORE_S,
         MycErupt => mycon::MYC_ERUPT_S,
         ThrIgnite => thraddash::THR_IGNITE_S,
@@ -1870,7 +1865,7 @@ fn next_phase(phase: UltimatePhase, variant: UltimateVariant) -> Option<Ultimate
         (P::DramaticZoomOut, V::Syreen) => P::SyrWave,
         (P::DramaticZoomOut, V::Vux) => P::VuxChase,
         (P::DramaticZoomOut, V::Melnorme) => P::MelCharge,
-        (P::DramaticZoomOut, V::Androsynth) => P::AndCloud,
+        (P::DramaticZoomOut, V::Androsynth) => P::AndFroth,
         (P::EarthlingCharging, _) => P::EarthlingStretching,
         (P::EarthlingStretching, _) => P::EarthlingBlasting,
         (P::YehatSummoning, _) => P::YehatBattle,
@@ -1907,7 +1902,7 @@ fn next_phase(phase: UltimatePhase, variant: UltimateVariant) -> Option<Ultimate
         (P::SyrVortex, _) => P::SyrHurl,
         (P::VuxChase, _) => P::VuxInfest,
         (P::MelCharge, _) => P::MelBall,
-        (P::AndCloud, _) => P::AndPinball,
+        (P::AndFroth, _) => P::AndSpray,
         (P::MycSpore, _) => P::MycErupt,
         (P::ThrIgnite, _) => P::ThrBlast,
         (P::IceAim, _) => P::IceSweep,
@@ -1944,6 +1939,7 @@ fn needs_lock(variant: UltimateVariant) -> bool {
             | UltimateVariant::Hasegawa
             | UltimateVariant::Vux
             | UltimateVariant::Melnorme
+            | UltimateVariant::Androsynth
             | UltimateVariant::Mycon
             | UltimateVariant::TauBomber
             | UltimateVariant::TauEmp
@@ -2109,7 +2105,8 @@ fn advance_ultimate(
     mut commands: Commands,
     online: Option<Res<crate::rollnet::OnlineMatch>>,
     alive: Query<(), With<Ship>>,
-    mut ships: Query<(&mut AngularVelocity, Option<&mut HyperActive>, &mut Visibility), With<Ship>>,
+    inputs: Res<crate::input::SlotInputs>,
+    mut ships: Query<(&mut AngularVelocity, Option<&mut HyperActive>, &Ship, &Rotation)>,
 ) {
     if !state.active() {
         return;
@@ -2136,13 +2133,12 @@ fn advance_ultimate(
 
     let unleashing = state.phase == UltimatePhase::ArilouUnleashing;
     let spin = if unleashing { arilou_spin(online.is_some()) } else { 0.0 };
-    let Ok((mut av, hyper, _vis)) = ships.get_mut(p1) else { return };
+    let Ok((mut av, hyper, ship, rot)) = ships.get_mut(p1) else { return };
     if needs_lock(state.variant) {
         // Arilou spins; everyone else is pinned (Earthling locks its
         // heading so the blast goes straight).
-        // The Umgah cone spins the Drone up while it fires.
-        // and the Druuge spins on the spot as its wheel collapses.
-        let forced = hypers::forced_spin(&state);
+        // The Umgah's pilot swings the cone.
+        let forced = hypers::umgah_turn(&state, &inputs, ship.player_slot, rot, av.0);
         let spin = forced.unwrap_or(spin);
         av.0 = if state.variant == UltimateVariant::Arilou || forced.is_some() { spin } else { 0.0 };
         let want = HyperActive {
@@ -2181,10 +2177,6 @@ fn exit_cinematic(state: &mut UltimateState, commands: &mut Commands) {
                 }
                 UltimateVariant::Mmrnmhrm => {
                     e.try_remove::<MmrxfActive>();
-                }
-                // The Umgah's spin dies away rather than snapping off.
-                UltimateVariant::Umgah if state.phase == UltimatePhase::UmgahBlast => {
-                    e.try_insert(hypers::SpinDown { w: hypers::UMGAH_SPIN_MAX });
                 }
                 _ => {}
             }
@@ -5412,6 +5404,7 @@ pub(crate) fn register_rollback(app: &mut App) {
     shofixti::register_rollback(app);
     stage::register_rollback(app);
     spathi::register_rollback(app);
+    androsynth::register_rollback(app);
     chenjesu::register_rollback(app);
     taubo::register_rollback(app);
     tausl::register_rollback(app);
@@ -5431,7 +5424,6 @@ pub(crate) fn register_rollback(app: &mut App) {
         .rollback_component::<SlylandroLaunched>()
         .rollback_component::<MyconOrbit>()
         .rollback_component::<KohrAhBlade>()
-        .rollback_component::<hypers::SpinDown>()
         .rollback_component::<HyperActive>()
         .rollback_component::<PostUltimateCoasting>();
 }

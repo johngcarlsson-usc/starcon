@@ -8431,6 +8431,17 @@ fn tick_chebr_crystal(
     }
 }
 
+/// 10 by 10 cells of 80 px, made from the canon phases (`shot_a`..`shot_d`) by
+/// `tools/meltr_charge.py`: 90 steps from green through blue and magenta to
+/// red, then 10 frames of sparkling at full charge.
+const MELTR_CHARGE_SHEET: &str = "ships/meltr/charge.png";
+
+fn meltr_charge_rect(fraction: f32, now: f32) -> Rect {
+    let i = if fraction < 1.0 { (fraction.max(0.0) * 90.0) as usize } else { 90 + (now * 12.0) as usize % 10 };
+    let at = Vec2::new((i % 10) as f32, (i / 10) as f32) * 80.0;
+    Rect::from_corners(at, at + Vec2::splat(80.0))
+}
+
 /// Melnorme charge-and-release primary.
 ///
 /// The user opted to replace the canonical discrete 3-phase charge
@@ -8449,7 +8460,8 @@ fn tick_chebr_crystal(
 ///       - Transform.scale = 1.0 + (max_scale - 1.0) · charge_fraction
 ///         (collider scales with Transform thanks to
 ///         `transform_to_collider_scale`)
-///       - Sprite.color = lerp(base_color, max_color, charge_fraction)
+///       - Sprite.rect = the charge sheet's cell for that fraction: the
+///         canon phase colours, blended smoothly into each other
 ///   - release fire: detach — set LinearVelocity = ship_vel +
 ///     forward · speed; recompute lifetime from
 ///     `(base_range + charge_fraction · max_extra_range) / speed`.
@@ -8558,11 +8570,10 @@ fn tick_meltr_charge(
                         lifetime: 60.0,
                     },
                     Sprite {
-                        image: assets.load("ships/meltr/sprites/shot_a01.png"),
-                        // Initial pale-green tint; the per-tick lerp
-                        // below ramps toward bright yellow-white.
-                        color: Color::srgb(0.5, 1.0, 0.5),
-                        custom_size: Some(Vec2::splat(10.0)),
+                        image: assets.load(MELTR_CHARGE_SHEET),
+                        rect: Some(meltr_charge_rect(0.0, 0.0)),
+                        // The ball fills half of its cell or less.
+                        custom_size: Some(Vec2::splat(18.0)),
                         ..default()
                     },
                     Transform::from_translation(muzzle.extend(0.5)),
@@ -8608,38 +8619,11 @@ fn tick_meltr_charge(
                 }
 
                 let scale_base = 1.0 + (max_scale - 1.0) * charge_fraction;
-                // Pick sprite frame from charge fraction: shot_a01..a10
-                // cycle through ten ascending charge tiers. Avoids
-                // the boring "single colour gets brighter" look —
-                // each tier of the legacy animation is its own
-                // distinct sprite that fits the bigger / hotter
-                // shot identity the user wanted.
-                let frame_idx =
-                    ((charge_fraction * 9.0).floor() as usize + 1).min(10);
-                let sprite_path = format!(
-                    "ships/meltr/sprites/shot_a{:02}.png",
-                    frame_idx
-                );
-
-                // Base tint stays pale-green→yellow-white. The
-                // sprite frame already varies the underlying art.
-                let mut r = 0.5 + 0.5 * charge_fraction;
-                let mut g = 1.0;
-                let mut b = 0.5 + 0.1 * charge_fraction;
-
-                // Flash overlay — for the full duration, push colour
-                // toward pure white and add an extra ~20% size pulse.
-                // Longer than the previous attempt (0.4 s vs 0.15 s),
-                // and the size component makes it visible even when
-                // the lerp is already shifting colour.
-                let mut flash_scale_mul = 1.0;
-                if state.flash_remaining_s > 0.0 {
-                    let f = (state.flash_remaining_s / FLASH_DURATION_S).clamp(0.0, 1.0);
-                    r = r + (1.0 - r) * f;
-                    g = g + (1.0 - g) * f;
-                    b = b + (1.0 - b) * f;
-                    flash_scale_mul = 1.0 + 0.25 * f;
-                }
+                // A step up in damage: a short, gentle swell and shine that
+                // leaves the colour alone.
+                let f = (state.flash_remaining_s / FLASH_DURATION_S).clamp(0.0, 1.0);
+                let shine = 1.0 + 0.35 * f;
+                let flash_scale_mul = 1.0 + 0.12 * f;
                 let scale = scale_base * flash_scale_mul;
 
                 if let Ok((_, mut proj, mut pos, mut vel, mut xf, mut sprite)) =
@@ -8649,8 +8633,8 @@ fn tick_meltr_charge(
                     pos.0 = muzzle;
                     vel.0 = ship_vel.0;
                     xf.scale = Vec3::new(scale, scale, 1.0);
-                    sprite.image = assets.load(sprite_path);
-                    sprite.color = Color::srgb(r, g, b);
+                    sprite.rect = Some(meltr_charge_rect(charge_fraction, time.elapsed_secs()));
+                    sprite.color = Color::linear_rgb(shine, shine, shine);
                 }
                 // Shield: canon MelnormeShot can't be worn down while
                 // charging (handle_damage restores its armour) and deals

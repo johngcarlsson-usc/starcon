@@ -3,10 +3,12 @@
 //! a little, and a shot asteroid a tiny bit. It belongs to the player, not
 //! the ship: it survives losing one and carries over when people drop in.
 //!
-//! Damage is measured from the crew every ship loses, as a share of the crew
-//! it starts with, so a kill is worth the same whoever it is. Trading ship
-//! for ship fills the meter in about eight ships. A combo's own damage
-//! doesn't fill anything.
+//! As in Marvel vs. Capcom 2 every point of damage counts: each crew member
+//! killed is worth the same, whatever ship they were on, and each one lost
+//! gives a quarter of that. The measure is Star Control's own war: a side of
+//! the Alliance against the Hierarchy is about 140 crew, and a player who
+//! trades evenly has a full meter two thirds of the way through. A combo's
+//! own damage doesn't fill anything.
 
 use avian2d::prelude::Position;
 use bevy::prelude::*;
@@ -15,10 +17,10 @@ use crate::melee::FleetMatch;
 use crate::ship::{Asteroid, Crew, Ship};
 
 pub const FULL: u16 = 10_000;
-/// Destroying a whole ship.
-const DEALT: i32 = 1_000;
-/// Losing a whole ship.
-const TAKEN: i32 = 230;
+/// Per crew member killed.
+const DEALT: i32 = 85;
+/// Per crew member lost.
+const TAKEN: i32 = 21;
 /// Shooting an asteroid.
 const ROCK: i32 = 40;
 /// An asteroid that vanishes farther than this from every ship wasn't shot.
@@ -91,9 +93,9 @@ fn fill(
         if lost <= 0 {
             continue;
         }
-        meter.add(slot, lost * TAKEN / full);
+        meter.add(slot, lost * TAKEN);
         if let Some((_, by)) = nearest(at, Some(slot)) {
-            meter.add(by, lost * DEALT / full);
+            meter.add(by, lost * DEALT);
         }
     }
     for (e, at) in rocks_before {
@@ -115,9 +117,20 @@ mod tests {
     use super::*;
 
     #[test]
-    fn about_eight_ships_fill_it() {
-        let ships = FULL as f32 / (DEALT + TAKEN) as f32;
-        assert!((7.0..9.0).contains(&ships), "{ships}");
+    fn full_two_thirds_into_alliance_against_hierarchy() {
+        let crew = |codes: [&str; 7]| -> i32 {
+            let of = |c: &str| {
+                let ini = std::fs::read_to_string(format!("assets/ships/{c}.ini")).unwrap();
+                let line = ini.lines().find(|l| l.starts_with("Crew ") || l.starts_with("Crew=")).unwrap().to_string();
+                line.split('=').nth(1).unwrap().trim().parse::<i32>().unwrap()
+            };
+            codes.into_iter().map(of).sum()
+        };
+        let alliance = crew(["earcr", "chebr", "mmrxf", "arisk", "shosc", "syrpe", "yehte"]);
+        let hierarchy = crew(["kzedr", "mycpo", "ilwav", "andgu", "vuxin", "umgdr", "spael"]);
+        let even = (alliance + hierarchy) as f32 / 2.0;
+        let share = FULL as f32 / (DEALT + TAKEN) as f32 / even;
+        assert!((0.62..0.71).contains(&share), "{share}");
     }
 
     #[test]

@@ -3,17 +3,18 @@
 //!   panic   0.5 s  paused: the Eluder shudders, sweating magenta sparks.
 //!   bolt    1.7 s  time runs: it flees from the nearest enemy, weaving, and
 //!                  spills two streams of missiles that braid round each other
-//!                  like ribbons. A second later each missile stops dancing
-//!                  and homes in (2 damage).
+//!                  like ribbons. Half a second later each missile stops
+//!                  dancing and hunts: it turns tightly and aims ahead of the
+//!                  enemy (1 damage).
 //!
-//! Counterplay: the ribbons show where the missiles are for a full second
-//! before they turn; get off the Eluder's tail, out-turn them, or shoot them.
+//! Counterplay: the ribbons show where the missiles are before they turn, and
+//! they are small enough to shoot; a hard turn as they arrive shakes some off.
 //!
-//! Sim: `flee`, `ribbons`. Everything else is drawing.
+//! Sim: `flee`, `ribbons`, `hunt`. Everything else is drawing.
 use super::stage::*;
 use super::warp::Kind;
 use super::*;
-use crate::ship::{Homing, Invisible, Planet, Projectile, ShipPhysicsDerived, SC2_VEL_SCALE};
+use crate::ship::{Invisible, Planet, Projectile, ShipPhysicsDerived};
 
 pub(super) const PANIC_S: f32 = 0.5;
 pub(super) const BOLT_S: f32 = 1.7;
@@ -21,9 +22,12 @@ pub(super) const BOLT_S: f32 = 1.7;
 const FLEE: f32 = 1.8;
 /// A pair of missiles every this many ticks.
 const EVERY: u32 = 10;
-const DAMAGE: i32 = 2;
+const DAMAGE: i32 = 1;
 /// How long a missile dances before it homes (ticks).
-const DANCE: u32 = 60;
+const DANCE: u32 = 34;
+/// The hunt: speed, and the fastest turn (rad/s).
+const HUNT: f32 = 760.0;
+const TURN: f32 = 5.0;
 const LIFE_S: f32 = 4.2;
 
 /// A missile still in its ribbon (rolled back).
@@ -32,12 +36,17 @@ pub struct Ribbon {
     axis: Vec2,
     side: f32,
     age: u32,
+    slot: usize,
 }
+
+/// A missile after its dance, hunting for this player (rolled back).
+#[derive(Component, Clone, Copy, Debug)]
+pub struct Hunter(usize);
 
 pub(super) fn build(app: &mut App) {
     app.add_systems(
         FixedUpdate,
-        (flee, ribbons)
+        (flee, ribbons, hunt)
             .chain()
             .after(crate::ship::apply_player_input)
             .run_if(crate::netcode::role_is_authoritative)
@@ -48,7 +57,7 @@ pub(super) fn build(app: &mut App) {
 
 pub(super) fn register_rollback(app: &mut App) {
     use crate::rollback::RollbackAppExt;
-    app.rollback_component::<Ribbon>();
+    app.rollback_component::<Ribbon>().rollback_component::<Hunter>();
 }
 
 fn ribbon_velocity(r: &Ribbon) -> Vec2 {
@@ -96,7 +105,7 @@ fn flee(
         return;
     }
     for side in [-1.0_f32, 1.0] {
-        let r = Ribbon { axis: -state.spa_dir, side, age: 0 };
+        let r = Ribbon { axis: -state.spa_dir, side, age: 0, slot: ship.player_slot };
         let v = ribbon_velocity(&r);
         let from = at - dir * 34.0;
         commands.spawn((
@@ -129,11 +138,33 @@ fn ribbons(mut commands: Commands, mut q: Query<(Entity, &mut Ribbon, &mut Linea
         v.0 = ribbon_velocity(&r);
         *rot = Rotation::radians(v.0.y.atan2(v.0.x) - std::f32::consts::FRAC_PI_2);
         if r.age >= DANCE {
-            v.0 = v.0.normalize_or(r.axis) * 95.0 * SC2_VEL_SCALE;
+            v.0 = v.0.normalize_or(r.axis) * HUNT;
             commands
                 .entity(e)
                 .try_remove::<Ribbon>()
-                .try_insert(Homing { target: None, turn_rate: crate::ship::sc2_turning(3.0) });
+                .try_insert(Hunter(r.slot));
+        }
+    }
+}
+
+/// Turn towards where the nearest enemy will be.
+#[allow(clippy::type_complexity)]
+fn hunt(
+    mut q: Query<(&Hunter, &Position, &mut LinearVelocity, &mut Rotation), Without<Ship>>,
+    ships: Query<(&Ship, &Position, &LinearVelocity, Has<Invisible>)>,
+) {
+    for (h, pos, mut vel, mut rot) in &mut q {
+        let foe = ships
+            .iter()
+            .filter(|(s, _, _, hidden)| !hidden && crate::ship::hostile(s.player_slot, h.0))
+            .map(|(s, p, v, _)| (crate::physics::min_image(p.0 - pos.0), s.player_slot, crate::rng::ship_key(s.player_slot, p.0), v.0))
+            .min_by(|a, b| a.0.length_squared().total_cmp(&b.0.length_squared()).then(a.1.cmp(&b.1)).then(a.2.cmp(&b.2)));
+        let Some((to, _, _, v)) = foe else { continue };
+        let ahead = to + v * (to.length() / HUNT).min(0.7);
+        if let (Some(dir), Some(want)) = (vel.0.try_normalize(), ahead.try_normalize()) {
+            let turn = dir.angle_to(want).clamp(-TURN * DT, TURN * DT);
+            vel.0 = Vec2::from_angle(turn).rotate(dir) * HUNT;
+            *rot = Rotation::radians(vel.0.y.atan2(vel.0.x) - std::f32::consts::FRAC_PI_2);
         }
     }
 }
@@ -228,7 +259,7 @@ mod tests {
     fn the_two_strands_cross() {
         // Integrate both strands: they part, meet again and swap sides.
         let run = |side: f32, n: u32| {
-            let mut r = Ribbon { axis: Vec2::Y, side, age: 0 };
+            let mut r = Ribbon { axis: Vec2::Y, side, age: 0, slot: 0 };
             let mut x = 0.0;
             for _ in 0..n {
                 r.age += 1;

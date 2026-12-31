@@ -30,6 +30,8 @@ pub(super) const ICE: Look = look([0.95, 0.98, 1.0], [0.4, 0.66, 1.0], [0.42, 0.
 pub(super) const PHOENIX: Look = look([1.0, 0.95, 0.75], [1.0, 0.55, 0.12], [0.95, 0.14, 0.22]);
 /// Slylandro: lightning.
 pub(super) const STORM: Look = look([0.9, 0.97, 1.0], [0.3, 0.62, 1.0], [0.3, 0.2, 1.0]);
+/// Androsynth: acid green and violet.
+pub(super) const ACID: Look = look([0.93, 1.0, 0.8], [0.42, 1.0, 0.3], [0.5, 0.16, 0.95]);
 /// Sigma guns: hot white and red.
 const PULSE: Look = look([1.0, 0.95, 0.9], [1.0, 0.3, 0.16], [0.95, 0.05, 0.12]);
 const TAILS: [Look; 4] = [ROYAL, PANIC, ICE, PULSE];

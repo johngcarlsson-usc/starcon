@@ -34,7 +34,7 @@ Each file's `//!` header describes its combo in detail, with numbers.
   exhaustive, so a new ship class must be added here (usually to the Arilou fallback).
 - **`needs_lock(variant)`**: whether the pilot is locked during the move (`HyperActive` + a
   forced turn rate). Variants that return false keep normal flight control: Pkunk, Yehat, Slylandro,
-  Mmrnmhrm, Thraddash, Orz, Zoq-Fot-Pik, Supox, VUX, Melnorme, Mycon, Tau Bomber, Tau EMP, Tau T-Storm, Tau Leviathan, Tau Fiend and Tau Slider.
+  Mmrnmhrm, Thraddash, Orz, Zoq-Fot-Pik, Supox, VUX, Melnorme, Androsynth, Mycon, Tau Bomber, Tau EMP, Tau T-Storm, Tau Leviathan, Tau Fiend and Tau Slider.
 
 ### Schedules: how the freeze works
 
@@ -95,9 +95,10 @@ aspect, seed, flash)`. Styles:
 
 ### Hyper meter (open battle)
 
-In an open battle a combo has to be earned (`hypermeter.rs`); elsewhere it is still free. Destroying a
-ship is worth 10 % of the meter, losing one 2.3 %, a shot asteroid 0.4 %, so trading ship for ship fills
-it in about eight ships. Damage dealt during a combo doesn't count. The meter belongs to the player and
+In an open battle a combo has to be earned (`hypermeter.rs`); elsewhere it is still free. As in
+Marvel vs. Capcom 2 it fills per point of damage: 0.85 % for each crew member killed, 0.21 % for each one
+lost, 0.4 % for a shot asteroid. In an evenly fought war of the Alliance against the Hierarchy (about 140
+crew a side) that is one full meter two thirds of the way through. Damage dealt during a combo doesn't count. The meter belongs to the player and
 survives ship losses and regroups. Test with `?battle=CODE&meter=100`, alone
 with "Add AI ship" in the panel (or `&ai=1`).
 
@@ -165,7 +166,7 @@ Other materials in `ultimate.rs`: `PortraitMaterial`, `GlowMaterial` (`lightspee
 | Arilou Skiff (`arisk`) | Spinning blade | Spins and slashes with a huge lightsaber while the camera pulls out | `ultimate.rs` | Stay out of the blade's reach |
 | Earthling Cruiser (`earcr`) | Light-speed ram | Glows, stretches like a spring, then blasts forward at 4x top speed for 3 s; contact deals massive damage. Its wake bends the picture like water | `ultimate.rs`, `wakefx.rs` | The direction is locked at launch: get off the line |
 | Yehat Terminator (`yehte`) | Royal Star | A star is drawn round the Terminator. For 4 s it swallows enemy shots that touch it, then throws back 5 homing bolts plus one per point of damage swallowed (18 at most, 2 damage each) | `yehat.rs` | Hold fire while the star is up, then out-turn or shoot the bolts |
-| Spathi Eluder (`spael`) | Panicked Retreat | Flees from the nearest enemy, weaving, and spills two braided ribbons of missiles for 1.7 s; each missile homes after about a second (2 damage) | `spathi.rs` | Get off its tail while the ribbons dance; out-turn or shoot the missiles |
+| Spathi Eluder (`spael`) | Panicked Retreat | Flees from the nearest enemy, weaving, and spills two braided ribbons of missiles for 1.7 s; half a second later each missile turns and hunts, aiming ahead of the enemy (1 damage) | `spathi.rs` | Shoot the missiles; turn hard as they arrive |
 | Chenjesu Broodhome (`chebr`) | Crystal Resonance | A giant crystal cluster grows, then shatters in five waves of 16 shards. Each wave hangs glinting while light leaps between the shards, then darts at the enemy (2 damage a shard) | `chenjesu.rs` | A wave aims once, when the glint ends: move across it |
 | Shofixti Scout (`shosc`) | Glory comet | Overloads, flies into the planet as a comet and shatters it into 50 shards; 42 fan out and curve toward the enemy for a second, raking the space round it. The Scout vanishes but is counted dead only 4 s later, so the shards land first; the planet re-forms 13 s later | `shofixti.rs` | Change course after the shards straighten out; asteroids absorb them |
 | Pkunk Fury (`pkufu`) | Phoenix flight | Two clones are reborn on wings of flame and join in a triangle; the player flies all three for a few seconds | `ultimate.rs`, `pkunk.rs` (drawing) | Ordinary fighting: the clones expire |
@@ -174,7 +175,7 @@ Other materials in `ultimate.rs`: `PortraitMaterial`, `GlowMaterial` (`lightspee
 | Chmmr Avatar (`chmav`) | Satellite swarm | Satellites spread round the enemy and fire laser pulses along a spanning tree, while time is frozen | `ultimate.rs` | None: time is frozen throughout (a gap against the counterplay rule) |
 | Druuge Mauler (`druma`) | Furnace Shot | Burns 2 of its own crew, swings onto the enemy and fires one giant shell straight through everything (20 damage, once); huge recoil | `druuge.rs` | Change course: it flies at where you were heading. A near miss only shoves |
 | Ur-Quan Kzer-Za (`kzedr`) | Fusion column | A thick sustained column of flame from the nose: heavy damage, burns shots and asteroids, shoves the target down the column | `hypers.rs` | Move out of the column |
-| Umgah Drone (`umgdr`) | Antimatter sprinkler | A huge, weaker antimatter cone; the Drone spins faster and faster, sweeping it round | `hypers.rs` | Keep out of the cone's reach |
+| Umgah Drone (`umgdr`) | Antimatter sprinkler | A huge, weaker antimatter cone; the pilot swings it; the Drone only winds up into a spin while a turn key stays down | `hypers.rs` | Keep out of the cone's reach |
 | Kohr-Ah Marauder (`kohma`) | Sanctified Slaughter | Every laid blade plus eight from the hull glow, then are flung at the enemy and home in weakly (1 damage each) | `hypers.rs` | Side-step the blades; they turn slowly |
 | Orz Nemesis (`orzne`) | Silver gunner | Half barrel roll to a silver underside whose turret auto-tracks and machine-guns; the pilot keeps flying | `orz.rs` | Out-turn the turret (its turn rate is capped) |
 | Zoq-Fot-Pik Stinger (`zfpst`) | Frog's tongue | Tongue (600 reach) grabs an enemy, swallows it (7 damage) and spits it at the planet | `zfp.rs` | Stay beyond the tongue's reach |
@@ -183,8 +184,8 @@ Other materials in `ultimate.rs`: `PortraitMaterial`, `GlowMaterial` (`lightspee
 | Utwig Jugger (`utwju`) | Ultron Discharge | A giant shield absorbs all shots for 1.2 s, then a beam scaled by what it soaked up (10 to 30 damage); the pilot turns the ship freely and fast throughout, no auto-aim | `utwig.rs` | Don't feed the shield; keep moving across the beam |
 | Syreen Penetrator (`syrpe`) | Mass Hysteria | A 700-wide pink wave lures up to 8 enemy crew out; they orbit an eclipsed sun and are hurled back as homing kamikazes when the corona erupts | `syreen.rs`, `syreen/eclipse.rs` | Stay out of the wave; dodge the pods |
 | VUX Intruder (`vuxin`) | The Great Infestation | A giant limpet chases the enemy for up to 2.5 s; on contact limpets cover the hull, gnawing crew and slowing it | `vux.rs` | Out-run or out-turn the giant limpet |
-| Melnorme Trader (`meltr`) | Cosmic Billiards | A rainbow ball ricochets off the planet, asteroids, the table edges and the enemy for 5 s, 3 damage a hit | `melnorme.rs` | Dodge the ball |
-| Androsynth Guardian (`andgu`) | Chain Reaction | A 14-bubble acid cloud round the enemy, then the comet form pinballs through it, each bubble exploding | `androsynth.rs` | Get clear of the bubble cloud |
+| Melnorme Trader (`meltr`) | Cosmic Billiards | A rainbow ball flies through the enemy's surroundings for 4.5 s; every time it passes, it bounces back aimed where the enemy is heading, 3 damage a hit | `melnorme.rs` | Change course after each bounce; keep the planet in between |
+| Androsynth Guardian (`andgu`) | Acid Flood | Sprays about 90 bubbles in a wide fan for 2.8 s while the pilot keeps flying; one in five hunts the enemy, the rest drift round it as a loose cloud (1 damage each) | `androsynth.rs` | Outrun them, or shoot a gap through |
 | Mycon Podship (`mycpo`) | Volcanic World | A spore turns the planet volcanic; it erupts about 37 lava blobs at the enemy | `mycon.rs` | Dodge the blobs; use asteroids as cover |
 | Thraddash Torch (`thrto`) | Runaway Afterburner | The normal special writ large: for 3 s the pilot steers a ship hurtling on a long tail plume that throws big fireballs far back, where they hang and burn; up to 30 damage | `thraddash.rs` | Stay off its tail; don't fly through the trail |
 | Sigma Gateway (`sigga`) | Every Door at Once | Time stops while doors open on the planet and the asteroids near the enemy; then for 4.2 s ten echoes of the ship come out of them, circle the enemy and shoot (1 damage a shot, 24 shots at most). The pilot keeps flying | `sigga.rs` | Any shot destroys an echo; their shots are short-ranged; run from the ring |
@@ -220,5 +221,5 @@ All 14 Tau ships have individual combos and counterplay in the table above.
 ### Earlier design queue (built)
 
 The owner's earlier queue (`docs/HYPER_COMBO_IDEAS.md`, now folded in here) asked for Syreen
-Mass Hysteria, VUX Great Infestation, Melnorme Cosmic Billiards, Androsynth Chain Reaction, Mycon
+Mass Hysteria, VUX Great Infestation, Melnorme Cosmic Billiards, Androsynth Acid Flood, Mycon
 Volcanic World and Thraddash Ring of Fire (since replaced by Runaway Afterburner). All six are implemented (table above).

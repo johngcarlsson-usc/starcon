@@ -113,16 +113,16 @@ pub(super) const KZER: BeamSpec = BeamSpec {
 
 /// Umgah antimatter cone: the Drone's primary cone grown huge — 480
 /// long, opening at 30° either side of the nose (about 570 across at the
-/// far end). 14 crew/s, but only while the sweep is on the target (~10 in practice), and the Drone spins faster and faster while
-/// it fires (`umgah_spin`), sweeping the cone round like a lawn
-/// sprinkler, so a target only takes part of it.
+/// far end). The pilot swings it round (`umgah_turn`): the Drone holds its
+/// heading by itself, turns at its own pace on a tap, and winds up into a
+/// lawn-sprinkler spin only while a turn key stays down.
 pub(super) const UMGAH: BeamSpec = BeamSpec {
     charge_s: 0.5,
     beam_s: 2.4,
     len: 480.0,
     half_w: 10.0,
     cone_tan: 0.577,
-    dps: 14.0,
+    dps: 7.0,
     knock: 400.0,
     push_speed: 110.0,
     recoil: 0.0,
@@ -139,47 +139,31 @@ pub(super) const UMGAH: BeamSpec = BeamSpec {
     embers: 110.0,
 };
 
-/// Umgah spin while the cone fires (rad/s): starts lazy and accelerates
-/// to `UMGAH_SPIN_MAX` by the end (the Arilou blade spins at 14).
-const UMGAH_SPIN_MIN: f32 = 0.25;
-pub(super) const UMGAH_SPIN_MAX: f32 = 9.0;
-/// After the combo the spin dies away at this rate (1/s, exponential).
-const UMGAH_SPIN_DECAY: f32 = 3.5;
+/// Umgah turning while the cone fires (rad/s): from the first touch of a
+/// turn key, gained per second it stays down, and at most.
+const UMGAH_TURN: f32 = 1.6;
+const UMGAH_WIND_UP: f32 = 4.5;
+const UMGAH_TURN_MAX: f32 = 9.0;
 
-/// The forced spin for the current phase of the cinematic, if any.
-pub(super) fn forced_spin(state: &UltimateState) -> Option<f32> {
+/// The Drone's spin for the next tick, from the pilot's steering and its
+/// present spin `w`; None outside the Umgah's cone.
+pub(super) fn umgah_turn(state: &UltimateState, inputs: &crate::input::SlotInputs, slot: usize, rot: &Rotation, w: f32) -> Option<f32> {
     if state.variant != UltimateVariant::Umgah || state.phase != UltimatePhase::UmgahBlast {
         return None;
     }
-    Some(umgah_spin(state.phase_timer_s))
-}
-
-/// Umgah spin `t` seconds into the blast: 0.25 → 9 rad/s, ramping on a
-/// t² curve so the last second is the wild part.
-fn umgah_spin(t: f32) -> f32 {
-    let k = (t / UMGAH.beam_s).clamp(0.0, 1.0);
-    UMGAH_SPIN_MIN + (UMGAH_SPIN_MAX - UMGAH_SPIN_MIN) * k * k
-}
-
-/// Left on the Umgah when its combo ends: the leftover spin, dying away
-/// (`tick_spin_down`) instead of snapping to a stop.
-#[derive(Component, Debug, Clone)]
-pub struct SpinDown {
-    pub w: f32,
-}
-
-/// Spin the Drone down after its combo (sim). Runs after the player-input
-/// system, which would otherwise zero the spin; the pilot gets the helm
-/// back once it has died away.
-fn tick_spin_down(mut commands: Commands, mut q: Query<(Entity, &mut SpinDown, &mut AngularVelocity)>) {
-    for (e, mut s, mut av) in &mut q {
-        s.w *= (-UMGAH_SPIN_DECAY * DT).exp();
-        if s.w.abs() < 0.3 {
-            commands.entity(e).try_remove::<SpinDown>();
-            continue;
-        }
-        av.0 = s.w;
+    let input = inputs.held[slot.min(3)];
+    let aim = input.aim_vec();
+    if input.pressed(crate::input::INPUT_ABSOLUTE) && aim.length() > 0.25 {
+        // The touch stick: towards where it points, no spinning.
+        let off = Vec2::new(-rot.sin, rot.cos).angle_to(aim);
+        return Some((off / DT).clamp(-2.0 * UMGAH_TURN, 2.0 * UMGAH_TURN));
     }
+    let turn = input.turn_f32().clamp(-1.0, 1.0);
+    if turn.abs() < 0.05 {
+        return Some(0.0);
+    }
+    let wound = if w * turn > 0.0 { w.abs() + UMGAH_WIND_UP * DT } else { 0.0 };
+    Some(turn.signum() * wound.clamp(UMGAH_TURN * turn.abs(), UMGAH_TURN_MAX * turn.abs()))
 }
 
 /// Hull radius used by the column test (ships vary; this is generous).
@@ -264,12 +248,6 @@ pub(super) fn build(app: &mut App) {
                 .run_if(crate::netcode::role_is_authoritative),
         )
         .add_systems(
-            FixedUpdate,
-            tick_spin_down
-                .after(crate::ship::apply_player_input)
-                .run_if(crate::netcode::role_is_authoritative),
-        )
-        .add_systems(
             Update,
             (drive_hyper_beams, drive_kohrah_fx, play_phase_sounds).after(super::sync_ultimate_fx),
         );
@@ -280,7 +258,7 @@ pub(super) fn build(app: &mut App) {
 // ----------------------------------------------------------------
 
 /// Kzer-Za / Umgah firing phase: the parent's lock holds the firer's
-/// heading (Kzer-Za) or spins it (Umgah, `forced_spin`); it drifts back
+/// heading (Kzer-Za) or turns it (Umgah, `umgah_turn`); it drifts back
 /// slowly (or holds still), and everything in the shape burns:
 /// column: enemy crew (a fixed amount per tick, shield-scaled), enemy
 /// shots and asteroids. Ships in the column are shoved down it.
@@ -1169,8 +1147,8 @@ fn phase_sound(variant: UltimateVariant, phase: UltimatePhase) -> Option<&'stati
         (V::Syreen, P::SyrHurl) => Some("ultimate/sypen_hurl.wav"),
         (V::Vux, P::VuxInfest) => Some("ultimate/vuxin_squelch.wav"),
         (V::Melnorme, P::MelBall) => Some("ultimate/hyper_surge.wav"),
-        (V::Androsynth, P::AndCloud) => Some("ultimate/andgu_bubbles.wav"),
-        (V::Androsynth, P::AndPinball) => Some("ultimate/andgu_comet.wav"),
+        (V::Androsynth, P::AndFroth) => Some("ultimate/andgu_bubbles.wav"),
+        (V::Androsynth, P::AndSpray) => Some("ultimate/andgu_comet.wav"),
         (V::Mycon, P::MycSpore) => Some("ultimate/mypo_spore.wav"),
         (V::Mycon, P::MycErupt) => Some("ultimate/mypo_rumble.wav"),
         (V::Thraddash, P::ThrIgnite) => Some("ultimate/thrto_roar.wav"),
