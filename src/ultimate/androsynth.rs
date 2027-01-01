@@ -3,9 +3,9 @@
 //!   froth   0.5 s  paused: foam boils up at the Guardian's nose.
 //!   spray   2.8 s  time runs and the pilot keeps flying: bubbles pour out of
 //!                  the nose in a wide fan, thirty a second. Each one flies
-//!                  out and slows down. One in five then hunts the enemy,
-//!                  aiming ahead of it; the rest drift round it as a loose
-//!                  cloud that cuts off its ways out (1 damage each).
+//!                  out, slows down and wanders after the enemy. How strongly
+//!                  it homes differs from bubble to bubble, from barely to
+//!                  hard (1 damage each).
 //!
 //! Counterplay: the bubbles can be shot, and a fast ship outruns them if it
 //! leaves before the cloud closes.
@@ -21,29 +21,39 @@ pub(super) const SPRAY_S: f32 = 2.8;
 /// Ticks between bubbles.
 const EVERY: u32 = 2;
 const DAMAGE: i32 = 1;
-/// One bubble in this many hunts; the others drift.
-const HUNTERS: u32 = 5;
-const LIFE_S: f32 = 5.0;
-const DRIFT_LIFE_S: f32 = 2.9;
 /// Half the fan's angle, and the speed out of the nose.
 const FAN: f32 = 1.25;
 const OUT: f32 = 620.0;
-/// Ticks before a bubble starts to chase, and how fast it does.
-const LOOSE: u32 = 22;
-const CHASE: f32 = 430.0;
-const DRIFT: f32 = 260.0;
-/// How quickly a bubble takes a new course (1/s).
-const GRIP: f32 = 3.2;
-const DRIFT_GRIP: f32 = 1.2;
-/// How far beside the enemy the bubbles aim at first.
-const ROUND: f32 = 150.0;
-const DRIFT_ROUND: f32 = 420.0;
+/// What a bubble that barely homes and one that homes hard are like; every
+/// bubble falls somewhere in between (`Froth::homing`).
+const SPEED: (f32, f32) = (240.0, 430.0);
+/// How quickly it takes a new course (1/s).
+const GRIP: (f32, f32) = (0.8, 3.2);
+/// How far beside the enemy it aims at first.
+const ROUND: (f32, f32) = (460.0, 150.0);
+/// How far it strays from its course (rad).
+const SWAY: (f32, f32) = (1.25, 0.45);
+const LIFE_S: (f32, f32) = (2.7, 5.0);
+/// Most bubbles home weakly, fewer and fewer strongly.
+const SKEW: f32 = 3.5;
+
+fn between(range: (f32, f32), k: f32) -> f32 {
+    range.0 + (range.1 - range.0) * k
+}
+
+/// The `k`th random number (0..1) of the bubble with this seed: the same on
+/// every machine.
+fn luck(seed: u32, k: u32) -> f32 {
+    (crate::rng::mix64(((seed as u64) << 32) ^ k as u64) >> 40) as f32 / (1u64 << 24) as f32
+}
 
 /// A drifting bubble (rolled back).
 #[derive(Component, Clone, Copy, Debug)]
 pub struct Froth {
     slot: usize,
-    n: u32,
+    seed: u32,
+    /// 0 drifts, 1 hunts, and everything in between.
+    homing: f32,
     age: u32,
 }
 
@@ -76,14 +86,17 @@ fn spray(
     let Some(p1) = state.player_entity else { return };
     let Ok((ship, pos, rot, vel)) = ships.get(p1) else { return };
     let n = state.phase_ticks / EVERY;
-    // The golden ratio spreads them evenly over the fan, never in a pattern.
-    let k = (n as f32 * 0.618_034).fract() * 2.0 - 1.0;
+    let seed = (crate::rng::mix64(((state.start_tick as u64) << 16) ^ ((ship.player_slot as u64) << 12) ^ n as u64) >> 32) as u32;
+    let homing = luck(seed, 0).powf(SKEW);
+    // The golden ratio spreads them evenly over the fan; luck blurs it.
+    let k = (n as f32 * 0.618_034).fract() * 2.0 - 1.0 + 0.24 * (luck(seed, 1) - 0.5);
     let dir = Vec2::from_angle(k * FAN).rotate(Vec2::new(-rot.sin, rot.cos));
     let from = pos.0 + dir * 34.0;
-    let speed = OUT * (0.7 + 0.3 * (n as f32 * 0.381_966).fract());
+    let speed = OUT * (0.6 + 0.45 * luck(seed, 2));
+    let lifetime = between(LIFE_S, homing) * (0.85 + 0.3 * luck(seed, 3));
     commands.spawn((
-        Projectile { owner: p1, damage: DAMAGE, lifetime: if n % HUNTERS == 0 { LIFE_S } else { DRIFT_LIFE_S } },
-        Froth { slot: ship.player_slot, n, age: 0 },
+        Projectile { owner: p1, damage: DAMAGE, lifetime },
+        Froth { slot: ship.player_slot, seed, homing, age: 0 },
         Sprite {
             image: assets.load("ultimate/andgu_bubble.png"),
             custom_size: Some(Vec2::splat(26.0)),
@@ -109,7 +122,7 @@ fn drift(
 ) {
     for (mut b, pos, mut vel) in &mut bubbles {
         b.age += 1;
-        if b.age < LOOSE {
+        if (b.age as f32) < 14.0 + 20.0 * luck(b.seed, 4) {
             vel.0 *= 1.0 - 1.6 * DT;
             continue;
         }
@@ -120,13 +133,16 @@ fn drift(
             .map(|(s, p, v, _)| (crate::physics::min_image(p.0 - pos.0), s.player_slot, crate::rng::ship_key(s.player_slot, p.0), v.0))
             .min_by(|x, y| x.0.length_squared().total_cmp(&y.0.length_squared()).then(x.1.cmp(&y.1)).then(x.2.cmp(&y.2)));
         let Some((to, _, _, v)) = foe else { continue };
-        let (chase, grip, round, sway) = if b.n % HUNTERS == 0 { (CHASE, GRIP, ROUND, 0.45) } else { (DRIFT, DRIFT_GRIP, DRIFT_ROUND, 1.2) };
-        let lead = (to.length() / chase).min(0.8);
-        let side = Vec2::from_angle(b.n as f32 * 2.399_963) * round * (1.0 - b.age as f32 / 150.0).max(0.0);
-        // It wobbles on its way, as bubbles do.
-        let wobble = sway * (b.age as f32 * 0.13 + b.n as f32 * 1.7).sin();
-        let want = Vec2::from_angle(wobble).rotate((to + v * lead + side).normalize_or_zero()) * chase;
-        vel.0 = vel.0.lerp(want, grip * DT);
+        let speed = between(SPEED, b.homing);
+        let lead = (to.length() / speed).min(0.8);
+        let age = b.age as f32;
+        let (a1, a2) = (luck(b.seed, 5) * std::f32::consts::TAU, luck(b.seed, 6) * std::f32::consts::TAU);
+        let side = Vec2::from_angle(a1) * between(ROUND, b.homing) * (1.0 - age / 150.0).max(0.0);
+        // It wanders on its way, each bubble to its own rhythm.
+        let pace = 0.7 + 0.6 * luck(b.seed, 7);
+        let stray = between(SWAY, b.homing) * (0.65 * (age * 0.13 * pace + a2).sin() + 0.5 * (age * 0.051 * pace + 2.0 * a1).sin());
+        let want = Vec2::from_angle(stray).rotate((to + v * lead + side).normalize_or_zero()) * speed;
+        vel.0 = vel.0.lerp(want, between(GRIP, b.homing) * DT);
     }
 }
 
@@ -179,9 +195,9 @@ fn draw(
     let mut list: Vec<Vec2> = Vec::new();
     for (b, pos, mut s) in &mut bubbles {
         let grown = (b.age as f32 / 14.0).min(1.0);
-        let size = (20.0 + (18.0 + 14.0 * hypers::h01(b.n, 3)) * grown) * (1.0 + 0.1 * (now * 7.0 + b.n as f32).sin());
+        let size = (20.0 + (18.0 + 14.0 * hypers::h01(b.seed, 3)) * grown) * (1.0 + 0.1 * (now * 7.0 + (b.seed % 64) as f32).sin());
         // Stretchy: it squashes one way as it swells the other.
-        let squash = 0.07 * (now * 9.0 + 2.0 * b.n as f32).sin();
+        let squash = 0.07 * (now * 9.0 + 2.0 * (b.seed % 64) as f32).sin();
         s.custom_size = Some(Vec2::new(size * (1.0 + squash), size * (1.0 - squash)));
         s.color = Color::linear_rgb(1.35, 1.35, 1.35);
         list.push(stage.place(pos.0));
